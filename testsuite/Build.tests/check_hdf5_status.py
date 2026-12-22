@@ -100,10 +100,11 @@ def private_uses(parent, lines):
             contained = True
         if re.match(r"public\s*::", low):
             public.update(re.findall(r"\w+", low.split("::")[1]))
-        procedure = re.match(r"(?:[a-z]+\s+)*?(?:subroutine|function)\s+(\w+)", low)
-        if contained and procedure:
+        # any prefix, such as "pure integer(kind=kind(0)) function"
+        procedure = re.search(r"\b(?:subroutine|function)\s+(\w+)\s*(?:\(|bind\b|result\b|$)", low)
+        if contained and procedure and not re.match(r"end\b|call\b", low):
             own.add(procedure.group(1))
-        variable = re.match(r"(?:integer|logical|real|complex|character)\b[^:]*::(.*)", low)
+        variable = re.match(r"(?:(?:integer|logical|real|complex|character|double)\b|(?:type|class)\s*\()[^:]*::(.*)", low)
         if not contained and variable and "parameter" not in low and "intent" not in low:
             own.update(re.findall(r"(?:^|,)\s*(\w+)", variable.group(1)))
     used = {w for _, s in lines for w in re.findall(r"\w+", re.sub(r"""("[^"]*"|'[^']*')""", "", s.lower()))}

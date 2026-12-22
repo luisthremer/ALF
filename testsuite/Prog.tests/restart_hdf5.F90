@@ -59,6 +59,9 @@ Program restart_hdf5_driver
   Integer, allocatable :: seed(:)
   Integer :: i, n, k, limit, read_steps = 0
   Logical :: ok
+  ! Set by the two diagnosis steps of 'self'.
+  Logical :: stale, defaults_ok, fresh_valid
+  Character(160) :: wrong = ''
 
   Call get_command_argument(1,mode)
   Call get_command_argument(2,arg)
@@ -97,6 +100,12 @@ Program restart_hdf5_driver
      Write(*,'(a)') 'REFUSED'
   Case('self')
      ! No h5py needed: an ordinary round trip of each kind, then every checked status fails once.
+     ! Two explanations for a write that fails without a reached hook; both lines print before either can fail.
+     Call delete_idiom()
+     Call fresh_record()
+     Call require(.not.stale,'delete-idiom: no stage was left, or the old close did not remove it')
+     Call require(defaults_ok,'fresh-record: a default component is wrong: '//trim(wrong))
+     Call require(fresh_valid,'fresh-record: own record invalid')
      Call round_trip('v2-fortran')
      Call round_trip('v2-philox')
      Call round_trip('legacy')
@@ -543,9 +552,27 @@ Contains
 
   ! The paired fixture of docs/ai/DESIGN.md, built here so no HDF5 reader is needed.
   Subroutine own_record()
+    Call fill_record(.false.)
+    Call require(record%valid(target),'own record invalid')
+  End Subroutine own_record
+
+  ! check: note every default-initialised component that is wrong before anything is assigned.
+  Subroutine fill_record(check)
+    Logical, intent(in) :: check
     Integer :: ios
     Allocate(record,stat=ios)
     Call require(ios==0,'allocate')
+    If (check) then
+       Call note(record%format_version==0 .and. record%encoding==0,'format_version/encoding')
+       Call note(all([record%generation,record%bins,record%sweeps,record%equal_count,record%tau_count]==-1),'counts')
+       Call note(.not.(allocated(record%model_id) .or. allocated(record%cache_id)),'ids')
+       Call note(.not.(allocated(record%field) .or. allocated(record%cache)),'field/cache')
+       Call note(record%rng%state_version==0 .and. record%rng%algorithm==0 .and. record%rng%stream_version==0,'versions')
+       Call note(record%rng%parameter_group==-1 .and. record%rng%logical_id==-1,'owner')
+       Call note(record%rng%position==-1 .and. record%rng%word_bits==0,'position/word_bits')
+       Call note(.not.(allocated(record%rng%runtime) .or. allocated(record%rng%words) .or. allocated(record%rng%philox)), &
+            & 'rng allocations')
+    Endif
     record%format_version=2; record%encoding=RESTART_HDF5
     record%generation=7; record%bins=3; record%sweeps=9; record%equal_count=18; record%tau_count=9
     record%model_id=target%model_id; record%cache_id=target%cache_id
@@ -554,9 +581,70 @@ Contains
     record%rng%algorithm=RNG_PHILOX; record%rng%state_version=1; record%rng%stream_version=1
     record%rng%parameter_group=0; record%rng%logical_id=0; record%rng%position=1
     Allocate(record%rng%philox)
+    If (check) then
+       Associate(p=>record%rng%philox)
+         Call note(p%rounds==0,'philox rounds')
+         Call note(all(p%key==0),'philox key')
+         Call note(all(p%counter==0),'philox counter')
+         Call note(p%p==0,'philox p')
+         Call note(.not.p%has_spare,'philox has_spare')
+         Call note(transfer(p%spare,0_int64)==0,'philox spare')
+       End associate
+    Endif
     record%rng%philox%rounds=10; record%rng%philox%p=2
-    Call require(record%valid(target),'own record invalid')
-  End Subroutine own_record
+  End Subroutine fill_record
+
+  Subroutine note(good,name)
+    Logical, intent(in) :: good
+    Character(*), intent(in) :: name
+    If (good) return
+    defaults_ok = .false.
+    wrong = trim(wrong)//' '//name//';'
+  End Subroutine note
+
+  ! Allocate, use and free the record as the sweep does, then look at the next allocation.
+  Subroutine fresh_record()
+    Logical :: done
+    defaults_ok = .true.
+    wrong = ''
+    Call own_record_again()
+    Call delete_file('fresh')
+    Call Restart_h5_fail_at(0)
+    Call Restart_write_hdf5('fresh',target,record,done)
+    Deallocate(record)
+    Call fill_record(.true.)
+    fresh_valid = record%valid(target)
+    Write(*,'(a,2(a,l1),2a)') 'DIAG fresh-record',' defaults_ok=',defaults_ok,' valid=',fresh_valid, &
+         & ' wrong:',merge(' none',trim(wrong)//repeat(' ',5),defaults_ok)
+  End Subroutine fresh_record
+
+  ! The stage cleanup of io_conf_write_h5, on a stage left by an injected failure.
+  Subroutine delete_idiom()
+    Integer :: step,u,ios1,ios2
+    Logical :: done,exists
+    exists = .false.
+    Do step=1,10000
+       Call delete_file('stage')
+       Call own_record_again()
+       Call Restart_h5_fail_at(step)
+       Call Restart_write_hdf5('stage',target,record,done)
+       If (.not.Restart_h5_fired()) exit
+       Inquire(file='stage',exist=exists)
+       If (exists) exit
+    Enddo
+    Call Restart_h5_fail_at(0)
+    stale = .not.exists
+    ios1 = -999; ios2 = -999
+    If (exists) then
+       Open(newunit=u,file='stage',status='old',iostat=ios1)
+       If (ios1==0) Close(u,status='delete',iostat=ios2)
+       Inquire(file='stage',exist=exists)
+       stale = stale .or. exists
+    Endif
+    Write(*,'(a,3(a,i0),a,l1)') 'DIAG delete-idiom',' injected_step=',step,' open_iostat=',ios1, &
+         & ' close_iostat=',ios2,' still_exists=',exists
+    Call delete_file('stage')
+  End Subroutine delete_idiom
 
   Subroutine sentinel()
     If (allocated(record)) Deallocate(record)
@@ -606,12 +694,15 @@ Contains
 
   Subroutine sweep_write()
     Integer :: step,complete
-    Logical :: exists,whole
+    Logical :: exists,whole,valid_before,existed
     Type(restart_record_t), allocatable :: left
     complete = 0
     Do step=1,10000
        Call delete_file('stage')
-       Call own_record_again()
+       If (allocated(record)) Deallocate(record)
+       Call fill_record(.false.)
+       valid_before = record%valid(target)
+       Inquire(file='stage',exist=existed)
        Call Restart_h5_fail_at(step)
        Call Restart_write_hdf5('stage',target,record,ok)
        If (.not.Restart_h5_fired()) exit
@@ -626,8 +717,8 @@ Contains
        Endif
     Enddo
     If (Restart_h5_fired() .or. .not.ok .or. step<=20) then
-       Write(error_unit,'(a,i0,2(a,l1))') 'restart hdf5: write sweep stopped at step ',step,' fired=', &
-            & Restart_h5_fired(),' ok=',ok
+       Write(*,'(a,i0,4(a,l1))') 'DIAG write-sweep stopped step=',step,' ok=',ok,' fired=',Restart_h5_fired(), &
+            & ' valid_before=',valid_before,' stage_existed_before=',existed
        Call report_write('stage')
     Endif
     Call require(.not.Restart_h5_fired(),'write sweep did not finish')

@@ -44,6 +44,13 @@ class Status(unittest.TestCase):
         self.assertTrue(self.planted(PARENT, "    contains\n", "    contains\n      Subroutine Check(x)\n"
                                      "      End Subroutine Check\n"))
 
+    def test_private_typed_function(self):
+        self.assertTrue(self.planted(PARENT, "    contains\n", "    contains\n      Integer(Kind=Kind(0)) Function Check(x)\n"
+                                     "      End Function\n"))
+
+    def test_private_derived_variable(self):
+        self.assertTrue(self.planted(PARENT, "    contains\n", "      Type(restart_target_t) :: h5_open\n    contains\n"))
+
     def test_call_in_adapter(self):
         self.assertTrue(self.planted(PARENT, "Call Legacy_decode_h5(", "call h5open_f(ios)\n        Call Legacy_decode_h5("))
 

@@ -21,6 +21,9 @@ def require(condition, label):
 def run(driver, folder, *args, fails=False):
     p = subprocess.run([driver, *map(str, args)], cwd=folder, timeout=120, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
+    for line in p.stdout.decode(errors='replace').splitlines():
+        if line.startswith('DIAG '):
+            print(line, flush=True)  # hosted CI shows the output of passing tests (ctest -VV)
     require((p.returncode != 0) == fails, (args, p.returncode, p.stdout[-4000:]))
     return p.stdout.decode(errors='replace')
 
