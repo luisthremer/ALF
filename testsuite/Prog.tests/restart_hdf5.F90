@@ -19,9 +19,9 @@
 !       part of that community we feel that it is reasonable to require you to give an attribution
 !       back to the original authors if you have benefitted from this program.
 ! Drives the HDF5 codec and the production adapter without starting ALF (#372).
-! Modes: make <case>|copy|empty|continuous|reject|legacy|legacy-reject|self|sweep-read|sweep-write|collide|limit|prod-write|prod-limit|prod-read
+! Modes: make <case>|copy|empty|continuous|reject|legacy|legacy-reject|<step of 'self', see the python checker>|collide|limit|prod-write|prod-limit|prod-read
 Program restart_hdf5_driver
-  Use, intrinsic :: iso_fortran_env, only: int8, int64, error_unit, compiler_version
+  Use, intrinsic :: iso_fortran_env, only: int8, int64, error_unit, output_unit, compiler_version
 #if defined(HDF5)
   Use hdf5
 #endif
@@ -59,7 +59,10 @@ Program restart_hdf5_driver
   Integer, allocatable :: seed(:)
   Integer :: i, n, k, limit, read_steps = 0
   Logical :: ok
-  ! Set by the two diagnosis steps of 'self'.
+  ! Progress markers go to stderr and are flushed, so they survive a crash. Sweeps mark each iteration only.
+  Logical :: stepping = .false., detail = .false.
+  Integer :: at_step = 0
+  ! Set by the two diagnosis steps.
   Logical :: stale, defaults_ok, fresh_valid
   Character(160) :: wrong = ''
 
@@ -68,7 +71,16 @@ Program restart_hdf5_driver
   limit = 0
   If (len_trim(arg)>0 .and. mode/='make') Read(arg,*) limit
   Call make_target()
-  If (hdf5_enabled) Call io_hdf5_open()
+  ! Markers only in the step modes: the other modes' output is parsed.
+  Select case(trim(mode))
+  Case('write1','refill','write2','hooks','fail','delete-idiom','fresh-record','round-v2-fortran', &
+       & 'round-v2-philox','round-legacy','sweep-read','sweep-write')
+     stepping = .true.
+  End select
+  detail = stepping
+  Call mark('start '//trim(mode))
+  If (hdf5_enabled .and. mode/='refill' .and. mode/='hooks') Call io_hdf5_open()
+  Call mark('setup done')
 
   Select case(trim(mode))
   Case('make')
@@ -98,26 +110,84 @@ Program restart_hdf5_driver
      Call require(.not.ok,'accepted invalid input')
      Call check_sentinel()
      Write(*,'(a)') 'REFUSED'
-  Case('self')
-     ! No h5py needed: an ordinary round trip of each kind, then every checked status fails once.
-     ! Two explanations for a write that fails without a reached hook; both lines print before either can fail.
+  ! The steps of 'self', one process each. No h5py needed.
+  Case('write1')
+     Call own_record_again()
+     Call mark('write 1')
+     Call Restart_write_hdf5('w1',target,record,ok)
+     Call mark('write 1 returned')
+     Call require_write('w1')
+  Case('refill')
+     ! Allocate, fill, free and refill the record; no HDF5 call.
+     Call own_record_again()
+     Call mark('deallocate')
+     Deallocate(record)
+     Call mark('refill')
+     Call own_record()
+     Call mark('deallocate again')
+     Deallocate(record)
+     Call mark('third fill')
+     Call own_record()
+     Write(*,'(a)') 'REFILLED'
+  Case('write2')
+     Call own_record_again()
+     Call mark('write 1')
+     Call Restart_write_hdf5('w1',target,record,ok)
+     Call require_write('w1')
+     Call mark('deallocate')
+     Deallocate(record)
+     Call mark('refill')
+     Call own_record()
+     Call mark('write 2')
+     Call Restart_write_hdf5('w2',target,record,ok)
+     Call mark('write 2 returned')
+     Call require_write('w2')
+  Case('hooks')
+     Call mark('fail_at 0')
+     Call Restart_h5_fail_at(0)
+     Call mark('fired')
+     Call require(.not.Restart_h5_fired(),'fired after reset')
+     Call mark('calls')
+     Call require(Restart_h5_calls()==0,'calls after reset')
+     Call mark('open_count')
+     Call require(Restart_h5_open_count()==0,'open count')
+     Call mark('real_failure')
+     Call require(Restart_h5_real_failure()==0,'real failure after reset')
+     Call mark('fail_at 3')
+     Call Restart_h5_fail_at(3)
+     Call require(.not.Restart_h5_fired(),'fired without a call')
+     Write(*,'(a)') 'HOOKS'
+  Case('fail')
+     ! The arg-th checked status of a write reads as failed.
+     Call own_record_again()
+     Call mark('fail_at')
+     Call Restart_h5_fail_at(limit)
+     Call mark('write')
+     Call Restart_write_hdf5('stage',target,record,ok)
+     Call mark('fired')
+     Call require(Restart_h5_fired(),'hook not reached')
+     Call require(.not.ok,'ignored write status')
+     Call mark('require_closed')
+     Call require_closed()
+     Write(*,'(a,1x,i0)') 'INJECTED',limit
+  Case('delete-idiom')
      Call delete_idiom()
-     Call fresh_record()
      Call require(.not.stale,'delete-idiom: no stage was left, or the old close did not remove it')
+  Case('fresh-record')
+     Call fresh_record()
      Call require(defaults_ok,'fresh-record: a default component is wrong: '//trim(wrong))
      Call require(fresh_valid,'fresh-record: own record invalid')
-     Call round_trip('v2-fortran')
-     Call round_trip('v2-philox')
-     Call round_trip('legacy')
-     Call own_record_again()
-     Call Restart_write_hdf5('input',target,record,ok)
-     Call require(ok,'self write')
-     Call sweep_read()
-     Call sweep_write()
+  Case('round-v2-fortran','round-v2-philox','round-legacy')
+     Call round_trip(trim(mode(7:)))
   Case('sweep-read')
+     Call own_record_again()
+     Call mark('write input')
+     Call Restart_write_hdf5('input',target,record,ok)
+     Call require_write('input')
      Call sweep_read()
   Case('sweep-write')
-     Call own_record()
+     ! arg: the status count of one read, from sweep-read; 0 skips the readback count.
+     read_steps = limit
      Call sweep_write()
   Case('collide','limit')
      Call own_record()
@@ -153,6 +223,7 @@ Program restart_hdf5_driver
   Case default
      Call require(.false.,'unknown mode')
   End select
+  Call mark('end of program')
 Contains
 #if defined(HDF5)
   ! B8 paired fixture (restart_fixtures.example(0), docs/ai/DESIGN.md) written member by member,
@@ -551,8 +622,31 @@ Contains
   End Subroutine payload
 
   ! The paired fixture of docs/ai/DESIGN.md, built here so no HDF5 reader is needed.
+  Subroutine mark(text)
+    Character(*), intent(in) :: text
+    If (.not.detail) return
+    Write(error_unit,'(2a)') 'MARK ',text
+    Flush(error_unit)
+  End Subroutine mark
+
+  Subroutine sweep_mark(text)
+    Character(*), intent(in) :: text
+    If (.not.stepping) return
+    Write(error_unit,'(a,i0,1x,a)') 'MARK sweep ',at_step,text
+    Flush(error_unit)
+  End Subroutine sweep_mark
+
+  Subroutine require_write(path)
+    Character(*), intent(in) :: path
+    If (ok) return
+    Call report_write(path)
+    Call require(.false.,'write refused: '//path)
+  End Subroutine require_write
+
   Subroutine own_record()
+    Call mark('fill_record')
     Call fill_record(.false.)
+    Call mark('valid')
     Call require(record%valid(target),'own record invalid')
   End Subroutine own_record
 
@@ -560,6 +654,7 @@ Contains
   Subroutine fill_record(check)
     Logical, intent(in) :: check
     Integer :: ios
+    Call mark('allocate record')
     Allocate(record,stat=ios)
     Call require(ios==0,'allocate')
     If (check) then
@@ -575,9 +670,12 @@ Contains
     Endif
     record%format_version=2; record%encoding=RESTART_HDF5
     record%generation=7; record%bins=3; record%sweeps=9; record%equal_count=18; record%tau_count=9
+    Call mark('assign ids')
     record%model_id=target%model_id; record%cache_id=target%cache_id
+    Call mark('allocate field')
     Allocate(record%field(3,4))
     Call payload(record%field,record%cache)
+    Call mark('allocate philox')
     record%rng%algorithm=RNG_PHILOX; record%rng%state_version=1; record%rng%stream_version=1
     record%rng%parameter_group=0; record%rng%logical_id=0; record%rng%position=1
     Allocate(record%rng%philox)
@@ -610,12 +708,18 @@ Contains
     Call own_record_again()
     Call delete_file('fresh')
     Call Restart_h5_fail_at(0)
+    Call mark('write fresh')
     Call Restart_write_hdf5('fresh',target,record,done)
+    Call mark('deallocate')
     Deallocate(record)
+    Call mark('refill with checks')
     Call fill_record(.true.)
+    Call mark('valid')
     fresh_valid = record%valid(target)
+    If (defaults_ok) wrong = ' none'
     Write(*,'(a,2(a,l1),2a)') 'DIAG fresh-record',' defaults_ok=',defaults_ok,' valid=',fresh_valid, &
-         & ' wrong:',merge(' none',trim(wrong)//repeat(' ',5),defaults_ok)
+         & ' wrong:',trim(wrong)
+    Flush(output_unit)
   End Subroutine fresh_record
 
   ! The stage cleanup of io_conf_write_h5, on a stage left by an injected failure.
@@ -626,12 +730,15 @@ Contains
     Do step=1,10000
        Call delete_file('stage')
        Call own_record_again()
+       at_step = step
+       Call sweep_mark('write')
        Call Restart_h5_fail_at(step)
        Call Restart_write_hdf5('stage',target,record,done)
        If (.not.Restart_h5_fired()) exit
        Inquire(file='stage',exist=exists)
        If (exists) exit
     Enddo
+    Call mark('old cleanup')
     Call Restart_h5_fail_at(0)
     stale = .not.exists
     ios1 = -999; ios2 = -999
@@ -643,6 +750,7 @@ Contains
     Endif
     Write(*,'(a,3(a,i0),a,l1)') 'DIAG delete-idiom',' injected_step=',step,' open_iostat=',ios1, &
          & ' close_iostat=',ios2,' still_exists=',exists
+    Flush(output_unit)
     Call delete_file('stage')
   End Subroutine delete_idiom
 
@@ -676,10 +784,15 @@ Contains
 
   Subroutine sweep_read()
     Integer :: step
+    detail = .false.
     Do step=1,10000
+       at_step = step
+       Call sweep_mark('sentinel')
        Call sentinel()
+       Call sweep_mark('read')
        Call Restart_h5_fail_at(step)
        Call Restart_read_hdf5('input',target,record,ok)
+       Call sweep_mark('read returned')
        If (.not.Restart_h5_fired()) exit
        Call require(.not.ok,'ignored read status')
        Call check_sentinel()
@@ -689,6 +802,7 @@ Contains
     Call require(step>20,'read sweep ended too early')
     Call Restart_h5_fail_at(0)
     read_steps = step-1
+    detail = stepping
     Write(*,'(a,1x,i0)') 'READSWEEP',step-1
   End Subroutine sweep_read
 
@@ -697,25 +811,35 @@ Contains
     Logical :: exists,whole,valid_before,existed
     Type(restart_record_t), allocatable :: left
     complete = 0
+    detail = .false.
     Do step=1,10000
+       at_step = step
+       Call sweep_mark('delete stage')
        Call delete_file('stage')
+       Call sweep_mark('deallocate and fill')
        If (allocated(record)) Deallocate(record)
        Call fill_record(.false.)
        valid_before = record%valid(target)
        Inquire(file='stage',exist=existed)
+       Call sweep_mark('write')
        Call Restart_h5_fail_at(step)
        Call Restart_write_hdf5('stage',target,record,ok)
+       Call sweep_mark('write returned')
        If (.not.Restart_h5_fired()) exit
        Call require(.not.ok,'ignored write status')
        Call require_closed()
        Call Restart_h5_fail_at(0)
        Inquire(file='stage',exist=exists)
        If (exists) then
+          Call sweep_mark('read stage')
           Call Restart_read_hdf5('stage',target,left,whole)
+          Call sweep_mark('free readback')
           If (whole) complete = complete+1
           If (allocated(left)) Deallocate(left)
        Endif
     Enddo
+    detail = stepping
+    Call mark('sweep left')
     If (Restart_h5_fired() .or. .not.ok .or. step<=20) then
        Write(*,'(a,i0,4(a,l1))') 'DIAG write-sweep stopped step=',step,' ok=',ok,' fired=',Restart_h5_fired(), &
             & ' valid_before=',valid_before,' stage_existed_before=',existed
@@ -760,17 +884,24 @@ Contains
     Endif
     Call delete_file(kind_)
     Call Restart_h5_fail_at(0)
+    Call mark('write '//kind_)
     Call Restart_write_hdf5(kind_,target,record,done)
+    Call mark('write returned')
     If (.not.done) then
        Write(error_unit,'(2a)') 'restart hdf5: round trip refused: ',kind_
        Call report_write(kind_)
        Call require(.false.,'round trip '//kind_)
     Endif
+    Call mark('read back')
     Call Restart_read_hdf5(kind_,target,back,done)
+    Call mark('compare')
     Call require(done,'round trip read '//kind_)
     Call require(Restart_matches(record,back),'round trip differs '//kind_)
     Call require_closed()
     Write(*,'(2a)') 'ROUNDTRIP ',kind_
+    Flush(output_unit)
+    Call mark('free back')
+    Deallocate(back)
   End Subroutine round_trip
 
   ! Only on failure: what the last write left behind.

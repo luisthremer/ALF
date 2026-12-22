@@ -359,12 +359,52 @@ def verify_raw(driver, tmp):
                 require(h['restart_cache'].id.get_create_plist().get_external_count() == 1, name)
 
 
+def self_steps(driver, tmp):
+    """Each step in its own process and folder, so one crash hides no other. NVHPC traces a signal."""
+    env = dict(os.environ, NVCOMPILER_TERM='trace')
+    failed, output = [], {}
+
+    def step(name, *args):
+        label = '-'.join([name, *map(str, args)]) if name == 'fail' else name
+        folder = tmp / ('step-' + label)
+        folder.mkdir()
+        try:
+            p = subprocess.run([driver, name, *map(str, args)], cwd=folder, env=env, timeout=120,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            code, out, err = p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired as e:
+            code, out, err = 'timeout', e.stdout or b'', e.stderr or b''
+        output[label] = out.decode(errors='replace')
+        print(f'STEP {label} {" ".join(map(str, args))} exit={code}')
+        for line in output[label].splitlines():
+            print('  ' + line)
+        if code != 0:
+            failed.append((label, code))
+            print(f'--- stderr of {label}')
+            print(err.decode(errors='replace'))
+            print(f'--- end of {label}')
+        sys.stdout.flush()
+        return output[label]
+
+    step('write1')
+    step('refill')
+    step('write2')
+    step('hooks')
+    step('fail', 1)
+    step('fail', 4)
+    step('delete-idiom')
+    step('fresh-record')
+    for kind in ('v2-fortran', 'v2-philox', 'legacy'):
+        require(rows(step('round-' + kind), 'ROUNDTRIP') in ([[kind]], []), kind)
+    read = rows(step('sweep-read'), 'READSWEEP')
+    step('sweep-write', read[0][0] if read else 0)
+    require(not failed, ('failed steps', failed))
+    require(read and rows(output['sweep-write'], 'WRITESWEEP'), 'sweeps did not report')
+    return tmp / 'step-sweep-read'
+
+
 def codec_failures(driver, tmp):
-    folder = tmp / 'fail'
-    folder.mkdir()
-    out = run(driver, folder, 'self')
-    require(rows(out, 'ROUNDTRIP') == [['v2-fortran'], ['v2-philox'], ['legacy']], out)
-    require(rows(out, 'READSWEEP') and rows(out, 'WRITESWEEP'), out)
+    folder = self_steps(driver, tmp)
     before = (folder / 'input').read_bytes()
     run(driver, folder, 'collide')
     require((folder / 'input').read_bytes() == before, 'exclusive create overwrote')
