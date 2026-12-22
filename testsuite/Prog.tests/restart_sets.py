@@ -61,7 +61,7 @@ def folder(name, kind, extra=''):
 def run(d, exe=EXE, np=NP, timeout=90, env=None):
     """(return code or None for a timeout, output). No process of the run is left afterwards."""
     launch = a.mpiexec.split() + ['-n', str(np)] if a.mpiexec else []
-    return proc_run.run(launch + [exe], d, timeout, dict(os.environ, **env) if env else None)
+    return proc_run.run([exe], d, timeout, dict(os.environ, **env) if env else None, launcher=launch)
 
 class Failed(Exception): pass
 
@@ -407,10 +407,40 @@ def t_refusals():
                 (d / MANIFESTS[0]).read_text()[:-1] + ' ' * 512 + 'x\n'), 'damaged or incomplete')
             + refused('dangling', lambda d: ((d / 'confout.manifest').unlink(), (d / 'confout.manifest').symlink_to('absent')),
                       'damaged or incomplete')
+            + refused('lost', lambda d: (d / MANIFESTS[0]).rename(d / MANIFESTS[1]), 'is missing beside', 'new folder')
+            + refused('lost_plain', lambda d: ((d / MANIFESTS[0]).rename(d / MANIFESTS[2]), (d / MANIFESTS[1]).unlink(missing_ok=True),
+                                               (d / 'confin_0').write_text('x\n')), 'is missing beside', 'new folder')
             + refused('both', lambda d: ((d / 'confin_0').write_text('x\n'), switch_import(d, True)),
                       'Restart_import_configuration=.false.', 'new folder')
             + refused('model', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 5.0'), 'cannot continue from')
             + refused('philox', philox, 'conflicts'))
+
+def t_nwrap_cache(kind, ltau):
+    """Independent reference at the new Nwrap: plain fields and stream, no saved forces or determinant."""
+    name = f'nwrap_{kind}_{ltau}'
+    legacy = folder(name + '_legacy', kind, f', Ltau = {ltau}')
+    edit(legacy, 'Nwrap = 5', 'Nwrap = 10')
+    ok(legacy)
+    source = as_set(legacy, name + '_source', kind)
+    d = folder(name, kind, f', Ltau = {ltau}')
+    ref = TMP / (name + '_reference')
+    shutil.copytree(d, ref)
+    for f in source.glob('confout*'): shutil.copy(f, d)
+    for i in range(NP):
+        f = ref / f'confin_{i}{H5}'
+        shutil.copy(legacy / f'confout_{i}{H5}', f)
+        if H5: h5mini.tool('remove', f, 'restart_cache')
+        else: f.write_bytes(f.read_bytes().split(b'#restart_cache')[0])
+    if kind == 'langevin':
+        # The preceding move's step weights the first Ltau=0 measurement. Ignore stray history beside a set.
+        shutil.copy(legacy / 'Langevin_time_steps', ref)
+        (d / 'Langevin_time_steps').write_text('0.875\n' * NP)
+    ok(ref)
+    ok(d)
+    bad = differs(d, ref, kind, name)
+    if (d / 'info').read_text().count('WARNING: restart Nwrap old=10 new=5') != 1:
+        bad.append(f'{name}: missing or repeated Nwrap warning')
+    return bad
 
 def philox(d):
     (d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
@@ -831,6 +861,8 @@ def t_script_and_alf():
     return bad
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
+TESTS += [(f'nwrap_{k}_{t}', lambda k=k, t=t: t_nwrap_cache(k, t)) for k, t in
+          [('langevin', 0), ('langevin', 1), ('hmc', 1)]]
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),

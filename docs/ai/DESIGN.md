@@ -359,7 +359,8 @@ it from file metadata. The target describes one owner, vertex types in operator 
 extent, model identity and the required cache identity and length. Model identity must cover
 the model, parameters, operator order, field protocols and update settings affecting continuation.
 Cache identity includes its layout version and dependencies. Compare the complete canonical bytes
-including their length. Equal array sizes alone prove neither identity. ALF refuses exact
+including their length, subject to the [`Nwrap` rule](#model-and-cache-identities) for restart sets.
+Equal array sizes alone prove neither identity. ALF refuses exact
 continuation for a model without sufficient metadata or a check for its required cache.
 
 Use the following order in text and the same names at the HDF5 root or in its `rng` group.
@@ -426,8 +427,18 @@ dataset still exists with shape `[n_time,0,2]`. Legacy writers omit the field ro
 
 #### Model and cache identities
 
-Treat each identity as a byte string. For continuation compare the entire string including
-its length with the one built at setup. The following describes the production writer.
+Compare both identities byte for byte with those built at setup. Only when continuing a
+restart set may the positive decimal value of `q:nwrap` differ. Every walker in a parameter
+group must have the same saved value. Refuse any other change to a stored model or update
+parameter, even alongside `Nwrap`. Support for more general parameter changes remains open (#423).
+
+On a change, the group root writes a warning with both values to `info` after collective
+acceptance. Restore the fields and random streams. Validate the cache as usual, then discard
+the forces and determinants. Keep the last Langevin step because it weights the preceding
+move. Build the stabilisation points and stacks with the new interval as at any start.
+Publish the current identity. Publication readback still requires an exact match.
+
+The following describes the production writer.
 `model_id` is ASCII with one LF after **every** line. Order and repeated keys matter.
 
 1. `ALF-model/1`, then `ham=<Hamiltonian name>`.
@@ -616,7 +627,8 @@ If present, it alone selects the input. Read the listed files directly, ignoring
 inputs, even after an import. A damaged set stops the start. Never choose a higher numbered
 file or a recovery copy automatically. Without the manifest use the plain inventory, with
 exactly one legacy input per walker, canonical IDs starting at zero and one encoding per
-parameter set, or start fresh if no input is present.
+parameter set, or start fresh if no input is present. Refuse to start if only a recovery copy
+(`.previous` or `.start`) is there: the state of that run was removed, not finished.
 
 Before creating `RUNNING`, probing the parameter directories or setting up the model,
 `Set_preflight` checks the manifest, file digests, record headers, walker counts and RNG
