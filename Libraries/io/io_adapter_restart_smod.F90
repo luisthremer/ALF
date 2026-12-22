@@ -915,8 +915,11 @@ Contains
     Call Release(s)
     If (.not.s%ok) return
     record%field(:,:) = cmplx(pairs(1,:,:),pairs(2,:,:),kind(0.d0))
-    If (import) then
+    If (import .or. target%allow_nwrap_change) then
        length = Stored_length(s,file,'model_id')
+       If (.not.import) then
+          If (length>Expected_length(s,target%model_id)+range(0)) s%ok = .false.
+       Endif
     Else
        length = Expected_length(s,target%model_id)
     Endif
