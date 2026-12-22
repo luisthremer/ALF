@@ -11,6 +11,7 @@ Program resident_test
   Use omp_lib, only: omp_is_initial_device
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use resident_layout_mod, only: resident_shape_t, resident_plan_t, Resident_plan
+  Use philox_cases_mod, only: philox_cases
   Use device_memory_mod, only: Device_workspace, Dev_resident_map, Dev_resident_publish, Dev_resident_begin, &
        & Dev_resident_end, Dev_resident_fetch, Dev_resident_unmap, Dev_resident_check, &
        & G_d, nsigma_d, phase_d, prepared_d, udv_U, udv_V, udv_D, udv_det, udw_U, udw_V, udw_D, udw_det, &
@@ -75,7 +76,9 @@ Program resident_test
   expected = count*(16*elements+2*8) + width*(4*3*3*2*16+137) + 733 + 257
   Call require(plan%total_bytes == expected, 'byte plan')
   If (mode == 'capacity') Call Dev_resident_map(s,free_limit=(5*expected-1)/4)
-  If (index(mode,'philox')==1) Then
+  If (mode == 'cases') Then
+     Call philox_cases()
+  Else If (index(mode,'philox')==1) Then
      Call philox_case()
   Else If (mode == 'minimum') Then
      Call minimum()
