@@ -284,8 +284,8 @@ def t_import():
     shift(source)
     d = TMP / 'import_same'; imported(d, source, 'same', SEEDS)
     bad = refused_import(d, 'same seeds')
-    # walker c reads line n - c: only the second walker's seed is the source's
-    d = TMP / 'import_second'; imported(d, source, 'second', [SEEDS[0], SEEDS[1] + 1])
+    # walker c reads line n - c: only line 1 is the source's, so the second walker (of the last rank) repeats
+    d = TMP / 'import_second'; imported(d, source, 'second', [SEEDS[0]] + [s + 1 for s in SEEDS[1:]])
     bad += refused_import(d, 'second walker')
     negative = WALKERS(2).write(TMP / 'import_negative_source', 1)
     (negative / 'seeds').write_text(''.join(f'{-s}\n' for s in SEEDS)); ok(negative); shift(negative)
