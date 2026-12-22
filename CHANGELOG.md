@@ -77,6 +77,8 @@ the same fields twice with identical new seeds repeats the same random streams.
 
 #### Langevin restarts after interruption
 
+When only some parameter sets use Langevin, ALF now finishes without hanging and removes any old `Langevin_time_steps` without reading it.
+
 Restart sets include the adaptive step. With plain checkpoints, keep `Langevin_step_<id>` beside
 each walker's files. It records the steps for the starting input and the latest completed checkpoint.
 **Back up the original `confin_<id>` files and step records before running the script after a kill.**

@@ -1184,7 +1184,19 @@ if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
     add_test(NAME restart-steps COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${args_373s})
-    set_tests_properties(restart-steps PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart steps" TIMEOUT 900
+    set(step_tests restart-steps)
+    if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+      # Link the same program objects with a Fortran MPI profiling wrapper. No preload or C ABI assumptions.
+      file(GLOB step_objects ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
+      add_executable(alf-steps-probe restart_steps_probe.F90)
+      target_compile_options(alf-steps-probe PRIVATE ${FLAG_LIST})
+      target_link_libraries(alf-steps-probe ${step_objects} ${LIB_LIST})
+      add_test(NAME restart-steps-probe COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
+        $<TARGET_FILE:alf-steps-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh
+        ${args_373s} --probe --only sets-2-0 sets-2-1 sets-4-0 sets-4-1 sets-4-01)
+      list(APPEND step_tests restart-steps-probe)
+    endif()
+    set_tests_properties(${step_tests} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart steps" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
   endif()
 endif()

@@ -11,6 +11,7 @@ import proc_run
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n')
 ap.add_argument('--sets', action='store_true'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--probe', action='store_true', help='require the MPI_Finalize probe in the test executable')
 a = ap.parse_args()
 EXE, OUT_TO_IN = os.path.abspath(a.exe), os.path.abspath(a.out_to_in)
 NP = 2 if a.mpiexec else 1
@@ -57,7 +58,7 @@ def suffix(d): return '.h5' if list(d.glob('conf*_0.h5')) else ''
 def conf(d, what, i=0): return d / f'{what}_{i}{suffix(d)}'
 def shift(d, np=NP):     # confout -> confin with the script users run
     for i in range(np): conf(d, 'confin', i).unlink(missing_ok=True)
-    sp.run(['bash', OUT_TO_IN], cwd=d, check=True, stdout=sp.DEVNULL)
+    sp.run(['bash', OUT_TO_IN], cwd=d, check=True, stdout=sp.DEVNULL, timeout=60)
 def clean(d, keep_confout=False):
     """What a user does with a killed run before starting it again from its confin files."""
     for p in d.rglob('*'):
@@ -355,20 +356,28 @@ def sets(name, langevin, np, bins=2, sweeps=2):
 def sets_case(np, langevin):
     name = f'sets-{np}-' + ''.join(map(str, langevin))
     d = sets(name, langevin, np)
-    # With Langevin in set 0 only the base already hangs after the last bin (world rank 0 waits for steps
-    # that the other set never sends; KNOWN_ISSUES). The bins and records must be complete all the same.
-    hangs = langevin == (0,)
-    # With set 1 only and 4 ranks, MPICH reports the steps nobody received when it finalises (also the base).
-    unmatched = langevin == (1,) and np == 4
+    expected = {}
     def complete(what):
-        rc, out = run(d, np, timeout=20 if hangs else 60)
-        if rc != (None if hangs else 0) and not (unmatched and 'unmatched message' in out): return [f'{what}: rc={rc}: ' + out[-400:]]
+        rc, out = run(d, np)
+        if rc != 0: return [f'{what}: rc={rc}: ' + excerpt(out)]
+        if a.probe and 'PP1 probe clean' not in out: return [f'{what}: missing MPI_Finalize probe']
+        history = d / 'Langevin_time_steps'
         why = []
+        if len(langevin) == 2:
+            if not history.exists() or len(history.read_text().splitlines()) != np:
+                why.append(f'{what}: expected one step per rank')
+        elif history.exists():
+            why.append(f'{what}: unexpected Langevin_time_steps')
         for g in (0, 1):
             t = d / f'Temp_{g}'
             if not (t / 'data.h5').exists() and len((t / 'Ener_scal').read_text().splitlines()) != 2: why.append(f'{what}: bins of set {g}')
             have = sorted(p.name for p in t.glob('Langevin_step_*'))
             if have != ([f'Langevin_step_{i}' for i in range(np // 2)] if g in langevin else []): why.append(f'{what}: records {have} in set {g}')
+            for record in have:
+                lines = (t / record).read_text().splitlines()
+                if float(lines[1].split()[2]) != expected.get((g, record), 0.1):
+                    why.append(f'{what}: wrong starting step in set {g}, {record}')
+                expected[g, record] = float(lines[2].split()[2])
         return why
     why = complete('fresh')
     if why: return why
@@ -381,7 +390,8 @@ def sets_case(np, langevin):
 def sets_half(np):
     """confin in one parameter set only: refused on every rank, no hang."""
     d = sets(f'sets-{np}-half', (0, 1), np)
-    if ok(d, np): return ok(d, np)
+    why = ok(d, np)
+    if why: return why
     clean(d, True)
     shift(d / 'Temp_1', np // 2)
     for f in (d / 'Temp_0').glob('confout_*'): f.unlink()
@@ -397,25 +407,94 @@ def sets_switch(np):
     good = rc not in (0, None) and 'Restart_import_configuration' in out and not list(d.glob('Temp_*/confout_*'))
     return [] if good else [f'rc={rc}: ' + out[-400:]]
 
-def sets_killed(np):
-    d = sets(f'sets-{np}-killed', (0, 1), np, bins=1, sweeps=20)
-    if ok(d, np): return ok(d, np)
+def sets_stale(np, group):
+    """A rank-complete file from a different run must not supply a step for a mixed run."""
+    d = sets(f'stale-{np}-{group}', (group,), np)
+    history = d / 'Langevin_time_steps'
+    history.write_text('0.5\n' * np)
+    why = ok(d, np)
+    if why: return why
+    if history.exists(): return ['stale step file left behind']
+    record = d / f'Temp_{group}/Langevin_step_0'
+    if float(record.read_text().splitlines()[1].split()[2]) != 0.1: return ['used stale step']
     clean(d, True)
     for g in (0, 1): shift(d / f'Temp_{g}', np // 2)
-    reference = TMP / f'sets-{np}-reference'; shutil.copytree(d, reference)
-    if ok(reference, np): return ok(reference, np)
-    early = TMP / f'sets-{np}-early'; shutil.copytree(d, early)
+    record.unlink()
+    history.write_text('0.5\n' * np)
+    before = files(d)
+    rc, out = run(d, np)
+    if rc in (0, None) or 'Langevin_step_' not in out: return [f'missing record: rc={rc}: ' + excerpt(out)]
+    return changes(before, files(d))
+
+def sets_change(np):
+    """Import continuous fields with a different update scheme, then resume the new statistics."""
+    d = sets(f'change-{np}', (0, 1), np)
+    history = d / 'Langevin_time_steps'
+    why = ok(d, np)
+    if why: return why
+    for groups in ((1,), (0,), (0, 1)):
+        (d / 'seeds').write_text(''.join(f'{int(x)+101}\n' for x in (d / 'seeds').read_text().split()))
+        for importing in (True, False):
+            clean(d, True)
+            for g in (0, 1):
+                t = d / f'Temp_{g}'
+                shift(t, np // 2)
+                text = params(bins=1, sweeps=2)
+                if g not in groups:
+                    text = text.replace('Langevin = .true.', 'HMC = .true., Leapfrog_steps = 2')
+                if importing:
+                    text = text.replace('&VAR_QMC', '&VAR_QMC\nRestart_import_configuration = .true.,')
+                (t / 'parameters').write_text(text)
+            why = ok(d, np)
+            if why: return why
+            if history.exists() != (len(groups) == 2): return [f'wrong history after switch to {groups}']
+    return []
+
+def sets_walkers(np):
+    """Parameter sets still refuse multiple walkers per rank before the seed or step exchanges."""
+    d = sets(f'walkers-{np}', (1,), np)
+    f = d / 'Temp_1/parameters'
+    f.write_text(f.read_text().replace('&VAR_QMC', '&VAR_QMC\nN_walkers = 2,'))
+    rc, out = run(d, np)
+    return [] if rc not in (0, None) and 'N_walkers > 1' in out else [f'rc={rc}: ' + excerpt(out)]
+
+def sets_lost_bin():
+    """A failed HDF5 append in one set must stop both before either exchanges final steps."""
+    d = sets('lost-bin', (0, 1), 2)
+    why = ok(d, 2)
+    if why: return why
+    for g in (0, 1): shift(d / f'Temp_{g}', 1)
+    h5mini.tool('freeze', d / 'Temp_1/data.h5', 'Ener_scal/obser')
+    rc, out = run(d, 2)
+    return [] if rc not in (0, None) and 'no checkpoint is written' in out else [f'rc={rc}: ' + excerpt(out)]
+
+def sets_killed(np, langevin):
+    name = f'sets-{np}-killed-' + ''.join(map(str, langevin))
+    d = sets(name, langevin, np, bins=1, sweeps=20)
+    why = ok(d, np)
+    if why: return why
+    clean(d, True)
+    for g in (0, 1): shift(d / f'Temp_{g}', np // 2)
+    reference = TMP / (name + '-reference'); shutil.copytree(d, reference)
+    why = ok(reference, np)
+    if why: return why
+    early = TMP / (name + '-early'); shutil.copytree(d, early)
     for g in (0, 1):
-        f = early / f'Temp_{g}' / 'parameters'; f.write_text(params(bins=1, sweeps=2000000))
+        f = early / f'Temp_{g}' / 'parameters'; f.write_text(params(g in langevin, bins=1, sweeps=2000000))
     before = {str(p): p.read_bytes() for p in early.rglob('Langevin_time_steps')}
+    if len(langevin) == 1: (early / 'Langevin_time_steps').write_text('0.5\n' * np)
+    prior = {r: r.read_bytes() for r in early.glob('Temp_*/Langevin_step_*')}
     p = proc_run.start(launch(np) + [EXE], cwd=early, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-    time.sleep(3)
-    running = p.poll() is None
+    end = time.monotonic() + 30
+    while p.poll() is None and time.monotonic() < end and any(r.read_bytes() == v for r, v in prior.items()):
+        time.sleep(0.02)
+    time.sleep(0.3)
+    running = p.poll() is None and all(r.read_bytes() != v for r, v in prior.items())
     proc_run.end(p)
     why = [] if running else ['the fault did not fire: the run was not inside its first bin']
     if {str(q): q.read_bytes() for q in early.rglob('Langevin_time_steps')} != before: why.append('the step file changed')
     clean(early)
-    for g in (0, 1): (early / f'Temp_{g}' / 'parameters').write_text(params(bins=1, sweeps=20))
+    for g in (0, 1): (early / f'Temp_{g}' / 'parameters').write_text(params(g in langevin, bins=1, sweeps=20))
     why += ok(early, np)
     if not why:
         why = [f'set {g}: wrong step' for g in (0, 1) if observables(early / f'Temp_{g}') != observables(reference / f'Temp_{g}')]
@@ -428,7 +507,13 @@ if a.sets:
             CASES[f'sets-{np}-' + ''.join(map(str, langevin))] = lambda np=np, l=langevin: sets_case(np, l)
         CASES[f'sets-{np}-half'] = lambda np=np: sets_half(np)
         CASES[f'sets-{np}-switch'] = lambda np=np: sets_switch(np)
-        CASES[f'sets-{np}-killed'] = lambda np=np: sets_killed(np)
+        CASES[f'sets-{np}-killed'] = lambda np=np: sets_killed(np, (0, 1))
+        CASES[f'sets-{np}-change'] = lambda np=np: sets_change(np)
+        CASES[f'sets-{np}-walkers'] = lambda np=np: sets_walkers(np)
+        for group in (0, 1):
+            CASES[f'sets-{np}-stale-{group}'] = lambda np=np, g=group: sets_stale(np, g)
+            CASES[f'sets-{np}-killed-{group}'] = lambda np=np, g=group: sets_killed(np, (g,))
+    if os.environ.get('ALF_H5TOOL'): CASES['sets-lost-bin'] = sets_lost_bin
 
 failed = 0
 for name, fn in CASES.items():

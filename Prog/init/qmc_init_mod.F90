@@ -138,6 +138,8 @@ contains
     Character(len=64) :: scheme
     Type(control_stats_t) :: totals
 
+    ! A set that lost a bin waits in this vote and never enters the final Langevin step exchange.
+    Call Stop_if_a_bin_was_lost(.false.)
     scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
     Call Device_finalize_walkers(walkers)
     Call Replay_finish(walkers%report)
@@ -156,7 +158,8 @@ contains
     Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
          &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
     Call Write_info_end(file_info, NBin_eff, totals)
-    Call Stop_if_a_bin_was_lost(.false.)
+    ! Keep RUNNING until even the last independent parameter set has finished writing.
+    If (parallel_params_enabled) Call comm_barrier(comm_world())
     Call Release_run_directory()
     Call comm_finalize()
   end Subroutine QMC_finalize
