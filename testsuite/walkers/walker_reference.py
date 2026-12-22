@@ -7,6 +7,7 @@ This does not test unequal-count accumulation or expose per-ID contributions
 inside a grouped bin. Those need raw state before formatting (A3). Grouping,
 completion and refusal checks are RULE. Exact.tests supplies the physics REF.
 """
+import restart_inventory as restart
 import math
 import os
 import re
@@ -188,8 +189,8 @@ def seed_layout(probe):
             exe = Path(work) / "probe"
             compiler = shlex.split(os.environ.get("ALF_FC", "gfortran"))
             source = Path(__file__).resolve().with_name("seed_layout.F90")
-            subprocess.run([*compiler, str(source), "-o", str(exe)], cwd=work, check=True)
-        subprocess.run([str(exe)], cwd=work, check=True)
+            subprocess.run([*compiler, str(source), "-o", str(exe)], cwd=work, check=True, timeout=60)
+        subprocess.run([str(exe)], cwd=work, check=True, timeout=60)
         header, *records = (Path(work) / "layout").read_text().splitlines()
     n, limit = map(int, header.split())
     widths = tuple(len(row.split()) for row in records)
@@ -200,7 +201,9 @@ def seed_layout(probe):
     return SeedLayout(widths, limit)
 
 
-def read_states(directory, n, case, layout):
+def read_states(directory, n, case, layout, *, progress=None, seeds=None):
+    if (directory / restart.MANIFEST).exists():
+        return restart.read_set(directory, restart.outputs(directory, n), case, progress, seeds)
     files = [directory / f"confout_{c}" for c in range(n)]
     require(set(directory.glob("confout*")) == set(files), "missing or unexpected walker ID")
     states = []
