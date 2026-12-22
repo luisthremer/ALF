@@ -150,9 +150,9 @@ Contains
   !> @brief An import needs files to import and a run folder without measurement output, which it would
   !> extend with statistics of a new run. Measurement output: data.h5 and every name ending in _scal,
   !> _eq or _tau in the folder of this parameter set. No communication.
-  Subroutine Restart_check_import_folder(parameter_group, input_present, problem)
+  Subroutine Restart_check_import_folder(parameter_group, input_present, from_set, problem)
     Integer, intent(in) :: parameter_group
-    Logical, intent(in) :: input_present
+    Logical, intent(in) :: input_present, from_set
     Character(*), intent(inout) :: problem
     Character(name_length), allocatable :: names(:)
     Character(:), allocatable :: folder
@@ -178,8 +178,25 @@ Contains
        If (n>3) ok = ok .or. names(i)(n-2:n)=='_eq'
        If (ok) call First(problem,'measurement output '//folder//trim(names(i))//' exists. A configuration' &
             & //' import starts new statistics: use a folder without output, or set Restart_import_configuration=.false.')
+       ! out_to_in.sh takes plain output beside confin.manifest for the output of an import from that set.
+       If (from_set .and. Plain_output(names(i))) call First(problem,folder//trim(names(i))//' is a plain confout file.' &
+            & //' An import from a restart set needs a folder without them.')
     Enddo
   End Subroutine Restart_check_import_folder
+
+  !> @brief confout_<n> or confout_<n>.h5
+  Logical Function Plain_output(name)
+    Character(*), intent(in) :: name
+    Integer :: n
+
+    n = len_trim(name)
+    Plain_output = .false.
+    If (n<9) return
+    If (name(1:8)/='confout_') return
+    If (name(max(n-2,1):n)=='.h5') n = n-3
+    If (n<9) return
+    Plain_output = verify(name(9:n),'0123456789')==0
+  End Function Plain_output
 
   !> @brief A Langevin continuation needs the adaptive step of every rank from Langevin_time_steps.
   !> @details Exactly one finite positive value per line and world rank; only blank lines may follow.

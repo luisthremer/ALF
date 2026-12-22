@@ -26,7 +26,7 @@ Module restart_set_mod
   Use Hamiltonian_main, only: Ltrot
   Implicit none
   Private
-  Public :: Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
+  Public :: Set_import_receipt, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
   Public :: set_owner_t
 
   Character(*), parameter :: magic = 'ALF-restart-manifest 1'
@@ -166,6 +166,25 @@ Contains
     Call comm_allreduce_sum_i4(wrong,n_wrong,comm_world())
     If (n_wrong/=0) Call Stop_set('the progress counters of a walker differ from the schedule of this run')
   End Subroutine Check_counters
+
+  !> @brief Note that the plain output of this run comes from the set of confin.manifest. Collective.
+  !> @details out_to_in.sh lets plain output replace a set only if confin.manifest.imported equals confin.manifest.
+  Subroutine Set_import_receipt()
+    Character(*), parameter :: receipt = 'confin.manifest.imported'
+    Character(:), allocatable :: text
+    Integer :: failed, n_bad
+    Logical :: ok
+
+    failed = 0
+    If (comm_world_rank()==0) then
+       Call Read_file('confin.manifest',text,ok)
+       If (ok) Call Write_file(receipt//'.tmp',text,ok)
+       If (ok) ok = Rename_path(receipt//'.tmp',receipt)
+       If (.not.ok) failed = 1
+    Endif
+    Call comm_allreduce_sum_i4(failed,n_bad,comm_world())
+    If (n_bad/=0) Call Stop_set('cannot write confin.manifest.imported')
+  End Subroutine Set_import_receipt
 
   Logical Function Set_writes_v2()
     Set_writes_v2 = write_v2

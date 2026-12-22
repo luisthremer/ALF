@@ -527,10 +527,78 @@ def t_import():
     if list(d.glob('confout.manifest')) and manifest(d)[0]['bins'] != '1': bad.append('import: published a set')
     return bad
 
+def try_shift(d):
+    p = sp.run(['bash', OUT_TO_IN], cwd=d, capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+def switch_import(d, on):
+    text = ', Restart_import_configuration = .true.'
+    edit(d, *(('NBin = 1', 'NBin = 1' + text) if on else (text, '')))
+
+def t_script_and_alf():
+    """out_to_in.sh replaces a set only by output that is known to be newer and complete; ALF goes on from
+    what it leaves."""
+    if not (TMP / 'walkers2_set').exists(): t_owners()
+    base = TMP / 'safety'; shutil.copytree(TMP / 'walkers2_set', base)
+    shift(base)
+    for f in base.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
+    plain = sorted((TMP / 'walkers2_legacy').glob(f'confout_[0-9]{H5}')) or sorted((TMP / 'walkers2_seeded').glob(f'confin_[0-9]{H5}'))
+    bad = []
+    def stopped(d, name, word):
+        before = snapshot(d)
+        rc, out = try_shift(d)
+        if rc == 0 or word not in out: bad.append(f'{name}: out_to_in rc={rc} {out[-300:]}')
+        if snapshot(d) != before: bad.append(f'{name}: out_to_in changed files')
+
+    # Old plain output beside the set.
+    d = TMP / 'stale'; shutil.copytree(base, d)
+    for f in plain: shutil.copy(f, d / f.name.replace('confin', 'confout'))
+    stopped(d, 'stale', 'may be older')
+    # An import beside it would make it look new: ALF refuses.
+    switch_import(d, True)
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or 'plain confout' not in out or snapshot(d) != before:
+        bad.append(f'import beside plain output: rc={rc} {out[-300:]}')
+    switch_import(d, False)
+    for f in d.glob('confout_*'): f.unlink()
+    ok(d)
+
+    # An import whose output lost one walker, as after a kill between two ranks.
+    d = TMP / 'half'; shutil.copytree(base, d)
+    switch_import(d, True); ok(d); switch_import(d, False)
+    if not (d / 'confin.manifest.imported').exists(): return bad + ['import: no confin.manifest.imported']
+    last = sorted(d.glob(f'confout_[0-9]{H5}'))[-1]
+    half = TMP / 'half_import'; shutil.copytree(d, half)
+    last.unlink()
+    stopped(d, 'half', 'missing')
+    for f in d.glob('confout_*'): f.unlink()
+    ok(d)
+
+    # The complete import replaces the set, which stays beside it.
+    set_files = sorted(f.name for f in half.glob('confin_*.g*'))
+    rc, out = try_shift(half)
+    if rc: return bad + [f'import then out_to_in: rc={rc} {out[-300:]}']
+    kept = sorted(f.name for f in half.glob('replaced.confin_*.g*'))
+    if kept != ['replaced.' + n for n in set_files] or not (half / 'replaced.confin.manifest').exists():
+        bad.append(f'the replaced set is not set aside: {kept}')
+    ok(half)
+    if 'input=legacy' not in (half / 'info').read_text(): bad.append('import then continue: not from the plain files')
+
+    # An empty marker and nothing to move.
+    d = TMP / 'marker'; shutil.copytree(base, d)
+    (d / 'out_to_in.pending').write_text('')
+    rc, out = try_shift(d)
+    if rc or (d / 'out_to_in.pending').exists() or not (d / 'confin.manifest').exists():
+        bad.append(f'empty marker: rc={rc} {out[-300:]}')
+    ok(d)
+    return bad
+
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_disk', t_full_disk),
-          ('order', t_order), ('miscount', t_miscount), ('kills', t_kills),
+          ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 failures = []

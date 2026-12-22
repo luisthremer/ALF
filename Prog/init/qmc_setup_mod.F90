@@ -68,7 +68,7 @@ Module qmc_setup_mod
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
   Use restart_schema_mod, only: restart_record_t, restart_target_t
-  Use restart_set_mod, only: set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start
+  Use restart_set_mod, only: Set_import_receipt, set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start
   Use model_identity_mod, only: Build_model_id
   Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
@@ -374,7 +374,7 @@ Module qmc_setup_mod
       Endif
       If (import) then
          If (problem=='') Call Restart_check_import_folder(parameter_group, &
-              & Field_input_present(source(1)), problem)
+              & Field_input_present(source(1)), set, problem)
          ! The new streams come from seeds, as for any fresh start. Collective for one walker per rank.
          Do iw = 1, N_w
             If (N_w==1) then
@@ -466,6 +466,7 @@ Module qmc_setup_mod
             Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
             Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
          Endif
+         If (set) Call Set_import_receipt()
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Else
          Call Field_input_origin(source,continuation,binary)
