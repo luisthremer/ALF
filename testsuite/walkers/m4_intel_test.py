@@ -483,34 +483,15 @@ class Scripts(unittest.TestCase):
         self.assertEqual(trial(self, found=True)[0], 0)
         with self.assertRaisesRegex(ValueError, "trial refused: no own ALF process was seen on board 0"):
             trial(self, found=False)
-        # F3 with 1.5 s per query: the check after a child also serves the next launch while younger than 2.0 s.
+        # F3: every launch has its own check before it and one after its child. No answer serves two checks, however
+        # much a query costs on this card ("No subsequent launch can use this allowance").
         _, asked, rows = trial(self, found=True, guard=True)
-        self.assertEqual(asked.count(4242), rows)  # after every child, always
-        self.assertLessEqual(asked.count(None), 3)  # entry, first launch, nothing per launch
-        clock = [100.0]
-        with patch.dict(os.environ, {"M4_MACHINE": json.dumps(MAX)}), patch.object(suite, "rtx") as rtx, \
-                patch.object(suite.time, "monotonic", side_effect=lambda: clock[0]):
-            state = {}
-            for step, calls in ((0.0, 1), (0.5, 1), (1.4, 1), (0.2, 2), (0.0, 2)):  # 1.9 s old: reused; 2.1 s: asked
-                clock[0] += step
-                suite.rtx_once(state, None, IDLE)
-                self.assertEqual(rtx.call_count, calls)
-            suite.rtx_once(state, 4242, IDLE)
-            suite.rtx_once(state, 4242, IDLE)
-            self.assertEqual(rtx.call_count, 4)
-            rtx.side_effect = suite.Infrastructure("busy GPU")
-            clock[0] += 5
-            with self.assertRaises(suite.Infrastructure):
-                suite.rtx_once(state, None, IDLE)
-            rtx.side_effect = None
-            clock[0] += 0.1
-            suite.rtx_once(state, None, IDLE)  # a refused check leaves no answer to reuse
-            self.assertEqual(rtx.call_count, 6)
-        with patch.dict(os.environ, clear=True), patch.object(suite, "rtx") as rtx:  # NVIDIA: every check asks
-            state = {}
-            suite.rtx_once(state, None, IDLE)
-            suite.rtx_once(state, None, IDLE)
-            self.assertEqual(rtx.call_count, 2)
+        self.assertEqual(asked.count(4242), rows)
+        self.assertGreaterEqual(asked.count(None), rows)
+        for place, ended in enumerate(asked):
+            if ended == 4242:
+                self.assertIsNone(asked[place - 1], f"launch {place} began without its own check")
+        self.assertFalse(hasattr(suite, "rtx_once"))
 
     def test_correctness_stage(self):
         # The first B15 stage on the card: session() itself refuses before passed.json.
