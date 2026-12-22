@@ -433,7 +433,9 @@ def t_nwrap_cache(kind, ltau):
         else: f.write_bytes(f.read_bytes().split(b'#restart_cache')[0])
     if kind == 'langevin':
         # The preceding move's step weights the first Ltau=0 measurement. Ignore stray history beside a set.
-        shutil.copy(legacy / 'Langevin_time_steps', ref)
+        # Use each record's checkpoint line (ES25.17E3). List-directed history can lose digits.
+        steps = [(legacy / f'Langevin_step_{i}').read_text().splitlines()[2].split()[-1] for i in range(NP)]
+        (ref / 'Langevin_time_steps').write_text('\n'.join(steps) + '\n')
         (d / 'Langevin_time_steps').write_text('0.875\n' * NP)
     ok(ref)
     ok(d)
