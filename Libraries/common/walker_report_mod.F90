@@ -81,6 +81,9 @@ Module walker_report_mod
      Type(decision_event_t) :: last
      Type(trace_event_t) :: trace
      Integer(int64) :: written = 0, traced = 0, trace_written = 0
+     ! Progress of the Markov chain (#373): completed bins and sweeps, measurements, published checkpoint
+     ! sets. Never reset; a continuation adds to the saved values.
+     Integer(int64) :: bins = 0, sweeps = 0, equal_count = 0, tau_count = 0, generation = 0
   End Type walker_report_t
 
 Contains

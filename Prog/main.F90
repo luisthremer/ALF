@@ -194,6 +194,12 @@ Program Main
         ENDDO
      ENDDO
 
+     ! Progress of every walker (#373): a bin is complete here
+     Do iw = 1, size(walkers)
+        walkers(iw)%report%bins = walkers(iw)%report%bins+1
+        walkers(iw)%report%sweeps = walkers(iw)%report%sweeps+get_NSweep()
+     Enddo
+
      ! End of bin: normalise and write the bin averages
      Call Device_obs_flush()
      Call Flush_diagnostics(walkers)

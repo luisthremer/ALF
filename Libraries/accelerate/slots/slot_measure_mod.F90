@@ -55,6 +55,7 @@
 module slot_measure_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use field_state_mod, only: field_view_t
   implicit none
   private
   public :: measure_eq_if, measure_tau_if, Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, &
@@ -81,8 +82,7 @@ module slot_measure_mod
   abstract interface
      !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau.
      subroutine measure_eq_if(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
-       Use field_state_mod, only: field_view_t
-       import :: Measure_workspace
+       import :: Measure_workspace, field_view_t
        type(Measure_workspace), intent(inout) :: measure
        Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, ntau
@@ -93,8 +93,7 @@ module slot_measure_mod
      !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0); with_eq: also
      !> the equal-time ones on GTT.
      subroutine measure_tau_if(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
-       Use field_state_mod, only: field_view_t
-       import :: Measure_workspace
+       import :: Measure_workspace, field_view_t
        type(Measure_workspace), intent(inout) :: measure
        Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, nt, t, t0
@@ -106,9 +105,9 @@ module slot_measure_mod
      end subroutine measure_tau_if
   end interface
 
-  !> The slot: the chosen variant's two entries (null until Measure_pick).
-  procedure(measure_eq_if), pointer, protected :: Measure_eq => null()
-  procedure(measure_tau_if), pointer, protected :: Measure_tau => null()
+  !> The chosen variant's two entries (null until Measure_pick); Measure_eq and Measure_tau call them.
+  procedure(measure_eq_if), pointer :: chosen_eq => null()
+  procedure(measure_tau_if), pointer :: chosen_tau => null()
 
   type :: proc_t
      procedure(measure_eq_if), pointer, nopass :: eq => null()
@@ -249,9 +248,46 @@ contains
     else
        i = variants%find('measure', trim(Accel_get_str('measure')))
     endif
-    Measure_eq => procs(i)%eq
-    Measure_tau => procs(i)%tau
+    chosen_eq => procs(i)%eq
+    chosen_tau => procs(i)%tau
   end subroutine Measure_pick
+
+  !> @brief The slot's equal-time entry: counts one measurement per walker (#373), then calls the variant.
+  subroutine Measure_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
+    type(Measure_workspace), intent(inout) :: measure
+    Type(field_view_t), intent(in) :: lanes(:)
+    integer, intent(in) :: n, nfl, nw, ntau
+    complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    complex(kind=kind(0.d0)), intent(in) :: phase(nw)
+    real(kind=kind(0.d0)), intent(in) :: weight
+    integer :: iw
+
+    ! min: a call with too few lanes is the variant's own guard to refuse
+    do iw = 1, min(nw, size(lanes))
+       if (associated(lanes(iw)%report)) lanes(iw)%report%equal_count = lanes(iw)%report%equal_count+1
+    end do
+    call chosen_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
+  end subroutine Measure_eq
+
+  !> @brief The slot's time-displaced entry; with_eq also counts the equal-time measurement.
+  subroutine Measure_tau(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+    type(Measure_workspace), intent(inout) :: measure
+    Type(field_view_t), intent(in) :: lanes(:)
+    integer, intent(in) :: n, nfl, nw, nt, t, t0
+    logical, intent(in) :: with_eq
+    complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
+         &                                     GTT(n, n, nfl, nw)
+    complex(kind=kind(0.d0)), intent(in) :: phase(nw)
+    real(kind=kind(0.d0)), intent(in) :: weight
+    integer :: iw
+
+    do iw = 1, min(nw, size(lanes))
+       if (.not.associated(lanes(iw)%report)) cycle
+       lanes(iw)%report%tau_count = lanes(iw)%report%tau_count+1
+       if (with_eq) lanes(iw)%report%equal_count = lanes(iw)%report%equal_count+1
+    end do
+    call chosen_tau(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
+  end subroutine Measure_tau
 
   !> @brief .true. if the chosen variant works on device-resident Green functions.
   logical function Measure_on_device()

@@ -43,6 +43,17 @@ target_include_directories(walkers-streams PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME walkers-streams COMMAND walkers-streams)
 set_tests_properties(walkers-streams PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4" TIMEOUT 60)
 
+# #373: measurement events are counted per walker at the measurement slot.
+add_executable(walkers-progress ../walkers/progress_count.F90)
+target_link_libraries(walkers-progress ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(walkers-progress PRIVATE ${FLAG_LIST})
+target_include_directories(walkers-progress PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+if(NOT LOWRANK_MPIRUN)
+  add_test(NAME walkers-progress COMMAND walkers-progress)
+  set_tests_properties(walkers-progress PROPERTIES TIMEOUT 60)
+endif()
+
 # In-memory continuation of a walker's stream, independent of file I/O.
 add_executable(walkers-rng-state ../walkers/rng_state.F90)
 target_link_libraries(walkers-rng-state ${LIB_LIST})
