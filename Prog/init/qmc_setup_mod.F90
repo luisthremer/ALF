@@ -106,7 +106,8 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
+       &              comm_barrier
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
@@ -340,6 +341,18 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
+      ! The walker limits of the backend (several walkers in this build, with these updates) stop the start for
+      ! every generator before anything is seeded, renamed or written. The settings are the same on every rank.
+      refusal = ''
+      If (Device_walkers_refused(refusal)) then
+         If (comm_world_rank()==0) Write(error_unit,'(a)') 'ERROR: '//trim(refusal)
+         Flush(error_unit)
+         ! As the refusals of the restart inventory and of the generator: nothing was run, so the corrected run
+         ! must not find RUNNING. Every rank takes this branch.
+         If (comm_world_rank()==0) ok = Remove_path('RUNNING')
+         Call comm_barrier(comm_world())
+         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      Endif
       ! Preflight: every check of this rank is collected, then all ranks decide together,
       ! before anything is seeded, drawn or written.
       from_set = present(inputs)

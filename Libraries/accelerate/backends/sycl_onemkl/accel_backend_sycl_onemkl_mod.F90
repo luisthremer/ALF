@@ -95,7 +95,7 @@ contains
     call Accel_declare_limit('walkers_builds', &
          & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds with MPI, HDF5, STAB1/2/3 or LOG.')
     call Accel_declare_limit('walkers_plain', 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds '// &
-         & 'with these updates: plain sequential sweeps only.')
+         & 'with these updates, Sequential_scheme or fields.')
     ! environment variables of this backend that moved to the acceleration file (stop the run, debug_config_mod)
     call Debug_declare_env('ALFSH_ASYNCBLK', 'a', 'sycl_asyncblk', ' ')
     call Debug_declare_env('ALFSH_BLKFUSE', 'a', 'sycl_blkfuse', ' ')

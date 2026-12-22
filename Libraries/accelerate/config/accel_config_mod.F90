@@ -514,7 +514,7 @@ contains
   !> parameters, HDF5, STAB1/2/3 and LOG), philox_individual (Philox with individual walkers on the device path only with
   !> plain sequential sweeps at finite temperature, in serial builds), walkers_builds (N_walkers > 1 only in serial builds with plain
   !> files and the default stabilisation), walkers_plain (N_walkers > 1 without resident groups only with plain
-  !> sequential sweeps at finite temperature).
+  !> sequential sweeps at finite temperature, the scheme standard and discrete fields on one site).
   Subroutine Accel_declare_limit(feature, reason)
     Character (len=*), intent(in) :: feature, reason
     If (n_lim == MAXL) Call fail_decl('too many backend limits')

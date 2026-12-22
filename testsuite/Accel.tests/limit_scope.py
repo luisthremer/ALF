@@ -12,6 +12,8 @@ import argparse
 import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +47,92 @@ TWO_RUN = r"Walkers \(chains\) per process\s*:\s*2[\s\S]*FIN TIME:"
 # Updates outside plain sequential sweeps at finite temperature that run with several walkers on the host backend.
 UPDATES = {"propose-s0": "Propose_S0 = .T.", "projector": "@first:Projector = .T.\n@first:Theta = 0.5",
            "global-moves": "Global_moves = .T.\nN_Global = 2", "global-tau": "Global_tau_moves = .T.\nN_Global_tau = 2"}
+# What the individual route with several walkers was not run with: the other schemes of the local update, continuous
+# fields (type 3), operators on more than one site. (parameters, acceleration file)
+UNCHECKED = {"delayed": ("", '&ACCEL\ngpu_disable = .true.\nSequential_scheme = "delayed"\n/\n'),
+             "submatrix": ("", '&ACCEL\nSequential_scheme = "submatrix"\n/\n'),
+             "auto": ("", '&ACCEL\nSequential_scheme = "auto"\n/\n'),
+             "continuous": ("\nContinuous = .T.", ON),
+             "bonds": ('\nham_name = "Kondo"\nModel = "Kondo"\nLattice_type = "Bilayer_square"', ON)}
+IMPORT = "\nRestart_import_configuration = .T."
+
+
+def snapshot(d):
+    """Every file of the run folder except the info files, as restart_philox.py compares folders."""
+    found = {}
+    for root, _, names in os.walk(d):
+        for name in names:
+            if name not in ("info", "info_git"):
+                path = os.path.join(root, name)
+                with open(path, "rb") as f:
+                    found[os.path.relpath(path, d)] = f.read()
+    return found
+
+
+def launch(alf, exe, d, mpi, extra, accel, limits):
+    with open(os.path.join(d, "parameters"), "w") as f:
+        f.write(parameters_text(alf, extra))
+    with open(os.path.join(d, "accel"), "w") as f:
+        f.write(accel)
+    e = dict(os.environ)
+    if limits is not None:
+        e["ALF_TEST_LIMITS"] = limits
+    p = subprocess.run(mpi + [exe], cwd=d, capture_output=True, text=True, timeout=300, env=e)
+    return p.returncode, p.stdout + p.stderr
+
+
+def refused_start(alf, exe, work, mpi, a, kind, generator, regex):
+    """A start the walker limit refuses changes no file: fresh, continuation of the run, import of its configuration.
+
+    The refused run has two walkers and Propose_S0. With the test backend the first run has the same settings and no
+    limit; a continuation then changes nothing but the limit. A backend with its own limits makes the first run
+    with plain sweeps, so only the import, which may change settings, can follow it there.
+    """
+    name = "walkers-%s-%s" % (kind, generator)
+    d = os.path.join(work, name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    with open(os.path.join(alf, "Scripts_and_Parameters_files", "Start", "seeds")) as f:
+        seeds = f.readlines()
+    with open(os.path.join(d, "seeds"), "w") as f:
+        f.writelines(seeds)
+    accel = PHILOX if generator == "philox" else ON
+    extra = TWO + "\n" + UPDATES["propose-s0"]
+    why = []
+    if kind != "fresh":
+        # An import reads the set of a Philox run; a continuation goes on with the run of its own generator.
+        rc, out = launch(alf, exe, d, mpi, TWO if a.backend else extra, PHILOX if kind == "import" else accel,
+                         None if a.backend else "")
+        if rc != 0:
+            why.append("the first run failed, rc %d: %s" % (rc, " | ".join(out.strip().splitlines()[-3:])))
+        if kind == "continuation" and generator == "fortran":      # plain checkpoints: what out_to_in.sh does
+            for f in os.listdir(d):
+                if f.startswith("confout_"):
+                    os.rename(os.path.join(d, f), os.path.join(d, "confin_" + f[len("confout_"):]))
+        if kind == "import":             # an import starts new statistics and new streams: no output, new seeds
+            extra += IMPORT
+            for f in os.listdir(d):
+                if not f.startswith(("confout", "info")):
+                    os.remove(os.path.join(d, f))
+            with open(os.path.join(d, "seeds"), "w") as f:
+                f.writelines(seeds[16:] + seeds[:16])
+    with open(os.path.join(d, "parameters"), "w") as f:      # the inputs of the refused run are part of "before"
+        f.write(parameters_text(alf, extra))
+    with open(os.path.join(d, "accel"), "w") as f:
+        f.write(accel)
+    before = snapshot(d)
+    if not why:
+        rc, out = launch(alf, exe, d, mpi, extra, accel, None if a.backend else "walkers_plain")
+        after = snapshot(d)
+        if rc == 0 or not re.search(regex, out):
+            why.append("rc %d, message %s: %s" % (rc, "found" if re.search(regex, out) else "missing",
+                                                  " | ".join(l.strip() for l in out.strip().splitlines()
+                                                             if "rror" in l or "limit" in l)[:200]))
+        if after != before:
+            changed = sorted(set(before) ^ set(after)) + sorted(n for n in before if n in after and before[n] != after[n])
+            why.append("the refused run changed files: %s" % " ".join(changed[:8]))
+    print("%-20s %s%s" % (name, "FAIL" if why else "ok", " (%s)" % "; ".join(why) if why else ""))
+    return not why
 
 
 def cases(a):
@@ -76,6 +164,8 @@ def cases(a):
     scoped += [("walkers-plain-" + kind, TWO + "\n" + update, ON, "stop", plain, "walkers_plain")
                for kind, update in UPDATES.items()]
     scoped.append(("walkers-plain-off", TWO + "\n" + UPDATES["propose-s0"], OFF, "stop", plain, "walkers_plain"))
+    scoped += [("walkers-plain-" + kind, TWO + extra, accel, "stop", plain, "walkers_plain")
+               for kind, (extra, accel) in UNCHECKED.items()]
     # With Philox the same limit answers before the start is accepted (the generator's own error line), not only
     # when the device is set up: a continuation must not rename its restart set first.
     scoped.append(("walkers-plain-philox", TWO + "\n" + UPDATES["propose-s0"], PHILOX, "stop", "ERROR: (Error: )?" + plain,
@@ -103,6 +193,7 @@ def main():
     ap.add_argument("exe")
     ap.add_argument("work")
     ap.add_argument("--mpiexec", default="")
+    ap.add_argument("--mpiexec2", default="", help="launcher for two ranks: the starts that must change no file")
     ap.add_argument("--backend", action="store_true", help="the backend of exe declares the limits itself")
     ap.add_argument("--philox-build", choices=("open", "refused"), required=True)
     ap.add_argument("--walkers-build", choices=("open", "refused"), required=True)
@@ -113,6 +204,17 @@ def main():
     for name, extra, accel, expect, regex, limits in cases(a):
         env = None if a.backend else {"ALF_TEST_LIMITS": limits}
         failed += not run_case(alf, exe, a.work, mpi, (name, extra, accel, expect, regex), env=env)
+    # The walker limits answer before the start is accepted, for both generators: nothing is renamed, locked or written.
+    # A backend that refuses several walkers in this build cannot make the first run: fresh starts only.
+    refusal = r"ERROR: (Error: )?" + (r"N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds" if a.backend
+                                      else r"test backend limit walkers_plain\b")
+    kinds = ("fresh", "continuation", "import")
+    if a.backend:
+        kinds = ("fresh", "import") if a.walkers_build == "open" else ("fresh",)
+    ranks = shlex.split(a.mpiexec2) if a.mpiexec2 and not a.backend else mpi
+    for kind in kinds:
+        for generator in ("fortran", "philox"):
+            failed += not refused_start(alf, exe, a.work, ranks, a, kind, generator, refusal)
     print("FAILED: %d" % failed)
     return 1 if failed else 0
 

@@ -184,11 +184,15 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   no other Intel card and no NVIDIA card was run.
 * `GPU=intel` runs several walkers per process (`N_walkers > 1`, #402) in the serial build with
   plain files and the default stabilisation: resident groups, and individual walkers with the
-  same plain sequential sweeps at finite temperature, with either generator. Its MPI, HDF5,
-  STAB1/2/3 and LOG builds refuse several walkers; without resident groups so do projector
-  runs, `Propose_S0`, global and global-tau moves. Run on the Intel Max 1550 only: four
-  walkers in groups of 1, 2 and 4, the Hubbard model on 4×4 and 8×8 sites, `DEBUG` and
-  `REPLAY` builds. No production build and no other Intel card was run.
+  same plain sequential sweeps at finite temperature, with either generator: the scheme
+  `standard` and discrete fields (types 1 and 2) on single sites. Its MPI, HDF5, STAB1/2/3
+  and LOG builds refuse several walkers; without resident groups so do projector runs,
+  `Propose_S0`, global and global-tau moves, the schemes `delayed`, `submatrix` and `auto`,
+  continuous fields and operators on more than one site. Each of these refusals comes before
+  the start is accepted (fresh start, continuation, import), with either generator. Run on
+  the Intel Max 1550 only: four walkers in groups of 1, 2 and 4, the Hubbard model (Mz and
+  SU(2)) on 4×4 and 8×8 sites, `DEBUG` and `REPLAY` builds. No other model, no import of a
+  configuration with several walkers, no production build and no other Intel card was run.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 

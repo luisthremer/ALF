@@ -11,8 +11,10 @@ CTest sets it for these tests. An unavailable query stops setup.
 Several walkers (`N_walkers > 1`, #402): resident groups, and individual walkers with the same plain sequential sweeps
 at finite temperature, in the serial build with plain files and the default stabilisation. The backend declares the
 limits `walkers_builds` (MPI, HDF5, STAB1/2/3, LOG builds) and `walkers_plain` (without resident groups: projector,
-`Propose_S0`, global and global-tau moves). Run on the Intel Max 1550 with `DEBUG` and `REPLAY` builds only: four
-walkers, groups of 1, 2 and 4, Hubbard on 4x4 and 8x8 sites. No production build and no other Intel card was run.
+`Propose_S0`, global and global-tau moves, the schemes `delayed`, `submatrix`, `auto`, continuous fields, operators on
+more than one site). Run on the Intel Max 1550 with `DEBUG` and `REPLAY` builds only: four walkers, groups of 1, 2
+and 4, Hubbard (Mz and SU(2)) on 4x4 and 8x8 sites. No other model, no import with several walkers, no production
+build and no other Intel card was run.
 
 Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
 files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,

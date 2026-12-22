@@ -431,12 +431,16 @@ if(Python3_FOUND)
       # the backend refuses N_walkers > 1 (limit walkers, ticket #30; walkers_builds in this build, #402)
       set(WALKER_GATE_GPU --refused-build)
     endif()
-    add_test(NAME walkers-gate
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
-                     ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
-                     ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
-                     ${WALKER_GATE_GPU})
-    set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    # GPU=intel with the default stabilisation runs several walkers only as the device jobs did (limit walkers_plain):
+    # the gate's lattices and schemes are neither refused as a whole nor all accepted there, so it is not registered.
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" OR "${FLAG_LIST}" MATCHES "-DSTAB")
+      add_test(NAME walkers-gate
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
+                       ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
+                       ${WALKER_GATE_GPU})
+      set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    endif()
     # A1 compares the supported host variants. Device refusals stay in walkers-gate.
     if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
       set(walkers_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)

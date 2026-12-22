@@ -593,12 +593,17 @@ Contains
   !> @brief Whether the backend refuses this run's N_walkers > 1; then \p reason is the backend's text, else unchanged.
   !> @details The limits a backend declares: walkers (no run with several walkers), walkers_builds (only serial builds
   !> with plain files and the default stabilisation), walkers_plain (without resident groups only plain sequential
-  !> sweeps at finite temperature). The resident route asks for those sweeps itself (Resident_error), so its own
-  !> reasons stay. Asked before a Philox start is accepted (Philox_check) and again when the device is set up.
+  !> sweeps at finite temperature with the scheme standard and discrete fields on one site, plain_sweeps). The
+  !> resident route asks for the same itself (Resident_error), so its own reasons stay. Asked before any start is
+  !> accepted (Setup_walker_fields, for every generator) and again when the device is set up.
   Logical Function gpu_walkers_refused(reason)
     Character(*), intent(inout) :: reason
     gpu_walkers_refused = .false.
     if (get_N_walkers() <= 1) return
+    ! Langevin, HMC and the MALA kinds with several walkers: general code refuses them on every backend, with its
+    ! own message (check_walker_updates). That refusal comes first, as before.
+    if (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves() .or. get_Sequential_MALA() &
+         & .or. get_Global_tau_MALA_moves()) return
     gpu_walkers_refused = Accel_limit('walkers', reason)
     if (.not. gpu_walkers_refused .and. (mpi_enabled .or. hdf5_enabled .or. UDV_LAYOUT /= 'default')) &
          & gpu_walkers_refused = Accel_limit('walkers_builds', reason)
@@ -606,14 +611,26 @@ Contains
          & gpu_walkers_refused = Accel_limit('walkers_plain', reason)
   End Function gpu_walkers_refused
 
-  !> @brief Plain sequential sweeps at finite temperature: the updates the resident route runs (gpu_local_group_plan).
-  !> @details No projector, Propose_S0, global or global-tau moves, Langevin, HMC or MALA. Decided by the switches
-  !> alone: the counts N_Global_tau and N_Global_tau_MALA still hold their input values when Philox_check asks, and
-  !> are zero without their switch once the update schemes are set up.
+  !> @brief Plain sequential sweeps at finite temperature: the run the resident route accepts (gpu_local_group_plan).
+  !> @details No projector, Propose_S0, global or global-tau moves; the local scheme standard (its device or its
+  !> host variant); discrete fields (types 1 and 2) on operators of one site with one non-zero eigenvalue and no
+  !> time dependence. Langevin, HMC and the MALA kinds never get here (gpu_walkers_refused). The updates are decided
+  !> by the switches alone: the count N_Global_tau still holds its input value when the start asks.
   Logical Function plain_sweeps()
-    plain_sweeps = get_Sequential() .and. .not. (Projector .or. get_Langevin() .or. get_HMC() .or. get_Propose_S0() &
-         & .or. get_Sequential_MALA() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves() &
-         & .or. get_Global_tau_MALA_moves())
+    Integer :: fe, nf, n
+    Character(len=32) :: scheme
+    plain_sweeps = get_Sequential() .and. .not. (Projector .or. get_Propose_S0() .or. get_Global_moves() &
+         & .or. get_Global_tau_moves())
+    scheme = str_to_upper(trim(adjustl(Accel_get_str('Sequential_scheme'))))
+    if (scheme /= 'STANDARD' .and. scheme /= 'STANDARD_HOST') plain_sweeps = .false.
+    if (.not. plain_sweeps) return
+    do fe = 1, N_FL_eff
+       nf = Calc_Fl_map(fe)
+       do n = 1, size(Op_V,1)
+          if (Op_V(n,nf)%type < 1 .or. Op_V(n,nf)%type > 2 .or. Op_V(n,nf)%N /= 1 .or. Op_V(n,nf)%N_non_zero /= 1 &
+               & .or. Op_V(n,nf)%get_g_t_alloc()) plain_sweeps = .false.
+       enddo
+    enddo
   End Function plain_sweeps
 
   !> @brief Build the shared model and size a resident mapping before allocation.
