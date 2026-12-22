@@ -188,8 +188,13 @@ def t_new_confin():       # W4: the checkpoint became confin: its own step, as a
     return why or same(d, r)
 
 def t_between():          # W3: confout in place, record not yet: the new file is named by neither digest
-    s = snapshots(); d = state('between', s[2], 'confout', record_from=s[1])
-    why = refused(d, 'Langevin_step_', 'Start again from the confin', 'Restart_import_configuration=.true.')
+    s = snapshots(); d = state('between', s['input'], record_from=s[1])
+    for i in range(NP): shutil.copy(conf(s[2], 'confout', i), conf(d, 'confout', i))
+    old = TMP / 'before-move'; shutil.copytree(d, old)
+    why = same(old, s[1])
+    sp.run(['bash', OUT_TO_IN], cwd=d, check=True, capture_output=True, timeout=60)
+    why += refused(d, 'Langevin_step_', 'Before out_to_in.sh', 'After replacement', 'only import',
+                   'Restart_import_configuration=.true.')
     rc, out = run(d)
     if 'remove the record' in out: why.append('the message offers to remove the record')
     return why
