@@ -27,6 +27,7 @@ Module restart_set_mod
   Implicit none
   Private
   Public :: Set_import_receipt, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
+  Public :: Set_check_manifests
   Public :: set_owner_t
 
   Character(*), parameter :: magic = 'ALF-restart-manifest 1'
@@ -54,6 +55,32 @@ Contains
   Logical Function Set_present()
     Inquire(file='confin.manifest', exist=Set_present)
   End Function Set_present
+
+  !> @brief For a run that will publish sets: the manifests in the run folder must be readable. No communication.
+  !> @details problem is set on world rank 0, so that the start is refused before anything is written. A damaged
+  !> manifest may name files of any generation; the publication would only stop after the first bin.
+  Subroutine Set_check_manifests(problem)
+    Character(*), intent(inout) :: problem
+
+    If (problem/='' .or. comm_world_rank()/=0) return
+    Call Check_one(current)
+    Call Check_one(previous)
+
+  Contains
+
+    Subroutine Check_one(path)
+      Character(*), intent(in) :: path
+      Type(set_owner_t), allocatable :: owners(:)
+      Logical :: there, ok
+
+      Inquire(file=path, exist=there)
+      If (.not.there .or. problem/='') return
+      Call Read_manifest(path,owners,ok)
+      If (.not.ok) problem = path//' is damaged or empty. Nothing is written. Move it away once you have what you' &
+           & //' need from its files.'
+    End Subroutine Check_one
+
+  End Subroutine Set_check_manifests
 
   !> @brief The identities of this run, from the parameters before any scheme adjusts them.
   !> @details No model: the Hamiltonian does not describe itself. No cache: length 0 and no identity.

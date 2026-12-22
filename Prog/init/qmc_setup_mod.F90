@@ -68,7 +68,7 @@ Module qmc_setup_mod
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
   Use restart_schema_mod, only: restart_record_t, restart_target_t
-  Use restart_set_mod, only: Set_import_receipt, set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start
+  Use restart_set_mod, only: Set_import_receipt, set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
   Use model_identity_mod, only: Build_model_id
   Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
@@ -396,6 +396,7 @@ Module qmc_setup_mod
       philox = Rng_requests_philox() .and. .not.from_set
       Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
       If (n_philox/=0) Call Check_equal_bins(problem)
+      If (n_philox/=0) Call Set_check_manifests(problem)
       If (from_set .and. described) then
          Do iw = 1, N_w
             Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
