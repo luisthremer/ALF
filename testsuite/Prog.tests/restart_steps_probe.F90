@@ -34,13 +34,13 @@
 !> to each peer and probe with ANY_TAG. An earlier unreceived step must appear before the marker,
 !> even if it is still in transit. A single Iprobe at finalization could miss it.
 Subroutine MPI_Finalize(ierr)
-  Use mpi, only: MPI_COMM_WORLD, MPI_INTEGER, MPI_STATUS_SIZE, MPI_ANY_TAG, MPI_TAG, MPI_Comm_rank, &
-       & MPI_Comm_size, MPI_Isend, MPI_Probe, MPI_Recv, MPI_Wait, MPI_Abort
+  ! Constants only: the mpi module of Intel MPI has no MPI_Isend and MPI_Recv, and its MPI_Finalize is this name.
+  Use mpi, only: MPI_COMM_WORLD, MPI_INTEGER, MPI_STATUS_SIZE, MPI_ANY_TAG, MPI_TAG
   Use iso_fortran_env, only: error_unit, output_unit
   Implicit none
   Integer :: ierr
   Integer :: me, peers, offset, src, dest, request, status(MPI_STATUS_SIZE), marker, received
-  External :: PMPI_Finalize
+  External :: MPI_Comm_rank, MPI_Comm_size, MPI_Isend, MPI_Probe, MPI_Recv, MPI_Wait, MPI_Abort, PMPI_Finalize
 
   Call MPI_Comm_rank(MPI_COMM_WORLD, me, ierr)
   Call MPI_Comm_size(MPI_COMM_WORLD, peers, ierr)
