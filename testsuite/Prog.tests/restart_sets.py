@@ -372,11 +372,12 @@ def t_kill_chain(kind):
     return bad
 
 def t_way_out():
-    """A file a tool rewrote keeps its data but not its bytes: the refusal names the import, and that works."""
+    """A file that no longer matches its manifest but still holds a record (a rewritten HDF5 file): the
+    refusal names the import, and that works."""
     d = TMP / 'way_out'; shutil.copytree(TMP / 'sequential_set', d)
     shift(d)
     files = named(d, 'confin.manifest', 'confin')
-    with files[-1].open('ab') as f: f.write(b'\n')
+    count(7, '0' * 16)(d)      # the manifest's digest of the last file no longer fits its bytes
     rc, out = run(d)
     bad = [] if rc not in (0, None) and 'Restart_import_configuration=.true.' in out else [f'way out: rc={rc}, not named']
     (d / 'confin.manifest').unlink()
