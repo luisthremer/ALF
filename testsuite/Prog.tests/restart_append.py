@@ -203,7 +203,8 @@ if a.h5fault:
     for p in ['seeds', 'parameters'] + [f + '/parameters' for f in folders if f != '.']:
         (d / p).parent.mkdir(exist_ok=True); shutil.copy(first / p, d / p)
     rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL='H5Dwrite:Green_eq/sign'))
-    why = [] if rc not in (0, None) and 'ALF_H5FAIL fired' in out else [f'rc={rc}: {out[-300:]}']
+    why = [] if rc not in (0, None) else [f'rc={rc}: {out[-300:]}']
+    if 'ALF_H5FAIL fired' not in out: why.append('the fault did not fire')
     if h5mini.datasets(d / faulty / 'data.h5'): why.append(f"datasets left: {[n for n, _, _ in h5mini.datasets(d / faulty / 'data.h5')][:4]}")
     if not why:
         (d / 'RUNNING').unlink()
@@ -216,6 +217,8 @@ if a.h5fault:
     n = shape('Ener_scal/obser')[0]
     rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL='H5Dwrite:Green_eq/sign,H5Dset_extent:Ener_scal/obser:2'))
     why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']
+    for call in ('H5Dwrite', 'H5Dset_extent'):
+        if f'ALF_H5FAIL fired: {call}' not in out: why.append(f'the fault did not fire: {call}')
     word = f'data.h5: cut Ener_scal/obser to {n} bins by hand'
     if word not in out: why.append(f'message without "{word}": {out[-600:]}')
     now = {m: (e, b) for m, e, b in h5mini.datasets(d / faulty / 'data.h5')}

@@ -221,6 +221,26 @@ def t_generation():
             if sorted((f.name, f.read_bytes()) for f in d.glob('conf*')) != before: bad.append(f'{what} {which}: files changed')
     return bad
 
+def t_full_library():
+    """The full disk of restart_kill.c does not depend on how a runtime writes: descriptors and stdio streams."""
+    if sys.platform == 'darwin': return []
+    probe = TMP / 'restart_full_probe'
+    source = str(Path(__file__).resolve().parent / 'restart_full_probe.c')
+    cc = sp.run([os.environ.get('CC', 'cc'), source, '-o', str(probe)], capture_output=True, text=True, timeout=120)
+    if cc.returncode: return [f'restart_full_probe.c does not compile: {cc.stderr[-500:]}']
+    bad = []
+    for way in ('write', 'pwrite', 'writev', 'fwrite', 'fputc', 'fflush'):
+        target = TMP / f'probe_{way}'
+        for full in (False, True):
+            env = dict(os.environ, LD_PRELOAD=kill_library(), ALF_FULL=f'probe_{way}') if full else None
+            p = sp.run([str(probe), way, str(target)], env=env, capture_output=True, text=True, timeout=60)
+            size = target.stat().st_size
+            if not full:
+                if p.returncode or not size: bad.append(f'probe {way}: rc={p.returncode}, {size} bytes without a fault')
+            elif 'ALF_FULL fired' not in p.stderr: bad.append(f'probe {way}: the fault did not fire')
+            elif p.returncode != 1 or size: bad.append(f'probe {way}: rc={p.returncode}, {size} bytes on a full disk')
+    return bad
+
 def t_full_disk():
     """A disk that is full at any file of a publication stops all ranks; the published set stays."""
     if sys.platform == 'darwin': return []      # the test library replaces write() on Linux only
@@ -235,12 +255,14 @@ def t_full_disk():
                   'manifest': 'confout.manifest.tmp', 'previous': 'confout.manifest.previous.tmp'}[name]
         published = (d / 'confout.manifest').read_bytes()
         rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_FULL': target})
-        if rc in (0, None) or 'ALF_FULL fired' not in out: bad.append(f'full {name}: rc={rc}: {out[-400:]}')
+        if 'ALF_FULL fired' not in out: bad.append(f'full {name}: the fault did not fire')
+        if rc in (0, None): bad.append(f'full {name}: rc={rc}: {out[-400:]}')
         if (d / 'confout.manifest').read_bytes() != published: bad.append(f'full {name}: confout.manifest changed')
         bad += all_named(d, f'full {name}')
     # The step record of a legacy Langevin run is checked the same way.
     d = folder('full_step', 'langevin')
     rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_FULL': 'Langevin_step_0.tmp'})
+    if 'ALF_FULL fired' not in out: bad.append('full step record: the fault did not fire')
     if rc in (0, None) or 'cannot write' not in out: bad.append(f'full step record: rc={rc}: {out[-400:]}')
     return bad
 
@@ -414,7 +436,8 @@ def killed(d, point):
     """ALF.out in d, killed at point; its user removes RUNNING afterwards."""
     preload = 'DYLD_INSERT_LIBRARIES' if sys.platform == 'darwin' else 'LD_PRELOAD'
     rc, out = run(d, env={preload: kill_library(), 'ALF_KILL': point})
-    if rc in (0, None) or 'ALF_KILL fired' not in out:
+    if 'ALF_KILL fired' not in out: raise Failed(f'{d.name}: the fault did not fire at {point}: rc={rc}: ' + out[-400:])
+    if rc in (0, None):
         raise Failed(f'{d.name}: not killed at {point}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-6:])[-500:])
     (d / 'RUNNING').unlink(missing_ok=True)
 
@@ -597,7 +620,7 @@ def t_script_and_alf():
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
-          ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_disk', t_full_disk),
+          ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 

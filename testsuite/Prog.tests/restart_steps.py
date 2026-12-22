@@ -84,8 +84,9 @@ def kill(d, np=NP, after=2):
     while p.poll() is None and time.time() < end and not ready(): time.sleep(0.005)
     seen = ready()
     if suffix(d): time.sleep(0.5)
+    running = p.poll() is None    # a run that ended by itself was not killed: the fault did not fire
     proc_run.end(p)
-    return seen
+    return seen and running
 
 def steps_file(d, value): (d / 'Langevin_time_steps').write_text(f'{value}\n' * NP)
 def records(d): return [(d / f'Langevin_step_{i}') for i in range(NP)]
@@ -248,7 +249,7 @@ def early_kill(d, ready):
     running = p.poll() is None
     proc_run.end(p)
     clean(d, True)
-    return [] if running else ['the run was not inside its first bin']
+    return [] if running else ['the fault did not fire: the run was not inside its first bin']
 
 def t_previous():         # a rerun from the old confin, killed early, keeps the record of the last checkpoint
     s = snapshots(); d = state('previous', s['input'], record_from=s[1])
@@ -291,14 +292,14 @@ def killed(name, first_run=False):
     for attempt in range(3):
         if kill(d): return d, []
         clean(d)
-    return d, ['no checkpoint seen before the kill']
+    return d, ['the fault did not fire: no run was killed after a checkpoint']
 
 def t_kill_old_confin():  # twice in a row, then run again from the unchanged confin
     s = snapshots()
     d, why = killed('kill-old-confin')
     if why: return why
     clean(d)
-    if not kill(d): return ['second kill: no checkpoint seen']
+    if not kill(d): return ['second kill: the fault did not fire']
     clean(d)
     (d / 'parameters').write_text(params())
     return same(d, s[1])
@@ -406,7 +407,7 @@ def sets_killed(np):
     time.sleep(3)
     running = p.poll() is None
     proc_run.end(p)
-    why = [] if running else ['the run was not inside its first bin']
+    why = [] if running else ['the fault did not fire: the run was not inside its first bin']
     if {str(q): q.read_bytes() for q in early.rglob('Langevin_time_steps')} != before: why.append('the step file changed')
     clean(early)
     for g in (0, 1): (early / f'Temp_{g}' / 'parameters').write_text(params(bins=1, sweeps=20))

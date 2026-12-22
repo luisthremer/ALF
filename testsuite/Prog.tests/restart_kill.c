@@ -8,7 +8,8 @@
      rename       before rename of a source ending so
      renamed      after that rename
      remove       before remove of a path ending so
-   Linux only: ALF_FULL = <end of the path>, every write to such a path fails as on a full disk;
+   Linux only: ALF_FULL = <end of the path>, such a file is on a full disk, however the runtime writes it: write,
+   pwrite and writev fail; fwrite, fputc and fputs report success and lose the data, and fflush and fclose fail;
    ALF_TRACE = <file>, one line per fsync, rename and remove. */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -20,6 +21,8 @@
 #ifndef __APPLE__
 #include <dlfcn.h>
 #include <errno.h>
+#include <stdio_ext.h>
+#include <sys/uio.h>
 #endif
 
 static int seen;
@@ -90,21 +93,84 @@ INTERPOSE(my_rename, rename)
 INTERPOSE(my_remove, remove)
 INTERPOSE(my_fsync, fsync)
 #else
+/* The next definition of a function this library replaces. */
+#define REAL(name) static __typeof__(name) *real; if (!real) real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
+
+static int full(int fd)
+{
+    const char *want = getenv("ALF_FULL");
+    char path[4096];
+    size_t m, l;
+
+    if (!want || fd <= 2 || !path_of(fd, path, sizeof path)) return 0;
+    m = strlen(want);
+    l = strlen(path);
+    if (l < m || strcmp(path + l - m, want)) return 0;
+    fprintf(stderr, "ALF_FULL fired: %s\n", path);
+    errno = ENOSPC;
+    return 1;
+}
+
+static int full_stream(FILE *f) { return f && __fwritable(f) && full(fileno(f)); }
+
 ssize_t write(int fd, const void *data, size_t n)
 {
-    static ssize_t (*real)(int, const void *, size_t);
-    const char *full = getenv("ALF_FULL");
-    char path[4096];
-    if (!real) real = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
-    if (full && fd > 2 && path_of(fd, path, sizeof path)) {
-        size_t m = strlen(full), l = strlen(path);
-        if (l >= m && !strcmp(path + l - m, full)) {
-            fprintf(stderr, "ALF_FULL fired: %s\n", path);
-            errno = ENOSPC;
-            return -1;
-        }
-    }
-    return real(fd, data, n);
+    REAL(write);
+    return full(fd) ? -1 : real(fd, data, n);
+}
+ssize_t pwrite(int fd, const void *data, size_t n, off_t at)
+{
+    REAL(pwrite);
+    return full(fd) ? -1 : real(fd, data, n, at);
+}
+ssize_t pwrite64(int fd, const void *data, size_t n, off64_t at)
+{
+    REAL(pwrite64);
+    return full(fd) ? -1 : real(fd, data, n, at);
+}
+ssize_t writev(int fd, const struct iovec *parts, int n)
+{
+    REAL(writev);
+    return full(fd) ? -1 : real(fd, parts, n);
+}
+/* A stream keeps what it is given in its buffer: the full disk shows when the buffer is written out. */
+size_t fwrite(const void *data, size_t each, size_t n, FILE *f)
+{
+    REAL(fwrite);
+    return full_stream(f) ? n : real(data, each, n, f);
+}
+#undef putc
+int fputc(int c, FILE *f)
+{
+    REAL(fputc);
+    return full_stream(f) ? (unsigned char)c : real(c, f);
+}
+int putc(int c, FILE *f)
+{
+    REAL(putc);
+    return full_stream(f) ? (unsigned char)c : real(c, f);
+}
+int fputs(const char *text, FILE *f)
+{
+    REAL(fputs);
+    return full_stream(f) ? 1 : real(text, f);
+}
+int fflush(FILE *f)
+{
+    REAL(fflush);
+    if (!full_stream(f)) return real(f);
+    __fpurge(f);    /* also what reached the buffer by a way not replaced here */
+    errno = ENOSPC;
+    return EOF;
+}
+int fclose(FILE *f)
+{
+    REAL(fclose);
+    if (!full_stream(f)) return real(f);
+    __fpurge(f);
+    real(f);
+    errno = ENOSPC;
+    return EOF;
 }
 int rename(const char *old, const char *new_)
 {
