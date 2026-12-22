@@ -1,84 +1,133 @@
 # Log of backward compatibility changes and critical bugs
 
-### 2026-12-22 `rng = "philox"` for public runs (#373)
+### 2026-12-22 Before restarting an existing run (#373)
 
-`rng = "philox"` in the acceleration file now runs in builds without a GPU backend, for discrete and
-continuous fields (vertex types 1, 2 and 3) with sequential updates, global moves, Langevin, HMC and global
-MALA, with and without MPI, with any number of walkers (continuous updates: one walker), with parallel
-tempering and parallel parameter sets. A Gaussian left over at a checkpoint, the adaptive step and the force
-caches are continued. In `GPU=host` and `GPU=nvidia` builds (serial) the device path opens what B12 implements:
-individual walkers and resident groups, discrete fields, plain sequential sweeps at finite temperature.
-Whole runs on a real GPU are not validated until B14 (#376). Intel and AMD GPU builds refuse Philox. Such a run writes restart sets (`confout_<id>.g<G>` and `confout.manifest`) instead of
-`confout_<id>`; `out_to_in.sh` moves them as before, and `rng = "auto"` continues with Philox. Refused,
-with the reason: sequential and global-tau MALA, fields of type 4, a Hamiltonian that does not describe
-itself; in GPU builds continuous fields and updates, also with `gpu_disable`; on the device path also MPI, the
-projector and global moves. `auto` stays the Fortran generator everywhere.
+**Replace the restart script in every existing run directory**, including directories listed in
+`Sims`. Copy the appropriate file from `Scripts_and_Parameters_files/` into the run root.
 
-`auto` does not select Philox on any backend; the step from "Fortran everywhere" to a measured choice is
-therefore only partly done. The restart files are described byte by byte in `docs/ai/DESIGN.md`. They do
-not name the run they belong to. `info` and `info_git` are written by every start and are a log of
-attempts, refused ones included.
+| Run | File to copy | Command before starting ALF |
+|---|---|---|
+| Serial or MPI with one parameter set | `Start/out_to_in.sh` | `bash ./out_to_in.sh` |
+| Parallel tempering | `Start_Tempering/out_to_in_temper.sh` | `bash ./out_to_in_temper.sh` |
+| Parallel parameter sets | `Start_PP/out_to_in_temper.sh` | `bash ./out_to_in_temper.sh` |
 
-A configuration-only import into Philox needs a changed `seeds` file. ALF compares only with the run it
-imports from: seeds used anywhere earlier in a chain of imports must not come back, and two imports of one
-source with the same new seeds are the same run, bit for bit.
+An old script can return success while leaving the new checkpoints untouched. ALF refuses a fresh
+start if it finds `confout.manifest` without restart input. If older input still exists, skipping the
+move can repeat bins from that input. Use a separate directory for a fresh simulation.
 
-### 2026-12-22 A failed HDF5 append stops the run (#266)
+The supplied job files run the script automatically, preferring `out_to_in_temper.sh` if both are
+present. They stop before launching ALF if the script fails or is missing when output needs moving.
+A first run with nothing to move can proceed without a script. `Start_chain.c` uses each directory's
+own script, skips failed entries and continues through `Sims`. It lists failures at the end and exits
+with an error. It does not update scripts in existing directories.
 
-If a bin could not be appended to `data.h5` the run used to end successfully and to write the next
-checkpoint, so that observables and configuration no longer matched. It now stops with
-`a bin could not be appended to data.h5; no checkpoint is written`. The previous checkpoint is kept and
-the failed bin is taken back: every dataset of the bin is set back to its old number of bins on all
-ranks. If setting back fails too, the message names file, dataset and the number of bins to cut to. A
-start refuses a `data.h5` with unequal numbers of bins within one observable and names them. Datasets
-must store 8 byte floating point numbers. With `PARALLEL_PARAMS` and legacy checkpoints the failed
-parameter set stops at once and the others finish their bins before the run ends with an error.
+#### Which files to keep
 
-Limits, as before and in text and HDF5 alike: a run killed between the append and the checkpoint can
-hold one bin twice after the rerun; HDF5 does not guarantee that a file survives a really full disk,
-only reported failures are handled; an HDF5 build with `-DOBS_LEGACY` does not take text bins back.
+A **restart set** is a checkpoint for all walkers at the same completed bin. Each walker has
+its own fields and random stream. Philox runs and runs continuing a restart set write this format.
+A fresh run with the default Fortran generator keeps the old format, one `confout_<id>` or
+`confout_<id>.h5` per walker.
 
-### 2026-12-22 Restart names are checked before a run starts (#373)
+* Keep `confout.manifest` in the run root and every file it lists, `confout_<id>.g<G>` or
+  `confout_<id>.g<G>.h5`. Here `id` is the walker number and `G` the checkpoint generation. The files
+  stay in their `Temp_<n>` folders for tempering and parallel parameter sets. Leave
+  `confout.manifest.previous` and its files in place for the script. A higher generation number alone
+  does not mean a write completed.
+* The script moves the set to `confin.manifest` and `confin_<id>.g<G>` files with the same suffix.
+  Keep them together and unchanged. The manifest checks sizes and file contents but has no run
+  identifier. Do not mix runs or repack HDF5 checkpoints.
+* Keep `replaced.confin.manifest` and `replaced.confin_*` if you may need the previous input. The
+  script prints recovery commands. Save a separate copy before the next replacement removes that
+  set. Leave `confin.manifest.imported` in place after an import. It lets the script recognise plain
+  output from that import.
+* If `out_to_in.pending` remains, the move was interrupted. Leave the marker and any
+  `confin.manifest.old` in place, rerun the same script and check its messages before starting ALF.
+  ALF refuses to run while the marker exists.
 
-A run directory that was accepted before is now refused if a parameter-set folder holds a
-`confin_<n>` record this run has no walker for (for example left over from a run with more
-ranks or walkers), a name with a leading zero such as `confin_00`, both `confin_<n>` and
-`confin_<n>.h5`, or, with tempering, a record in a `Temp_<n>` folder the run does not use.
-Move these files away to continue. A refused start changes no input or output file and leaves no `RUNNING`;
-like every start it is logged in `info` (and, in a build from a Git checkout, `info_git`).
-A continuation no longer needs the `seeds` file. A model that draws random numbers in
-`Hamiltonian_set_nsigma` gets the same numbers as before from `seeds`; without that file it gets a
-fixed stream and ALF prints a warning.
+A continuation needs exactly the same walkers in each parameter set. Where multiple walkers per
+process are supported, you can redistribute them. Two MPI ranks with `N_walkers = 2` can resume on
+four ranks with one walker each or one rank with four walkers. Three ranks with one walker each
+would leave a walker out and are refused. Changing the order of sums can affect the last digits of
+observables. Runs writing restart sets require the same effective `NBin` across parameter sets and
+stop together at the time limit.
 
-Continuing a Langevin run needs the adaptive step that belongs to `confin_<n>`. Without one the run was
-started with the step from `parameters` and was therefore not an exact continuation; it is now refused.
-`Langevin_time_steps` is written as before, at the normal end of a run. In addition every Langevin walker
-keeps a small file `Langevin_step_<n>` beside `confout_<n>`, updated with every checkpoint, so that a killed
-run can be started again from its old `confin_<n>` or from its last `confout_<n>`. A record takes
-precedence over `Langevin_time_steps`. A record that is damaged or belongs to neither file refuses the run:
-`Langevin_step_<n> is damaged or does not belong to confin_<n>. Start again from the confin of the
-interrupted run, or start a new run from the stored configuration with Restart_import_configuration=.true.`
-A record names files by their bytes. An HDF5 file holds more than its data, for example the time each
-dataset was written, so a `confin_<n>.h5` or `confout_<n>.h5` that a tool rewrote (h5repack, an HDF5 editor)
-no longer matches its record even with the same data; ALF then refuses with the message above.
-The same holds for the files a `confin.manifest` names: ALF refuses the changed set and names the import.
-Do not remove the record to get past this: the run would take the step of `Langevin_time_steps`, which can be
-that of an older run. A folder in which an older ALF, which ignores records, has run since, or which got a
-`confin_<n>` of another run, needs one of the two ways as well. Without a record `Langevin_time_steps` is used;
-it is read strictly:
-exactly one finite positive value per MPI rank, no blank lines, second tokens or trailing commas.
+ALF also checks plain `confin_<id>` or `confin_<id>.h5` files. Missing or surplus walkers, leading
+zeroes such as `confin_00`, both formats for the same walker and plain inputs alongside a manifest
+are refused. Check unused `Temp_<n>` folders for old inputs. A refused restart leaves no `RUNNING`
+marker. Every attempt is logged in `info` and, for builds from a Git checkout, `info_git`.
 
-A warm-up with another update scheme (sequential, HMC or MALA) and the killed first run of an older ALF
-leave no step. Use the configuration-only import for them; do not write the files by hand. A later run of
-an older ALF that was killed leaves the `Langevin_time_steps` of the run before, which ALF cannot detect
-without a record: do not rely on such a continuation being exact, import instead.
+#### Continuing or starting new statistics
 
-`Restart_import_configuration = .true.` in `&VAR_QMC` starts a new run from the stored configurations only:
-random numbers from `seeds`, no saved generator state, forces, steps or counters. It is refused if a
-parameter-set folder already holds measurement output (`data.h5` or a file ending in `_scal`, `_eq` or
-`_tau`). Set it back to `.false.` afterwards.
-Under tempering without PARALLEL_PARAMS, `&VAR_QMC` and with it this switch are read from the root `parameters`
-only; a switch in `Temp_<n>/parameters` has no effect.
+A continuation restores the saved generator and its state. Keep `rng = "auto"` in the acceleration
+file or select the same generator explicitly. A conflicting request stops the run. The `seeds` file
+is optional for continuation. If a model draws random numbers during initialisation, keeping the
+original file preserves those draws. Without it ALF uses a fixed stream for that step and warns.
+
+To start **new statistics from saved fields**, for example after a warm-up with a different update
+scheme, prepare the restart input in a separate directory. Supply new `seeds` and set
+`Restart_import_configuration = .true.` in `&VAR_QMC` for one run only. ALF discards the saved random
+stream, forces, adaptive step and counters. Set the switch back to `.false.` for continuation.
+All parameter sets must agree. Parallel tempering reads this switch from the root `parameters` only.
+An import refuses existing measurements (`data.h5` or names ending in `_scal`, `_eq` or `_tau`) in
+any participating folder. An import from a set also refuses plain `confout_<id>` files there.
+
+For Philox, change each walker's seed. ALF detects reuse of the corresponding seed from the Philox
+run being imported. It has no list of earlier seeds. Never reuse them in later imports. Importing
+the same fields twice with identical new seeds repeats the same random streams.
+
+#### Langevin restarts after interruption
+
+Restart sets include the adaptive step. With plain checkpoints, keep `Langevin_step_<id>` beside
+each walker's files. It records the steps for the starting input and the latest completed checkpoint.
+**Back up the original `confin_<id>` files and step records before running the script after a kill.**
+If ALF was killed after replacing `confout_<id>` but before updating the step record, it refuses the
+new output because the step cannot be verified. The script can already have overwritten the old
+input by then. Restore the matching original inputs and records from backup, or start new statistics
+from the saved fields. A first run has no earlier input to restore. Check the measurements before
+resuming from an older checkpoint.
+
+ALF checks the file bytes. Rewriting an HDF5 file can break the match even if the data are unchanged.
+Do not delete a damaged or mismatched record. Only when a record is absent does ALF use
+`Langevin_time_steps`, written at normal completion. It needs one finite positive value per MPI rank,
+one per line, with no blank lines, extra values or trailing commas. After a kill with older ALF
+versions this file may be missing or stale. Use the import procedure above when the matching
+step is unavailable.
+
+### 2026-12-22 Philox random numbers (#373)
+
+For fresh runs and imports, `rng = "auto"` still selects the Fortran generator on every backend.
+To request Philox4x32-10, set `rng = "philox"` in the acceleration file. A restart set saves the
+state needed for the next draw, including any unused Gaussian value, along with the adaptive step
+and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#version-2-restart-record).
+
+* Builds without a GPU backend support discrete and continuous fields of types 1–3, sequential
+  updates, global moves, Langevin, HMC and global MALA, with or without MPI. Multiple walkers per
+  process remain unavailable with Langevin, HMC, MALA, parallel tempering or parallel parameter sets.
+* Philox requires a Hamiltonian that records its parameters for restart checks. It excludes type 4
+  fields and sequential or global-tau MALA.
+* In serial `GPU=host` and `GPU=nvidia` builds the device path supports discrete fields and plain
+  sequential sweeps at finite temperature, with one or more walkers. It excludes MPI, projector
+  runs, `Propose_S0` and global moves. **Whole Philox runs on a real GPU have not yet been tested.**
+  Intel and AMD GPU builds refuse Philox. All GPU builds refuse Philox with continuous fields or
+  continuous updates, even with `gpu_disable`.
+
+### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
+
+A reported failure appending a bin to `data.h5` now stops the run with an error and keeps the
+previous checkpoint. ALF tries to undo the bin across all affected datasets and ranks, including
+removing newly created groups. If this also fails, the message names the file, dataset and target
+bin count. With parallel parameter sets and plain checkpoints, other parameter sets finish their
+bins before the job returns an error. With restart sets all ranks stop together.
+
+* ALF requires 8-byte floating-point datasets and refuses unequal bin counts **within** an observable.
+  It cannot detect an earlier observable that still has one extra bin after a failed append. Check
+  all observables against the checkpoint with `h5ls -r data.h5`, allowing for different measurement
+  histories. A full disk can also damage the HDF5 file itself.
+* A kill after writing measurements but before publishing the checkpoint, including during an
+  attempted rollback, can duplicate a bin on restart in either format. Check the last bin first.
+* **A full disk can silently lose text measurement bins** even when ALF exits successfully and
+  publishes a checkpoint ([#417](https://github.com/luisthremer/ALF/issues/417)). An HDF5 build
+  with `-DOBS_LEGACY` cannot undo its text output either.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 
@@ -94,16 +143,16 @@ or reuses such a file; it is safe to delete.
 
 ### 2026-12-20 Random generator selection (#340)
 
-The acceleration file accepts `rng = "auto"` (default) or `rng = "fortran"` for public runs.
-Both keep the existing Fortran generator on every backend. The `info` file now records
-the request, effective generator, stream and state versions, input mode and selection
-reason. Philox remains internal until complete checkpoint support is available.
-Versioned markers in otherwise legacy input are rejected to prevent a false continuation.
+This release introduced `rng = "auto"` (default) and `rng = "fortran"` in the acceleration
+file. Both selected the Fortran generator on every backend. The `info` file records the request,
+effective generator, stream and state versions, input mode and selection reason. Philox became
+available with restart sets on 2026-12-22 (#373). ALF rejects versioned markers in otherwise
+legacy input to prevent a false continuation.
 
 ### 2026-12-20 Partial restart inventories (#368)
 
 A missing `confin_0` could start a fresh run even when another expected walker
-had a checkpoint. ALF now checks each expected owner before initialising any
+had a checkpoint. ALF now checks each expected walker before initialising any
 stream. To continue, supply a complete set in one format per parameter folder.
 For a fresh run, keep all previous inputs separately. The legacy checkpoint
 formats and the mapping of complete input sets are unchanged.

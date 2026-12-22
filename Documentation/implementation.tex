@@ -141,12 +141,10 @@ For such auxiliary fields a dedicated type \texttt{Fields} is defined, whose com
 		 For \texttt{t=1,3}  $\gamma= 1 $; 
 		 and for  \texttt{t=2,4} $\gamma=  \gamma(\Re{f})$  \\
 		\multicolumn{2}{@{}l@{}}{ \texttt{Field\%i(n,nt)}}            & Returns \texttt{Field\%f} rounded to nearest integer (if \texttt{t=1} or \texttt{2}) \\
-		\multicolumn{2}{@{} p{0.3\columnwidth} @{}}{ \texttt{Field\%in(Group\_Comm, In\_field)}} &      If  the file  \texttt{confin\_np} (or \texttt{confin\_np.h5}) exists  it reads the field configuration  from this file.   Otherwise if \texttt{In\_field}  is present it sets the fields to   \texttt{In\_field}.   
-		 If both  \texttt{confin\_np}(\texttt{.h5})  and  \texttt{In\_field}  are not provided it sets a random field by calling \texttt{Field\%set()}.
-		 Here \texttt{np} is the rank number of the process  \\
-		\multicolumn{2}{@{}l@{}}{ \texttt{Field\%out(Group\_Comm)}}   & Writes out the field configuration  \\\bottomrule
+		\multicolumn{2}{@{} p{0.3\columnwidth} @{}}{ \texttt{Fields\_in}} & Uses the walker's validated restart input, the supplied initial field or a randomly initialised field, in that order. \\
+		\multicolumn{2}{@{}l@{}}{ \texttt{Fields\_out}} & Writes a plain checkpoint per walker. For restart sets the program publishes all walkers together (Sec.~\ref{sec:restart}). \\\bottomrule
 	\end{tabular}
-	\caption{Components of a variable of type \texttt{Fields} named \texttt{Field}.  The routine \texttt{Fields\_init(del)} should be called before the use of this variable type, since it initializes necessary internal variables such as  $\eta(l)$, $\gamma(l)$  [see Eq.~\eqref{eta_gamma_fields}]. Note that \texttt{del}  and \texttt{amplitude}  are private variables of the fields module. The integers \texttt{n\_op} and \texttt{Ltrot} are the number of interacting operators  per time slice and time slices, respectively, \texttt{Group\_Comm} (integer) is an MPI communicator defined by the main program, and the optional \texttt{In\_field} stores the initial field configuration.}
+	\caption{Components of a variable of type \texttt{Fields} named \texttt{Field}.  The routine \texttt{Fields\_init(del)} should be called before the use of this variable type, since it initializes necessary internal variables such as  $\eta(l)$, $\gamma(l)$  [see Eq.~\eqref{eta_gamma_fields}]. Note that \texttt{del}  and \texttt{amplitude}  are private variables of the fields module. The integers \texttt{n\_op} and \texttt{Ltrot} are the number of interacting operators  per time slice and time slices, respectively, \texttt{Group\_Comm} (integer) is an MPI communicator defined by the main program, and the optional \texttt{Initial\_field} stores the initial field configuration.}
 	\label{table:Fields}
     \end{center}
 \end{table}

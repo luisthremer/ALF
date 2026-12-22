@@ -34,5 +34,21 @@ export I_MPI_PIN_CELL=core
 export I_MPI_PIN_DOMAIN=auto:cache3
 export I_MPI_PIN_ORDER=scatter
 
-./out_to_in.sh || exit 1
+# Run the restart script from this run directory before launching ALF.
+if [ -f out_to_in_temper.sh ]; then
+  bash ./out_to_in_temper.sh || exit 1
+elif [ -f out_to_in.sh ]; then
+  bash ./out_to_in.sh || exit 1
+else
+  # A first run or prepared input needs no move. Ignore logs and temporary files.
+  for f in confout.manifest out_to_in.pending confout_[0-9]* Temp_*/confout_[0-9]*; do
+    [ -e "$f" ] || continue
+    case "$f" in
+      confout.manifest|out_to_in.pending) ;;
+      *) echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.g[0-9]+)?(\.h5)?$' || continue ;;
+    esac
+    echo "job: $f needs an out_to_in script in this directory" >&2
+    exit 1
+  done
+fi
 srun ##EXECUTABLE##
