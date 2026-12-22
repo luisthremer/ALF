@@ -281,14 +281,20 @@ if(Python3_FOUND)
     set_tests_properties(restart-proc-run PROPERTIES TIMEOUT 120)
   endif()
   # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
-  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_executable(restart-seed ${a3_dir}/restart_seed.F90)
     target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
     target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
     target_link_libraries(restart-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
     set(sets_launcher "")
-    if(LOWRANK_BUILD STREQUAL "mpi")
+    set(sets_script Start/out_to_in.sh)
+    set(sets_cases "")
+    if(LOWRANK_BUILD STREQUAL "parallel_params")
+      set(sets_script Start_PP/out_to_in_temper.sh)
+      set(sets_cases --sets)
+    endif()
+    if(NOT LOWRANK_BUILD STREQUAL "serial")
       string(REPLACE ";" " " sets_mpirun "${LOWRANK_MPIRUN}")
       set(sets_launcher --mpiexec "${sets_mpirun}")
     endif()
@@ -298,14 +304,17 @@ if(Python3_FOUND)
     endif()
     add_test(NAME restart-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_sets.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/${sets_script} ${sets_launcher} ${sets_h5tool}
+             ${sets_cases})
     set_tests_properties(restart-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart sets" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
-    add_test(NAME restart-philox COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
-    set_tests_properties(restart-philox PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+    if(NOT LOWRANK_BUILD STREQUAL "parallel_params")
+      add_test(NAME restart-philox COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+               ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+               ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
+      set_tests_properties(restart-philox PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+    endif()
   endif()
   # #373: Philox with parameter sets, with exchange steps in the TEMPERING build.
   if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")

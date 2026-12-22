@@ -5,6 +5,7 @@
    ALF_H5FAIL = <call>:<end of the dataset or file name>[:n][,...]: from the n-th matching call (only that one;
    n = 1 if left out) the call reports a failure. call is H5Dset_extent, H5Dwrite, H5Dclose, H5Fclose or
    H5Fclose_after_write: the first H5Fclose after that dataset was written, the close of the writer that appended it.
+   H5Fopen_after_write: the first H5Fopen after that dataset was written, the open for the next observable.
    ALF_H5FAILFILE, if set, restricts the faults to files whose name contains it.
    hid_t is a 64 bit integer since HDF5 1.10. */
 #include <stdint.h>
@@ -19,6 +20,7 @@ int __real_H5Dset_extent(int64_t set, const void *dims);
 int __real_H5Dwrite(int64_t set, int64_t type, int64_t mem, int64_t file, int64_t plist, const void *data);
 int __real_H5Dclose(int64_t set);
 int __real_H5Fclose(int64_t file);
+int64_t __real_H5Fopen(const char *name, unsigned flags, int64_t plist);
 
 static int hit(const char *call, ssize_t (*name_of)(int64_t, char *, size_t), int64_t id)
 {
@@ -50,11 +52,12 @@ int __wrap_H5Dset_extent(int64_t set, const void *dims)
     return __real_H5Dset_extent(set, dims);
 }
 
-static int armed;
+static int armed, unopened;
 
 int __wrap_H5Dwrite(int64_t set, int64_t type, int64_t mem, int64_t file, int64_t plist, const void *data)
 {
     if (hit("H5Fclose_after_write", H5Iget_name, set)) armed = 1;
+    if (hit("H5Fopen_after_write", H5Iget_name, set)) unopened = 1;
     if (hit("H5Dwrite", H5Iget_name, set)) return -1;
     return __real_H5Dwrite(set, type, mem, file, plist, data);
 }
@@ -71,4 +74,14 @@ int __wrap_H5Fclose(int64_t file)
     int fail = hit("H5Fclose", H5Fget_name, file) || armed, rc = __real_H5Fclose(file);
     armed = 0;
     return fail ? -1 : rc;
+}
+
+int64_t __wrap_H5Fopen(const char *name, unsigned flags, int64_t plist)
+{
+    if (unopened) {
+        unopened = 0;
+        fprintf(stderr, "ALF_H5FAIL fired: H5Fopen %s\n", name);
+        return -1;
+    }
+    return __real_H5Fopen(name, flags, plist);
 }

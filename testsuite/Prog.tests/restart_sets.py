@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#373: ALF.out continues a restart set exactly as it continues the legacy checkpoint of the same state.
 usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
+--sets (PARALLEL_PARAMS build, with out_to_in_temper.sh): two parameter sets on two ranks, and only the cases for them.
 Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
@@ -12,7 +13,7 @@ import proc_run
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
-ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep'); ap.add_argument('--sets', action='store_true')
 a = ap.parse_args()
 EXE, SEED, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed, a.out_to_in))
 NP = 2 if a.mpiexec else 1
@@ -259,6 +260,24 @@ def t_full_library():
                 bad.append(f'probe {way} {fault}: rc={p.returncode}, {target.read_bytes()!r}')
     return bad
 
+def t_no_fsync():
+    """Where fsync fails, a run with plain checkpoints goes on as it did before; a restart set is not published."""
+    if sys.platform == 'darwin': return []
+    bad = []
+    d = folder('nosync_record', 'langevin')
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_NOSYNC': 'Langevin_step_0.tmp'})
+    if 'ALF_NOSYNC fired' not in out: bad.append('record: the fault did not fire')
+    elif rc != 0 or not (d / 'Langevin_step_0').is_file(): bad.append(f'record: rc={rc}: {out[-400:]}')
+    d = segment('nosync_set', 'sequential_seeded', 2)
+    one = segment('nosync_set_one', 'sequential_seeded', 1); ok(one)
+    for f in one.glob('confout*'): shutil.copy(f, d / f.name)
+    published = (d / 'confout.manifest').read_bytes()
+    rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_NOSYNC': 'confout.manifest.tmp'})
+    if 'ALF_NOSYNC fired' not in out: bad.append('set: the fault did not fire')
+    elif rc in (0, None) or 'ERROR: restart set' not in out: bad.append(f'set: rc={rc}: {out[-400:]}')
+    if (d / 'confout.manifest').read_bytes() != published: bad.append('set: confout.manifest changed')
+    return bad
+
 def t_damaged_write():
     """A file that is written in part, or wrongly, without any call failing: it is read back, nothing is published."""
     if sys.platform == 'darwin': return []
@@ -292,7 +311,6 @@ def t_full_disk():
     if sys.platform == 'darwin': return []      # the test library replaces write() on Linux only
     bad = []
     for name in ('set', 'set_last_rank', 'manifest', 'previous'):
-        if H5 and name.startswith('set'): continue      # HDF5 reports its own write errors
         d = segment(f'full_{name}', 'sequential_seeded', 2)
         first = segment(f'full_{name}_one', 'sequential_seeded', 1); ok(first)
         for f in first.glob('confout*'): shutil.copy(f, d / f.name)
@@ -479,6 +497,70 @@ def t_miscount():
     if list(d.glob('confout*')): bad.append(f"miscount: written: {[f.name for f in d.glob('confout*')]}")
     return bad
 
+# PARALLEL_PARAMS: two parameter sets publish one restart set.
+def two_sets(name):
+    d = TMP / name; d.mkdir()
+    temp = '&VAR_TEMP\nN_exchange_steps = 0, N_Tempering_frequency = 10, mpi_per_parameter_set = 1\n/\n'
+    (d / 'parameters').write_text(params('sequential', ', Ltau = 1') + temp)
+    (d / 'seeds').write_text(SEEDS)
+    for g in (0, 1):
+        (d / f'Temp_{g}').mkdir()
+        (d / f'Temp_{g}' / 'parameters').write_text(params('sequential', ', Ltau = 1'))
+    return d
+
+def two_seeded(name):
+    """A folder whose input is a set of both parameter sets, and the legacy folder it was made from."""
+    legacy = two_sets(f'{name}_legacy'); ok(legacy)
+    d = TMP / name; shutil.copytree(legacy, d)
+    shift(d); ok(d, SEED); shift(d)
+    return d, legacy
+
+def setting(d, g, key, value):
+    f = d / f'Temp_{g}' / 'parameters'
+    text = f.read_text()
+    text, n = re.subn(rf'{key} = [0-9.]+', f'{key} = {value}', text)
+    if not n: text = text.replace('&VAR_QMC\n', f'&VAR_QMC\n{key} = {value},\n')
+    f.write_text(text)
+
+def t_sets_chain():
+    d, legacy = two_seeded('pp_chain')
+    shift(legacy); ok(legacy); ok(d)
+    bad = [f'set {g}: measurements differ' for g in (0, 1) if measurements(d / f'Temp_{g}') != measurements(legacy / f'Temp_{g}')]
+    got = [(o['folder'], o['bins']) for o in manifest(d)]
+    if got != [('Temp_0', '1'), ('Temp_1', '1')]: bad.append(f'manifest: {got}')
+    return bad
+
+def t_sets_nbin():
+    d, _ = two_seeded('pp_nbin')
+    setting(d, 1, 'NBin', 2)
+    before = snapshot(d)
+    rc, out = run(d)
+    bad = [] if rc not in (0, None) and 'NBin differs between parameter sets' in out else [f'NBin: rc={rc}: {out[-400:]}']
+    if snapshot(d) != before: bad.append('NBin: files changed')
+    return bad
+
+def t_sets_cpu_max():
+    """The time limit of the faster-to-stop set ends both after the same bin: they publish one set together."""
+    d, _ = two_seeded('pp_cpu_max')
+    for g, sweeps, hours in ((0, 2, '0.001'), (1, 100, '0.002')):
+        setting(d, g, 'NSweep', sweeps); setting(d, g, 'CPU_MAX', hours)
+    rc, out = run(d, timeout=60)
+    if rc != 0: return [f'CPU_MAX: rc={rc}: {out[-400:]}']
+    bins = [int(o['bins']) for o in manifest(d)]
+    return [] if bins[0] == bins[1] > 1 else [f'CPU_MAX: bins {bins}']
+
+def t_sets_bin_fails():
+    """A bin that one parameter set cannot append is taken back by all: they publish one set together."""
+    if not H5: return []
+    d, _ = two_seeded('pp_bin_fails')
+    h5mini.tool('freeze', d / 'Temp_1' / 'data.h5', 'Ener_scal/obser')    # this dataset can not grow any more
+    before = [h5mini.datasets(d / f'Temp_{g}' / 'data.h5') for g in (0, 1)]
+    rc, out = run(d, timeout=60)
+    bad = [] if rc not in (0, None) and 'no checkpoint is written' in out else [f'bin fails: rc={rc}: {out[-400:]}']
+    if (d / 'confout.manifest').exists(): bad.append('bin fails: a set was published')
+    bad += [f'bin fails: Temp_{g}/data.h5 changed' for g in (0, 1) if h5mini.datasets(d / f'Temp_{g}' / 'data.h5') != before[g]]
+    return bad
+
 def kill_library():
     lib = TMP / 'restart_kill.so'
     flags = ['-dynamiclib'] if sys.platform == 'darwin' else ['-shared', '-fPIC', '-ldl']
@@ -592,6 +674,67 @@ def t_way_out():
     ok(d)
     return bad
 
+def commands(out, after):
+    """The indented commands a script printed below the line holding `after`."""
+    lines = out.splitlines()
+    at = next((i for i, x in enumerate(lines) if after in x), len(lines))
+    got = []
+    for x in lines[at + 1:]:
+        if not x.startswith('  '): break
+        got.append(x.strip())
+    return got
+
+def t_ways_out():
+    """What out_to_in.sh prints works as it stands: the two ways out of its refusal, and the way back to a set
+    it has set aside."""
+    if not (TMP / 'walkers2_set').exists(): t_owners()
+    base = TMP / 'ways'; shutil.copytree(TMP / 'walkers2_set', base)
+    shift(base)
+    for f in base.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
+    plain = sorted((TMP / 'walkers2_legacy').glob(f'confout_[0-9]{H5}')) or sorted((TMP / 'walkers2_seeded').glob(f'confin_[0-9]{H5}'))
+    bad = []
+    def follow(d, name, out, word):
+        cmds = commands(out, word)
+        if not cmds: bad.append(f'{name}: no commands below "{word}": {out[-600:]}'); return False
+        p = sp.run(['bash', '-e', '-c', '\n'.join(cmds)], cwd=d, capture_output=True, text=True, timeout=60)
+        if p.returncode: bad.append(f'{name}: {cmds} rc={p.returncode} {p.stderr[-300:]}'); return False
+        rc, said = run(d)
+        if rc != 0: bad.append(f'{name}: ALF.out after {cmds}: rc={rc} {said[-400:]}'); return False
+        return True
+
+    for way, word in (('set', 'continue from the set'), ('plain', 'continue from them')):
+        d = TMP / f'way_{way}'; shutil.copytree(base, d)
+        for f in plain: shutil.copy(f, d / f.name.replace('confin', 'confout'))
+        # A file a user moved away before must survive.
+        for f in plain: (d / ('unused.' + f.name.replace('confin', 'confout'))).write_text('kept')
+        (d / 'unused.confin.manifest').write_text('kept')
+        rc, out = try_shift(d)
+        if rc == 0: bad.append(f'{way}: the script did not refuse'); continue
+        if follow(d, way, out, word):
+            kept = [f.read_bytes() for f in d.glob('unused.*') if f.read_bytes() == b'kept']
+            if len(kept) != len(plain) + 1: bad.append(f'{way}: an earlier unused.* file was overwritten')
+
+    # Back to a set that was set aside: after plain output replaced it, and after a newer set did.
+    for way in ('after_plain', 'after_set'):
+        d = TMP / f'back_{way}'; shutil.copytree(base, d)
+        old = (d / 'confin.manifest').read_bytes()
+        if way == 'after_plain':
+            switch_import(d, True); ok(d); switch_import(d, False)
+        else:
+            ok(d)
+        rc, out = try_shift(d)
+        if rc: bad.append(f'{way}: out_to_in rc={rc} {out[-300:]}'); continue
+        if 'next replacement removes it' not in out: bad.append(f'{way}: not told that the next replacement removes it')
+        cmds = commands(out, 'go back')
+        if not cmds: bad.append(f'{way}: no commands to go back: {out[-600:]}'); continue
+        p = sp.run(['bash', '-e', '-c', '\n'.join(cmds)], cwd=d, capture_output=True, text=True, timeout=60)
+        if p.returncode or (d / 'confin.manifest').read_bytes() != old:
+            bad.append(f'{way}: {cmds} rc={p.returncode}: the old set is not the input {p.stderr[-300:]}'); continue
+        rc, said = run(d)
+        if rc != 0: bad.append(f'{way}: ALF.out after going back: rc={rc} {said[-400:]}')
+    return bad
+
 def t_import():
     """A configuration import takes its fields from a set and writes legacy checkpoints."""
     d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
@@ -677,9 +820,11 @@ def t_script_and_alf():
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
-          ('damaged_write', t_damaged_write),
-          ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
+          ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
+          ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
+
+if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]
 
 failures = []
 for name, test in TESTS:

@@ -315,7 +315,7 @@
         Character (len=256) :: name
         Character (len=5), parameter :: member(3) = ['obser', 'sign ', 'back ']
         INTEGER(HID_T) :: file_id
-        INTEGER(HSIZE_T) :: bins(3), least
+        INTEGER(HSIZE_T) :: bins(3), least, keep
         INTEGER :: members, i, j, object_type, hdferr
         Logical :: there, unequal
 
@@ -328,6 +328,7 @@
         CALL h5gn_members_f(file_id, '/', members, hdferr)
         If (hdferr /= 0) members = 0
         unequal = .false.
+        keep = -1    ! the bins of the observable that stopped, -2 if several observables do not agree
         Do i = 0, members-1
           CALL h5gget_obj_info_idx_f(file_id, '/', i, name, object_type, hdferr)
           If (hdferr /= 0 .or. object_type /= H5G_GROUP_F) cycle
@@ -337,6 +338,8 @@
           If (bins(1)/=bins(2) .or. (bins(3)>=0 .and. bins(3)/=bins(1))) then
             problem = filename//': the datasets of an observable hold different numbers of bins; see above.'
             least = minval(bins, mask=bins>=0)
+            If (keep==-1) keep = least
+            If (keep/=least) keep = -2
             Do j = 1, 3
               If (bins(j)<0) cycle
               If (bins(j)>least) then
@@ -349,9 +352,18 @@
             unequal = .true.
           Endif
         Enddo
-        If (unequal) write(error_unit,'(A)') 'A run stopped while writing a bin. Cut the datasets named above, and' &
-             & //' those of observables written before them that hold a bin more than the kept checkpoint; or move' &
-             & //' the file away.'
+        If (unequal) then
+          write(error_unit,'(A)') 'A run stopped while writing a bin. Cut the datasets named above as shown. The' &
+               & //' observables written before them in that run hold that bin too: "h5ls -r '//filename//'" lists' &
+               & //' the bins of every dataset, as the first number in braces.'
+          If (keep>=0) then
+            write(error_unit,'(A,I0,A,I0,A)') 'Of the observables measured in the same runs, cut those that hold ', &
+                 & keep+1, ' bins to ', keep, '; or move the file away.'
+          Else
+            write(error_unit,'(A)') 'Cut each observable that holds one bin more than those measured in the same' &
+                 & //' runs; or move the file away.'
+          Endif
+        Endif
         CALL h5fclose_f(file_id, hdferr)
       contains
         INTEGER(HSIZE_T) Function Bins_of(dataset)
