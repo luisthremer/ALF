@@ -158,8 +158,10 @@ SETUPS = {
     'global_moves': Setup(var='Global_moves = .true., N_Global = 2'),
     'su2': Setup(ham=', Mz = .false.'),
 }
+WALKERS = lambda n, g=1: Setup(var=f'N_walkers = {n}', accel=f'walker_group_size = {g}\n' if g > 1 else '')
+SETUPS.update({'walkers2': WALKERS(2), 'walkers4': WALKERS(4), 'groups2': WALKERS(4, 2), 'groups4': WALKERS(4, 4)})
 # name -> setup of the second half, where it differs: another group width, or the generator taken from the set
-SECOND = {'auto_resume': (Setup(), Setup(accel=''))}
+SECOND = {'width_2_to_4': (WALKERS(4, 2), WALKERS(4, 4)), 'auto_resume': (Setup(), Setup(accel=''))}
 SECOND['auto_resume'][1].rng = ''
 REFUSED = {
     'langevin': (Setup('Sequential = .false., Ltau = 0', var='Langevin = .true., Delta_t_Langevin_HMC = 0.01',
