@@ -38,6 +38,7 @@ SOURCES = ("testsuite/Prog.tests/philox_reference.py",
            "testsuite/Lowrank.tests/compare_schemes.py", "testsuite/Lowrank.tests/scenarios.py",
            "Scripts_and_Parameters_files/Start/parameters", "Scripts_and_Parameters_files/Start/seeds")
 STAGES = ("correctness", "calibrate", "run", "repeat", "profile")
+BATCH_FIELDS = ("host", "allocation", "gpu", "lscpu")
 RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
 ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")
 
@@ -78,10 +79,10 @@ def identity(real):
                   **{n: k.sha(p) for n, p in executable_paths().items()})
     if real:
         m = machine.current()
-        result.update(machine=m, gpu=capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
-                                  "--format=csv,noheader"), nsys=capture("nsys", "--version"))
-        require("\n" not in result["gpu"] and result["gpu"].rsplit(", ", 1)[0] == machine.identity(m),
-                "undeclared GPU or driver")
+        gpu = capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
+                      "--format=csv,noheader")
+        result.update(machine=m, allocation=machine.allocation(m), gpu=gpu, nsys=capture("nsys", "--version"))
+        k.check_gpu(result, result)
         require(not any(x in os.environ for x in ("LD_PRELOAD", "NVCOMPILER_ACC_NOTIFY", "NVCOMPILER_ACC_TIME",
                                                   "ALF_TEST_ACCEL", "ALF_TEST_DEBUG")), "profiling or test override")
         result["build"] = read(REPO.parent / "build.json")
@@ -110,6 +111,7 @@ def declare(root, a):
     if real:
         build = declared["build"]
         require(build["compiler"] == declared["compiler"] and build["machine"] == declared["machine"] and
+                build["allocation"] == declared["allocation"] and
                 build["commit"] == a.commit and build["flags"] == a.flags and
                 len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and "-DALF_LA_CUDA" in a.flags,
                 "unpinned B11/B13 build, missing CUDA or DEBUG")
@@ -159,7 +161,14 @@ def listing(root, digest):
         require(d["machine"] == machine.current(), "wrong machine declaration")
         machine.bind(d["machine"])
     os.environ.update(d["env"])
-    for key, actual in identity(d["data"]).items():
+    live = identity(d["data"])
+    if d["data"]:
+        k.check_gpu(d, d)
+        k.check_gpu(d, live)
+        if d["machine"]["access"] == "batch":
+            # Keep the preparation node in the declaration and record this job's hardware separately.
+            d["_live"] = {key: live.pop(key) for key in BATCH_FIELDS}
+    for key, actual in live.items():
         require(d[key] == actual, "wrong " + key)
     return d
 
@@ -383,7 +392,8 @@ def calibration_record(d, digest, dest):
                 all(r["rc"] == 0 and r["binary"] == d["exe"] for r in rows), "invalid calibration runs")
         inputs[cell["side"]] = {r["route"]: r["process_s"] for r in rows}
     require(set(inputs) == ({12, 16} if d["data"] else {4}), "wrong calibration sizes")
-    return dict(data=False, declared=digest, commit=d["commit"], gpu=d.get("gpu"), exe=d["exe"],
+    gpu = read(dest / "session.json")["gpu"] if d["data"] else None
+    return dict(data=False, declared=digest, commit=d["commit"], gpu=gpu, exe=d["exe"],
                 binary=d["binary"], seconds=guard.budgets(inputs))
 
 
@@ -448,14 +458,19 @@ def measure(d, a, dest, watch, selected, attempt):
             watch.after(start, end)
 
 
-def session_record(d, digest, stage):
+def session_record(d, digest, stage, source=None):
     keys = ("commit", "binary", "exe", "probe", "demand", "tools", "sources", "flags", "data",
             "require_offload", "env", "host", "uname", "lscpu", "compiler", "ctest", "python", "ranks", "cpu")
+    record = dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
+                  declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
     if d["data"]:
-        require(d["gpu"].rsplit(", ", 1)[0] == machine.identity(d["machine"]), "wrong GPU in declaration")
-        keys += ("machine",)
-    return dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
-                declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
+        record.update(machine=d["machine"], allocation=d["allocation"])
+        if d["machine"]["access"] == "batch":
+            where = source if source is not None else d.get("_live", d)
+            record.update({key: where.get(key) for key in BATCH_FIELDS})
+            require(record["lscpu"], "missing CPU inventory")
+        k.check_gpu(d, record)
+    return record
 
 
 def seal_path(root, d, digest, stage):
@@ -479,7 +494,7 @@ def validate_session(root, d, digest, stage):
     marker = lock_dir(root, d) / f"b15-{digest}-{stage}"
     require(read(marker) == str(dest) and dest.resolve() == dest, "wrong or missing attempt marker")
     row = read(dest / "session.json")
-    for key, value in session_record(d, digest, stage).items():
+    for key, value in session_record(d, digest, stage, row).items():
         require(row.get(key) == value, f"{stage}: wrong {key}")
     require(row["check"] == ("pending" if stage == "correctness" else "passed") and
             (dest / "finished.json").is_file(), "no passed check or unfinished session")
@@ -502,9 +517,9 @@ def validate_session(root, d, digest, stage):
 
 def verify_gate(root, d, digest, a):
     dest = root / "correctness"
-    validate_session(root, d, digest, "correctness")
+    row = validate_session(root, d, digest, "correctness")
     proof = read(dest / "passed.json")
-    require(proof == dict(session_record(d, digest, "correctness"), check="passed",
+    require(proof == dict(session_record(d, digest, "correctness", row), check="passed",
                           end=read(dest / "finished.json")["end"], evidence=check_control(d, a, dest)),
             "wrong correctness record, binary, commit or offload")
 
@@ -962,6 +977,10 @@ def assess(root, d, digest, a):
                 entry["unranked_seconds"] = [prod.unranked(t.get("records", []), route) for t in history]
             if status == "valid":
                 entry.update(prod.summary(final_attempt["records"], route, valid))
+    cards = {}
+    if d["data"]:
+        cards["prepare"] = d["allocation"]
+        cards["analyze"] = d.get("_live", d)["allocation"]
     telemetry = {}
     digests = dict(a.pins)
     if selected and "repeat" not in windows:
@@ -972,6 +991,8 @@ def assess(root, d, digest, a):
             telemetry[stage] = dict(status="missing profile completion")
             digests[stage] = None
             continue
+        if d["data"]:
+            cards[stage] = read(root / stage / "session.json")["allocation"]
         samples = k.monitor_samples(root / stage)
         if len(samples) < 2 and stage in ("run", "repeat", "profile"):
             telemetry[stage] = dict(samples=len(samples), status="missing coverage")
@@ -986,7 +1007,7 @@ def assess(root, d, digest, a):
             telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
-                     stage_digests=digests,
+                     stage_digests=digests, stage_cards=cards,
                      coverage_assumption="independent repetitions, paired ranges include every observation")
     return report, full
 

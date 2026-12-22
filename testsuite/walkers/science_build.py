@@ -17,8 +17,9 @@ BUILDS = ("cpu", "mpi", "h5", "mh", "dev", "dh")
 
 def pristine(base, git):
     # No --exclude-standard. Ignored stale objects and symlinks count too.
-    require(not git("ls-files", "--others") and not (base / "build").exists()
-            and not (base / "testsuite/check").exists(), f"{base}: need an unbuilt checkout")
+    others = git("ls-files", "--others")
+    require(not others and not (base / "build").exists() and not (base / "testsuite/check").exists(),
+            f"{base}: need an unbuilt checkout, untracked (including ignored): {others}")
 
 
 def inventory(base):
@@ -29,15 +30,25 @@ def inventory(base):
     return {str(p): runner.sha(p) for p in sorted(paths)}
 
 
-def receipt(base, commit, rtx):
+def receipt(base, commit, rtx, allocation=None):
     require(not rtx or base.name in ("dev", "dh"), "unexpected device build")
     git = runner.real_git(base)
     runner.check_tree(git, commit)
     short = git("log", "-1", "--format=%h")
     require(commit.startswith(short) and f'#define GIT_COMMIT_HASH "{short}"' in
             (base / "Prog/git.h").read_text().splitlines(), "wrong build commit")
-    device = dict(compiler=machine.compiler(), machine=machine.current()) if rtx else {}
-    return dict(commit=commit, host=platform.node(), rtx=rtx, files=inventory(base), **device)
+    host = platform.node()
+    device = {}
+    if rtx:
+        m = machine.current()
+        if allocation is None:
+            allocation = machine.allocation(m)
+        machine.check(m, allocation)
+        if m["access"] == "batch":
+            host = allocation["node"]
+        require(allocation["node"] == host, "wrong build host")
+        device = dict(compiler=machine.compiler(), machine=m, allocation=allocation)
+    return dict(commit=commit, host=host, rtx=rtx, files=inventory(base), **device)
 
 
 def main():
@@ -50,7 +61,7 @@ def main():
         if args.rtx:
             from science_suite import device_lock
             m = machine.current()
-            device_lock(resources, machine.folder(m) / "gpu.lock", machine.identity(m) + ", 0")
+            device_lock(resources, m)
         build(args)
 
 

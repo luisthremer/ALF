@@ -178,14 +178,21 @@ class Controls(unittest.TestCase):
             args = SimpleNamespace(phase="trial", keep=root, builds=root, lock=root / "lock",
                                    compiler="25.5 cc89", freeze="", declaration="", device_sha256="", rehearse=False)
             stack.enter_context(redirect_stdout(io.StringIO()))
-            stack.enter_context(patch.dict(os.environ, {"OMP_TARGET_OFFLOAD": "MANDATORY"}, clear=True))
+            m = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+            uuid = "GPU-12345678-0000-0000-0000-000000000001"
+            stack.enter_context(patch.dict(os.environ, dict(OMP_TARGET_OFFLOAD="MANDATORY", CUDA_VISIBLE_DEVICES=uuid,
+                                                           SLURM_JOB_PARTITION="test"), clear=True))
+            stack.enter_context(patch.object(suite.machine, "folder", return_value=root))
+            stack.enter_context(patch.object(suite.machine, "bind", side_effect=suite.machine.allocation))
+            stack.enter_context(patch("rng_monitor.require_idle"))
             stack.enter_context(patch.object(Path, "rglob", return_value=range(864)))
             stack.enter_context(patch.object(suite, "run_row", side_effect=trial_row))
             stack.enter_context(patch.object(suite, "configure", side_effect=lambda a: setattr(a, "target", "device")))
             for name in ("declaration", "rtx", "offload", "pins", "scripts", "phase_plan", "frozen_phase"):
-                result = dict(files={}, scripts={}) if name in ("phase_plan", "frozen_phase") else {}
+                result = dict(files={}, scripts={}, machine=m) if name in ("phase_plan", "frozen_phase") else {}
                 stack.enter_context(patch.object(suite, name, return_value=result))
             self.assertEqual(suite.acquire(args), 1)
+            self.assertEqual(json.loads((root / "trial/plan.json").read_text())["allocation"]["uuid"], uuid)
             end = json.loads((root / "trial/end.json").read_text())
             self.assertEqual(end["failed"], [failed])
             self.assertEqual(end["diagnostics"], [])

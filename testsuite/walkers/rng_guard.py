@@ -90,7 +90,8 @@ def watchdog(stage, cmd, seconds, lock, supervisor, stop):
     with Path("limits.jsonl").open("a") as log:
         def record(reason):
             print(json.dumps(dict(stage=stage, supervisor=supervisor, watchdog=os.getpid(),
-                                  limit_s=seconds, ns=time.time_ns(), reason=reason)), file=log, flush=True)
+                                  limit_s=seconds, ns=time.time_ns(), reason=reason,
+                                  allocation=json.loads(os.environ.get("M4_ALLOCATION", "null")))), file=log, flush=True)
 
         record("start")
         child = subprocess.Popen(cmd, pass_fds=(lock.fileno(),),
@@ -158,7 +159,7 @@ def launch(folder, stage, cmd, seconds, declared=None):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if declared:
-                machine.bind(declared)
+                os.environ["M4_ALLOCATION"] = json.dumps(machine.bind(declared))
                 os.environ["M4_ROOT"] = str(folder)
             monitor.require_idle(CPU_LIMIT)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:

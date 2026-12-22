@@ -29,7 +29,11 @@ case "$1" in
             for merge in "$3" "$4"; do timeout 10 git merge-base --is-ancestor "$merge" "$2"; done
             tracked=$(timeout 30 git status --porcelain --untracked-files=no)
             others=$(timeout 30 git ls-files --others)
-            [[ -z $tracked && -z $others ]]
+            if [[ -n $tracked || -n $others ]]; then
+                printf 'B15 prepare refused dirty checkout %s\nTracked changes:\n%s\nUntracked (including ignored):\n%s\n' \
+                    "$PWD" "$tracked" "$others" >&2
+                exit 4
+            fi
             timeout 120 git archive --format=tar.gz "$2" Analysis Libraries Prog Scripts_and_Parameters_files config \
                 configure.sh Makefile testsuite tools LICENSE LICENSES >../source.tgz
             check_idle
@@ -48,7 +52,8 @@ from pathlib import Path
 src = Path("../source.tgz")
 record = dict(commit=sys.argv[1], merged=sys.argv[2:], flags=os.environ["ALF_FLAGS_PROG"],
               compiler=subprocess.check_output(["nvfortran", "--version"], text=True, timeout=15).strip(),
-              machine=json.loads(os.environ["M4_MACHINE"]), archive=hashlib.sha256(src.read_bytes()).hexdigest())
+              machine=json.loads(os.environ["M4_MACHINE"]), allocation=json.loads(os.environ["M4_ALLOCATION"]),
+              archive=hashlib.sha256(src.read_bytes()).hexdigest())
 path = Path("../build.json")
 if path.exists():
     if json.loads(path.read_text()) != record:

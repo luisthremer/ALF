@@ -22,6 +22,8 @@ import tempfile
 from pathlib import Path
 from statistics import median
 
+import m4_machine as machine
+
 SEEDS = (814342, 1048, 452938, 790789)  # IDs 0..3, as walker_reference.SEEDS_BY_ID
 # Requests per owner: a quarter of P = 16 Ltrot L^2 of the production case (L=4, L=16).
 CALLS = {"L4": 1280, "L16": 163840, "check": 64}
@@ -346,6 +348,16 @@ def monitor_samples(dest):
     return samples
 
 
+def check_gpu(declared, record):
+    m = declared["machine"]
+    expected = machine.check(m, record.get("allocation"))
+    gpu = record.get("gpu")
+    if (record.get("machine") != m or record.get("host") != record["allocation"]["node"]
+            or not isinstance(gpu, str) or "\n" in gpu or gpu.rpartition(", ")[0] != expected
+            or not gpu.rpartition(", ")[2] or (m["access"] == "ssh" and gpu != declared["gpu"])):
+        raise ValueError("wrong declared GPU")
+
+
 def session_faults(declared, declared_path, evidence, attempt):
     try:
         session = json.loads((evidence / "session.json").read_text())
@@ -354,7 +366,12 @@ def session_faults(declared, declared_path, evidence, attempt):
     faults = []
     if session.get("declared") != sha(declared_path):
         faults.append("session ran against another declared list")
-    if session.get("machine") != declared.get("machine") or session.get("gpu") != declared.get("gpu"):
+    try:
+        if "machine" in declared:
+            check_gpu(declared, session)
+        elif session.get("machine") is not None or session.get("gpu") is not None:
+            raise ValueError("unexpected machine")
+    except ValueError:
         faults.append("wrong declared GPU")
     if session.get("binary") != declared["binary"]:
         faults.append("wrong binary")

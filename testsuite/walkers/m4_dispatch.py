@@ -7,12 +7,14 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 
 import m4_machine as machine
 import rng_guard
 from science_plan import require
 
 B14 = {"build": 30, "declare-device": 15, "trial": 20, "device": 180}
+MINUTES = dict(rng_guard.MINUTES, **B14, probe=5)
 B13 = "ddd7fa9a187dd9daa2e1aa6260f4c8764d7d886a"
 SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh"}
 
@@ -48,14 +50,18 @@ def stage_command(a, sha):
     return 'export OMP_TARGET_OFFLOAD=MANDATORY\n' + shlex.join(command) + ' --compiler "$(nvfortran --version)"'
 
 
+def job_folder(a, m):
+    return a.job.resolve().parent if a.job else machine.folder(m) / "jobs"
+
+
 def script(a, m, sha):
     stage = a.stage
-    minutes = {**rng_guard.MINUTES, **B14}[stage]
+    minutes = MINUTES[stage]
     seconds = 60 * minutes
     batch = m["access"] == "batch"
     lines = ["#!/bin/bash"]
     if batch:
-        require(a.job and a.setup and "\n" not in a.setup, "batch requires --job and one --setup line")
+        require(a.setup and "\n" not in a.setup, "batch requires one --setup line")
         for key in ("account", "partition", "qos"):
             value = getattr(a, key)
             require(value and re.fullmatch(r"[a-zA-Z0-9_.-]+", value), f"need --{key}")
@@ -65,15 +71,25 @@ def script(a, m, sha):
             seconds = rng_guard.bound(stage, {stage: a.seconds})
         cpus = 3 if stage == "prepare" else 2 if stage in ("build", "correctness", "calibrate", "run", "repeat", "profile") else 1
         limit = minutes if seconds == 60 * minutes else f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}"
-        lines += ["#SBATCH --nodes=1", "#SBATCH --ntasks=1", "#SBATCH --exclusive",
-                  f"#SBATCH --gres=gpu:{machine.model(m)}:1", f"#SBATCH --cpus-per-task={cpus}",
+        # Only run and repeat have whole-cell timing windows (B15 section 5).
+        if stage in ("run", "repeat"):
+            lines.append("#SBATCH --exclusive")
+        gpu = "gpu:1" if stage == "probe" else f"gpu:{machine.model(m)}:1"
+        output = job_folder(a, m) / stage
+        require(not re.search(r"[\s%]", str(output)), "invalid Slurm output path")
+        lines += ["#SBATCH --nodes=1", "#SBATCH --ntasks=1", f"#SBATCH --output={output}.%j.out",
+                  f"#SBATCH --gres={gpu}", f"#SBATCH --cpus-per-task={cpus}",
                   f"#SBATCH --time={limit}"]
     else:
         require(not a.job, "workstation declaration cannot write a batch job")
     package, tree = ("b14", "dev") if stage in B14 else ("b15", "work")
     folder = machine.folder(m).name
-    lines += ["set -eo pipefail", "umask 077", f'cd "$HOME/{folder}/gate/{package}-{sha}"',
-              "export M4_MACHINE=" + shlex.quote(json.dumps(m)), f"export M4_SECONDS={seconds}",
+    lines += ["set -eo pipefail", "umask 077", f'cd "$HOME/{folder}/gate/{package}-{sha}"']
+    if stage == "probe":
+        tool = f"python3 -B {tree}/testsuite/walkers/m4_machine.py"
+        return "\n".join([*lines, f"timeout 10 {tool} --slurm", a.setup,
+                          f"exec timeout 30 {tool} probe {m['host']}", ""])
+    lines += ["export M4_MACHINE=" + shlex.quote(json.dumps(m)), f"export M4_SECONDS={seconds}",
               f"timeout 10 python3 -B {tree}/testsuite/walkers/m4_machine.py",
               a.setup or SETUP[m["host"]], "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1",
               "export PYTHONDONTWRITEBYTECODE=1"]
@@ -93,22 +109,37 @@ def script(a, m, sha):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--machine", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--machine", type=Path)
+    source.add_argument("--cluster", choices=("julia2", "helma"), help="probe before declaration")
     parser.add_argument("--job", type=Path)
     for name in ("account", "partition", "qos", "setup", "hdf5"):
         parser.add_argument("--" + name)
     parser.add_argument("--seconds", type=int)
-    parser.add_argument("stage", choices=(*rng_guard.MINUTES, *B14))
+    parser.add_argument("stage", choices=MINUTES)
     parser.add_argument("pins", nargs="*")
     a = parser.parse_args(argv)
-    m = json.loads(a.machine.read_text())
-    machine.model(m)
+    if a.stage == "probe":
+        require(a.cluster and not a.pins, "probe needs --cluster and no pins")
+        m = dict(host=a.cluster, access="batch")
+    else:
+        require(a.machine, "need --machine")
+        m = json.loads(a.machine.read_text())
+        machine.model(m)
     body = script(a, m, commit())
-    if a.job:
-        with a.job.open("x") as f:
-            f.write(body)
+    if m["access"] == "batch":
+        if a.job:
+            stream = a.job.open("x")
+        else:
+            jobs = job_folder(a, m)
+            jobs.mkdir(parents=True, exist_ok=True)
+            stream = tempfile.NamedTemporaryFile(mode="w", prefix=a.stage+"-", suffix=".sbatch", dir=jobs, delete=False)
+            a.job = Path(stream.name)
+        with stream:
+            stream.write(body)
+        print(a.job.resolve())
         return 0
-    seconds = 60 * {**rng_guard.MINUTES, **B14}[a.stage] + (600 if a.stage == "prepare" else 180)
+    seconds = 60 * MINUTES[a.stage] + (600 if a.stage == "prepare" else 180)
     return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
                            "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=4", m["host"], "bash -s"],
                           input=body, text=True, timeout=seconds).returncode
