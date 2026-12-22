@@ -4,6 +4,8 @@ The runtime tests fail the checks that exist, one at a time; a removed check onl
 In Libraries/io/io_adapter_restart_smod.F90 the statement after a 'Call h5...' must be 'Call Check(s,err)' or
 'Call Push(s,...,err)', possibly after 'err = min(err,0)' or the Else branch of the same If. The close calls of
 Release share one check after their Select. io_conf_read_h5 and io_conf_write_h5 must not call HDF5 themselves.
+The submodule must not use a private entity of io_adapter_mod: GCC 12 and 14 do not export a private contained
+procedure, so the program does not link.
 Usage: check_hdf5_status.py [ALF root]; exit 1 on a problem."""
 import os
 import re
@@ -86,7 +88,26 @@ def problems(root):
         if not routine:
             found.append("%s: %s not found" % (PARENT, name))
         found += ["%s:%d: unchecked HDF5 call in %s" % (PARENT, n, name) for n, s in routine if CALL.search(s)]
-    return found
+    return found + private_uses(parent, lines)
+
+
+def private_uses(parent, lines):
+    """Private variables and contained procedures of the parent module that the submodule names."""
+    public, own, contained = set(), set(), False
+    for _, s in parent:
+        low = s.lower()
+        if low == "contains":
+            contained = True
+        if re.match(r"public\s*::", low):
+            public.update(re.findall(r"\w+", low.split("::")[1]))
+        procedure = re.match(r"(?:[a-z]+\s+)*?(?:subroutine|function)\s+(\w+)", low)
+        if contained and procedure:
+            own.add(procedure.group(1))
+        variable = re.match(r"(?:integer|logical|real|complex|character)\b[^:]*::(.*)", low)
+        if not contained and variable and "parameter" not in low and "intent" not in low:
+            own.update(re.findall(r"(?:^|,)\s*(\w+)", variable.group(1)))
+    used = {w for _, s in lines for w in re.findall(r"\w+", re.sub(r"""("[^"]*"|'[^']*')""", "", s.lower()))}
+    return ["%s: uses %s, private in %s" % (SMOD, name, PARENT) for name in sorted((own - public) & used)]
 
 
 if __name__ == "__main__":

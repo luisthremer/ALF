@@ -40,6 +40,10 @@ class Status(unittest.TestCase):
         self.assertTrue(self.planted(SMOD, "Call Flush_file(s,file)\n",
                                      "Call h5fflush_f(file,H5F_SCOPE_LOCAL_F,err)\n       Call Flush_file(s,file)\n"))
 
+    def test_private_parent_procedure(self):
+        self.assertTrue(self.planted(PARENT, "    contains\n", "    contains\n      Subroutine Check(x)\n"
+                                     "      End Subroutine Check\n"))
+
     def test_call_in_adapter(self):
         self.assertTrue(self.planted(PARENT, "Call Legacy_decode_h5(", "call h5open_f(ios)\n        Call Legacy_decode_h5("))
 
