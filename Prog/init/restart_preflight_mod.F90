@@ -64,6 +64,12 @@ Contains
     Integer :: n_sets
 
     If (problem/='') return
+    ! out_to_in replaces inputs in several steps and removes this marker last.
+    Inquire(file='out_to_in.pending', exist=ok)
+    If (ok) then
+       problem = 'out_to_in.sh did not finish (out_to_in.pending exists); run it again'
+       return
+    Endif
     folder = Tempering_folder(parameter_group)
     If (folder=='') folder = './'
     Call List_directory(folder,names,ok)

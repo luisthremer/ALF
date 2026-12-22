@@ -1246,3 +1246,12 @@ if("${FLAG_LIST}" MATCHES "-DHDF5" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
 endif()
+
+# #373: out_to_in with version 2 sets, both directions, killed after every file operation.
+find_program(PYTHON_EXECUTABLE_373O NAMES python3)
+find_program(BASH_EXECUTABLE_373O NAMES bash)
+if(PYTHON_EXECUTABLE_373O AND BASH_EXECUTABLE_373O)
+  add_test(NAME restart-scripts COMMAND ${PYTHON_EXECUTABLE_373O} -B ${CMAKE_CURRENT_SOURCE_DIR}/restart_scripts.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files)
+  set_tests_properties(restart-scripts PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart scripts" TIMEOUT 600)
+endif()
