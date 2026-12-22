@@ -62,6 +62,7 @@ Program hook_stream_probe
   Use qmc_setup_mod, only: Setup_walker_fields
   Use qmc_walker_mod, only: qmc_walker_t
   Use Hamiltonian_main, only: ham, OP_V
+  Use comm_mod, only: comm_finalize
   Use hook_stream_ham, only: drawing_ham, draws
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:), again(:)
@@ -78,4 +79,5 @@ Program hook_stream_probe
   Do iw = 1, size(again)
      Write(output_unit,'(a,z16.16)') 'AFTER ', transfer(again(iw)%rng%uniform(),0_int64)
   Enddo
+  Call comm_finalize()
 End Program hook_stream_probe

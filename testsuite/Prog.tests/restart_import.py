@@ -8,6 +8,7 @@ import argparse, hashlib, os, re, shutil, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import h5mini
+import proc_run
 import restart_fixtures as fx
 
 ap = argparse.ArgumentParser()
@@ -45,11 +46,8 @@ Max_Force = 0.25, Delta_t_Langevin_HMC = {STEP}
 """
 
 def run(d):
-    try:
-        p = sp.run(LAUNCH + [EXE], cwd=d, capture_output=True, text=True, timeout=60, errors='replace')
-    except sp.TimeoutExpired:
-        return None, 'HANG'
-    return p.returncode, p.stdout + p.stderr
+    code, out = proc_run.run(LAUNCH + [EXE], d, 60)
+    return code, out if code is not None else 'HANG'
 
 def folder(name, kind, seeds=SEEDS, **kw):
     d = TMP / name; d.mkdir()

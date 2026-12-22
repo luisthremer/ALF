@@ -275,6 +275,11 @@ if(Python3_FOUND)
              --parallel-params ${identity_kind} ${LOWRANK_MPIRUN})
     set_tests_properties(model-identity PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
+  # #373: the tests that kill a run leave no process of it behind.
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$")
+    add_test(NAME restart-proc-run COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/proc_run_test.py)
+    set_tests_properties(restart-proc-run PROPERTIES TIMEOUT 120)
+  endif()
   # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_executable(restart-seed ${a3_dir}/restart_seed.F90)

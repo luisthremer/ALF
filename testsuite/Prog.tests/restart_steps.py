@@ -2,10 +2,11 @@
 """#373: the Langevin step record Langevin_step_<walker> and every state an interrupted run can leave.
 usage: restart_steps.py <ALF.out> <out_to_in.sh> [--mpiexec <mpiexec>] [--sets] [--only NAME ...]
 --sets (PARALLEL_PARAMS build): two parameter sets with Langevin in set 0 only, set 1 only and both, 2 and 4 ranks."""
-import argparse, os, shutil, signal, subprocess as sp, sys, tempfile, time
+import argparse, os, shutil, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import h5mini
+import proc_run
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n')
@@ -45,15 +46,8 @@ def folder(name, seeds=(8752143, 6469788, 7345512, 5521091), **kw):
     return d
 
 def run(d, np=NP, timeout=60):
-    """(return code or None for a timeout, output). The whole process group is stopped on a timeout."""
-    p = sp.Popen(launch(np) + [EXE], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
-    try:
-        out, _ = p.communicate(timeout=timeout)
-        return p.returncode, out.decode(errors='replace')
-    except sp.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        out, _ = p.communicate()
-        return None, out.decode(errors='replace')
+    """(return code or None for a timeout, output). No process of the run is left afterwards."""
+    return proc_run.run(launch(np) + [EXE], d, timeout)
 
 def ok(d, np=NP):
     rc, out = run(d, np)
@@ -84,14 +78,13 @@ def bins_written(d):
 
 def kill(d, np=NP, after=2):
     """Start and SIGKILL after some bins. A record is there by then."""
-    p = sp.Popen(launch(np) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    p = proc_run.start(launch(np) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     end = time.time() + 40
     ready = lambda: all(conf(d, 'confout', i).exists() for i in range(np)) and bins_written(d) >= after
     while p.poll() is None and time.time() < end and not ready(): time.sleep(0.005)
     seen = ready()
     if suffix(d): time.sleep(0.5)
-    if p.poll() is None: os.killpg(p.pid, signal.SIGKILL)
-    p.wait(timeout=30)
+    proc_run.end(p)
     return seen
 
 def steps_file(d, value): (d / 'Langevin_time_steps').write_text(f'{value}\n' * NP)
@@ -248,13 +241,12 @@ def t_digest_tail():      # the digest covers the whole file, not only its begin
 def early_kill(d, ready):
     """Start a run with a very long first bin and SIGKILL it once ready() holds."""
     (d / 'parameters').write_text((d / 'parameters').read_text().replace('NSweep = 20', 'NSweep = 200000000'))
-    p = sp.Popen(launch(NP) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    p = proc_run.start(launch(NP) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     end = time.time() + 30
     while p.poll() is None and time.time() < end and not ready(): time.sleep(0.02)
     time.sleep(0.3)
     running = p.poll() is None
-    if running: os.killpg(p.pid, signal.SIGKILL)
-    p.wait(timeout=30)
+    proc_run.end(p)
     clean(d, True)
     return [] if running else ['the run was not inside its first bin']
 
@@ -410,11 +402,10 @@ def sets_killed(np):
     for g in (0, 1):
         f = early / f'Temp_{g}' / 'parameters'; f.write_text(params(bins=1, sweeps=2000000))
     before = {str(p): p.read_bytes() for p in early.rglob('Langevin_time_steps')}
-    p = sp.Popen(launch(np) + [EXE], cwd=early, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    p = proc_run.start(launch(np) + [EXE], cwd=early, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     time.sleep(3)
     running = p.poll() is None
-    if running: os.killpg(p.pid, signal.SIGKILL)
-    p.wait(timeout=30)
+    proc_run.end(p)
     why = [] if running else ['the run was not inside its first bin']
     if {str(q): q.read_bytes() for q in early.rglob('Langevin_time_steps')} != before: why.append('the step file changed')
     clean(early)

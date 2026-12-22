@@ -5,9 +5,10 @@ Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first le
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
 Kills: restart_kill.c, compiled here and preloaded, stops ALF.out at each step of a publication."""
-import argparse, os, re, shutil, signal, subprocess as sp, sys, tempfile
+import argparse, os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
 import h5mini
+import proc_run
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
@@ -56,17 +57,9 @@ def folder(name, kind, extra=''):
     return d
 
 def run(d, exe=EXE, np=NP, timeout=90, env=None):
-    """(return code or None for a timeout, output). The whole process group is stopped on a timeout."""
+    """(return code or None for a timeout, output). No process of the run is left afterwards."""
     launch = a.mpiexec.split() + ['-n', str(np)] if a.mpiexec else []
-    p = sp.Popen(launch + [exe], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True,
-                 env=dict(os.environ, **env) if env else None)
-    try:
-        out, _ = p.communicate(timeout=timeout)
-        return p.returncode, out.decode(errors='replace')
-    except sp.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        out, _ = p.communicate()
-        return None, out.decode(errors='replace')
+    return proc_run.run(launch + [exe], d, timeout, dict(os.environ, **env) if env else None)
 
 class Failed(Exception): pass
 
