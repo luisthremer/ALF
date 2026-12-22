@@ -77,11 +77,6 @@ def verify_native(result, expected):
                 f"intrinsic demand mismatch for owner {i}")
 
 
-def refused_null(path, rc):
-    return (rc == 5 and (path / "exit").is_file() and (path / "exit").read_text().strip() == "5" and
-            "restart inventory: cannot continue from ./confout_0.g2:" in (path / "stderr").read_text())
-
-
 def measure(launch, score, tol_of, check, generators, save, stamped=lambda result, gen: {}):
     """One case: per generator a warm state and a host null, then four rounds with alternating generator order.
 
@@ -167,10 +162,7 @@ def benchmark(args, root, layout):
             save(dict(identity, parameters=case.edits, sweeps=count, generators=generators))
             rows, failures = measure(launch, times, tolerance, compare, generators, save,
                                      lambda result, gen: stamp(result, gen, args.exe))
-            if ("P", "null") in failures and refused_null(root / f"{name}-P-null", 5):
-                save(dict(generator="P", unavailable="Q4: refused half-wrap null, unranked"))
-            all_failures += [(name, *f) for f in failures
-                             if f != ("P", "null") or not refused_null(root / f"{name}-P-null", 5)]
+            all_failures += [(name, *f) for f in failures]
             for gen in generators:
                 valid = not any(f[0] == gen for f in failures)
                 save(dict(generator=gen, checked=valid, data=False))

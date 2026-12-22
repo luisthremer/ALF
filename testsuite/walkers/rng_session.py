@@ -496,6 +496,15 @@ def verify_gate(root, d, digest, a):
             "wrong correctness record, binary, commit or offload")
 
 
+def incomplete_repeat(root, d, digest):
+    """Only an already claimed repeat can be interrupted. Its claim remains spent."""
+    if (root / "repeat/finished.json").exists():
+        return False
+    marker = lock_dir(root, d) / f"b15-{digest}-repeat"
+    require(marker.is_file() and read(marker) == str(root / "repeat"), "missing repeat attempt")
+    return True
+
+
 def session(root, d, digest, a, stage):
     folder = lock_dir(root, d)
     dest = root / stage
@@ -508,7 +517,7 @@ def session(root, d, digest, a, stage):
             # Do not consume an attempt when the machine is already in use.
             monitor.require_idle(k.CPU_LIMIT)
         earlier = list(STAGES[:STAGES.index(stage)])
-        if stage == "profile" and not repeats(d, root / "run"):
+        if stage == "profile" and (not repeats(d, root / "run") or incomplete_repeat(root, d, digest)):
             earlier.remove("repeat")
         check_pins(root, a.pins, earlier)
         gate = None
@@ -525,7 +534,7 @@ def session(root, d, digest, a, stage):
             selected = repeats(d, root / "run")
             if stage == "repeat":
                 require(selected, "no repeat allowed")
-            elif selected:
+            elif "repeat" in earlier:
                 validate_session(root, d, digest, "repeat")
         claim(folder, digest, stage, dest)
         dest.mkdir()
@@ -724,6 +733,8 @@ def profiles(root, d, a, dest, watch, selected):
     for i, cell in enumerate(d["cells"]):
         profile_kernel(d, a, dest, cell, i, watch)
     for cell in d["production"]:
+        if cell["id"] in selected and "repeat" not in a.pins:
+            continue  # No sealed repeat warm state for this case.
         source = root / ("repeat" if cell["id"] in selected else "run")
         try:
             profile_production(d, a, dest, cell, source, watch)
@@ -767,25 +778,26 @@ def missing_profile(root, pins):
 def verify_inventory(root, d, digest, a):
     verify_gate(root, d, digest, a)
     selected = repeats(d, root / "run")
-    expected = [s for s in STAGES if s != "repeat" or selected]
-    # Unsealed profiles supply no evidence. Keep every independently sealed timing and
-    # require the exclusive attempt marker even if the deadline interrupted setup.
-    incomplete = missing_profile(root, a.pins)
-    if incomplete:
-        expected.remove("profile")
-        require(read(lock_dir(root, d) / f"b15-{digest}-profile") == str(root / "profile"),
-                "missing profile attempt")
+    incomplete = set()
+    if selected and incomplete_repeat(root, d, digest):
+        incomplete.add("repeat")
     pins = dict(a.pins)
-    if incomplete:
+    # A cap refusal leaves no profile directory or marker. A claimed attempt still has to match.
+    if missing_profile(root, pins):
+        incomplete.add("profile")
+        marker = lock_dir(root, d) / f"b15-{digest}-profile"
+        if marker.exists() or (root / "profile").exists() or "profile" in pins or seal_path(root, d, digest, "profile").exists():
+            require(marker.is_file() and read(marker) == str(root / "profile"), "missing profile attempt")
         pins.pop("profile", None)
+    expected = [s for s in STAGES if s not in incomplete and (s != "repeat" or selected)]
     check_pins(root, pins, expected)
     markers = {x.name for x in lock_dir(root, d).glob(f"b15-{digest}-*")}
     directories = {x.name for x in root.iterdir() if x.is_dir()}
     sessions = set(root.rglob("session*.json"))
-    if incomplete:
-        markers -= {f"b15-{digest}-profile", f"b15-{digest}-profile.sha"}
-        directories.discard("profile")
-        sessions.discard(root / "profile/session.json")
+    for stage in incomplete:
+        markers -= {f"b15-{digest}-{stage}", f"b15-{digest}-{stage}.sha"}
+        directories.discard(stage)
+        sessions.discard(root / stage / "session.json")
     require(markers == {f"b15-{digest}-{s}{ext}" for s in expected for ext in ("", ".sha")},
             "missing, extra or repeated session marker")
     require(directories == set(expected + ["schedules"]),
@@ -826,7 +838,7 @@ def check_timings(dest, rows, production):
 
 def attempts(root, d, selected, a):
     attempts = {}
-    for stage in (["run", "repeat"] if selected else ["run"]):
+    for stage in (["run", "repeat"] if selected and "repeat" in a.pins else ["run"]):
         dest = root / stage
         windows = load_windows(dest, selected if stage == "repeat" else all_ids(d))
         ks = [c for c in d["cells"] if c["id"] in windows and not windows[c["id"]].get("missing")
@@ -851,7 +863,7 @@ def assess(root, d, digest, a):
     windows = attempts(root, d, selected, a)
     incomplete = missing_profile(root, a.pins)
     # Kernel and production share attempt markers but use different row schemas.
-    report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if selected else None, windows)
+    report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if "repeat" in windows else None, windows)
     for i, cell in enumerate(d["cells"]):
         entry = report["cells"][cell["id"]]
         try:
@@ -901,6 +913,8 @@ def assess(root, d, digest, a):
         final_attempt = history[-1]
         profile, profile_errors = {}, {}
         try:
+            if cid in selected and "repeat" not in windows:
+                raise FileNotFoundError("incomplete repeat")
             if incomplete:
                 raise FileNotFoundError("missing profile completion")
             profile, profile_errors = profile_production(d, a, root / "profile", cell,
@@ -921,8 +935,6 @@ def assess(root, d, digest, a):
             if final_attempt["load"]:
                 reasons.append(final_attempt["load"])
                 status = "missing"
-            elif reasons and all("Q4:" in reason for reason in reasons):
-                status = "unavailable"
             if any(row.get("status") == "missing" and key.endswith("-"+route) for key, row in profile.items()):
                 reasons.append("missing profile")
                 status = "missing"
@@ -936,9 +948,14 @@ def assess(root, d, digest, a):
             if status == "valid":
                 entry.update(prod.summary(final_attempt["records"], route, valid))
     telemetry = {}
+    digests = dict(a.pins)
+    if selected and "repeat" not in windows:
+        telemetry["repeat"] = dict(status="incomplete")
+        digests["repeat"] = None
     for stage in ("correctness", "calibrate", *windows, "profile"):
         if stage == "profile" and incomplete:
             telemetry[stage] = dict(status="missing profile completion")
+            digests[stage] = None
             continue
         samples = k.monitor_samples(root / stage)
         if len(samples) < 2 and stage in ("run", "repeat", "profile"):
@@ -954,7 +971,7 @@ def assess(root, d, digest, a):
             telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
-                     stage_digests=dict(a.pins, profile=None) if incomplete else a.pins,
+                     stage_digests=digests,
                      coverage_assumption="independent repetitions, paired ranges include every observation")
     return report, full
 

@@ -21,10 +21,10 @@ def continuation(repo, exe, probe, demand, root):
         warm = run("warm", edits=dict(NSweep=10))
         host = run("host", previous=warm)
         bench.fixed_inputs(host, warm)
+        null = run("null", previous=warm, edits=dict(Nwrap=5))
+        bench.fixed_inputs(null, warm)
+        science.tolerance(host, null)
         if gen == "fortran":
-            null = run("null", previous=warm, edits=dict(Nwrap=5))
-            bench.fixed_inputs(null, warm)
-            science.tolerance(host, null)
             expected = bench.intrinsic(demand, 320)
             bench.verify_native(host, expected["22"])
             bench.verify_native(warm, expected["20"])
@@ -32,14 +32,12 @@ def continuation(repo, exe, probe, demand, root):
             science.expect_failure("wrong intrinsic demand", lambda: bench.verify_native(host, expected["22"]))
         else:
             assert host.initial == warm.published and len(host.initial) == 5
-            try:
-                null = run("null", previous=warm, edits=dict(Nwrap=5))
-            except ValueError:
-                assert bench.refused_null(root / "philoxnull", 5)
-                print("Q4: half-wrap null unavailable")
-            else:
-                bench.fixed_inputs(null, warm)
-                science.tolerance(host, null)
+            assert null.initial == warm.published
+            assert null.info.count("WARNING: restart Nwrap old=10 new=5") == 1
+            science.expect_failure("Nwrap plus changed U", lambda: run(
+                "refusal", previous=warm, edits=dict(Nwrap=5, ham_U=5.)))
+            assert (root / "philoxrefusal/exit").read_text().strip() == "5"
+            assert "restart inventory: cannot continue from" in (root / "philoxrefusal/stderr").read_text()
             for key, old, new in (("walker_id", "0", "1"), ("sweeps", "22", "4"), ("rng/position", "42560", "42561")):
                 path = host.path / "confout_0.g4"
                 raw = path.read_text()

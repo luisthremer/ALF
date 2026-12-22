@@ -307,7 +307,7 @@ def process_faults(cell, out, require_offload, reps=WARMUPS + PAIRS):
 def busy(samples, start, end):
     """Reason why the window [start,end] was not idle, or None. Never looks at a run time.
 
-    CPU covers the preceding interval. GPU covers the closed query interval."""
+    CPU covers the preceding interval. GPU includes overlapping queries and the right bracket."""
     ordered = sorted(samples, key=lambda s: s["ns"])
     before = [s for s in ordered if s["ns"] <= start]
     after = [s for s in ordered if s["ns"] >= end]
@@ -317,7 +317,7 @@ def busy(samples, start, end):
     if any(b["ns"] - a["ns"] > GAP_NS for a, b in zip(bracket, bracket[1:])):
         return "gap in the monitor log"
     # A query starting before the window can still see a PID inside it, even at equality.
-    gpu = [s for s in ordered if s["ns"] <= end and
+    gpu = [s for s in ordered if s["ns"] <= after[0]["ns"] and
            (not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or s["gpu_end_ns"] >= start)]
     if any(not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or
            not isinstance(s.get("gpu_pids"), list) for s in gpu):
@@ -471,7 +471,10 @@ def kernel_report(declared_path, first, second=None, windows=None):
         if head["faults"]:  # final: a repeat cannot remove a fault that is not load
             entry["reasons"] = head["faults"] + head["load"]
         elif head["load"] and len(tries) == 1:
-            entry["reasons"] = head["load"] + ["not repeated"]
+            if windows is not None:
+                entry.update(status="missing", reasons=head["load"] + ["incomplete repeat"])
+            else:
+                entry["reasons"] = head["load"] + ["not repeated"]
         elif last["faults"]:
             entry["reasons"] = last["faults"]
         elif last["load"]:

@@ -69,10 +69,6 @@ def controls(root):
         raise AssertionError("HDF5 set accepted by text reader")
     (root / "confout.manifest").write_text((root / "confout.manifest").read_text().replace("Temp_0", "../"))
     expect_failure("wrong set folder", lambda: copy_initial(root, root / "copy", 1))
-    (root / "stderr").write_text("ERROR: restart inventory: cannot continue from ./confout_0.g2: damaged")
-    (root / "exit").write_text("1")
-    assert not session.prod.bench.refused_null(root, 5)
-    print("Detected conflicting original exit")
     session.claim(root, "a"*64, "1", "first")
     try:
         session.claim(root, "a"*64, "1", "second")
@@ -113,6 +109,8 @@ def monitoring(root):
     samples[3]["cpu_percent"] = 0.
     samples[4]["gpu_pids"] = [17]
     assert "GPU" in k.busy(samples, 10**9, 4*10**9)
+    assert k.busy(samples, 10**9, 3_900_000_000) == "foreign GPU process"
+    assert not k.busy(samples, 10**9, 3*10**9)  # first right bracket is still clear
     samples[4]["gpu_pids"] = []
     samples[1]["cpu_percent"] = 10.
     assert "CPU" in k.busy(samples, 10**9, 4*10**9)
@@ -148,6 +146,7 @@ def monitoring(root):
     assert not k.busy(samples, 4_300_000_001, 5*10**9)
     samples[4]["gpu_pids"] = None
     assert "unreadable" in k.busy(samples, 4_050_000_000, 5*10**9)
+    assert "unreadable" in k.busy(samples, 10**9, 3_900_000_000)
     samples[4]["gpu_pids"] = []
     samples[4]["cpu_percent"] = 10.
     assert not k.busy(samples, 4*10**9+1, 5*10**9)
@@ -158,7 +157,7 @@ def monitoring(root):
     session.write(root / "stops.jsonl", dict(stop="GPU busy"))
     for name, rows in (("monitor", samples), ("windows", [
             dict(id="clean", start_ns=1, end_ns=500000000, partial=False),
-            dict(id="disturbed", start_ns=10**9, end_ns=4*10**9, partial=False)])):
+            dict(id="disturbed", start_ns=10**9, end_ns=3_900_000_000, partial=False)])):
         (root / f"{name}.jsonl").write_text("".join(json.dumps(row)+"\n" for row in rows))
     assert session.repeats(d, root) == ["disturbed", "unrun"]
     samples[4]["gpu_pids"] = []
@@ -273,6 +272,10 @@ def limits_test():
     for stage in ("run", "repeat", "profile"):
         expect_failure("over cap " + stage, lambda: guard.bound(stage, over))
     print("Detected calibrated estimate above each cap")
+    proxies = dict(host=3.4, **{"1": 119., "2": 13.6, "4": 13.6})
+    limits = guard.budgets({12: proxies, 16: proxies})
+    assert guard.bound("run", limits) == 54464
+    expect_failure("profile alone over cap", lambda: guard.bound("profile", limits))
 
 
 def streak_test(root):
@@ -399,6 +402,17 @@ def changed(path, contents):
 def sealed_faults(root, d, digest, a):
     dest = root / "run"
     case = dest / d["production"][0]["id"]
+    info = case / "P-null/info"
+    warning = "WARNING: restart Nwrap old=10 new=5"
+    for replacement in ("", warning+"0", warning+"\nWARNING: other", warning+"\n"+warning):
+        with changed(info, info.read_text().replace(warning, replacement)):
+            faults = session.production_attempt(d, a, dest, d["production"][0])[2]
+            assert "warning" in faults["P-null"]
+    print("Detected missing, wrong, extra and duplicate Nwrap warnings")
+    with changed(case / "P-null/exit", "5"):
+        faults = session.production_attempt(d, a, dest, d["production"][0])[2]
+        assert "wrong exit" in faults["P-null"]
+    print("Detected conflicting original exit")
     for file in (dest / "runs.jsonl", case / "runs.jsonl", dest / "runs/0/err", case / "F-warm/stderr",
                  case / "F-warm/exit", root / "calibrate/limits.json"):
         with changed(file, " " + file.read_text()):
@@ -474,6 +488,26 @@ def integration_test(root):
                 expect_failure("wrong published calibration digest before dispatch",
                                lambda: session.session(root, d, digest, a, stage))
             assert not (root / stage).exists()
+        if stage == "profile":
+            kernel, full = session.assess(root, d, digest, a)
+            assert kernel["cells"][k.IDS[1]]["profile"]["status"] == "missing"
+            assert all(row["status"] == "missing" for row in full["untimed"]["L4-mz1"].values())
+            assert len(full["attempts"]["L4-mz1"][0]["records"]) == 36
+            print("Detected unclaimed profile, retained timed attempts")
+            finished = root / "repeat/finished.json"
+            hidden = finished.with_suffix(".interrupted")
+            finished.rename(hidden)
+            try:
+                with patch.dict(a.pins), changed(root / "repeat/runs.jsonl", "{"):
+                    del a.pins["repeat"]
+                    kernel, full = session.assess(root, d, digest, a)
+                    assert all(t["stage_digests"]["repeat"] is None for t in (kernel, full))
+                    entry = kernel["cells"][k.IDS[0]]
+                    assert entry["status"] == "missing" and len(entry["attempts"]) == 1
+                    assert len(full["attempts"]["L4-mz1"][0]["records"]) == 36
+                    print("Detected incomplete repeat, ignored torn output and retained run")
+            finally:
+                hidden.rename(finished)
         with patch.object(session, "profiles", stopped_profile), patch.object(session.Watch, "before", kill_once), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             assert session.session(root, d, digest, a, stage) == (3 if stage == "profile" else 0)
@@ -491,7 +525,7 @@ def integration_test(root):
     for history in tables[1]["attempts"].values():
         for attempt in history:
             assert len(attempt["records"]) == 36
-            assert all(all("Q4:" in reason for reason in faults) for faults in attempt["faults"].values())
+            assert not any(attempt["faults"].values()), attempt["faults"]
     for item in tables[1]["untimed"].values():
         assert len(item) == 16 and all("error" not in row for row in item.values()), item
     assert all(t["stage_digests"] == a.pins for t in tables)

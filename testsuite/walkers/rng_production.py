@@ -1,6 +1,5 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 """Declared full simulations. Reconstruct the checks from the individual process directories."""
-from dataclasses import replace
 import json
 import re
 import tempfile
@@ -182,8 +181,6 @@ def inspect(args, cell, root, layout, binary, specs=None, warm=None, partial=Fal
             else:
                 require(row["initial"] == {}, "unexpected initial state")
             require((path / "exit").read_text().strip() == str(row["rc"]), "wrong exit record")
-            if key == "P-null" and previous and bench.refused_null(path, row["rc"]):
-                raise ValueError("Q4: refused half-wrap null, unranked")
             require(row["rc"] == 0 and "error" not in row, str(row.get("error", row["rc"])))
             opts = settings(spec["route"])
             result = science.inspect_run(args, path, layout, case, dict(case.edits, **spec["edits"]),
@@ -199,23 +196,6 @@ def inspect(args, cell, root, layout, binary, specs=None, warm=None, partial=Fal
         except ERRORS as exc:
             failures[key] = str(exc)
     return rows, runs, failures
-
-
-def control_tolerance(host, null):
-    """The two independent *fresh* starts encode their distinct q:nwrap in model_id.
-    Require that exact difference and identical bytes in every other checkpoint field.
-    No checkpoint is rewritten or supplied for continuation by this control.
-    """
-    def parts(raw, wrap):
-        lines = raw.splitlines(keepends=True)
-        require(lines[11].startswith(b"model_id "), "missing model identity")
-        model = bytes.fromhex(lines[11].split()[1].decode())
-        marker = f"q:nwrap=i:{wrap}\n".encode()
-        require(model.count(marker) == 1, "wrong fresh-control Nwrap")
-        return lines[:11], model.split(marker), lines[12:]
-
-    return science.tolerance(replace(host, states=[parts(x, 10) for x in host.states]),
-                             replace(null, states=[parts(x, 5) for x in null.states]))
 
 
 def comparisons(cell, runs, failures):
@@ -241,8 +221,7 @@ def comparisons(cell, runs, failures):
                             bad[route].append(f"{prefix}{route}: {exc}")
                 continue
             try:
-                check = control_tolerance if cell["phase"] == "correctness" and g == "P" else science.tolerance
-                tol = check(host, runs[g+"-null"])
+                tol = science.tolerance(host, runs[g+"-null"])
             except ERRORS as exc:
                 for route in ROUTES:
                     bad[route].append(f"{prefix}host null: {exc}")

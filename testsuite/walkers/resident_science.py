@@ -77,12 +77,38 @@ def differences(got, expected):
     return worst
 
 
+NWRAP_WARNING = "WARNING: restart Nwrap old=10 new=5"
+
+
+def checkpoint_parts(raw, wrap):
+    """Split the v2 identity at the exact Nwrap line, retaining every other byte."""
+    header, sep, rest = raw.partition(b"\nmodel_id ")
+    require(sep, "missing model identity")
+    encoded, _, payload = rest.partition(b"\n")
+    model = bytes.fromhex(encoded.decode())
+    marker = f"\nq:nwrap=i:{wrap}\n".encode()
+    require(model.count(b"\nq:nwrap=") == 1 and marker in model, "wrong checkpoint Nwrap")
+    return header, model.split(marker), payload
+
+
 def tolerance(host, null):
-    require(host.states == null.states, "the host null changed the field or RNG trajectory")
+    # Fresh and continued Philox pairs carry the two different stabilisation intervals.
+    left, right = host.states, null.states
+    if left[0].startswith(b"#ALF_RESTART 2\n"):
+        left = [checkpoint_parts(x, 10) for x in left]
+        right = [checkpoint_parts(x, 5) for x in right]
+    require(left == right, "the host null changed the field, RNG trajectory or model")
     pg = e2e.green_precision(host.path)
     require(pg and math.isfinite(pg[0]) and pg[0] >= 0, "missing or invalid host Precision Green mean")
-    differences(null, host)  # Require the full output inventory before measuring the null.
-    floor = e2e.null_level(host.path, null.path)
+    if NWRAP_WARNING in null.info:
+        # null_level also compares stderr. Exclude only the echo of the checked info line.
+        err = (null.path / "stderr").read_text().splitlines(keepends=True)
+        require("".join(line for line in err if line.strip() != NWRAP_WARNING) ==
+                (host.path / "stderr").read_text(), "unexpected half-wrap stderr")
+        floor = differences(host, null)  # Same numdiff argument order as null_level.
+    else:
+        differences(null, host)  # Require the full output inventory before measuring the null.
+        floor = e2e.null_level(host.path, null.path)
     require(floor is not None and math.isfinite(floor), "invalid host null")
     tol = e2e.tolerance_rule(pg[0], floor)
     print(f"{host.path.name} mean={pg[0]:.6g} null={floor:.6g} tolerance={tol:.6g}")
@@ -202,6 +228,11 @@ def inspect_run(args, path, layout, case, changes, width, ids, previous, disable
         mode = ("continue", source) if previous else ("fresh", "none")
         require(re.findall(r"(?m)^\s*RNG mode=(\w+)\s+input=([\w-]+)", info) == [mode],
                 f"{label}: unexpected RNG start or import")
+        expected = [NWRAP_WARNING] if previous and generator == "philox" and wrap == 5 else []
+        for source, text in (("info", info), ("stderr", (path / "stderr").read_text())):
+            warnings = [line.strip() for line in text.splitlines() if "warning" in line.lower()]
+            if source == "info" or warnings:
+                require(warnings == expected, f"{label}: missing or unexpected warning in {source}: {warnings}")
     verify_settings(info, case, changes)
     seeds = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
     require(seeds == (() if previous else ids), f"{label}: wrong restart or seed order {seeds}")
@@ -213,6 +244,10 @@ def inspect_run(args, path, layout, case, changes, width, ids, previous, disable
     if generator:
         require(manifest.exists() == (generator == "philox"), f"{label}: wrong restart format")
     states = ref.read_states(path, owners, case, layout, progress=progress, seeds=ids)
+    if previous and generator == "philox":
+        for old, new in zip(previous.states, states):
+            require(checkpoint_parts(old, 10)[1] == checkpoint_parts(new, wrap)[1],
+                    f"{label}: changed model identity on continuation")
     if manifest.exists():
         published = ref.restart.hashes(path, [manifest.name] + [r[0] for r in ref.restart.inventory(path).values()])
     else:
