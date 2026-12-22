@@ -268,6 +268,7 @@
         If (allocated(record%model_id)) source%model_id = record%model_id
       End Subroutine Stage_field_import
 
+
       !> @brief Read this file instead of confin_<id>: the one a restart set names.
       Subroutine Field_input_use_file(source, file, binary)
         Type(field_input_t), intent(inout) :: source
@@ -420,7 +421,7 @@
 !> Type Complex
 !> Initial field \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input)
+      Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input,algorithm)
 
         Implicit none
         Type(field_input_t), Intent(inout), optional :: input
@@ -432,6 +433,7 @@
         Complex (Kind=Kind(0.d0)), Dimension(:,:), Optional   :: Initial_field
         ! Several walkers per process: chain index (file number confin_<chain>) and number of chains (Chain_seed)
         Integer               , INTENT(IN   ), Optional :: chain, n_chains
+        Integer               , INTENT(IN   ), Optional :: algorithm   ! generator of a fresh stream
 
         ! LOCAL
         Integer                 :: IERR, SEED_IN, I, ISIZE, IRANK, irank_g
@@ -452,7 +454,8 @@
            If (allocated(input%words)) then
               Call move_alloc(input%saved%f,this%f)
               Call move_alloc(input%saved%restart_cache,this%restart_cache)
-              Call rng%restore(input%words,igroup,ich)
+              ! A Philox record has no words: its cursor is installed by the caller.
+              If (size(input%words)>0) Call rng%restore(input%words,igroup,ich)
               Deallocate(input%words)
               this%from_checkpoint = .true.
               return
@@ -493,7 +496,7 @@
                ENDIF
                endif
                ! Historically a fresh run restarts this seed line after model initialisation.
-               Call rng%fresh(SEED_IN, igroup, ich)
+               Call rng%fresh(SEED_IN, igroup, ich, algorithm)
                If (Present(Initial_field)) then
                   this%f = Initial_field
                else

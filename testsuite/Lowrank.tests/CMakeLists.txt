@@ -301,6 +301,11 @@ if(Python3_FOUND)
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
     set_tests_properties(restart-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart sets" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+    add_test(NAME restart-philox COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
+    set_tests_properties(restart-philox PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
   # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")

@@ -40,7 +40,7 @@ Module rng_selection_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Private
-  Public :: Rng_declare_settings, Rng_startup, Rng_write_info
+  Public :: Rng_declare_settings, Rng_requests_philox, Rng_startup, Rng_write_info
   Public :: rng_inventory_t, rng_support_t, rng_selection_t, Rng_select, Rng_agree, RNG_START, RNG_RESUME
 
   Integer, parameter :: RNG_START=1, RNG_RESUME=2
@@ -54,6 +54,7 @@ Module rng_selection_mod
 
   Type rng_support_t
      Logical :: fortran=.true., philox=.false., versioned=.false.
+     Character(128) :: philox_reason=''   ! why this configuration does not run with Philox
   End Type rng_support_t
 
   Type rng_selection_t
@@ -155,6 +156,7 @@ Contains
     If ((effective==RNG_FORTRAN .and. .not.support%fortran) .or. &
          & (effective==RNG_PHILOX .and. .not.support%philox)) then
        choice%reason = 'the selected RNG is unsupported for this execution'
+       If (effective==RNG_PHILOX .and. support%philox_reason/='') choice%reason = support%philox_reason
        return
     Endif
     choice%requested = request
@@ -185,14 +187,20 @@ Contains
     Endif
   End Subroutine Rng_agree
 
-  !> @brief Bind public startup to complete legacy checkpoints until versioned I/O is available.
-  !> @details Call only after validating all local records. The public capabilities are fixed,
-  !> including in experimental and device builds.
-  !> @details stored: the generator of a restart set; without it a continuation is from legacy files.
-  Subroutine Rng_startup(continuation,binary,choice,stored)
+  !> @brief Whether the acceleration file asks for Philox.
+  Logical Function Rng_requests_philox()
+    Rng_requests_philox = Accel_get_text('rng')=='philox'
+  End Function Rng_requests_philox
+
+  !> @brief The generator of a public run.
+  !> @details Call only after validating all local records. A continuation from legacy files is Fortran.
+  !> stored: the generator of a restart set. philox_refusal: empty if this build and configuration run
+  !> with Philox, else the reason they do not.
+  Subroutine Rng_startup(continuation,binary,choice,stored,philox_refusal)
     Logical, intent(in) :: continuation,binary
     Type(rng_selection_t), intent(out) :: choice
     Integer, intent(in), optional :: stored
+    Character(*), intent(in), optional :: philox_refusal
     Type(rng_inventory_t) :: inventory
     Type(rng_support_t) :: support
     Integer :: mode
@@ -208,6 +216,12 @@ Contains
        inventory = rng_inventory_t(2,stored,merge(RNG_FORTRAN_VERSION,RNG_PHILOX_VERSION,stored==RNG_FORTRAN), &
             & RNG_STATE_VERSION,.true.)
        support%versioned = .true.
+    Endif
+    If (present(philox_refusal)) then
+       ! Philox runs write restart sets, which carry the stream.
+       support%versioned = .true.
+       support%philox = philox_refusal==''
+       support%philox_reason = philox_refusal
     Endif
     Call Rng_select(Accel_get_text('rng'),inventory,mode,support,choice)
     Call Rng_agree(choice)

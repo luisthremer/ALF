@@ -358,11 +358,18 @@ Module Random_Wrap
      End Subroutine Stream_install
 
      !> @brief Initialise one stream from its fresh seed line.
-     Subroutine Stream_fresh(this, seed, parameter_group, logical_id)
+     !> @details algorithm: RNG_FORTRAN if absent. A Philox stream that was already drawn from starts again
+     !> at its first block, as the native generator does when its seed line is restarted.
+     Subroutine Stream_fresh(this, seed, parameter_group, logical_id, algorithm)
        Class(legacy_rng_t), intent(inout) :: this
        Integer, intent(in) :: seed, parameter_group, logical_id
+       Integer, intent(in), optional :: algorithm
+       Integer :: code
        Logical :: ok
-       Call this%seed(RNG_FORTRAN,seed,parameter_group,logical_id,ok)
+       code = RNG_FORTRAN
+       If (present(algorithm)) code = algorithm
+       If (code==RNG_PHILOX .and. this%algorithm==RNG_PHILOX .and. this%idle()) this%algorithm = 0
+       Call this%seed(code,seed,parameter_group,logical_id,ok)
        If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
      End Subroutine Stream_fresh
 

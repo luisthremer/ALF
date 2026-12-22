@@ -50,7 +50,7 @@ module set_random
 !
 !--------------------------------------------------------------------
 
-     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains,algorithm)
 
        
         Use Random_Wrap, only: legacy_rng_t
@@ -63,6 +63,7 @@ module set_random
         Character (LEN=64), Intent(IN) :: File_seeds
         Integer,  Intent(out) :: SEED_IN
         Integer,  Intent(in), Optional :: chain, n_chains   ! several walkers per process: see Chain_seed
+        Integer,  Intent(in), Optional :: algorithm         ! generator of the stream, native if absent
         Integer :: IERR, I, ISIZE, IRANK
         Type(legacy_rng_t), intent(inout) :: rng
         Integer, intent(in) :: igroup, id
@@ -72,7 +73,7 @@ module set_random
 
        If (present(chain)) then
           SEED_IN = Chain_seed(File_seeds, chain, n_chains)
-          Call rng%fresh(SEED_IN,igroup,id)
+          Call rng%fresh(SEED_IN,igroup,id,algorithm)
           return
        endif
        ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
@@ -91,7 +92,7 @@ module set_random
        ELSE
           CALL comm_recv(SEED_IN, 0, IRANK + 1024)
        ENDIF
-       Call rng%fresh(SEED_IN,igroup,id)
+       Call rng%fresh(SEED_IN,igroup,id,algorithm)
 
      end Subroutine Set_Random_number_Generator
 

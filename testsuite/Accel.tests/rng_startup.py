@@ -188,9 +188,10 @@ def main():
         auto = run("auto", "auto")
         explicit = run("explicit", "fortran")
         run("unknown", "fortran-extra", refuse="rng must be auto, fortran or philox", seeds=False)
-        run("disabled", "philox", refuse="Philox requires complete checkpoint support", seeds=False)
-        run("experimental", "philox", extra="allow_experimental = .true.\n",
-            refuse="Philox requires complete checkpoint support", seeds=False)
+        # Philox runs where a whole-run test covers it (restart_philox.py); continuous fields are not covered.
+        refused = dict(refuse="Philox is not tested with continuous", model=dict(Continuous=".true."), seeds=False)
+        run("disabled", "philox", **refused)
+        run("experimental", "philox", extra="allow_experimental = .true.\n", **refused)
         run("twice", "auto", extra='rng = "fortran"\n', refuse="is set twice", seeds=False)
         for key in ("rng_format", "configuration_import"):
             run(key, extra=f"{key} = 1\n", refuse=f"unknown setting {key}", seeds=False)

@@ -1,5 +1,14 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 `rng = "philox"` for runs on the CPU (#373)
+
+`rng = "philox"` in the acceleration file now runs in builds without a GPU backend, for discrete fields
+(vertex types 1 and 2) with sequential updates and global moves, with and without MPI, with any number of
+walkers. Such a run writes restart sets (`confout_<id>.g<G>` and `confout.manifest`) instead of
+`confout_<id>`; `out_to_in.sh` moves them as before, and `rng = "auto"` continues with Philox. Refused,
+with the reason: Langevin, HMC, global MALA, continuous fields, tempering, parallel parameter sets and
+GPU builds. The default stays the Fortran generator.
+
 ### 2026-12-22 A failed HDF5 append stops the run (#266)
 
 If a bin could not be appended to `data.h5` the run used to end successfully and to write the next

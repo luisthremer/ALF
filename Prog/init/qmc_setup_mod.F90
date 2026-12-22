@@ -85,7 +85,7 @@ Module qmc_setup_mod
   Use Random_Wrap, only: RNG_PHILOX
   Use Langevin_HMC_mod, only: Langevin_history_select, Langevin_cache_layout
   Use langevin_step_mod, only: Step_record_resolve, Step_record_import
-  Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
+  Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_requests_philox, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
@@ -109,8 +109,9 @@ Module qmc_setup_mod
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
-  Use device_path_mod, only: Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled, tempering_enabled
+  Use Random_wrap, only: RNG_PHILOX
+  Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
@@ -237,7 +238,7 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input)
+    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input, algorithm)
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: legacy_rng_t
       Type(Fields), intent(inout) :: nsigma
@@ -245,6 +246,7 @@ Module qmc_setup_mod
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
       Type(field_input_t), intent(inout), optional, target :: input
+      Integer, intent(in), optional :: algorithm   ! generator of the walker, native if absent
       Type(field_input_t), target :: local_input
       Type(field_input_t), pointer :: source
       Integer :: id, igroup, Seed_in
@@ -271,9 +273,9 @@ Module qmc_setup_mod
          ! fresh start from seeds (or a fixed one), which the saved state replaces; its initial field
          ! is not used.
          Call Read_scratch_seed(File_seeds,Seed_in,seeds_usable,chain,n_chains)
-         Call rng%fresh(Seed_in,igroup,id)
+         Call rng%fresh(Seed_in,igroup,id,algorithm)
       else
-         Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+         Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains,algorithm)
       endif
       !Write(6,*) Seed_in
 
@@ -285,10 +287,10 @@ Module qmc_setup_mod
               & //'but seeds is missing or unreadable: it got a fixed stream (parameter group ', igroup, ', walker ', id
       Endif
       if (allocated(Initial_field)) then
-         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
          deallocate(Initial_field)
       else
-         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
       endif
     end Subroutine Setup_fields
 
@@ -322,6 +324,9 @@ Module qmc_setup_mod
       Type(rng_state_t) :: stored(size(walkers))
       Logical :: ok
       Real(Kind=Kind(0.d0)), allocatable :: cache(:)
+      Integer :: n_philox, i
+      Logical :: philox
+      Character(128) :: refusal
 
       N_w = size(walkers)
       If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
@@ -386,7 +391,10 @@ Module qmc_setup_mod
             If (problem=='' .and. .not.seeds_usable) problem = 'a configuration import needs a readable seeds file'
          Enddo
       Endif
-      If (from_set) Call Check_equal_bins(problem)
+      ! Runs from a restart set and Philox runs publish sets.
+      philox = Rng_requests_philox() .and. .not.from_set
+      Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
+      If (n_philox/=0) Call Check_equal_bins(problem)
       If (from_set .and. described) then
          Do iw = 1, N_w
             Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
@@ -460,8 +468,8 @@ Module qmc_setup_mod
       If (import) then
          continuation = .false.
          Call Field_input_source(source(1),format_version,algorithm,binary)
-         Call Rng_startup(continuation,binary,decision)
-         decision%imported_format = format_version
+         Call Philox_check(N_op,described,refusal)
+         Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
          ! The steps belong to the old run. Every rank may remove the file.
          If (.not.Remove_path('Langevin_time_steps')) then
             Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
@@ -471,22 +479,23 @@ Module qmc_setup_mod
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Else
          Call Field_input_origin(source,continuation,binary)
+         Call Philox_check(N_op,described,refusal)
          If (from_set) then
-            Call Rng_startup(continuation,binary,decision,stored(1)%algorithm)
+            Call Rng_startup(continuation,binary,decision,stored(1)%algorithm,philox_refusal=refusal)
          Else
-            Call Rng_startup(continuation,binary,decision)
+            Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
          Endif
       Endif
-      If (from_set) Call Set_start(input_generation, walkers)
+      If (from_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)
       If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
          If (N_w == 1) then
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw), algorithm=decision%algorithm)
          else
             Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, &
-                 & source(iw))
+                 & source(iw), algorithm=decision%algorithm)
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
@@ -498,6 +507,30 @@ Module qmc_setup_mod
       Enddo
     end Subroutine Setup_walker_fields
 
+
+    !> @brief Why this build and configuration do not run with Philox; empty if they do.
+    !> @details Only what a whole-run test covers is opened (testsuite/Prog.tests/restart_philox.py).
+    Subroutine Philox_check(N_op, described, refusal)
+      Integer, intent(in) :: N_op
+      Logical, intent(in) :: described
+      Character(*), intent(out) :: refusal
+      Integer :: i
+
+      refusal = ''
+      If (Device_gpu_build()) then
+         refusal = 'Philox is not tested in GPU builds'
+      Else If (tempering_enabled .or. parallel_params_enabled) then
+         refusal = 'Philox is not tested with tempering or parallel parameter sets'
+      Else If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
+         refusal = 'Philox is not tested with Langevin, HMC or global MALA updates'
+      Else If (.not.described) then
+         refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
+      Endif
+      Do i = 1, N_op
+         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2) &
+              & refusal = 'Philox is not tested with continuous or four-component fields of type 3 and 4'
+      Enddo
+    End Subroutine Philox_check
 
     !> @brief A set is published by all parameter sets together: they need the same number of bins. Collective.
     Subroutine Check_equal_bins(problem)

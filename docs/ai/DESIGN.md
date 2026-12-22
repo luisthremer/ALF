@@ -313,8 +313,9 @@ sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
 - The acceleration setting `rng` accepts `auto`, `fortran` and `philox`. Fresh `auto` uses Fortran on
   every backend. Continuation uses the saved generator and complete state. Fail on conflict or
   incompatible inventories before advancing any owner. A generator request never implies an import.
-  Keep public execution on representable legacy Fortran checkpoints until B11. Refuse public Philox,
-  v2 and configuration-only import in the meantime. Preserve all capability refusals.
+  B11 opens Philox, v2 continuation and configuration-only import. Philox runs only where a whole-run
+  test covers it (`testsuite/Prog.tests/restart_philox.py`): CPU builds, discrete fields of types 1
+  and 2, sequential and global moves. Everything else is refused with its reason.
 - B8 must bind this payload to validated fields, caches and identity, with separate file format,
   algorithm, state version and Fortran runtime metadata. Legacy files cannot prove the originating
   runtime or a remapped identity. B11 must agree on the entire inventory before installation.

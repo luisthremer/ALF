@@ -82,7 +82,7 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  public :: Device_group_begin, Device_group_end, Device_group_tau, Device_finalize_walkers, Device_resident_requested
+  public :: Device_group_begin, Device_group_end, Device_group_tau, Device_finalize_walkers, Device_resident_requested, Device_gpu_build
   public :: Device_setup, Device_setup_stack, Device_retire, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
@@ -192,6 +192,14 @@ contains
     Call report_plan(file_info)
 #endif
   end Subroutine Device_setup
+
+  !> @brief Whether this is a build with a GPU backend.
+  Logical Function Device_gpu_build()
+    Device_gpu_build=.false.
+#ifdef ALF_GPU
+    Device_gpu_build=.true.
+#endif
+  End Function Device_gpu_build
 
   !> @brief Whether setup will check the experimental resident schedule.
   Logical Function Device_resident_requested()
