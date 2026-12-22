@@ -15,7 +15,7 @@ Continuing a Langevin run now requires its `Langevin_time_steps` file with exact
 positive step per MPI rank. Without it the run was started with the step from `parameters` and
 was therefore not an exact continuation; it is now refused. The file is now replaced together
 with the checkpoints of every bin (at the end of the run only, as before, with PARALLEL_PARAMS,
-where it is removed at the start), so a killed run leaves matching checkpoints and steps or no
+where it is removed before the first checkpoint), so a killed run leaves matching checkpoints and steps or no
 steps file.
 
 The file is read strictly: a blank line before a value, a second token or a trailing comma on a
@@ -24,8 +24,10 @@ line, lines beyond the number of ranks, and values that are zero, negative or no
 Two cases have no `Langevin_time_steps` and are refused: switching to Langevin from a warm-up with
 another update scheme (sequential, HMC or MALA), and a directory left by the first run of an older
 ALF that was killed. Use the configuration-only import (`Restart_import_configuration`, #373) for
-both once it is available; do not write the file by hand. If it was a later run, the file is left over from the run before and ALF
-cannot detect that: do not rely on such a continuation being exact, delete the file and import.
+both once it is available; do not write the file by hand.
+
+A later run of an older ALF that was killed leaves the step file of the run before. ALF cannot
+detect that. Do not rely on such a continuation being exact: delete the file and import.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 

@@ -78,6 +78,52 @@ def tempering_base():
         take(d / f'Temp_{g}', 0)
     return d
 
+def set_value(path, name, value):
+    text, n = re.subn(r'(?mi)^((?:\s*)%s\s*=\s*)[^\s!]+' % name, r'\g<1>%s' % value, path.read_text())
+    assert n, name
+    path.write_text(text)
+
+def start_fresh(d):     # keep only the inputs: the copied records and results are of another model
+    for f in d.rglob('*'):
+        if f.is_file() and f.name not in ('parameters', 'seeds'): f.unlink()
+
+def langevin_sets(d, **values):
+    """Both parameter sets (and the root parameters) use Langevin with continuous fields."""
+    for folder in ('', 'Temp_0', 'Temp_1'):
+        f = d / folder / 'parameters'
+        if not re.search(r'(?mi)^\s*Continuous\s*=', f.read_text()):
+            f.write_text(re.sub(r'(?mi)^(&VAR_Hubbard\s*\n)', r'\1Continuous = .T.\n', f.read_text(), count=1))
+        for name, value in ({'Langevin': '.T.', 'Sequential': '.F.', 'Continuous': '.T.', 'NSweep': '1'} | values).items():
+            if re.search(r'(?mi)^\s*%s\s*=' % name, f.read_text()): set_value(f, name, value)
+    assert re.search(r'(?mi)^\s*Continuous\s*=\s*\.T', (d / 'Temp_0' / 'parameters').read_text())
+
+def t_steps_cpumax(d):   # CPU_MAX stops all ranks of all parameter sets in the same bin
+    start_fresh(d)
+    langevin_sets(d, NSweep='50', CPU_MAX='0.0004')
+    why = accepted(d)
+    if not why and len((d / 'Langevin_time_steps').read_text().split()) != 2: why.append('history incomplete')
+    return why
+def t_steps_killed(d):   # killed before the first checkpoint: the unchanged confin files stay restartable
+    start_fresh(d)
+    langevin_sets(d, NBin='1')
+    if accepted(d): return ['setup run failed']
+    for g in (0, 1): take(d / f'Temp_{g}', 0)
+    before = (d / 'Langevin_time_steps').read_bytes()
+    langevin_sets(d, NSweep='2000000')
+    info = d / 'Temp_0' / 'info'
+    size = info.stat().st_size
+    p = sp.Popen(LAUNCH + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    end = time.time() + 40
+    while p.poll() is None and time.time() < end and info.stat().st_size == size:
+        time.sleep(0.01)
+    time.sleep(2)            # setup is done, the first bin takes far longer
+    running = p.poll() is None
+    if running: os.killpg(p.pid, signal.SIGTERM)
+    p.wait(timeout=30)
+    if not running or list(d.rglob('confout_*')): return ['the run was not inside its first bin']
+    if not (d / 'Langevin_time_steps').exists() or (d / 'Langevin_time_steps').read_bytes() != before:
+        return ['the history of the unchanged checkpoints is gone']
+    return []
 def t_valid(d):      return accepted(d)
 def t_unused(d):     # a record left in a parameter-set folder this run does not use
     (d / 'Temp_7').mkdir(); shutil.copy(d / 'Temp_0' / f'confin_0{SFX}', d / 'Temp_7' / f'confin_0{SFX}')
@@ -201,6 +247,17 @@ def s_killed(d):
         same = all((r / f.name).read_bytes() == f.read_bytes() for f in k.glob('confout_*') if f.suffix != '.h5')
         if same and (r / 'Langevin_time_steps').read_bytes() == history: return []
     return [f'history does not belong to the checkpoint after {n} bins']
+def s_cpumax(d):    # CPU_MAX stops all ranks in the same bin: the per-bin history must not hang
+    for f in d.glob('confin_*'): f.unlink()
+    (d / 'Langevin_time_steps').unlink()
+    (d / 'parameters').write_text(params('langevin').replace('NSweep = 2, NBin = 1',
+                                  'NSweep = 500, NBin = 1000000, CPU_MAX = 0.0004'))
+    why = accepted(d)
+    if why: return why
+    if len((d / 'Langevin_time_steps').read_text().split()) != NP: why.append('history incomplete')
+    if (d / 'RUNNING').exists(): why.append('RUNNING left')
+    if (d / 'Ener_scal').exists() and not 0 < bins_written(d) - 1 < 1000000: why.append('CPU_MAX did not stop it')
+    return why
 def s_blocked(d):   # the new history cannot be written: stop, keep the old pair, publish no checkpoint
     before = (d / 'Langevin_time_steps').read_bytes()
     (d / 'Langevin_time_steps.tmp').mkdir()
@@ -223,11 +280,13 @@ CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('b
          ('steps-valid', 'langevin', c_valid), ('steps-missing', 'langevin', s_missing),
          ('steps-extra', 'langevin', s_extra), ('steps-token', 'langevin', s_token),
          ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan),
-         ('steps-killed', 'langevin', s_killed), ('steps-blocked', 'langevin', s_blocked)]
+         ('steps-killed', 'langevin', s_killed), ('steps-blocked', 'langevin', s_blocked),
+         ('steps-cpumax', 'langevin', s_cpumax)]
 if a.tempering:
     start = tempering_base()
     CASES = [('tempering-valid', start, t_valid), ('tempering-unused', start, t_unused),
-             ('tempering-surplus', start, t_surplus)]
+             ('tempering-surplus', start, t_surplus), ('tempering-steps-cpumax', start, t_steps_cpumax),
+             ('tempering-steps-killed', start, t_steps_killed)]
 failed = 0
 for name, kind, fn in CASES:
     if a.only and name not in a.only: continue

@@ -35,7 +35,7 @@ Module fs_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
   Private
-  Public :: List_directory, Sync_path, Rename_path, Digest_start, Digest_add
+  Public :: List_directory, Sync_path, Rename_path, Remove_path, Digest_start, Digest_add
 
   Interface
      Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
@@ -50,6 +50,11 @@ Module fs_mod
        Character(kind=c_char), Intent(in) :: old(*), new(*)
        Integer(c_int) :: rc
      End Function c_rename
+     Function c_remove(path) Bind(C,name='remove') Result(rc)
+       Import :: c_char, c_int
+       Character(kind=c_char), Intent(in) :: path(*)
+       Integer(c_int) :: rc
+     End Function c_remove
      Function alf_fsync(path) Bind(C,name='alf_fsync') Result(rc)
        Import :: c_char, c_int
        Character(kind=c_char), Intent(in) :: path(*)
@@ -122,6 +127,17 @@ Contains
     Character(*), intent(in) :: old, new
     Rename_path = c_rename(trim(old)//c_null_char, trim(new)//c_null_char) == 0
   End Function Rename_path
+
+  !> @brief Remove a file. True if it is gone afterwards, also if another process removed it.
+  Logical Function Remove_path(path)
+    Character(*), intent(in) :: path
+    Logical :: there
+
+    Remove_path = c_remove(trim(path)//c_null_char) == 0
+    If (Remove_path) return
+    Inquire(file=trim(path), exist=there)
+    Remove_path = .not.there
+  End Function Remove_path
 
   !> @brief fsync of a file or folder.
   Logical Function Sync_path(path)

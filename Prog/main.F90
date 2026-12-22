@@ -153,9 +153,9 @@ Program Main
   Call Control_init(Group_Comm,walkers%report)
 
   ! The Langevin step history goes out with every checkpoint. PARALLEL_PARAMS groups do not reach the
-  ! checkpoints equally often, so there it is written at the end only and removed now (#373).
+  ! checkpoints equally often, so there it is written at the end only and removed before the first
+  ! checkpoint. Otherwise every rank reads the same &VAR_QMC and takes the CPU_MAX decision together.
   history_per_bin = get_Langevin() .and. .not. parallel_params_enabled
-  If (get_Langevin() .and. parallel_params_enabled) Call Langevin_history_invalidate()
 
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
@@ -203,6 +203,7 @@ Program Main
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      ! Continuous updates run with one walker per process
      If (history_per_bin) Call Langevin_history_prepare(walkers(1)%Langevin_HMC%get_Delta_t_running())
+     If (NBC == 1 .and. get_Langevin() .and. .not. history_per_bin) Call Langevin_history_invalidate()
      Do iw = 1, size(walkers)
         Call Walker_assert_ready(walkers(iw))
         If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &

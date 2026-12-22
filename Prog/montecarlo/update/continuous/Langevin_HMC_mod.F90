@@ -50,7 +50,7 @@
         Use cgr1_mod, only: CGR, CGR_workspace
         Use iso_fortran_env, only: output_unit, error_unit
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv, comm_barrier, comm_world
-        Use fs_mod, only: Rename_path
+        Use fs_mod, only: Rename_path, Remove_path
         Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
         Use accel_config_mod, only: ACCEL_STABLE
 
@@ -1116,24 +1116,16 @@
       End Subroutine Langevin_history_commit
 
       !> @brief For runs that write the history only at the end: no file may describe an older
-      !> checkpoint while this run replaces the checkpoints. Collective.
+      !> checkpoint once this run replaces one. Call it before the first checkpoint. No
+      !> communication: any rank may come first.
       Subroutine Langevin_history_invalidate()
-        If (comm_world_rank() == 0) Call Langevin_history_remove()
-        Call comm_barrier(comm_world())
+        Call Langevin_history_remove()
       End Subroutine Langevin_history_invalidate
 
       Subroutine Langevin_history_remove()
-        Integer :: unit, ios
-        Logical :: present
-
-        Inquire(file='Langevin_time_steps', exist=present)
-        If (.not.present) return
-        Open(newunit=unit, file='Langevin_time_steps', status='old', iostat=ios)
-        If (ios == 0) Close(unit, status='delete', iostat=ios)
-        If (ios /= 0) then
-           Write(error_unit,*) 'Cannot remove the old Langevin_time_steps'
-           Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        Endif
+        If (Remove_path('Langevin_time_steps')) return
+        Write(error_unit,*) 'Cannot remove the old Langevin_time_steps'
+        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       End Subroutine Langevin_history_remove
 
 !--------------------------------------------------------------------
