@@ -40,12 +40,18 @@ Delta_t_Langevin_HMC = 0.1
 """
 
 
-def run(binary, directory, *, previous=None, **options):
+def run(binary, directory, *, previous=None, edited=False, **options):
+    """edited: the confin is not the checkpoint as written, so its step record would name another file."""
     directory.mkdir(parents=True)
     (directory / "parameters").write_text(parameters(**options))
     (directory / "seeds").write_text("8752143\n")
     if previous is not None:
         shutil.copyfile(previous / "confout_0", directory / "confin_0")
+        # As a user does for a Langevin run: the step record goes with its checkpoint. An edited checkpoint
+        # has none; ALF then reads the step history the previous run wrote.
+        step = "Langevin_time_steps" if edited else "Langevin_step_0"
+        if (previous / step).is_file():
+            shutil.copyfile(previous / step, directory / step)
     with (directory / "stdout").open("w") as log:
         result = subprocess.run([str(binary)], cwd=directory, stdout=log,
                                 stderr=subprocess.STDOUT, timeout=30, check=False)
@@ -153,9 +159,9 @@ def cache_identity(binary, root):
                 block[1] = f"{int(lines[1])-1}\n"
                 block.pop()
             path.write_text(data)
-            reference = run(binary, folder / (kind+"-bare"), previous=source, coupling=coupling, **options)
+            reference = run(binary, folder / (kind+"-bare"), previous=source, edited=True, coupling=coupling, **options)
             path.write_text(data+"#restart_cache"+"".join(block))
-            candidate = run(binary, folder / kind, previous=source, coupling=coupling, **options)
+            candidate = run(binary, folder / kind, previous=source, edited=True, coupling=coupling, **options)
             # The HMC Ltau=0 validation pass already computes the first force from the
             # loaded fields. A corrupt block must cost no extra device pass or transfer.
             if hmc and not ltau:
@@ -185,9 +191,9 @@ def cache_identity(binary, root):
         block = cache.splitlines(keepends=True)
         block[3] = "5.2\n"
         path.write_text(fields)
-        reference = run(binary, folder / "bare", previous=source, **options)
+        reference = run(binary, folder / "bare", previous=source, edited=True, **options)
         path.write_text(fields + "#restart_cache" + "".join(block))
-        candidate = run(binary, folder / "corrupt", previous=source, **options)
+        candidate = run(binary, folder / "corrupt", previous=source, edited=True, **options)
         for name in ("confout_0", "Ener_scal", "Green_eq"):
             if (candidate / name).read_bytes() != (reference / name).read_bytes():
                 failures.append(f"{folder.name}/{name}")

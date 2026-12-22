@@ -1149,6 +1149,15 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS)")
   endif()
 endif()
 
+# The HDF5 cases of the restart tests read and edit files with this tool instead of h5py (#373).
+set(RESTART_H5TOOL "")
+if("${FLAG_LIST}" MATCHES "-DHDF5")
+  add_executable(restart-h5tool restart_h5tool.F90)
+  target_link_libraries(restart-h5tool ${LIB_LIST})
+  target_compile_options(restart-h5tool PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+  set(RESTART_H5TOOL "ALF_H5TOOL=${CMAKE_CURRENT_BINARY_DIR}/restart-h5tool")
+endif()
+
 # #373: the Langevin step record and every state an interrupted run can leave. PARALLEL_PARAMS builds run the
 # cases with Langevin in one, the other or both parameter sets on 2 and 4 ranks.
 if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
@@ -1172,7 +1181,7 @@ if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${args_373s})
     set_tests_properties(restart-steps PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart steps" TIMEOUT 900
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
   endif()
 endif()
 
@@ -1198,7 +1207,7 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS|TEMPERING)")
     add_test(NAME restart-import COMMAND ${PYTHON_EXECUTABLE_373I} ${CMAKE_CURRENT_SOURCE_DIR}/restart_import.py
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-fresh-words> ${args_373i})
     set_tests_properties(restart-import PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart import" TIMEOUT 900
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
   endif()
 endif()
 
@@ -1243,7 +1252,7 @@ if("${FLAG_LIST}" MATCHES "-DHDF5" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_test(NAME restart-append COMMAND ${PYTHON_EXECUTABLE_266} ${CMAKE_CURRENT_SOURCE_DIR}/restart_append.py
       ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${args_266})
     set_tests_properties(restart-append PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart append" SKIP_RETURN_CODE 77 TIMEOUT 600
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
   endif()
 endif()
 

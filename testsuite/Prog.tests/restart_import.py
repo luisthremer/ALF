@@ -7,6 +7,7 @@ continuation. A refused start changes no file except info and leaves no RUNNING.
 import argparse, hashlib, os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import h5mini
 import restart_fixtures as fx
 
 ap = argparse.ArgumentParser()
@@ -73,9 +74,10 @@ def record_name(i): return f'confin_{i}{SFX}'
 def stored(path):
     """(words, fields[t][op] = (re, im)) of a legacy record."""
     if SFX:
-        import h5py
-        with h5py.File(path) as h:
-            return list(map(int, h['seed'][:])), h['configuration'][:].tolist()
+        _, words = h5mini.values(path, 'seed')
+        extents, flat = h5mini.values(path, 'configuration')     # [time][operator][re, im]
+        pairs = [tuple(flat[i:i + 2]) for i in range(0, len(flat), 2)]
+        return words, [pairs[t * extents[1]:(t + 1) * extents[1]] for t in range(extents[0])]
     lines = path.read_text().splitlines()
     words = [int(x) for x in lines[0].replace(',', ' ').split()]
     rows = lines[1:lines.index('#restart_cache')] if '#restart_cache' in lines else lines[1:]
@@ -90,11 +92,9 @@ def fresh_reference_record(src, dst, i):
     """The legacy record a run would hold right after starting seed line NP-i: stored fields, fresh stream, no cache."""
     words = sp.run([WORDS, str(SEEDS[-NP:][NP - 1 - i]), '0', str(i)], capture_output=True, text=True, check=True).stdout.split()
     if SFX:
-        import h5py
         shutil.copy(src, dst)
-        with h5py.File(dst, 'r+') as h:
-            h['seed'][:] = [int(w) for w in words]
-            if 'restart_cache' in h: del h['restart_cache']
+        h5mini.tool('set', dst, 'seed', *words)
+        if '/restart_cache' in h5mini.dump(dst): h5mini.tool('remove', dst, 'restart_cache')
         return
     lines = src.read_text().splitlines()
     end = lines.index('#restart_cache') if '#restart_cache' in lines else len(lines)
@@ -114,7 +114,22 @@ def v2_record(src, dst, i, generator, **change):
     record.update(n_op=len(fields[0]), n_time=len(fields), configuration=fields)
     record.update(change)
     dst.unlink(missing_ok=True)
-    (fx.hdf_record if SFX else fx.text_record)(record, dst)
+    (hdf_record if SFX else fx.text_record)(record, dst)
+
+def hdf_record(record, path):
+    """restart_fixtures.hdf_record without h5py."""
+    out = []
+    for name, value in record.items():
+        if name == 'restart_version': out.append(('@' + name, 'int', (), [value])); continue
+        if isinstance(value, bytes): out.append((name, 'byte', (len(value),), list(value))); continue
+        kind = 'real' if name in ('rng/spare', 'configuration', 'restart_cache') else 'int'
+        extents, level = [], value
+        while isinstance(level, (list, tuple)):
+            extents.append(len(level)); level = level[0] if level else None
+        flat = [value]
+        for _ in extents: flat = [v for row in flat for v in row]
+        out.append((name, kind, tuple(extents), flat))
+    h5mini.create(path, out)
 
 def make_input(d, kind, variant):
     src = source(kind)
@@ -135,10 +150,7 @@ def results(d):
     for p in sorted(d.rglob('*')):
         if not p.is_file() or p.name in ('parameters', 'seeds') or p.name.startswith(('confin', 'info')): continue
         if p.suffix == '.h5':
-            import h5py
-            h = h5py.File(p); items = []
-            h.visititems(lambda n, o: items.append((n, o[()].tobytes())) if isinstance(o, h5py.Dataset) else None)
-            out[p.name] = items; h.close()
+            out[p.name] = h5mini.datasets(p)
         elif p.name.startswith('Langevin_step_'):     # the start line names the input, which differs by design
             out[p.name] = [l for l in p.read_text().splitlines() if not l.startswith('start ')]
         else:

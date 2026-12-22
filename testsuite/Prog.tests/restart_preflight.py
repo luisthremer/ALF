@@ -144,7 +144,10 @@ def refused(d, word):
 
 def accepted(d):
     rc, out = run(d)
-    return [] if rc == 0 else [f'rc={rc}: ' + ' | '.join(out.strip().splitlines()[-6:])]
+    if rc == 0: return []
+    lines = out.strip().splitlines()
+    first = [l for l in lines if any(w in l for w in ('ERROR', 'Error', 'error', 'severe', 'At line', 'forrtl'))][:8]
+    return [f'rc={rc}: ' + ' | '.join(first)[:900] + ' ... ' + ' | '.join(lines[-6:])[-600:]]
 
 def rec(i): return f'confin_{i}{SFX}'
 def c_valid(d):     return accepted(d)                                   # control

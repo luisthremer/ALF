@@ -283,7 +283,8 @@ contains
 
     do iw = 1, min(nw, size(lanes))
        if (.not.associated(lanes(iw)%report)) cycle
-       lanes(iw)%report%tau_count = lanes(iw)%report%tau_count+1
+       ! One event per pass: the callers hand out the displacements 0 .. Ltrot of a pass in turn.
+       if (nt==0) lanes(iw)%report%tau_count = lanes(iw)%report%tau_count+1
        if (with_eq) lanes(iw)%report%equal_count = lanes(iw)%report%equal_count+1
     end do
     call chosen_tau(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)

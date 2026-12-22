@@ -30,7 +30,8 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
 ! #373: the measurement slot counts one equal-time or time-displaced event per walker and call, before the
-! chosen variant runs; with_eq counts the equal-time measurements of a time-displaced call too.
+! chosen variant runs; with_eq counts the equal-time measurements of a time-displaced call too. A
+! time-displaced measurement is one pass, counted at its first call (displacement 0).
 Module progress_probe
   Use field_state_mod, only: field_view_t
   Use slot_measure_mod, only: Measure_workspace
@@ -83,7 +84,9 @@ Program progress_count
   Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 0, 1, 1, 1.d0, .false.)
   Call Measure_tau(measure, lanes(1:1), g(:,:,:,1:1), g(:,:,:,1:1), g(:,:,:,1:1), g(:,:,:,1:1), 1, 1, 1, &
        & phase(1:1), 0, 1, 1, 1.d0, .true.)
-  If (eq_calls/=2 .or. tau_calls/=2) Error stop 'the variant did not run'
+  ! The later displacements of a pass are not further measurements.
+  Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 1, 1, 1, 1.d0, .false.)
+  If (eq_calls/=2 .or. tau_calls/=3) Error stop 'the variant did not run'
   If (reports(1)%equal_count/=2 .or. reports(2)%equal_count/=2) Error stop 'equal-time count'
   If (reports(1)%tau_count/=2 .or. reports(2)%tau_count/=1) Error stop 'time-displaced count'
   Write(*,'(a)') 'PASS: progress count'

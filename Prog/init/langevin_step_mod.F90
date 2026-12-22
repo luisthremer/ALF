@@ -105,8 +105,9 @@ Contains
        step = saved(1)%step
        found = .true.
     Else
-       problem = record//' does not belong to '//input//'. Start a new run from the stored configuration with ' &
-            & //'Restart_import_configuration=.true., or remove the record if it belongs to another run.'
+       problem = record//' is damaged or does not belong to '//input//'. Start again from the confin of the ' &
+            & //'interrupted run, or start a new run from the stored configuration with ' &
+            & //'Restart_import_configuration=.true.'
     Endif
   End Subroutine Step_record_resolve
 
@@ -189,40 +190,50 @@ Contains
   End Subroutine File_digest
 
   !> @brief Parse a record: entries(1) the start of a run, entries(2) its last checkpoint.
-  !> @details ok is .false. for anything but the three lines written by Write_record.
+  !> @details ok is .false. for anything but the exact bytes Write_record writes: a copy that was cut
+  !> short or edited must not give another step.
   Subroutine Read_entries(path, entries, present, ok)
     Character(*), intent(in) :: path
     Type(entry_t), intent(out) :: entries(2)
     Logical, intent(out) :: present, ok
     Character(11), parameter :: label(2) = [Character(11) :: 'start ', 'checkpoint ']
     Integer, parameter :: width(2) = [6, 11]
-    Character(128) :: line
-    Integer :: unit, ios, i, k
+    ! magic, then label, digest, blank and step of 25 characters for each entry, then end
+    Integer, parameter :: length = len(magic)+1 + (6+42+1) + (11+42+1) + 4
+    Character(length) :: text
+    Character(25) :: field
+    Integer :: unit, ios, i, k, at, bytes
 
     ok = .false.
     Inquire(file=path, exist=present)
     If (.not.present) return
-    Open(newunit=unit, file=path, status='old', action='read', iostat=ios)
+    Open(newunit=unit, file=path, access='stream', form='unformatted', status='old', action='read', iostat=ios)
     If (ios/=0) return
-    Read(unit,'(a)',iostat=ios) line
-    ok = ios==0 .and. line==magic
+    Inquire(unit=unit, size=bytes)
+    If (bytes==length) Read(unit,iostat=ios) text
+    Close(unit)
+    If (bytes/=length .or. ios/=0) return
+    ok = text(1:len(magic)+1)==magic//new_line('a') .and. text(length-3:length)=='end'//new_line('a')
+    at = len(magic)+2
     Do i = 1, 2
        If (.not.ok) exit
-       Read(unit,'(a)',iostat=ios) line
        k = width(i)
-       ok = ios==0 .and. line(1:k)==label(i)(1:k)
+       ok = text(at:at+k-1)==label(i)(1:k) .and. text(at+k+16:at+k+16)==' ' .and. text(at+k+42:at+k+42)==new_line('a')
        If (.not.ok) exit
-       entries(i)%digest = line(k+1:k+16)
-       Read(line(k+17:),*,iostat=ios) entries(i)%step
-       ok = ios==0
+       entries(i)%digest = text(at+k:at+k+15)
+       field = text(at+k+17:at+k+41)
+       ! d.ddddddddddddddddde+ddd, as es25.17e3 writes a step that is not negative
+       ok = field(1:1)==' ' .and. verify(field(2:2),'0123456789')==0 .and. field(3:3)=='.' .and. &
+            & verify(field(4:20),'0123456789')==0 .and. field(21:21)=='E' .and. scan(field(22:22),'+-')==1 .and. &
+            & verify(field(23:25),'0123456789')==0
+       If (ok) then
+          Read(field,*,iostat=ios) entries(i)%step
+          ok = ios==0
+       Endif
        If (ok .and. entries(i)%digest/='none') ok = Is_finite(entries(i)%step) .and. entries(i)%step>0.d0 &
             & .and. verify(entries(i)%digest,'0123456789ABCDEF')==0
+       at = at+k+43
     Enddo
-    If (ok) then
-       Read(unit,'(a)',iostat=ios) line
-       ok = ios<0
-    Endif
-    Close(unit)
   End Subroutine Read_entries
 
   Subroutine Write_record()
@@ -232,6 +243,7 @@ Contains
     If (ios==0) Write(unit,'(a)',iostat=ios) magic
     If (ios==0) Write(unit,'(3a,es25.17e3)',iostat=ios) 'start ', start%digest, ' ', start%step
     If (ios==0) Write(unit,'(3a,es25.17e3)',iostat=ios) 'checkpoint ', last%digest, ' ', last%step
+    If (ios==0) Write(unit,'(a)',iostat=ios) 'end'
     If (ios==0) Flush(unit,iostat=ios)
     If (ios==0) Close(unit,iostat=ios)
     If (ios/=0) Call Stop_record('cannot write '//record//'.tmp')

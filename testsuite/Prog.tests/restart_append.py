@@ -4,11 +4,8 @@ usage: restart_append.py <ALF.out> [--mpiexec <mpiexec>] [--sets]
 --sets (PARALLEL_PARAMS build): two parameter sets, the fault in the second one only."""
 import argparse, os, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
-
-try:
-    import h5py
-except ImportError:
-    print('SKIP: h5py is not available'); sys.exit(77)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import h5mini
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n'); ap.add_argument('--sets', action='store_true')
@@ -54,9 +51,7 @@ for f in folders:
     for p in (first / f).glob('confout_*'): shutil.copy(p, p.with_name(p.name.replace('confout', 'confin')))
 
 faulty = folders[-1]
-with h5py.File(first / faulty / 'data.h5') as h:
-    targets = []
-    h.visititems(lambda n, o: targets.append(n) if isinstance(o, h5py.Dataset) and n.split('/')[-1] in ('obser', 'back', 'sign') else None)
+targets = [n for n, _, _ in h5mini.datasets(first / faulty / 'data.h5') if n.split('/')[-1] in ('obser', 'back', 'sign')]
 pick = [n for n in ('Ener_scal/obser', 'Ener_scal/sign', 'Green_eq/obser', 'Green_eq/back', 'Green_eq/sign', 'Green_tau/obser',
                     'Green_tau/sign') if n in targets]
 if len(pick) < 5: sys.exit(f'SETUP FAIL: datasets {targets}')
@@ -67,12 +62,7 @@ failed = 0
 for name in ['control'] + pick:
     d = TMP / name.replace('/', '-'); shutil.copytree(first, d)
     if name != 'control':
-        with h5py.File(d / faulty / 'data.h5', 'r+') as h:       # the dataset can not grow any more
-            old = h[name]
-            data, chunks, attrs = old[()], old.chunks, dict(old.attrs)
-            del h[name]
-            new = h.create_dataset(name, data=data, chunks=chunks, maxshape=data.shape)
-            new.attrs.update(attrs)
+        h5mini.tool('freeze', d / faulty / 'data.h5', name)    # the dataset can not grow any more
     before = checkpoints(d)
     rc, out = run(d)
     changed = sorted(k for k, v in checkpoints(d).items() if before.get(k) != v)

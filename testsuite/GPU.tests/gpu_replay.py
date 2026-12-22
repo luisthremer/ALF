@@ -279,6 +279,7 @@ def run_case(a, label, edits, env, expect, groups, record=None):
         prepare(d[k], a.start, e2e.null_edits(edits) if k == "null" else edits, groups)
         for w, s in zip(subdirs(d["warm"], groups), subdirs(d[k], groups)):
             copy_matching(w, s, "confout_*", lambda b: "confin_" + b[len("confout_"):])
+            copy_matching(w, s, "Langevin_step_*")    # a Langevin checkpoint needs the step record it was written with
     if not completed(e2e.run(a.exe, d["record"], dict(host, ALF_REPLAY="record"), a.mpiexec), d["record"], groups):
         return ["record run failed (see %s/stdout)" % d["record"]]
     for k in ("replay", "null"):

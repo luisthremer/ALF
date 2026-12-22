@@ -449,7 +449,8 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
   then check the same global uniqueness, coverage, format, encoding, generator, generation
   and bin agreement on compact metadata through `comm_mod`. Require identical sweeps and both
   measurement counts within each parameter group. Count scheduled measurement events, regardless
-  of sign or acceptance. Distinct groups can have different schedules. B11 must check each
+  of sign or acceptance: `equal_count` counts equal-time measurements (one per call of the measurement,
+  several per sweep), `tau_count` time-displaced passes (one per pass, however many displacements it has). Distinct groups can have different schedules. B11 must check each
   group's absolute counts against its schedule and committed bin provenance, even for one owner.
   Every rank participates in the same ordered status reductions even on local error.
   Agree on each stage before dependent collectives. For v2 verify every record against the

@@ -24,11 +24,13 @@ started with the step from `parameters` and was therefore not an exact continuat
 `Langevin_time_steps` is written as before, at the normal end of a run. In addition every Langevin walker
 keeps a small file `Langevin_step_<n>` beside `confout_<n>`, updated with every checkpoint, so that a killed
 run can be started again from its old `confin_<n>` or from its last `confout_<n>`. A record takes
-precedence over `Langevin_time_steps`. If it belongs to neither file the run is refused: import the
-configuration, or remove a record that does not belong to this run (also needed after an older ALF, which
-ignores records, ran in the folder, or if a `confin_<n>` of another run was copied in). The message reads
-`Langevin_step_<n> does not belong to confin_<n>. Start a new run from the stored configuration with
-Restart_import_configuration=.true., or remove the record if it belongs to another run.` Without a record `Langevin_time_steps` is used; it is read strictly:
+precedence over `Langevin_time_steps`. A record that is damaged or belongs to neither file refuses the run:
+`Langevin_step_<n> is damaged or does not belong to confin_<n>. Start again from the confin of the
+interrupted run, or start a new run from the stored configuration with Restart_import_configuration=.true.`
+Do not remove the record to get past this: the run would take the step of `Langevin_time_steps`, which can be
+that of an older run. A folder in which an older ALF, which ignores records, has run since, or which got a
+`confin_<n>` of another run, needs one of the two ways as well. Without a record `Langevin_time_steps` is used;
+it is read strictly:
 exactly one finite positive value per MPI rank, no blank lines, second tokens or trailing commas.
 
 A warm-up with another update scheme (sequential, HMC or MALA) and the killed first run of an older ALF

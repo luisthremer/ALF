@@ -73,7 +73,7 @@ Contains
     Logical :: saved(size(ieee_all)),trap,abrupt,gradual,previous
     Type(restart_record_t) :: legacy
     Character(16) :: problem
-    Integer :: ios
+    Integer :: ios, labels
 
     Allocate(before(k),after(k),words(k),stat=ios)
     Call require(ios==0,'allocate words')
@@ -175,7 +175,10 @@ Contains
        Call require(.not.allocated(record%cache) .and. .not.allocated(record%cache_id),'imported a cache')
        Call require(record%rng%logical_id==0 .and. record%rng%parameter_group==0,'owner')
        Call require(all(shape(record%field)==[3,4]),'field shape')
-       Write(*,'(a,i0,a,i0)') 'IMPORTED ',record%format_version,' ',merge(len(record%model_id),0,allocated(record%model_id))
+       ! A legacy record has no identity; len of an unallocated string is not defined, so no merge.
+       labels = 0
+       If (allocated(record%model_id)) labels = len(record%model_id)
+       Write(*,'(a,i0,a,i0)') 'IMPORTED ',record%format_version,' ',labels
        return
     Endif
     If (record%format_version==2) Call check_v2()

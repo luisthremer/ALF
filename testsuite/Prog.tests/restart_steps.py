@@ -4,6 +4,8 @@ usage: restart_steps.py <ALF.out> <out_to_in.sh> [--mpiexec <mpiexec>] [--sets] 
 --sets (PARALLEL_PARAMS build): two parameter sets with Langevin in set 0 only, set 1 only and both, 2 and 4 ranks."""
 import argparse, os, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import h5mini
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n')
@@ -71,11 +73,7 @@ def clean(d, keep_confout=False):
 def observables(d):
     """The weighted equal-time results: the step of the first forces pass enters their weight."""
     if (d / 'data.h5').exists():
-        import h5py
-        with h5py.File(d / 'data.h5') as h:
-            items = []
-            h.visititems(lambda n, o: items.append((n, o[()].tobytes())) if isinstance(o, h5py.Dataset) and n.startswith('Ener') else None)
-            return items
+        return h5mini.datasets(d / 'data.h5', 'Ener')
     return (d / 'Ener_scal').read_bytes()
 
 def bins_written(d):
@@ -129,13 +127,33 @@ def same(d, reference):
     if why: return why
     return [] if observables(d) == observables(reference) else [f'{d.name} differs from {reference.name}: wrong step']
 
+def files(d):
+    # info and, in a build from a git checkout, info_git are written by every start before any restart check.
+    return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob('*') if p.is_file() and p.name not in ('info', 'info_git')}
+
+def changes(before, after):
+    """One line per file that was created, removed or rewritten."""
+    out = [f'removed {n}' for n in before if n not in after] + [f'created {n} ({len(after[n])} bytes: {after[n][:120]!r})'
+                                                             for n in after if n not in before]
+    for n in before:
+        if n in after and before[n] != after[n]:
+            old, new = before[n], after[n]
+            at = next((i for i, (x, y) in enumerate(zip(old, new)) if x != y), min(len(old), len(new)))
+            out.append(f'changed {n}: {len(old)} -> {len(new)} bytes, first at {at}: {old[at:at+60]!r} -> {new[at:at+60]!r}')
+    return out
+
+def excerpt(out):
+    """The first lines that name an error, and the end of the output."""
+    lines = out.strip().splitlines()
+    first = [l for l in lines if any(w in l for w in ('ERROR', 'Error', 'error', 'severe', 'At line'))][:8]
+    return ' | '.join(first)[:900] + ' ... ' + ' | '.join(lines[-6:])[-500:]
+
 def refused(d, *words):
-    before = {p.name: p.read_bytes() for p in d.iterdir() if p.is_file() and p.name != 'info'}
+    before = files(d)
     rc, out = run(d)
-    after = {p.name: p.read_bytes() for p in d.iterdir() if p.is_file() and p.name != 'info'}
     why = [] if rc not in (0, None) else [f'rc={rc}']
-    if before != after: why.append('files changed')
-    why += [f'message lacks {w!r}: ' + out[-400:] for w in words if w not in out]
+    why += changes(before, files(d))
+    why += [f'message lacks {w!r}: ' + excerpt(out) for w in words if w not in out]
     return why
 
 def t_control():          # the test can see a wrong step
@@ -155,7 +173,7 @@ def t_after_start():      # W1, W2: new record written, no checkpoint yet
     for i in range(NP):
         new = records(d)[i].read_text().splitlines()
         old = records(s['first'])[i].read_text().splitlines()
-        records(d)[i].write_text('\n'.join(new[:2] + [old[2]]) + '\n')
+        records(d)[i].write_text('\n'.join(new[:2] + [old[2]] + new[3:]) + '\n')
         (d / f'Langevin_step_{i}.tmp').write_text('half a rec')
     steps_file(d, 0.5)
     return same(d, s[1])
@@ -177,7 +195,88 @@ def t_new_confin():       # W4: the checkpoint became confin: its own step, as a
 
 def t_between():          # W3: confout in place, record not yet: the new file is named by neither digest
     s = snapshots(); d = state('between', s[2], 'confout', record_from=s[1])
-    return refused(d, 'Langevin_step_', 'Restart_import_configuration', 'remove the record')
+    why = refused(d, 'Langevin_step_', 'Start again from the confin', 'Restart_import_configuration=.true.')
+    rc, out = run(d)
+    if 'remove the record' in out: why.append('the message offers to remove the record')
+    return why
+
+def t_way_confin():       # the first way out of that refusal, taken literally
+    s = snapshots(); d = state('way-confin', s[2], 'confout', record_from=s[1])
+    for i in range(NP): shutil.copy(conf(s['input'], 'confin', i), conf(d, 'confin', i))
+    steps_file(d, 0.5)
+    return same(d, s[1])
+
+def t_way_import():       # the second one: the step of the parameters, whatever the old files say
+    s = snapshots(); d = state('way-import', s[2], 'confout', record_from=s[1])
+    steps_file(d, 0.5)
+    (d / 'parameters').write_text(params().replace('&VAR_QMC\n', '&VAR_QMC\nRestart_import_configuration = .true.,\n'))
+    why = ok(d)
+    if why: return why
+    used = [float(r.read_text().splitlines()[1].split()[2]) for r in records(d)]
+    return [] if used == [0.1] * NP else [f'steps used: {used}']
+
+def t_damaged_bytes():    # every truncation of a good record, and edits of the step, are refused
+    s = snapshots(); d = state('damaged-bytes', s['input'], record_from=s[1])
+    good = records(d)[0].read_bytes()
+    lines = good.split(b'\n')
+    cases = {f'cut to {n}': good[:n] for n in range(len(good))}
+    cases['comma'] = good.replace(b'.', b',', 1)
+    cases['comma in the checkpoint'] = b','.join(good.rsplit(b'.', 1))
+    cases['a second value'] = good.replace(lines[1], lines[1] + b' 2.0')
+    cases['a line after end'] = good + b'x\n'
+    cases['an empty line after end'] = good + b'\n'
+    why = []
+    for name, text in cases.items():
+        records(d)[0].write_bytes(text)
+        bad = refused(d, 'Langevin_step_0')
+        if bad: why.append(f'{name}: {bad[0][:80]}')
+        if len(why) > 5: break
+    records(d)[0].write_bytes(good)
+    return why or same(d, s[1])
+
+def t_digest_tail():      # the digest covers the whole file, not only its beginning
+    s = snapshots(); d = state('digest-tail', s['input'], record_from=s[1])
+    f = conf(d, 'confin', 0)
+    data = bytearray(f.read_bytes())
+    if suffix(d): data += b' '                    # any change behind the first kilobytes
+    else:                                         # one decimal of a cached force behind the first kilobytes
+        at = data.index(b'.0', 1500) + 1
+        data[at:at+1] = b'1'
+    f.write_bytes(bytes(data))
+    return refused(d, 'does not belong to')
+
+def early_kill(d, ready):
+    """Start a run with a very long first bin and SIGKILL it once ready() holds."""
+    (d / 'parameters').write_text((d / 'parameters').read_text().replace('NSweep = 20', 'NSweep = 200000000'))
+    p = sp.Popen(launch(NP) + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+    end = time.time() + 30
+    while p.poll() is None and time.time() < end and not ready(): time.sleep(0.02)
+    time.sleep(0.3)
+    running = p.poll() is None
+    if running: os.killpg(p.pid, signal.SIGKILL)
+    p.wait(timeout=30)
+    clean(d, True)
+    return [] if running else ['the run was not inside its first bin']
+
+def t_previous():         # a rerun from the old confin, killed early, keeps the record of the last checkpoint
+    s = snapshots(); d = state('previous', s['input'], record_from=s[1])
+    before = records(d)[0].read_bytes()
+    why = early_kill(d, lambda: records(d)[0].read_bytes() != before)
+    if why: return why
+    r = state('previous-confin', s[1], 'confout')
+    for i in range(NP): shutil.copy(records(d)[i], records(r)[i])
+    reference = state('previous-reference', s[1], 'confout', record_from=s[1])
+    steps_file(r, 0.5)
+    why = ok(reference)
+    return why or same(r, reference)
+
+def t_import_killed():    # an import replaces the record with its first checkpoint, not before
+    s = snapshots(); d = state('import-killed', s['input'], record_from=s[1])
+    (d / 'parameters').write_text(params().replace('&VAR_QMC\n', '&VAR_QMC\nRestart_import_configuration = .true.,\n'))
+    before = [r.read_bytes() for r in records(d)]
+    why = early_kill(d, lambda: (d / 'RUNNING').exists() and 'RNG mode=import' in (d / 'info').read_text())
+    if why: return why
+    return [] if [r.read_bytes() for r in records(d)] == before else ['the record changed before the first checkpoint']
 
 def t_damaged():
     s = snapshots(); d = state('damaged', s['input'])
@@ -238,7 +337,9 @@ def t_not_langevin():
 
 CASES = {'control': t_control, 'before-start': t_before_start, 'after-start': t_after_start,
          'after-checkpoint': t_after_checkpoint, 'new-confin': t_new_confin, 'between': t_between,
-         'damaged': t_damaged, 'blocked': t_blocked, 'kill-old-confin': t_kill_old_confin,
+         'damaged': t_damaged, 'blocked': t_blocked, 'way-confin': t_way_confin, 'way-import': t_way_import,
+         'damaged-bytes': t_damaged_bytes, 'digest-tail': t_digest_tail, 'previous': t_previous,
+         'import-killed': t_import_killed, 'kill-old-confin': t_kill_old_confin,
          'kill-leftover': t_kill_leftover, 'kill-out-to-in': t_kill_out_to_in, 'kill-first-run': t_kill_first_run,
          'not-langevin': t_not_langevin}
 

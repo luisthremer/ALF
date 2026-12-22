@@ -109,6 +109,17 @@ for name, value in [('N_Global', '2'), ('N_Global_tau', '3'), ('Amplitude', '0.5
 for switch, name, value in [('Global_moves', 'N_Global', '2'), ('Global_tau_moves', 'N_Global_tau', '3')]:
     on = base_set | q(switch, '.T.')
     if identity(on | q(name, value)) == identity(on): bad.append(f'{switch}: {name}={value} does not change the identity')
+moves = base_set | {('VAR_Hubbard', 'Continuous'): '.T.'}
+for switch, names in [('Global_MALA_moves', ('N_Global_MALA_sweeps', 'Delta_t_MALA_global', 'Max_Force_MALA_global')),
+                      ('Sequential_MALA', ('Delta_t_MALA_sequential', 'Max_Force_MALA_sequential')),
+                      ('Global_tau_MALA_moves', ('N_Global_tau_MALA', 'Delta_t_MALA_global_tau',
+                                                 'Max_Force_MALA_global_tau'))]:
+    on = moves | q(switch, '.T.')
+    base_on = identity(on)
+    if base_on.startswith('RUN'): bad.append(f'{switch}: {base_on}'); continue
+    for name in names:
+        value = '3' if name.startswith('N_') else '0.05d0' if name.startswith('Delta') else '1.25d0'
+        if identity(on | q(name, value)) == base_on: bad.append(f'{switch}: {name}={value} does not change the identity')
 window = base_set | q('Global_tau_moves', '.T.')
 if identity(window | q('Nt_sequential_end', '2')) == identity(window): bad.append('Nt_sequential_end is ignored')
 cont = base_set | {('VAR_Hubbard', 'Continuous'): '.T.', ('VAR_QMC', 'Sequential'): '.F.'}
