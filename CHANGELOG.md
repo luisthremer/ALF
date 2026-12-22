@@ -14,7 +14,8 @@ A run directory that was accepted before is now refused if a parameter-set folde
 `confin_<n>` record this run has no walker for (for example left over from a run with more
 ranks or walkers), a name with a leading zero such as `confin_00`, both `confin_<n>` and
 `confin_<n>.h5`, or, with tempering, a record in a `Temp_<n>` folder the run does not use.
-Move these files away to continue. A refused start changes no file and leaves no `RUNNING`.
+Move these files away to continue. A refused start changes no input or output file and leaves no `RUNNING`;
+like every start it is logged in `info` (and, in a build from a Git checkout, `info_git`).
 A continuation no longer needs the `seeds` file. A model that draws random numbers in
 `Hamiltonian_set_nsigma` gets the same numbers as before from `seeds`; without that file it gets a
 fixed stream and ALF prints a warning.

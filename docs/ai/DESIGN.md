@@ -450,8 +450,14 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
   and bin agreement on compact metadata through `comm_mod`. Require identical sweeps and both
   measurement counts within each parameter group. Count scheduled measurement events, regardless
   of sign or acceptance: `equal_count` counts equal-time measurements (one per call of the measurement,
-  several per sweep), `tau_count` time-displaced passes (one per pass, however many displacements it has). Distinct groups can have different schedules. B11 must check each
-  group's absolute counts against its schedule and committed bin provenance, even for one owner.
+  several per sweep), `tau_count` time-displaced passes (one per pass, however many displacements it has). Distinct groups can have different schedules. "Check against its
+  schedule" means two checks. At every publication the writer requires each counter to equal the
+  value restored at its start plus what its own settings give for the bins it completed, computed
+  without the counters; a difference stops the run before anything of the set is written. A restart
+  requires record and manifest to agree, equal counts within a parameter group, no negative value,
+  `bins <= sweeps`, both measurement counts zero without sweeps, and at most two time-displaced
+  passes per sweep. `NSweep` and the measured slices may change between segments, so a restart
+  requires no more of the absolute values.
   Every rank participates in the same ordered status reductions even on local error.
   Agree on each stage before dependent collectives. For v2 verify every record against the
   committed manifest, including its length, content digest and progress. Reserve resources
