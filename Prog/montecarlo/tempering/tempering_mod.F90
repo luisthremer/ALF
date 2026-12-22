@@ -421,6 +421,8 @@ contains
               Enddo
            endif
         endif
+        ! No exchange step: nothing was accepted, the stored factorisations are rebuilt below.
+        TOGGLE = .false.
         DO N_count = 1,N_exchange_steps
            !  Set the partner rank on each core
            If (Irank == 0 ) then

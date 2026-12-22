@@ -895,3 +895,12 @@ rank, but only ranks of Langevin sets call it. Reproduce with a PARALLEL_PARAMS 
 The run hangs after the last bin. With Langevin in set 1 only, `Langevin_time_steps` is not written, and on 4
 ranks MPICH aborts in `MPI_Finalize` (unmatched message). All bins, checkpoints and `Langevin_step_<n>`
 records are written before. Found by the review of #373; present before it. Test: `restart_steps.py --sets`.
+
+## TE2. TEMPERING with `N_exchange_steps = 0` read an undefined variable (2026-12-22; class C; fixed)
+
+`Exchange_Step` (`Prog/montecarlo/tempering/tempering_mod.F90`) set `TOGGLE` only inside its loop over the
+exchange steps and tested it afterwards (with `Tempering_calc_det = .T.`). With `N_exchange_steps = 0` the
+stored factorisations were rebuilt or not depending on what the memory held; a build that checks for
+undefined variables stops there. Reproduction: a TEMPERING build with such checks (ifx `-check all`), Start_Tempering
+with `N_exchange_steps = 0` in the root `parameters`, `NSweep` at least `N_Tempering_frequency`. Older than #373.
+Fixed: `TOGGLE` starts as `.false.`, so the factorisations are rebuilt. Runs with exchange steps are unchanged.
