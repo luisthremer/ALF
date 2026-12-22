@@ -215,10 +215,22 @@ def t_generation():
         for which in ('confout.manifest', 'confout.manifest.previous'):
             d = segment(f'damaged_{what}_{which}', 'sequential_seeded', 1); ok(d)
             (d / which).write_text(content_)
-            before = sorted((f.name, f.read_bytes()) for f in d.glob('conf*'))
+            # Refused at the start: no bin reaches the measurement files either.
+            before = snapshot(d)
             rc, out = run(d)
             if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{what} {which}: rc={rc} {out[-300:]}')
-            if sorted((f.name, f.read_bytes()) for f in d.glob('conf*')) != before: bad.append(f'{what} {which}: files changed')
+            if snapshot(d) != before: bad.append(f'{what} {which}: files changed')
+    # A new Philox run publishes sets too. A run that writes plain checkpoints never reads these files.
+    for name, generator in (('damaged_philox', True), ('damaged_legacy', False)):
+        d = folder(name, 'sequential')
+        if generator: philox(d)
+        (d / 'confout.manifest').write_text('')
+        before = snapshot(d)
+        rc, out = run(d)
+        if generator:
+            if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{name}: rc={rc} {out[-300:]}')
+            if snapshot(d) != before: bad.append(f'{name}: files changed')
+        elif rc != 0 or (d / 'confout.manifest').read_text() != '': bad.append(f'{name}: rc={rc} {out[-300:]}')
     return bad
 
 def t_full_library():
@@ -356,7 +368,7 @@ def t_counter_checks():
     bad += refused('bins_over_sweeps', both(count(BINS, 2), count(SWEEPS, 1)), 'impossible counters')
     bad += refused('negative', count(EQUAL, -1), 'impossible counters')
     # bins is lowered too, so that only the rule named here is broken.
-    bad += refused('no_sweeps', both(count(BINS, 0), count(SWEEPS, 0), count(EQUAL, 4)), 'impossible counters')
+    bad += refused('no_sweeps', both(count(BINS, 0), count(SWEEPS, 0), count(EQUAL, 4), count(TAU, 0)), 'impossible counters')
     bad += refused('tau_over', both(count(BINS, 2), count(SWEEPS, 2), count(TAU, 5)), 'impossible counters')
     bad += refused('digest_tail', lambda d: (d / 'confin.manifest').write_text(
         re.sub(r'( [0-9A-F]{16})', r'\1ZZ', (d / 'confin.manifest').read_text())), 'damaged or incomplete')
