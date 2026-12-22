@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """#373: ALF.out continues a restart set exactly as it continues the legacy checkpoint of the same state.
-usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--only NAME ...]
+usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
 Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset)."""
 import argparse, os, shutil, signal, subprocess as sp, sys, tempfile
 from pathlib import Path
+import h5mini
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
-ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
 a = ap.parse_args()
 EXE, SEED, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed, a.out_to_in))
 NP = 2 if a.mpiexec else 1
 TMP = Path(a.keep or tempfile.mkdtemp(prefix='restart_sets_')); TMP.mkdir(exist_ok=True)
 os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
 NSWEEP = 6
+if a.h5tool: os.environ['ALF_H5TOOL'] = a.h5tool
 
 KINDS = {   # name -> (Continuous, VAR_QMC update settings)
     'sequential': (False, 'Sequential = .true., Ltau = 1'),
@@ -44,10 +46,12 @@ Nwrap = 5, NSweep = {NSWEEP}, NBin = 1, {qmc}{extra}
 /
 """
 
+SEEDS = '8752143\n6469788\n7345512\n5521091\n'
+
 def folder(name, kind, extra=''):
     d = TMP / name; d.mkdir()
     (d / 'parameters').write_text(params(kind, extra))
-    (d / 'seeds').write_text('8752143\n6469788\n7345512\n5521091\n')
+    (d / 'seeds').write_text(SEEDS)
     return d
 
 def run(d, exe=EXE, np=NP, timeout=90):
@@ -86,23 +90,11 @@ PROGRESS = ('generation', 'bins', 'sweeps', 'equal_count', 'tau_count', 'rng/pos
 def content(path):
     """A set record without what counts progress: a legacy checkpoint does not have it."""
     if path.suffix == '.h5':
-        import h5py
-        items = []
-        with h5py.File(path) as h:
-            def visit(n, o):
-                if isinstance(o, h5py.Dataset): items.append((n, o[()].tobytes()))
-                items.extend((n + '@' + k, repr(v)) for k, v in o.attrs.items() if k not in PROGRESS)
-            visit('', h); h.visititems(visit)
-        return sorted((n, v) for n, v in items if n.split('/')[-1] not in PROGRESS)
+        return sorted((n, v) for n, v in h5mini.dump(path).items() if n[1:] not in PROGRESS and n.split('@')[-1] not in PROGRESS)
     return [l for l in path.read_text().splitlines() if l.split(' ')[0] not in PROGRESS]
 
 def measurements(d):
-    if (d / 'data.h5').exists():
-        import h5py
-        items = []
-        with h5py.File(d / 'data.h5') as h:
-            h.visititems(lambda n, o: items.append((n, o[()].tobytes())) if isinstance(o, h5py.Dataset) else None)
-        return items
+    if (d / 'data.h5').exists(): return h5mini.datasets(d / 'data.h5')
     return sorted((p.name, p.read_bytes()) for p in d.iterdir() if p.name.endswith(('_scal', '_eq', '_tau')))
 
 def as_set(legacy, name, kind):
@@ -146,6 +138,9 @@ def t_chain(kind):
         got = manifest(d)
         if any(o['bins'] != str(leg) or o['sweeps'] != str(leg * NSWEEP) for o in got):
             bad.append(f'{kind} leg {leg}: counters {[(o["bins"], o["sweeps"]) for o in got]}')
+        # The sequential sweeps with Ltau = 1 measure the time-displaced functions once each.
+        if kind == 'sequential' and any(o['tau'] != str(leg * NSWEEP) for o in got):
+            bad.append(f'{kind} leg {leg}: time-displaced count {[o["tau"] for o in got]}')
         # The adaptive step travels in the set; no step record is written beside it.
         if kind == 'langevin' and any(f.stat().st_mtime > (d / 'confin.manifest').stat().st_mtime for f in d.glob('Langevin_step_*')):
             bad.append(f'{kind} leg {leg}: a step record was written')
@@ -165,8 +160,8 @@ def t_script_reads_alf():
     ok(d)
     return bad
 
-# The model description in info is written before any restart check, for legacy input too.
-def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*') if f.is_file() and f.name not in ('RUNNING', 'info'))
+# info (and info_git in a build from a Git checkout) log every start, also a refused one.
+def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*') if f.is_file() and f.name not in ('RUNNING', 'info', 'info_git'))
 
 def refused(name, change, *words, kind='sequential'):
     """A broken input stops with one message and changes nothing."""
@@ -200,6 +195,86 @@ def philox(d):
     (d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
     edit(d, '&VAR_QMC\n', "&VAR_QMC\nAccel_file = 'acceleration'\n")
 
+def count(field, value):
+    """Give the last owner line of confin.manifest another counter."""
+    def change(d):
+        lines = (d / 'confin.manifest').read_text().splitlines()
+        words = lines[-2].split(); words[field] = str(value); lines[-2] = ' '.join(words)
+        (d / 'confin.manifest').write_text('\n'.join(lines) + '\n')
+    return change
+
+def t_counter_checks():
+    """Counters no schedule can give are refused before anything is read further."""
+    BINS, SWEEPS, EQUAL, TAU = 8, 9, 10, 11
+    def both(*changes):
+        def change(d):
+            for c in changes: c(d)
+        return change
+    bad = []
+    if NP > 1: return bad      # walkers of one group must agree anyway; one line is enough for the values
+    bad += refused('bins_over_sweeps', both(count(BINS, 2), count(SWEEPS, 1)), 'impossible counters')
+    bad += refused('negative', count(EQUAL, -1), 'impossible counters')
+    bad += refused('no_sweeps', both(count(SWEEPS, 0), count(EQUAL, 4)), 'impossible counters')
+    bad += refused('tau_over', both(count(SWEEPS, 2), count(TAU, 5)), 'impossible counters')
+    return bad
+
+# Every place that measures: (parameters after NSweep, VAR_Model_Generic addition)
+WINDOW = ', LOBS_ST = 3, LOBS_EN = 8'
+PROJECTOR = 'Projector = .true., Theta = 0.5, '
+SCHEDULES = {
+    'seq_window': ('sequential', ', Ltau = 1' + WINDOW, ''),
+    'seq_ltau0': ('sequential', ', Ltau = 0', ''),
+    'seq_projector': ('sequential', '', PROJECTOR),
+    'seq_projector_end': ('sequential', ', Nwrap = 8', PROJECTOR),
+    'langevin_tau': ('langevin', ', Ltau = 1' + WINDOW, ''),
+    'langevin_projector': ('langevin', ', Ltau = 1', PROJECTOR),
+    'langevin_projector0': ('langevin', ', Ltau = 0', PROJECTOR),
+    'hmc_sweeps': ('hmc', ', N_HMC_sweeps = 3, Ltau = 0' + WINDOW, ''),
+    'hmc_tau': ('hmc', ', N_HMC_sweeps = 2, Ltau = 1' + WINDOW, ''),
+    'hmc_sequential': ('hmc', ', Sequential = .true., N_HMC_sweeps = 2, Ltau = 1', ''),
+    'hmc_mala': ('hmc', ', Global_MALA_moves = .true., N_Global_MALA_sweeps = 2, Ltau = 1, '
+                        'Delta_t_MALA_global = 0.1, Max_Force_MALA_global = 1.5', ''),
+    'mala_sweeps': ('mala', ', N_Global_MALA_sweeps = 3, Ltau = 1' + WINDOW, ''),
+    'mala_alone': ('mala', ', Sequential = .false., Ltau = 1', ''),
+    'mala_alone0': ('mala', ', Sequential = .false., Ltau = 0', ''),
+}
+
+def t_schedules():
+    """ALF.out compares its counters with its schedule before it publishes; every scheme passes that."""
+    bad = []
+    for name, (kind, qmc, model) in SCHEDULES.items():
+        d = TMP / f'sched_{name}'; d.mkdir()
+        text = params(kind).replace('NBin = 1', 'NBin = 2')
+        # A later entry wins in a namelist.
+        head, tail = text.split('&VAR_QMC\n')
+        text = head + '&VAR_QMC\n' + tail.replace('\n/\n', qmc + '\n/\n', 1)
+        text = text.replace('Checkerboard', model + 'Checkerboard')
+        (d / 'parameters').write_text(text)
+        (d / 'seeds').write_text(SEEDS)
+        try:
+            ok(d)
+            made = as_set(d, f'sched_{name}_set', kind)
+            adopt(d, made); shift(d); ok(d)
+            got = manifest(d)
+            if any(o['bins'] != '2' or o['sweeps'] != str(2 * NSWEEP) for o in got):
+                bad.append(f'{name}: counters {got}')
+        except Failed as e:
+            bad.append(f'{name}: {e}')
+    return bad
+
+def t_miscount():
+    """A counter that differs from the schedule stops the publication; no manifest is written."""
+    d = TMP / 'miscount'; shutil.copytree(TMP / 'sequential_legacy', d)
+    shift(d)
+    launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
+    p = sp.run(launch + [SEED, 'miscount'], cwd=d, capture_output=True, text=True, timeout=90)
+    out = p.stdout + p.stderr
+    bad = []
+    if p.returncode == 0: bad.append('miscount: rc=0')
+    if 'differ from the schedule' not in out: bad.append('miscount: no message: ' + out.strip()[-300:])
+    if list(d.glob('confout*')): bad.append(f"miscount: written: {[f.name for f in d.glob('confout*')]}")
+    return bad
+
 def t_import():
     """A configuration import takes its fields from a set and writes legacy checkpoints."""
     d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
@@ -215,7 +290,8 @@ def t_import():
     return bad
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS]
-TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('import', t_import)]
+TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
+          ('miscount', t_miscount), ('schedules', t_schedules), ('import', t_import)]
 
 failures = []
 for name, test in TESTS:

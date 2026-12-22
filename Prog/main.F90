@@ -222,7 +222,7 @@ Program Main
              & walkers(iw)%parameter_group)
      Enddo
      If (Set_writes_v2()) then
-        Call Set_publish_walkers(walkers)
+        Call Set_publish_walkers(walkers, NBC)
      Else If (get_Langevin()) then
         Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
      Endif

@@ -40,10 +40,14 @@ Program restart_seed
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:)
   Integer :: nbins, unit
+  Character(16) :: argument
 
   Call QMC_init(walkers,nbins)
-  Call Set_start(0)
-  Call Set_publish_walkers(walkers)
+  Call Set_start(0,walkers)
+  ! 'miscount': one time-displaced pass more than the schedule of a run without bins has.
+  Call get_command_argument(1,argument)
+  If (argument=='miscount') walkers(1)%report%tau_count = walkers(1)%report%tau_count+1
+  Call Set_publish_walkers(walkers,0)
   ! Nothing was measured, so there is nothing to finalize but the run marker and MPI.
   Call comm_barrier(comm_world())
   Open(newunit=unit, file='RUNNING', status='unknown')

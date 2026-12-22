@@ -271,9 +271,13 @@ if(Python3_FOUND)
       string(REPLACE ";" " " sets_mpirun "${LOWRANK_MPIRUN}")
       set(sets_launcher --mpiexec "${sets_mpirun}")
     endif()
+    set(sets_h5tool "")
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      set(sets_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
+    endif()
     add_test(NAME restart-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_sets.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
     set_tests_properties(restart-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart sets" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()

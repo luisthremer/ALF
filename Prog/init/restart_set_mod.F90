@@ -21,7 +21,9 @@ Module restart_set_mod
   Use program_variant_mod, only: Tempering_folder
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
-  Use QMC_runtime_var, only: get_Langevin
+  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_sequential, get_Global_MALA_moves, get_N_HMC_sweeps, &
+       &                     get_N_Global_MALA_sweeps, get_NSweep, get_Ltau, get_LOBS_ST, get_LOBS_EN
+  Use Hamiltonian_main, only: Ltrot
   Implicit none
   Private
   Public :: Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
@@ -43,6 +45,8 @@ Module restart_set_mod
   Integer, save :: generation = 0
   Character(:), allocatable, save :: model_id, cache_id
   Integer, save :: cache_length = 0
+  ! bins, sweeps, equal_count and tau_count of each walker of this process when it started.
+  Integer(int64), allocatable, save :: at_start(:,:)
 
 Contains
 
@@ -62,12 +66,106 @@ Contains
   End Subroutine Set_identity
 
   !> @brief From now on checkpoints are restart sets, numbered above that of the input.
-  Subroutine Set_start(input_generation)
+  !> @details walkers hold the counters restored from the input, from which the schedule of this run counts on.
+  Subroutine Set_start(input_generation, walkers)
     Integer, intent(in) :: input_generation
+    Type(qmc_walker_t), intent(in) :: walkers(:)
+    Integer :: iw
+
+    If (allocated(at_start)) Deallocate(at_start)
+    Allocate(at_start(4,size(walkers)))
+    Do iw = 1, size(walkers)
+       Associate(r=>walkers(iw)%report)
+         at_start(:,iw) = [r%bins, r%sweeps, r%equal_count, r%tau_count]
+       End associate
+    Enddo
     write_v2 = .true.
     first = .true.
     generation = input_generation
   End Subroutine Set_start
+
+  ! Number of the slices first..last at which equal-time observables are measured.
+  Integer(int64) Function Measured(first, last)
+    Integer, intent(in) :: first, last
+    Measured = max(0, min(last,get_LOBS_EN()) - max(first,get_LOBS_ST()) + 1)
+  End Function Measured
+
+  !> @brief Equal-time measurements and time-displaced passes of one walker per sweep, from the settings alone.
+  !> @details One line per place that measures (Sweep_up/down, the forces pass, Tau_m/Tau_p), in the order of
+  !> the sweep in main. A schedule change that is not repeated here stops the next publication.
+  Subroutine Sweep_schedule(equal, tau)
+    Integer(int64), intent(out) :: equal, tau
+    Integer(int64) :: forces
+    Logical :: continuous
+
+    forces = Measured(1,Ltrot)
+    continuous = get_Langevin() .or. get_HMC()
+    equal = 0
+    tau = 0
+    If (get_Langevin()) then
+       If (get_Ltau()==1) then
+          Call Pass()
+       Else
+          equal = equal+forces
+       Endif
+    Endif
+    If (get_HMC()) then
+       ! Between the trajectories of a sweep, and after the last one unless the sequential sweep follows.
+       equal = equal+max(get_N_HMC_sweeps()-1,0)*forces
+       If (.not.get_sequential()) then
+          If (get_Ltau()==1) then
+             Call Pass()
+          Else
+             equal = equal+forces
+          Endif
+       Endif
+    Endif
+    If (get_Global_MALA_moves()) then
+       equal = equal+max(get_N_Global_MALA_sweeps()-1,0)*forces
+       If (.not.get_sequential()) then
+          If (get_Ltau()/=1 .or. .not.get_HMC()) equal = equal+forces
+          If (get_Ltau()==1) Call Pass()
+       Endif
+    Endif
+    If (get_sequential()) then
+       equal = equal+forces+Measured(0,Ltrot-1)
+       If (get_Ltau()==1) Call Pass()
+    Endif
+
+  Contains
+
+    ! A time-displaced pass; with continuous fields it also measures the equal-time observables.
+    Subroutine Pass()
+      tau = tau+1
+      If (continuous) equal = equal+forces
+    End Subroutine Pass
+
+  End Subroutine Sweep_schedule
+
+  !> @brief Stop before anything is written if a counter is not what the schedule of this run gives after
+  !> bins_done bins. Collective over the world.
+  Subroutine Check_counters(walkers, bins_done)
+    Type(qmc_walker_t), intent(in) :: walkers(:)
+    Integer, intent(in) :: bins_done
+    Integer(int64) :: per_equal, per_tau, sweeps, expected(4)
+    Integer :: iw, wrong, n_wrong
+
+    Call Sweep_schedule(per_equal,per_tau)
+    sweeps = int(bins_done,int64)*get_NSweep()
+    wrong = 0
+    Do iw = 1, size(walkers)
+       Associate(r=>walkers(iw)%report)
+         expected = at_start(:,iw)+[int(bins_done,int64), sweeps, sweeps*per_equal, sweeps*per_tau]
+         If (any(expected/=[r%bins, r%sweeps, r%equal_count, r%tau_count])) then
+            wrong = 1
+            Write(error_unit,'(a,4(1x,i0),a,4(1x,i0))') 'restart set: bins, sweeps, equal and tau counts', &
+                 & r%bins, r%sweeps, r%equal_count, r%tau_count, ', schedule', expected
+         Endif
+       End associate
+    Enddo
+    Call comm_allreduce_sum_i4(wrong,n_wrong,comm_world())
+    If (n_wrong/=0) Call Stop_set('the progress counters of a walker differ from the schedule of this run')
+  End Subroutine Check_counters
 
   Logical Function Set_writes_v2()
     Set_writes_v2 = write_v2
@@ -199,6 +297,13 @@ Contains
     Do i = 1, size(owners)
        If (.not.ok) exit
        Associate(o=>owners(i))
+         ! What a schedule can give, whatever NSweep and the measured slices were in each earlier segment: a
+         ! sweep has at most two time-displaced passes.
+         If (min(o%bins,o%sweeps,o%equal_count,o%tau_count)<0 .or. o%bins>o%sweeps .or. &
+              & (o%sweeps==0 .and. max(o%equal_count,o%tau_count)>0) .or. o%tau_count-o%sweeps>o%sweeps) then
+            problem = 'confin.manifest has impossible counters'
+            return
+         Endif
          ok = o%group>=0 .and. o%id>=0 .and. o%id<n_per_group .and. o%group<n_owners/n_per_group .and. o%generation>0
          If (.not.ok) exit
          j = o%group*n_per_group+o%id
@@ -253,14 +358,16 @@ Contains
   !> @brief Publish the checkpoints of this process as part of one set. Collective over the world.
   !> @details Each walker's restart_cache is what the legacy checkpoint would hold; a Langevin set gets the
   !> adaptive step appended.
-  Subroutine Set_publish_walkers(walkers)
+  Subroutine Set_publish_walkers(walkers, bins_done)
     Type(qmc_walker_t), intent(inout) :: walkers(:)
+    Integer, intent(in) :: bins_done
     Type(restart_record_t) :: records(size(walkers))
     Type(restart_target_t) :: targets(size(walkers))
     Integer :: iw, i, n
     Logical :: ok
 
     If (.not.allocated(model_id)) Call Stop_set('this Hamiltonian does not describe itself')
+    Call Check_counters(walkers,bins_done)
     Do iw = 1, size(walkers)
        Associate(w=>walkers(iw), r=>records(iw), t=>targets(iw))
          Call Walker_assert_ready(w)

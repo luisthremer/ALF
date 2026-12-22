@@ -474,7 +474,7 @@ Module qmc_setup_mod
             Call Rng_startup(continuation,binary,decision)
          Endif
       Endif
-      If (from_set) Call Set_start(input_generation)
+      If (from_set) Call Set_start(input_generation, walkers)
       If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
