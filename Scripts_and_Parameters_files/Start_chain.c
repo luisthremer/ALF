@@ -10,22 +10,22 @@ submit_entry() (
   fi
   cd "$Dir" || exit 1
 
-  # Run the restart script from this run directory before launching ALF.
-  if [ -f out_to_in_temper.sh ]; then
-    bash ./out_to_in_temper.sh || exit 1
-  elif [ -f out_to_in.sh ] && ! ls Temp_*/confout_[0-9]* >/dev/null 2>&1; then
-    bash ./out_to_in.sh || exit 1
-  else
-    # A first run or prepared input needs no move. Ignore logs and temporary files.
-    for f in confout.manifest out_to_in.pending confout_[0-9]* Temp_*/confout_[0-9]*; do
-      [ -e "$f" ] || continue
-      case "$f" in
-        confout.manifest|out_to_in.pending) ;;
-        *) echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.g[0-9]+)?(\.h5)?$' || continue ;;
-      esac
-      echo "job: $f needs the matching out_to_in script (Temp_*: out_to_in_temper.sh) in this directory" >&2
-      exit 1
-    done
+  # Published sets continue directly. Only plain checkpoints need a script.
+  if [ ! -e confout.manifest ] && [ ! -L confout.manifest ]; then
+    if [ -f out_to_in_temper.sh ]; then
+      bash ./out_to_in_temper.sh || exit 1
+    else
+      for f in Temp_*/confout_[0-9]* confout_[0-9]*; do
+        [ -e "$f" ] || continue
+        echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.h5)?$' || continue
+        case "$f" in
+          confout_*) [ ! -f out_to_in.sh ] || break ;;
+        esac
+        echo "job: $f needs the matching out_to_in script (Temp_*: out_to_in_temper.sh) in this directory" >&2
+        exit 1
+      done
+      if [ -f out_to_in.sh ]; then bash ./out_to_in.sh || exit 1; fi
+    fi
   fi
 
   for ((i=1; i<14; i++)); do

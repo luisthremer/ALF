@@ -1301,7 +1301,7 @@ if("${FLAG_LIST}" MATCHES "-DHDF5" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
   endif()
 endif()
 
-# #373: out_to_in with version 2 sets, both directions, killed after every file operation.
+# #373: out_to_in moves only plain checkpoints. Trap even the first attempted move of a set.
 find_program(PYTHON_EXECUTABLE_373O NAMES python3)
 find_program(BASH_EXECUTABLE_373O NAMES bash)
 if(PYTHON_EXECUTABLE_373O AND BASH_EXECUTABLE_373O)

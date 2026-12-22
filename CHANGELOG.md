@@ -1,49 +1,56 @@
 # Log of backward compatibility changes and critical bugs
 
-### 2026-12-22 Before restarting an existing run (#373)
+### 2026-12-22 Restart sets continue in place (#373)
 
-**Replace the restart script in every existing run directory**, including directories listed in
-`Sims`. Copy the appropriate file from `Scripts_and_Parameters_files/` into the run root.
+**Starting ALF again in a folder with `confout.manifest` always continues that run.**
+For a fresh simulation use a new folder. Philox runs and runs continuing a restart set publish
+one checkpoint for all walkers at each completed bin. Start ALF directly, with no script.
+Even if older plain inputs remain after an import, the published set takes precedence.
+If the manifest or any file it names fails validation, ALF stops. It never silently selects
+a backup or starts over.
 
-| Run | File to copy | Command before starting ALF |
-|---|---|---|
-| Serial or MPI with one parameter set | `Start/out_to_in.sh` | `bash ./out_to_in.sh` |
-| Parallel tempering | `Start_Tempering/out_to_in_temper.sh` | `bash ./out_to_in_temper.sh` |
-| Parallel parameter sets | `Start_PP/out_to_in_temper.sh` | `bash ./out_to_in_temper.sh` |
+Keep `confout.manifest` in the run root with every listed `confout_<id>.g<G>` file
+(add `.h5` for HDF5). Here `id` is the walker number and `G` the generation. Leave files
+in their original `Temp_<n>` folders where applicable. A higher number can mark an unfinished
+write. Never mix runs or repack checkpoints. The manifest checks sizes and contents and
+has no run identifier.
 
-An old script can return success while leaving the new checkpoints untouched. ALF refuses a fresh
-start if it finds `confout.manifest` without restart input. If older input still exists, skipping the
-move can repeat bins from that input. Use a separate directory for a fresh simulation.
+#### Going back
 
-The supplied job files run the script automatically, preferring `out_to_in_temper.sh` if both are
-present. They stop before launching ALF if the script fails or is missing when output needs moving.
-A first run with nothing to move can proceed without a script. `Start_chain.c` uses each directory's
-own script, skips failed entries and continues through `Sims`. It lists failures at the end and exits
-with an error. It does not update scripts in existing directories.
+Leave the recovery copies and their files in place. With ALF stopped, to go back **one
+completed checkpoint** after a normal run, use this command in the run root.
 
-#### Which files to keep
+```sh
+mv confout.manifest.previous confout.manifest
+```
 
-A **restart set** is a checkpoint for all walkers at the same completed bin. Each walker has
-its own fields and random stream. Philox runs and runs continuing a restart set write this format.
-A fresh run with the default Fortran generator keeps the old format, one `confout_<id>` or
-`confout_<id>.h5` per walker.
+To return instead to the set used **at the start of the last segment** that published a
+checkpoint, use `mv confout.manifest.start confout.manifest`. ALF keeps that input through
+the first publication of the next segment. A fresh run has no starting set. After an
+interruption check that the chosen copy names the desired bin and all its files are intact.
+During publication `.previous` may be incomplete or identical to the current set.
+If interrupted while replacing `.start`, the new segment's input is in `.previous` and
+the older `.start` may already be incomplete.
 
-* Keep `confout.manifest` in the run root and every file it lists, `confout_<id>.g<G>` or
-  `confout_<id>.g<G>.h5`. Here `id` is the walker number and `G` the checkpoint generation. The files
-  stay in their `Temp_<n>` folders for tempering and parallel parameter sets. Leave
-  `confout.manifest.previous` and its files in place for the script. A higher generation number alone
-  does not mean a write completed.
-* The script moves the set to `confin.manifest` and `confin_<id>.g<G>` files with the same suffix.
-  Keep them together and unchanged. The manifest checks sizes and file contents but has no run
-  identifier. Do not mix runs or repack HDF5 checkpoints.
-* Keep `replaced.confin.manifest` and `replaced.confin_*` if you may need the previous input. The
-  script prints recovery commands. Going back repeats the bins measured after that checkpoint, and
-  ALF appends them again. Put back copies of the measurement files from that time, or move the files
-  away before the run. Save a separate copy of the set before the next replacement removes it. Leave `confin.manifest.imported` in place after an import. It lets the script recognise plain
-  output from that import.
-* If `out_to_in.pending` remains, the move was interrupted. Leave the marker and any
-  `confin.manifest.old` in place, rerun the same script and check its messages before starting ALF.
-  ALF refuses to run while the marker exists.
+**Neither command rolls back measurements.** ALF will repeat and append the later bins.
+Restore measurement files from the same checkpoint or move them aside before restarting.
+
+#### Plain checkpoints still use the script
+
+Without `confout.manifest`, ALF continues from plain `confin_<id>` or `confin_<id>.h5`
+files and starts fresh if there are none. Default Fortran runs still write plain
+`confout_<id>` or `confout_<id>.h5`. Move these to input before continuing.
+
+| Run | Command in the run root |
+|---|---|
+| Serial or MPI with one parameter set | `bash ./out_to_in.sh` |
+| Parallel tempering or parallel parameter sets | `bash ./out_to_in_temper.sh` |
+
+These scripts leave numbered files alone. The supplied job templates and `Start_chain.c`
+skip the move for published sets. Otherwise they prefer the tempering script if both are
+present. A failed script stops the job, and a missing script does so only when plain
+output needs moving. The driver skips failed entries in `Sims`, reports them and exits
+with an error after processing the rest.
 
 A continuation needs exactly the same walkers in each parameter set. Where multiple walkers per
 process are supported, you can redistribute them. Two MPI ranks with `N_walkers = 2` can resume on
@@ -52,10 +59,9 @@ would leave a walker out and are refused. Changing the order of sums can affect 
 observables. Runs writing restart sets require the same effective `NBin` across parameter sets and
 stop together at the time limit.
 
-ALF also checks plain `confin_<id>` or `confin_<id>.h5` files. Missing or surplus walkers, leading
-zeroes such as `confin_00`, both formats for the same walker and plain inputs alongside a manifest
-are refused. Check unused `Temp_<n>` folders for old inputs. A refused restart leaves no `RUNNING`
-marker. Every attempt is logged in `info` and, for builds from a Git checkout, `info_git`.
+For plain inputs ALF refuses missing or surplus walkers, leading zeroes such as
+`confin_00` and both formats for the same walker. Check unused `Temp_<n>` folders for old inputs. A refused restart leaves no `RUNNING`
+marker. Starts may write `info` and, for builds from a Git checkout, `info_git`.
 
 #### Continuing or starting new statistics
 
@@ -65,12 +71,14 @@ is optional for continuation. If a model draws random numbers during initialisat
 original file preserves those draws. Without it ALF uses a fixed stream for that step and warns.
 
 To start **new statistics from saved fields**, for example after a warm-up with a different update
-scheme, prepare the restart input in a separate directory. Supply new `seeds` and set
+scheme, prepare a separate directory. For a set, copy just the files listed by the current
+manifest to the corresponding folders as plain inputs, e.g. `confout_0.g17.h5` becomes
+`confin_0.h5`. Leave the manifest and measurements behind. Supply new `seeds` and set
 `Restart_import_configuration = .true.` in `&VAR_QMC` for one run only. ALF discards the saved random
 stream, forces, adaptive step and counters. Set the switch back to `.false.` for continuation.
 All parameter sets must agree. Parallel tempering reads this switch from the root `parameters` only.
 An import refuses existing measurements (`data.h5` or names ending in `_scal`, `_eq` or `_tau`) in
-any participating folder. An import from a set also refuses plain `confout_<id>` files there.
+any participating folder. ALF refuses an import wherever `confout.manifest` exists.
 
 For Philox, change each walker's seed. ALF detects reuse of the corresponding seed from the Philox
 run being imported. It has no list of earlier seeds. Never reuse them in later imports. Importing

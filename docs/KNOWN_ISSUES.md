@@ -938,4 +938,6 @@ Restart sets carry the step in the checkpoint itself.
 
 Kill, power loss, `SIGXFSZ` or an `MPI_Abort` for another reason between writing the measurements of a
 bin and publishing the checkpoint: the rerun from the kept checkpoint appends that bin again. Older than
-#373, text and HDF5.
+#373, text and HDF5. Continuing directly from `confout.manifest` does not undo an append.
+After a kill check the last bin. Restoring `.previous` or `.start` also leaves later bins in place.
+Restore matching measurement files or move them aside before restarting.

@@ -146,52 +146,42 @@ If \texttt{ALF\_SHM\_CHUNK\_SIZE\_GB} is not defined or set to values smaller th
 
 \subsection{Continuing a simulation}\label{sec:restart}
 
-\textbf{Update every existing run directory}, including each run managed through
-\path{Sims}. Copy the matching script from \path{$ALF_DIR/Scripts_and_Parameters_files/}
-to the run root. An old script can report success while leaving the new output in place.
-Before calling \path{ALF.out}, run the appropriate command below.
+\subsubsection*{Restart sets}
+When \path{confout.manifest} exists in the run root, launch \path{ALF.out} again in
+that directory to continue. Use a new directory for a fresh simulation. No move is needed.
+Philox runs and runs continuing a restart set publish a generation of files for all walkers
+after each completed bin. Keep the manifest and the files it names together, for example
+\path{confout_0.g2} or \path{Temp_0/confout_0.g2.h5}. A higher generation can belong to
+an interrupted write. Avoid repacking files or mixing runs. The manifest checks contents
+but has no run identifier. Older plain inputs are ignored. If the set fails validation,
+ALF stops without selecting a backup.
 
+Keep the recovery copies and their numbered files. To go back one checkpoint, stop ALF,
+check the bin number and completeness of the previous set and run
 \begin{lstlisting}[style=bash]
-# Ordinary serial or MPI run
-cp "$ALF_DIR/Scripts_and_Parameters_files/Start/out_to_in.sh" .
-bash ./out_to_in.sh
+mv confout.manifest.previous confout.manifest
 \end{lstlisting}
-For parallel tempering copy \path{Start_Tempering/out_to_in_temper.sh}. For parallel parameter
-sets copy \path{Start_PP/out_to_in_temper.sh}. In both cases run
+After a kill the previous copy can be incomplete or identical to the current one.
+To recover the input of the last segment that published a set, use instead
 \begin{lstlisting}[style=bash]
-bash ./out_to_in_temper.sh
+mv confout.manifest.start confout.manifest
 \end{lstlisting}
-once from the directory containing the \path{Temp_<n>} folders.
-The supplied job files run the script automatically. They stop if it fails or if output needs
-moving and the script is missing. In the latter case install the current script before retrying.
-A first run needs no move. The Bash script \path{Start_chain.c} skips failed entries,
-processes the rest of \path{Sims} and reports failures at the end.
+ALF preserves that input through the first publication of the next segment.
+A fresh run has no such input. If interrupted while replacing \path{.start}, the input is
+in \path{.previous} and the older \path{.start} may be incomplete. Check the bin and files
+before choosing either copy. \textbf{Measurement files still contain later bins.}
+Restore matching copies or move the measurements aside before resuming, or ALF will append
+those bins again.
 
-\subsubsection*{Keep the complete checkpoint}
-Ordinary Fortran runs write one \path{confout_<id>} file per walker, with the suffix
-\path{.h5} for HDF5. Philox runs and runs continuing a restart set write a numbered generation
-of files, for example \path{confout_0.g2.h5}, and a list of the complete set in
-\path{confout.manifest}. Keep the manifest in the run root and the files in their original
-folders. Leave \path{confout.manifest.previous} and its files for the script to manage.
-A file with a higher generation number can belong to an unfinished write.
-The manifest checks file contents but cannot identify which simulation produced a set.
-Keep separate runs in separate directories and avoid rewriting or repacking checkpoints.
-
-The script moves output to input, changing \path{confout} to \path{confin} in the names,
-including \path{confin.manifest}. ALF refuses to start fresh if \path{confout.manifest}
-exists without restart input. If older input exists, skipping the move can repeat old bins.
-Keep the following files if present.
-\begin{itemize}
-\item Keep \path{replaced.confin.manifest} and \path{replaced.confin_*} to restore the
-previous input set. The script prints the recovery commands. Going back repeats the bins
-measured after that checkpoint, and ALF appends them again. Put back copies of the measurement
-files from that time, or move the files away before the run. Back up this set separately
-before the next replacement removes it.
-\item If a move stops with \path{out_to_in.pending}, leave the files in place and run the
-same script again. ALF refuses to start until the move finishes.
-\item Leave \path{confin.manifest.imported} in place after importing fields. The script uses it
-to check that plain output can replace the set.
-\end{itemize}
+\subsubsection*{Plain checkpoints}
+Without \path{confout.manifest}, ALF continues from \path{confin_<id>} files (with
+\path{.h5} for HDF5) and starts fresh if none exist. For plain Fortran output move
+\path{confout_<id>} to input with \path{bash ./out_to_in.sh} from \path{Start/}.
+For tempering and parallel parameter sets run \path{bash ./out_to_in_temper.sh} once
+from the run root containing the \path{Temp_<n>} folders. These scripts ignore restart sets.
+The supplied job files skip the move for a published set. They stop if the script fails
+or is missing when plain output needs moving. The Bash driver \path{Start_chain.c}
+skips failed entries and reports them after processing the rest of \path{Sims}.
 
 \subsubsection*{Preserve the walkers}
 Keep the same parameter sets and the same number of walkers per set. Where multiple walkers
@@ -229,14 +219,15 @@ have an extra bin. On a full disk text output can lose bins even if ALF reports 
 
 \subsubsection*{Starting new statistics from saved configurations}
 For a warm-up followed by a different update scheme, for example, prepare the restart input
-in a separate directory and supply new \path{seeds}. Set
+in a separate directory and supply new \path{seeds}. For a set, copy each listed file to
+the corresponding folder under its plain input name, e.g. \path{confout_0.g5.h5} becomes
+\path{confin_0.h5}. Leave the manifest in the original directory. Set
 \texttt{Restart\_import\_configuration = .true.} in \texttt{\&VAR\_QMC} for one run only,
 then restore \texttt{.false.} before continuing. This imports the fields and discards the saved random stream,
 forces, adaptive step and counters. For Philox use new seeds for each walker.
 ALF checks for reuse against the immediate Philox source only. Reusing an earlier seed can
 repeat a stream. The import refuses measurement files (\path{data.h5} or names ending in
-\path{_scal}, \path{_eq} or \path{_tau}) in any participating folder. An import from a set
-also refuses plain \path{confout_<id>} files. All parameter sets must request the import.
+\path{_scal}, \path{_eq} or \path{_tau}) in any participating folder. ALF refuses imports beside \path{confout.manifest}. All parameter sets must request the import.
 For parallel tempering the switch is read from the root \path{parameters} only.
 
 An HDF5 build checks the parameters in existing data files against the parameter file and stops on a mismatch.

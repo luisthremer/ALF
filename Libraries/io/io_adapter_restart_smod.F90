@@ -95,6 +95,27 @@ Contains
     Endif
   End Subroutine h5_status
 
+  !> @brief Check the header without allocating fields. The full decoder checks the layout later.
+  Module Subroutine Restart_header_hdf5(path,record,ok)
+    Character(*), intent(in) :: path
+    Type(restart_record_t), intent(out) :: record
+    Logical, intent(out) :: ok
+#if defined(HDF5)
+    Type(h5_session_t) :: s
+    Integer(HID_T) :: file
+
+    Call Open_file(s,path,.false.,file)
+    If (s%ok) then
+       Call Read_header(s,file,record)
+       record%rng%algorithm = Small(s,file,'rng/algorithm')
+    Endif
+    Call Close_all(s)
+    ok = s%ok
+#else
+    ok = .false.
+#endif
+  End Subroutine Restart_header_hdf5
+
   Module Subroutine Restart_read_hdf5(path,target,record,ok)
     Character(*), intent(in) :: path
     Type(restart_target_t), intent(in) :: target
@@ -764,6 +785,19 @@ Contains
     Call Release(s)
   End Subroutine Read_bytes
 
+  Subroutine Read_header(s,file,record)
+    Type(h5_session_t), intent(inout) :: s
+    Integer(HID_T), intent(in) :: file
+    Type(restart_record_t), intent(inout) :: record
+    record%rng%logical_id = Small(s,file,'walker_id')
+    record%rng%parameter_group = Small(s,file,'parameter_group')
+    record%generation = Number(s,file,'generation')
+    record%bins = Number(s,file,'bins')
+    record%sweeps = Number(s,file,'sweeps')
+    record%equal_count = Number(s,file,'equal_count')
+    record%tau_count = Number(s,file,'tau_count')
+  End Subroutine Read_header
+
   Subroutine Read_v2(s,file,target,import,record)
     Type(h5_session_t), intent(inout) :: s
     Integer(HID_T), intent(in) :: file
@@ -855,13 +889,7 @@ Contains
     all = [Character(name_len) :: '.', root, rng]
     Call Own_objects(s,file,all)
 
-    record%rng%logical_id = Small(s,file,'walker_id')
-    record%rng%parameter_group = Small(s,file,'parameter_group')
-    record%generation = Number(s,file,'generation')
-    record%bins = Number(s,file,'bins')
-    record%sweeps = Number(s,file,'sweeps')
-    record%equal_count = Number(s,file,'equal_count')
-    record%tau_count = Number(s,file,'tau_count')
+    Call Read_header(s,file,record)
 
     ! Stored extents against the target before they size anything.
     n_op = Number(s,file,'n_op')
