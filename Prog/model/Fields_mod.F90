@@ -48,8 +48,9 @@
        
        Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_send, comm_recv, &
             &                  comm_allreduce_sum_i4, comm_barrier
-       Use restart_text_mod, only: Legacy_read_text, Legacy_write_text
-       Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5
+       Use restart_text_mod, only: Legacy_read_text, Legacy_write_text, Restart_import_text
+       Use restart_schema_mod, only: restart_record_t, restart_target_t
+       Use io_adapter_mod, only: hdf5_enabled, io_hdf5_open, io_conf_read_h5, io_conf_write_h5, Restart_import_hdf5
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS, ERROR_FILE_NOT_FOUND, Is_finite
        Use Random_Wrap, only: legacy_rng_t, GET_SEED_LEN
        use iso_fortran_env, only: output_unit, error_unit
@@ -61,6 +62,7 @@
        Public Field_Phi, Field_Gama
        Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
        Public Field_input_staged
+       Public Field_input_present, Stage_field_import, Field_input_imported, Field_input_source, Field_input_take_import
 
        Private
 
@@ -80,6 +82,10 @@
           ! Owned only until this particular legacy record is installed.
           Type(Fields) :: saved
           Integer, allocatable :: words(:)
+          ! Configuration-only import (#373): the record is staged in saved, nothing else is taken over.
+          Logical :: imported = .false.
+          Integer :: format_version = 0, algorithm = 0
+          Character(:), allocatable :: model_id
        End Type field_input_t
 
     Contains
@@ -219,6 +225,81 @@
            Call Stop_field_input(fault)
         Endif
       End Subroutine Stage_field_input
+
+      !> @brief Stage the field of one record for a configuration-only import (#373).
+      !> @details Legacy and v2, text and HDF5. Walker, extents and values must match; random number
+      !> state, restart cache and counters are not taken. No communication.
+      Subroutine Stage_field_import(source, N_op, N_tau, parameter_group, logical_id, problem)
+        Type(field_input_t), intent(inout) :: source
+        Integer, intent(in) :: N_op, N_tau, parameter_group, logical_id
+        Character(*), intent(out) :: problem
+        Type(restart_target_t) :: target
+        Type(restart_record_t), allocatable :: record
+        Character(64) :: file
+        Integer :: i
+        Logical :: ok
+
+        problem = ''
+        Call source%saved%make(N_op,N_tau,shared=.true.)
+        target%parameter_group = parameter_group
+        target%walker_id = logical_id
+        target%ntime = N_tau
+        target%cache_length = 0
+        Allocate(target%vertex_type(N_op))
+        Do i = 1, N_op
+           target%vertex_type(i) = source%saved%t(i)
+        Enddo
+        If (source%LCONF_H5) then
+           file = source%FILE_TG_H5
+           Call io_hdf5_open()
+           Call Restart_import_hdf5(trim(file),target,record,ok)
+        Else
+           file = source%FILE_TG
+           Call Restart_import_text(trim(file),target,record,ok)
+        Endif
+        If (.not.ok) then
+           problem = 'cannot import '//trim(file)//': damaged, of another walker or size, or of an unknown version'
+           return
+        Endif
+        source%saved%f = record%field
+        source%imported = .true.
+        source%format_version = record%format_version
+        source%algorithm = record%rng%algorithm
+        If (allocated(record%model_id)) source%model_id = record%model_id
+      End Subroutine Stage_field_import
+
+      !> @brief True if a confin_ file is there to read.
+      Logical Function Field_input_present(source)
+        Type(field_input_t), intent(in) :: source
+        Field_input_present = source%LCONF .or. source%LCONF_H5
+      End Function Field_input_present
+
+      Logical Function Field_input_imported(source)
+        Type(field_input_t), intent(in) :: source
+        Field_input_imported = source%imported
+      End Function Field_input_imported
+
+      !> @brief What a staged import record is: format (1 legacy, 2 v2), generator, encoding, model identity.
+      Subroutine Field_input_source(source, format_version, algorithm, binary, model_id)
+        Type(field_input_t), intent(in) :: source
+        Integer, intent(out) :: format_version, algorithm
+        Logical, intent(out) :: binary
+        Character(:), allocatable, intent(out), optional :: model_id
+        format_version = source%format_version
+        algorithm = source%algorithm
+        binary = source%LCONF_H5
+        If (present(model_id) .and. allocated(source%model_id)) model_id = source%model_id
+      End Subroutine Field_input_source
+
+      !> @brief Hand the imported field over as the initial field of a fresh start.
+      Subroutine Field_input_take_import(source, field)
+        Type(field_input_t), intent(inout) :: source
+        Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: field(:,:)
+        If (allocated(field)) Deallocate(field)
+        Allocate(field, source=source%saved%f)
+        source%LCONF = .false.
+        source%LCONF_H5 = .false.
+      End Subroutine Field_input_take_import
 
       !> @brief True if this input holds a staged record, false for a fresh start.
       Logical Function Field_input_staged(source)
@@ -365,7 +446,11 @@
                else
                ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
                IF (IRANK == 0) THEN
-                  WRITE(6,*) 'No initial configuration'
+                  If (source%imported) then
+                     WRITE(6,*) 'Importing a stored configuration'
+                  Else
+                     WRITE(6,*) 'No initial configuration'
+                  Endif
                   OPEN(UNIT=5,FILE=FILE_seeds,STATUS='OLD',ACTION='READ',IOSTAT=IERR)
                   IF (IERR /= 0) THEN
                      WRITE(error_unit,*) 'Fields_in: unable to open <seeds>',IERR
@@ -390,7 +475,11 @@
                endif
                if (irank_g == 0) then
                   Open (Unit = 50,file=source%FILE_info,status="unknown",position="append")
-                  WRITE(50,*) 'No initial configuration, Seed_in', SEED_IN
+                  If (source%imported) then
+                     WRITE(50,*) 'Imported configuration, Seed_in', SEED_IN
+                  Else
+                     WRITE(50,*) 'No initial configuration, Seed_in', SEED_IN
+                  Endif
                   Close(50)
                endif
             ENDIF

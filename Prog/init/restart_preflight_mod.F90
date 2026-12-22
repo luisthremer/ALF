@@ -41,7 +41,8 @@ Module restart_preflight_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS, Is_finite
   Implicit none
   Private
-  Public :: Restart_check_inventory, Restart_check_step_history, Restart_refuse_unless_agreed
+  Public :: Restart_check_inventory, Restart_check_step_history, Restart_refuse_unless_agreed, &
+       & Restart_check_import_folder
 
   Integer, parameter :: name_length = 256
 
@@ -116,6 +117,40 @@ Contains
     Enddo
   End Subroutine Restart_check_inventory
 
+  !> @brief An import needs files to import and a run folder without measurement output, which it would
+  !> extend with statistics of a new run. Measurement output: data.h5 and every name ending in _scal,
+  !> _eq or _tau in the folder of this parameter set. No communication.
+  Subroutine Restart_check_import_folder(parameter_group, input_present, problem)
+    Integer, intent(in) :: parameter_group
+    Logical, intent(in) :: input_present
+    Character(*), intent(inout) :: problem
+    Character(name_length), allocatable :: names(:)
+    Character(:), allocatable :: folder
+    Integer :: i, n
+    Logical :: ok
+
+    If (problem/='') return
+    If (.not.input_present) then
+       problem = 'Restart_import_configuration=.true. but there is no confin_ file to import'
+       return
+    Endif
+    folder = Tempering_folder(parameter_group)
+    If (folder=='') folder = './'
+    Call List_directory(folder,names,ok)
+    If (.not.ok) then
+       problem = 'cannot list the folder '//folder
+       return
+    Endif
+    Do i = 1, size(names)
+       n = len_trim(names(i))
+       ok = names(i)=='data.h5'
+       If (n>5) ok = ok .or. names(i)(n-4:n)=='_scal' .or. names(i)(n-3:n)=='_tau'
+       If (n>3) ok = ok .or. names(i)(n-2:n)=='_eq'
+       If (ok) call First(problem,'measurement output '//folder//trim(names(i))//' exists. A configuration' &
+            & //' import starts new statistics: use a folder without output, or set Restart_import_configuration=.false.')
+    Enddo
+  End Subroutine Restart_check_import_folder
+
   !> @brief A Langevin continuation needs the adaptive step of every rank from Langevin_time_steps.
   !> @details Exactly one finite positive value per line and world rank; only blank lines may follow.
   !> No communication.
@@ -158,7 +193,8 @@ Contains
        Close(unit)
     Endif
     If (.not.good) problem = 'Langevin_time_steps is missing, incomplete or malformed: continuing a Langevin run' &
-         & //' needs exactly one finite positive step per MPI rank, one per line'
+         & //' needs exactly one finite positive step per MPI rank. After a warm-up with another scheme or a' &
+         & //' killed run, set Restart_import_configuration=.true.; do not write the file.'
   End Subroutine Restart_check_step_history
 
   !> @brief Collective over all ranks: refuse the start on every rank if any rank has a problem.

@@ -52,6 +52,8 @@ _PARAMS_GENERIC = OrderedDict([
          'Unstable_threshold': {'comment': 'Abort threshold of the Green '
                                            'function precision check',
                                 'value': 10.0},
+         'Restart_import_configuration': {'comment': 'Start a new run from the fields of the confin_ files only',
+                                          'value': False},
          'N_walkers': {'comment': 'Independent Markov chains per process',
                        'value': 1},
          'Max_Force_MALA_sequential': {'comment': 'Max Force for '

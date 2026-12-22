@@ -782,6 +782,7 @@ Contains
     Integer(HID_T) :: attr, stored, space, group, dset
     Integer(HSIZE_T) :: dims(3), scalar(0)
     Integer(int64) :: n_op, n_time, cache_length
+    Logical :: with_cache
     Integer(int64), target :: version
     Integer(int64), allocatable :: words(:)
     Integer(int64) :: key(2), counter(4)
@@ -822,7 +823,10 @@ Contains
 
     ! Exact members of the root, then of the rng group.
     root = common
-    If (target%cache_length > 0) root = [Character(name_len) :: root, 'cache_id', 'restart_cache']
+    ! An import takes the members the file has: its cache is checked and dropped.
+    with_cache = target%cache_length > 0
+    If (import) with_cache = Has_link(s,file,'restart_cache')
+    If (with_cache) root = [Character(name_len) :: root, 'cache_id', 'restart_cache']
     If (Link_count(s,file) /= size(root)) s%ok = .false.
     Do i = 1, size(root)
        If (.not.Has_link(s,file,root(i))) s%ok = .false.

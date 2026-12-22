@@ -1149,6 +1149,32 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS)")
   endif()
 endif()
 
+# #373: Restart_import_configuration starts a new run from stored fields: same bytes as a fresh run from that
+# configuration and those seeds, refusals that change nothing, and the workflows that need it.
+if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS|TEMPERING)")
+  find_program(PYTHON_EXECUTABLE_373I NAMES python3)
+  set(args_373i "")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    find_program(MPIEXEC_373I NAMES mpiexec mpirun)
+    set(flags_373i "-n")
+    execute_process(COMMAND ${MPIEXEC_373I} --version OUTPUT_VARIABLE mpi_version_373i ERROR_QUIET)
+    if("${mpi_version_373i}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373i "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373i --mpiexec ${MPIEXEC_373I} "--mpiexec-flags=${flags_373i}")
+  endif()
+  if(PYTHON_EXECUTABLE_373I AND (MPIEXEC_373I OR NOT "${FLAG_LIST}" MATCHES "-DMPI"))
+    add_executable(restart-fresh-words ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/fresh_words.F90)
+    target_compile_options(restart-fresh-words PRIVATE ${FLAG_LIST})
+    target_include_directories(restart-fresh-words PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_link_libraries(restart-fresh-words ${LIB_LIST})
+    add_test(NAME restart-import COMMAND ${PYTHON_EXECUTABLE_373I} ${CMAKE_CURRENT_SOURCE_DIR}/restart_import.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-fresh-words> ${args_373i})
+    set_tests_properties(restart-import PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart import" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+endif()
+
 # #176: restart of a TEMPERING / PARALLEL_PARAMS run with confin_0 in some parameter-set folders only (a newly added Temp_<n>/) stops with a
 # message instead of hanging in comm_recv (two MPI processes = two parameter sets; the script has the controls and the hang limit).
 if("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")

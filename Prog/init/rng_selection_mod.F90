@@ -61,6 +61,7 @@ Module rng_selection_mod
      Integer :: algorithm=0, stream_version=0, state_version=0, mode=0, format_version=0
      Character(7) :: requested=''
      Character(128) :: reason=''
+     Integer :: imported_format=0   ! 0, or the format of the files of a configuration-only import
   End Type rng_selection_t
 
 Contains
@@ -122,7 +123,7 @@ Contains
        effective = inventory%algorithm
        reason = 'stored generator'
     Case default
-       choice%reason = 'unsupported RNG run intent, configuration-only import is unavailable'
+       choice%reason = 'unsupported RNG run intent'
        return
     End select
 
@@ -141,8 +142,8 @@ Contains
           return
        Endif
        If (wanted/=0 .and. wanted/=effective) then
-          choice%reason = 'rng conflicts with the saved RNG. Use auto or the stored generator. '// &
-               & 'Configuration-only import is unavailable'
+          choice%reason = 'rng conflicts with the saved RNG. Use auto or that generator, '// &
+               & 'or set Restart_import_configuration=.true.'
           return
        Endif
     Endif
@@ -225,6 +226,10 @@ Contains
     If (choice%mode==RNG_RESUME) then
        action = 'continue'
        source = trim(merge('legacy','v2    ',choice%format_version==1))//merge('-hdf5','-text',choice%input_hdf5)
+    Endif
+    If (choice%imported_format>0) then
+       action = 'import'
+       source = trim(merge('legacy','v2    ',choice%imported_format==1))//merge('-hdf5','-text',choice%input_hdf5)
     Endif
     Write(unit,'(a,i0,a,i0)') ' RNG requested='//trim(choice%requested)//' effective='//trim(effective)// &
          & ' stream=',choice%stream_version,' state=',choice%state_version
