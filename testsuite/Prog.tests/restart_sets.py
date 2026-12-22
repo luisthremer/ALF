@@ -311,7 +311,6 @@ def t_full_disk():
     if sys.platform == 'darwin': return []      # the test library replaces write() on Linux only
     bad = []
     for name in ('set', 'set_last_rank', 'manifest', 'previous'):
-        if H5 and name.startswith('set'): continue      # HDF5 reports its own write errors
         d = segment(f'full_{name}', 'sequential_seeded', 2)
         first = segment(f'full_{name}_one', 'sequential_seeded', 1); ok(first)
         for f in first.glob('confout*'): shutil.copy(f, d / f.name)
