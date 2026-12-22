@@ -166,6 +166,28 @@ mpiexec() { echo launch >> trace; }
         self.assertEqual(self.sims(entry, folder([PLAIN], "dangling")), (0, ["submit Lx1"]))
         self.assertEqual(self.sims(entry, no_parameters), (1, []))
 
+    def test_commands_in_texts(self):
+        """The recovery commands of the user texts, run on a set of two walkers."""
+        manifest = ("ALF-restart-manifest 1\n" "owner 0 0 7 . - 4 18C0328B5F8073C8 80 1 1 0\n"
+                    "owner 1 0 7 Temp_1 h5 9 18C0328B5F8073C8 80 1 1 0\n" "end\n")
+        for text in ("CHANGELOG.md", "Documentation/running.tex"):
+            lines = (SCRIPTS.parent / text).read_text().splitlines()
+            moves = [line for line in lines if line.startswith("mv confout")]
+            check = [line for line in lines if line.startswith("awk ") and "confout.manifest" in line]
+            self.assertIn("mv confout.manifest.previous confout.manifest", moves)
+            self.assertEqual(len(check), 1)
+            self.assertIn("mv confout.manifest.start confout.manifest", "\n".join(lines))
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for copy in ("previous", "start"): (root / f"confout.manifest.{copy}").write_text(manifest)
+                listed = subprocess.run(check[0], shell=True, cwd=root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(listed.stdout, "./confout_0.g7 4 bytes 80 bins\n"
+                                                "Temp_1/confout_0.g7.h5 9 bytes 80 bins\n", listed.stderr)
+                for move in moves:
+                    (root / "confout.manifest").write_text("newer\n")
+                    subprocess.run(move, shell=True, cwd=root, check=True, timeout=10)
+                    self.assertEqual((root / "confout.manifest").read_text(), manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

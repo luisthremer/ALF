@@ -161,6 +161,12 @@ check the bin number and completeness of the previous set and run
 \begin{lstlisting}[style=bash]
 mv confout.manifest.previous confout.manifest
 \end{lstlisting}
+For the check, this command lists the files of the set with their sizes and completed bins:
+\begin{lstlisting}[style=bash]
+awk '$1=="owner" {f=$5"/confout_"$3".g"$4; if ($6=="h5") f=f".h5"; print f, $7" bytes", $9" bins"}' confout.manifest.previous
+\end{lstlisting}
+Every listed file must be there with that size. At the start ALF also compares the contents
+and stops if a file is missing or changed.
 After a kill the previous copy can be incomplete or identical to the current one.
 To recover the input of the last segment that published a set, use instead
 \begin{lstlisting}[style=bash]
@@ -176,9 +182,10 @@ those bins again.
 \subsubsection*{Plain checkpoints}
 Without \path{confout.manifest}, ALF continues from \path{confin_<id>} files (with
 \path{.h5} for HDF5) and starts fresh if none exist. For plain Fortran output move
-\path{confout_<id>} to input with \path{bash ./out_to_in.sh} from \path{Start/}.
+\path{confout_<id>} to input with \path{bash ./out_to_in.sh} in the run root.
 For tempering and parallel parameter sets run \path{bash ./out_to_in_temper.sh} once
-from the run root containing the \path{Temp_<n>} folders. These scripts ignore restart sets.
+in the run root containing the \path{Temp_<n>} folders. Copy the script there from
+\path{Start}, \path{Start_Tempering} or \path{Start_PP} in \path{Scripts_and_Parameters_files}. These scripts ignore restart sets.
 The supplied job files skip the move for a published set. They stop if the script fails
 or is missing when plain output needs moving. The Bash driver \path{Start_chain.c}
 skips failed entries and reports them after processing the rest of \path{Sims}.
@@ -192,7 +199,7 @@ A restart set requires the same effective \path{NBin} across parameter sets.
 With a time limit they stop together.
 
 \subsubsection*{Random numbers}
-In the acceleration file, \path{rng = "auto"} selects the Fortran generator for a fresh run
+In the acceleration file (named by \path{Accel_file} in \path{&VAR_QMC}), \path{rng = "auto"} selects the Fortran generator for a fresh run
 and restores the saved generator on continuation. A continuation needs no \path{seeds} file. Keep
 the original one if the model draws random numbers during initialisation. Without it ALF uses
 a fixed stream for that step and warns.
@@ -211,7 +218,8 @@ fields. A first run has no earlier input to restore. Without a step record ALF u
 left a stale copy. Do not remove a record to bypass a mismatch.
 
 \subsubsection*{Check measurements before resuming}
-An interruption between writing a bin and publishing the checkpoint can repeat that bin.
+After a kill the file \path{RUNNING} remains. Make sure that no job still uses the directory,
+then remove it. An interruption between writing a bin and publishing the checkpoint can repeat that bin.
 After a failed HDF5 append, check every observable with \texttt{h5ls -r data.h5}.
 ALF detects inconsistent counts within one observable, but another observable can still
 have an extra bin. On a full disk text output can lose bins even if ALF reports success

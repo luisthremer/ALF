@@ -24,6 +24,15 @@ completed checkpoint** after a normal run, use this command in the run root.
 mv confout.manifest.previous confout.manifest
 ```
 
+**Check the copy first.** This lists its files with their sizes and completed bins:
+
+```sh
+awk '$1=="owner" {f=$5"/confout_"$3".g"$4; if ($6=="h5") f=f".h5"; print f, $7" bytes", $9" bins"}' confout.manifest.previous
+```
+
+Every listed file must be there with that size (`ls -l`). At the start ALF also compares the
+contents. If a file is missing or changed, it stops and leaves checkpoints and measurements as they are.
+
 To return instead to the set used **at the start of the last segment** that published a
 checkpoint, use `mv confout.manifest.start confout.manifest`. ALF keeps that input through
 the first publication of the next segment. A fresh run has no starting set. After an
@@ -46,7 +55,8 @@ files and starts fresh if there are none. Default Fortran runs still write plain
 | Serial or MPI with one parameter set | `bash ./out_to_in.sh` |
 | Parallel tempering or parallel parameter sets | `bash ./out_to_in_temper.sh` |
 
-These scripts leave numbered files alone. The supplied job templates and `Start_chain.c`
+Copy the script from `Scripts_and_Parameters_files/Start`, `Start_Tempering` or `Start_PP` into the
+run root. These scripts leave numbered files alone. The supplied job templates and `Start_chain.c`
 skip the move for published sets. Otherwise they prefer the tempering script if both are
 present. A failed script stops the job, and a missing script does so only when plain
 output needs moving. The driver skips failed entries in `Sims`, reports them and exits
@@ -61,12 +71,12 @@ stop together at the time limit.
 
 For plain inputs ALF refuses missing or surplus walkers, leading zeroes such as
 `confin_00` and both formats for the same walker. Check unused `Temp_<n>` folders for old inputs. A refused restart leaves no `RUNNING`
-marker. Starts may write `info` and, for builds from a Git checkout, `info_git`.
+marker. A killed run does. Make sure that no job still uses the folder, then remove it with `rm RUNNING`. Starts may write `info` and, for builds from a Git checkout, `info_git`.
 
 #### Continuing or starting new statistics
 
 A continuation restores the saved generator and its state. Keep `rng = "auto"` in the acceleration
-file or select the same generator explicitly. A conflicting request stops the run. The `seeds` file
+file (named by `Accel_file` in `&VAR_QMC`) or select the same generator explicitly. A conflicting request stops the run. The `seeds` file
 is optional for continuation. If a model draws random numbers during initialisation, keeping the
 original file preserves those draws. Without it ALF uses a fixed stream for that step and warns.
 
