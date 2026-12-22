@@ -337,9 +337,13 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DHDF5")
       set(device_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
     endif()
+    set(device_groups "")
+    if("${FLAG_LIST}" MATCHES "-D(STABLOG|STAB3)")
+      set(device_groups --no-groups)     # grouped stabilisation needs the default storage
+    endif()
     add_test(NAME restart-philox-device COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_h5tool})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_h5tool} ${device_groups})
     set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()

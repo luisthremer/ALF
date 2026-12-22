@@ -13,6 +13,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed_tool'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
 ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
 ap.add_argument('--device', action='store_true', help='GPU=host build: the device path')
+ap.add_argument('--no-groups', action='store_true', help='LOG and STAB3 builds have no resident groups')
 ap.add_argument('--sets', choices=('tempering', 'parallel_params'), help='that build: parameter sets Temp_0, Temp_1')
 a = ap.parse_args()
 EXE, SEED_TOOL, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed_tool, a.out_to_in))
@@ -385,7 +386,8 @@ if a.sets:
     TESTS.append(('refused_sequential_mala', lambda: refused('refused_sequential_mala', *REFUSED['sequential_mala'])))
 elif a.device:
     TESTS = [('queued', t_queued)]
-    TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE]
+    TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE
+              if not (a.no_groups and any(s is not None and 'gpu_resident' in s.accel for s in DEVICE[n]))]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *DEVICE_REFUSED[n])) for n in DEVICE_REFUSED]
 else:
     TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
