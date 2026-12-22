@@ -73,8 +73,8 @@ Program restart_hdf5_driver
   Call make_target()
   ! Markers only in the step modes: the other modes' output is parsed.
   Select case(trim(mode))
-  Case('write1','refill','write2','hooks','fail','delete-idiom','fresh-record','round-v2-fortran', &
-       & 'round-v2-philox','round-legacy','sweep-read','sweep-write')
+  Case('write1','refill','write2','hooks','fail','delete-idiom','delete-loop','delete-loop-buffer', &
+       & 'fresh-record','round-v2-fortran','round-v2-philox','round-legacy','sweep-read','sweep-write')
      stepping = .true.
   End select
   detail = stepping
@@ -172,7 +172,11 @@ Program restart_hdf5_driver
      Write(*,'(a,1x,i0)') 'INJECTED',limit
   Case('delete-idiom')
      Call delete_idiom()
-     Call require(.not.stale,'delete-idiom: no stage was left, or the old close did not remove it')
+     Call require(.not.stale,'delete-idiom: the old close did not remove the stage')
+  Case('delete-loop')
+     Call delete_loop()
+  Case('delete-loop-buffer')
+     Call delete_loop_buffer()
   Case('fresh-record')
      Call fresh_record()
      Call require(defaults_ok,'fresh-record: a default component is wrong: '//trim(wrong))
@@ -722,37 +726,109 @@ Contains
     Flush(output_unit)
   End Subroutine fresh_record
 
-  ! The stage cleanup of io_conf_write_h5, on a stage left by an injected failure.
+  ! The stage cleanup of io_conf_write_h5, once, on a stage left by the failure of status 4.
   Subroutine delete_idiom()
-    Integer :: step,u,ios1,ios2
+    Integer :: u,ios1,ios2
+    Logical :: done,exists
+    Call own_record_again()
+    Call mark('fail_at 4')
+    Call Restart_h5_fail_at(4)
+    Call mark('write')
+    Call Restart_write_hdf5('stage',target,record,done)
+    Call mark('fired')
+    Call require(Restart_h5_fired(),'hook not reached')
+    Call mark('reset hook')
+    Call Restart_h5_fail_at(0)
+    Call mark('inquire')
+    Inquire(file='stage',exist=exists)
+    Call mark('stage checked')
+    Call require(exists,'the injected failure left no stage')
+    ios1 = -999; ios2 = -999
+    Call mark('open')
+    Open(newunit=u,file='stage',status='old',iostat=ios1)
+    Call mark('close')
+    If (ios1==0) Close(u,status='delete',iostat=ios2)
+    Call mark('inquire again')
+    Inquire(file='stage',exist=exists)
+    Call mark('cleanup done')
+    stale = exists
+    Write(*,'(a,2(a,i0),a,l1)') 'DIAG delete-idiom',' open_iostat=',ios1,' close_iostat=',ios2,' still_exists=',exists
+    Flush(output_unit)
+  End Subroutine delete_idiom
+
+  ! Temporary, for one CI run (NVHPC crash in this loop); remove before merge.
+  Subroutine delete_loop()
+    Integer :: step
     Logical :: done,exists
     exists = .false.
     Do step=1,10000
-       Call delete_file('stage')
-       Call own_record_again()
        at_step = step
-       Call sweep_mark('write')
+       Call sweep_mark('delete_file')
+       Call delete_file('stage')
+       Call sweep_mark('deleted; refill')
+       Call own_record_again()
+       Call sweep_mark('fail_at')
        Call Restart_h5_fail_at(step)
+       Call sweep_mark('write')
        Call Restart_write_hdf5('stage',target,record,done)
+       Call sweep_mark('fired')
        If (.not.Restart_h5_fired()) exit
+       Call sweep_mark('inquire')
        Inquire(file='stage',exist=exists)
+       Call sweep_mark('inquired')
        If (exists) exit
     Enddo
-    Call mark('old cleanup')
-    Call Restart_h5_fail_at(0)
-    stale = .not.exists
-    ios1 = -999; ios2 = -999
-    If (exists) then
-       Open(newunit=u,file='stage',status='old',iostat=ios1)
-       If (ios1==0) Close(u,status='delete',iostat=ios2)
-       Inquire(file='stage',exist=exists)
-       stale = stale .or. exists
-    Endif
-    Write(*,'(a,3(a,i0),a,l1)') 'DIAG delete-idiom',' injected_step=',step,' open_iostat=',ios1, &
-         & ' close_iostat=',ios2,' still_exists=',exists
-    Flush(output_unit)
+    Call require(exists,'no stage was left')
+    Call sweep_mark('final delete_file')
     Call delete_file('stage')
-  End Subroutine delete_idiom
+    Call sweep_mark('final deleted')
+    Write(*,'(a,i0)') 'DIAG delete-loop stage_left_at=',step
+    Flush(output_unit)
+  End Subroutine delete_loop
+
+  ! Temporary: delete_loop with the C string in a plain local buffer instead of path//achar(0).
+  Subroutine delete_loop_buffer()
+    Integer :: step
+    Logical :: done,exists
+    exists = .false.
+    Do step=1,10000
+       at_step = step
+       Call sweep_mark('delete_file')
+       Call delete_file_buffer('stage')
+       Call sweep_mark('deleted; refill')
+       Call own_record_again()
+       Call sweep_mark('fail_at')
+       Call Restart_h5_fail_at(step)
+       Call sweep_mark('write')
+       Call Restart_write_hdf5('stage',target,record,done)
+       Call sweep_mark('fired')
+       If (.not.Restart_h5_fired()) exit
+       Call sweep_mark('inquire')
+       Inquire(file='stage',exist=exists)
+       Call sweep_mark('inquired')
+       If (exists) exit
+    Enddo
+    Call require(exists,'no stage was left')
+    Call sweep_mark('final delete_file')
+    Call delete_file_buffer('stage')
+    Call sweep_mark('final deleted')
+    Write(*,'(a,i0)') 'DIAG delete-loop-buffer stage_left_at=',step
+    Flush(output_unit)
+  End Subroutine delete_loop_buffer
+
+  Subroutine delete_file_buffer(path)
+    Character(*), intent(in) :: path
+    Character :: buffer(64)
+    Logical :: exists
+    Integer :: i
+    Inquire(file=path,exist=exists)
+    If (.not.exists) return
+    Do i=1,len(path)
+       buffer(i) = path(i:i)
+    Enddo
+    buffer(len(path)+1) = achar(0)
+    Call require(C_remove(buffer)==0,'cannot remove '//path)
+  End Subroutine delete_file_buffer
 
   Subroutine sentinel()
     If (allocated(record)) Deallocate(record)
@@ -981,6 +1057,7 @@ Contains
 
   Subroutine own_record_again()
     If (allocated(record)) Deallocate(record)
+    Call mark('deallocated')
     Call own_record()
   End Subroutine own_record_again
 

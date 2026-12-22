@@ -4,6 +4,8 @@
 Usage: check_restart_hdf5.py DRIVER self|fixtures|disabled [ALF-root]   (fixtures needs h5py, else exit 77)"""
 from pathlib import Path
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,12 +20,35 @@ def require(condition, label):
         raise AssertionError(label)
 
 
+def locate(driver, text):
+    """Source lines of the driver addresses in a traceback, where addr2line exists."""
+    addresses = re.findall(re.escape(Path(driver).name) + r'\(\) \[(0x[0-9a-f]+)\]', text)
+    tool = shutil.which('addr2line')
+    if addresses and tool:
+        p = subprocess.run([tool, '-f', '-e', str(driver), *addresses], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=60)
+        print('--- addr2line', ' '.join(addresses))
+        print(p.stdout.decode(errors='replace'), flush=True)
+
+
+def guarded(failures, label, check, *args):
+    """Run one independent check; report it and go on, so no failure hides another."""
+    try:
+        check(*args)
+        print(f'CHECK {label} passed', flush=True)
+    except (AssertionError, OSError, subprocess.TimeoutExpired) as e:
+        print(f'CHECK {label} FAILED: {e!r}'[:6000], flush=True)
+        failures.append(label)
+
+
 def run(driver, folder, *args, fails=False):
     p = subprocess.run([driver, *map(str, args)], cwd=folder, timeout=120, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     for line in p.stdout.decode(errors='replace').splitlines():
         if line.startswith('DIAG '):
             print(line, flush=True)  # hosted CI shows the output of passing tests (ctest -VV)
+    if (p.returncode != 0) != fails:
+        locate(driver, p.stdout.decode(errors='replace'))
     require((p.returncode != 0) == fails, (args, p.returncode, p.stdout[-4000:]))
     return p.stdout.decode(errors='replace')
 
@@ -206,22 +231,37 @@ def publication(driver, tmp):
     out = run(driver, folder, 'prod-write', 0)
     require('WRITTEN F' in out, out)
     good = b'previous checkpoint\n'
+    bad = []
     for n in range(1, 500):
+        for name in os.listdir(folder):
+            os.unlink(folder / name)
         target.write_bytes(good)
         p = subprocess.run([driver, 'prod-write', str(n)], cwd=folder, timeout=60, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT)
         if b'WRITTEN F' in p.stdout:
             require(p.returncode == 0 and n > 20, (n, p.stdout[-500:]))
             break
-        require(p.returncode != 0 and target.read_bytes() == good, ('lost checkpoint at status', n, p.stdout[-500:]))
-        require(sorted(os.listdir(folder)) == ['confout_0'], ('stage left behind', n, os.listdir(folder)))
+        kept = target.is_file() and target.read_bytes() == good
+        stopped = p.returncode != 0 and b'io_conf_write_h5: cannot' in p.stdout  # a crash prints no such line
+        alone = sorted(os.listdir(folder)) == ['confout_0']
+        if not (kept and stopped and alone):
+            bad.append((n, p.returncode, 'checkpoint kept' if kept else 'LOST CHECKPOINT',
+                        'stopped by ALF' if stopped else 'NO ALF STOP',
+                        'no stage' if alone else 'stage left behind ' + str(os.listdir(folder))))
+            if len(bad) == 1:
+                print(p.stdout[-3000:].decode(errors='replace'))
+                locate(driver, p.stdout.decode(errors='replace'))
     else:
-        raise AssertionError('sweep did not end')
+        raise AssertionError(('sweep did not end', bad[:20]))
+    require(not bad, ('bad statuses', len(bad), 'of', n - 1, bad[:20]))
+    for name in os.listdir(folder):
+        os.unlink(folder / name)
     # Real write failures: the file size limit stops HDF5 itself.
     for limit in (64, 1000, 3000):
         target.write_bytes(good)
         out = run(driver, folder, 'prod-limit', limit, fails=True)
         require('WRITTEN' not in out and target.read_bytes() == good, ('lost checkpoint at limit', limit))
+        require('io_conf_write_h5: cannot' in out, ('no ALF stop at limit', limit, out[-1500:]))
         require(sorted(os.listdir(folder)) == ['confout_0'], ('stage left behind', limit, os.listdir(folder)))
     # A stale temporary that aliases another checkpoint is replaced, never opened.
     target.write_bytes(good)
@@ -383,6 +423,7 @@ def self_steps(driver, tmp):
             print(f'--- stderr of {label}')
             print(err.decode(errors='replace'))
             print(f'--- end of {label}')
+            locate(driver, err.decode(errors='replace'))
         sys.stdout.flush()
         return output[label]
 
@@ -393,6 +434,8 @@ def self_steps(driver, tmp):
     step('fail', 1)
     step('fail', 4)
     step('delete-idiom')
+    step('delete-loop')
+    step('delete-loop-buffer')
     step('fresh-record')
     for kind in ('v2-fortran', 'v2-philox', 'legacy'):
         require(rows(step('round-' + kind), 'ROUNDTRIP') in ([[kind]], []), kind)
@@ -400,18 +443,28 @@ def self_steps(driver, tmp):
     step('sweep-write', read[0][0] if read else 0)
     require(not failed, ('failed steps', failed))
     require(read and rows(output['sweep-write'], 'WRITESWEEP'), 'sweeps did not report')
-    return tmp / 'step-sweep-read'
 
 
-def codec_failures(driver, tmp):
-    folder = self_steps(driver, tmp)
-    before = (folder / 'input').read_bytes()
-    run(driver, folder, 'collide')
-    require((folder / 'input').read_bytes() == before, 'exclusive create overwrote')
-    for limit in (64, len(before) // 2, len(before) - 1):
+def codec_failures(driver, tmp, failures):
+    guarded(failures, 'self steps', self_steps, driver, tmp)
+    # Any file a step wrote with the own record serves as the existing checkpoint.
+    written = [p for p in (tmp / 'step-sweep-read/input', tmp / 'step-write1/w1') if p.is_file()]
+    folder = tmp / 'fail'
+    folder.mkdir()
+    if not written:
+        failures.append('collide and limit: no step left a file')
+        return
+    before = written[0].read_bytes()
+
+    def refused(*args):
+        (folder / 'input').write_bytes(before)
         (folder / 'stage').unlink(missing_ok=True)
-        run(driver, folder, 'limit', limit)
-        require((folder / 'input').read_bytes() == before, limit)
+        run(driver, folder, *args)
+        require((folder / 'input').read_bytes() == before, ('input changed', args))
+
+    guarded(failures, 'collide', refused, 'collide')
+    for limit in (64, len(before) // 2, len(before) - 1):
+        guarded(failures, f'limit {limit}', refused, 'limit', limit)
 
 
 if __name__ == '__main__':
@@ -427,9 +480,11 @@ if __name__ == '__main__':
             (tmp / 'input').write_bytes(b'x')
             require(run(driver, tmp, 'copy').strip().endswith('REFUSED'), 'non-HDF5 handling')
         elif what == 'self':
-            raw_cases(driver, tmp)
-            codec_failures(driver, tmp)
-            publication(driver, tmp)
+            failures = []
+            guarded(failures, 'raw cases', raw_cases, driver, tmp)
+            codec_failures(driver, tmp, failures)
+            guarded(failures, 'publication', publication, driver, tmp)
+            require(not failures, ('failed', failures))
         else:
             for check in (verify_raw, positive, negative, legacy):
                 sub = tmp / check.__name__
