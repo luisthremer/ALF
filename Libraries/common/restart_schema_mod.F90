@@ -34,12 +34,12 @@
 !> walker or a stream handle and can report failure before collective agreement.
 Module restart_schema_mod
   Use, intrinsic :: iso_fortran_env, only: int32, int64
-  Use Random_Wrap, only: rng_state_t, RNG_FORTRAN
+  Use Random_Wrap, only: rng_state_t, RNG_FORTRAN, RNG_PHILOX, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
   Use runtime_error_mod, only: Is_finite
   Implicit none
   Private
   Public :: restart_record_t, restart_target_t, Restart_extents, Restart_inventory
-  Public :: Restart_legacy_valid, Restart_matches, Restart_payload_matches
+  Public :: Restart_legacy_valid, Restart_legacy_importable, Restart_matches, Restart_payload_matches
   Public :: RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
 
   Integer, parameter :: RESTART_VERSION = 2, RESTART_TEXT = 1, RESTART_HDF5 = 2
@@ -63,6 +63,7 @@ Module restart_schema_mod
      Real(Kind=Kind(0.d0)), allocatable :: cache(:)
    Contains
      Procedure :: valid => Record_valid
+     Procedure :: importable => Record_importable
   End Type restart_record_t
 
 Contains
@@ -82,6 +83,46 @@ Contains
     If (cache_length/=target%cache_length .or. cache_length<0 .or. cache_length>huge(0_int64)/8) return
     Restart_extents = .true.
   End Function Restart_extents
+
+  !> @brief May the field of this record seed a new run? (configuration-only import, #373)
+  !> @details Model, cache and runtime identity and the cache length may differ; the walker, the field
+  !> extents and values and the version numbers may not. A Philox state is checked completely, a
+  !> Fortran state of a foreign runtime only for its shape: it is not restored.
+  Logical Function Record_importable(this,target)
+    Class(restart_record_t), intent(in) :: this
+    Type(restart_target_t), intent(in) :: target
+    Integer(int64) :: n
+
+    Record_importable = .false.
+    If (this%format_version/=RESTART_VERSION) return
+    If (this%encoding/=RESTART_TEXT .and. this%encoding/=RESTART_HDF5) return
+    If (this%generation<=0 .or. min(this%bins,this%sweeps,this%equal_count,this%tau_count)<0) return
+    If (.not.allocated(this%model_id)) return
+    If (len(this%model_id)==0) return
+    Associate(r=>this%rng)
+      If (r%parameter_group/=target%parameter_group .or. r%logical_id/=target%walker_id) return
+      Select case (r%algorithm)
+      Case (RNG_PHILOX)
+         If (.not.r%valid(target%parameter_group,target%walker_id)) return
+      Case (RNG_FORTRAN)
+         If (r%state_version/=RNG_STATE_VERSION .or. r%position<0) return
+         If (r%stream_version/=RNG_FORTRAN_VERSION .or. r%word_bits/=32 .or. allocated(r%philox)) return
+         If (.not.allocated(r%runtime) .or. .not.allocated(r%words)) return
+         If (size(r%words)<1 .or. size(r%words)>1024) return
+      Case default
+         return
+      End select
+    End associate
+    If (.not.allocated(this%field) .or. .not.allocated(target%vertex_type)) return
+    If (size(this%field,1)/=size(target%vertex_type) .or. size(this%field,2)/=target%ntime) return
+    n = 0
+    If (allocated(this%cache)) n = size(this%cache,kind=int64)
+    If ((n==0) .neqv. (.not.allocated(this%cache_id))) return
+    If (n>0) then
+       If (.not.all(Is_finite(this%cache))) return
+    Endif
+    Record_importable = Fields_valid(this,target)
+  End Function Record_importable
 
   ! Fortran compares character operands after padding the shorter one.
   Logical Function Same_identity(saved,expected)
@@ -184,6 +225,24 @@ Contains
     Enddo
     Restart_payload_matches = .true.
   End Function Restart_payload_matches
+
+  !> @brief Legacy record of a configuration-only import: a finite cache of any length is dropped,
+  !> everything else as in Restart_legacy_valid.
+  Logical Function Restart_legacy_importable(record,target)
+    Type(restart_record_t), intent(inout) :: record
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_target_t) :: without
+
+    Restart_legacy_importable = .false.
+    If (allocated(record%cache)) then
+       If (.not.all(Is_finite(record%cache))) return
+       Deallocate(record%cache)
+    Endif
+    without = target
+    without%cache_length = 0
+    If (allocated(without%cache_id)) Deallocate(without%cache_id)
+    Restart_legacy_importable = Restart_legacy_valid(record,without)
+  End Function Restart_legacy_importable
 
   !> @brief Validate the representable parts of a legacy record.
   !> @details The owner and runtime are inferred. Missing caches require a

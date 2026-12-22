@@ -159,13 +159,15 @@ def bins_written(d):
     return len(p.read_text().splitlines()) if p.exists() else 0
 def s_killed(d):
     """A killed run leaves a history that belongs to its checkpoint, or none (then it is refused)."""
+    text_output = (base('langevin') / 'Ener_scal').exists()      # HDF5 builds: no bin count, no byte comparison
+    ready = lambda k: (bins_written(k) >= 2 or not text_output) and (k / 'Langevin_time_steps').exists()
     for attempt in range(5):
         k = long_run(f'killed-{attempt}', 100000)
         p = sp.Popen(LAUNCH + [EXE], cwd=k, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
         end = time.time() + 40
-        while p.poll() is None and time.time() < end and not (bins_written(k) >= 2 and (k / 'Langevin_time_steps').exists()):
+        while p.poll() is None and time.time() < end and not ready(k):
             time.sleep(0.005)
-        seen = bins_written(k) >= 2 and (k / 'Langevin_time_steps').exists()
+        seen = ready(k)
         if p.poll() is None: os.killpg(p.pid, signal.SIGTERM)      # mpiexec forwards it to its ranks
         p.wait(timeout=30)
         if not seen: return ['no step history while the run is going']
@@ -174,6 +176,7 @@ def s_killed(d):
         return ['every kill fell between removing and publishing the history']
     history = (k / 'Langevin_time_steps').read_bytes()
     if len(history.split()) != NP: return [f'history has {len(history.split())} values']
+    if not text_output: return []
     n = bins_written(k)
     for bins in (n, n - 1):             # killed before the old history of bin n-1 was removed
         r = long_run(f'reference-{attempt}-{bins}', bins)

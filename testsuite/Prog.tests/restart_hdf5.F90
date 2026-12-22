@@ -30,7 +30,7 @@ Program restart_hdf5_driver
        & RNG_FORTRAN_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_HDF5
   Use io_adapter_mod, only: io_hdf5_open, io_conf_read_h5, io_conf_write_h5, hdf5_enabled, &
-       & Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, &
+       & Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, &
        & Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
   Use io_adapter_mod, only: Restart_h5_written
@@ -104,6 +104,17 @@ Program restart_hdf5_driver
         Call require(ok,'write refused')
         Call show_draws()
      Endif
+  Case('import')
+     Call Restart_import_hdf5('input',target,record,ok)
+     Call require(ok .and. allocated(record),'refused an importable record')
+     Call require(.not.allocated(record%cache) .and. .not.allocated(record%cache_id),'imported a cache')
+     Write(*,'(a)') 'IMPORTED'
+  Case('rejectimport')
+     Call sentinel()
+     Call Restart_import_hdf5('input',target,record,ok)
+     Call require(.not.ok,'accepted invalid input')
+     Call check_sentinel()
+     Write(*,'(a)') 'REFUSED'
   Case('reject','legacy-reject','reject-empty')
      Call sentinel()
      Call Restart_read_hdf5('input',target,record,ok)

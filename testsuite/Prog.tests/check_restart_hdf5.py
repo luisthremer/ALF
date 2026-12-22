@@ -181,6 +181,17 @@ def negative(driver, tmp):
         before = (folder / 'input').read_bytes()
         require(run(driver, folder, 'reject').strip().endswith('REFUSED'), name)
         require((folder / 'input').read_bytes() == before and not (folder / 'stage').exists(), name)
+        # A configuration-only import (#373) accepts another model or cache identity and nothing else.
+        foreign = name in ('stale-model', 'stale-cache-id', 'high-byte')
+        out = run(driver, folder, 'import' if foreign else 'rejectimport').strip()
+        require(out.endswith('IMPORTED' if foreign else 'REFUSED'), 'import ' + name)
+    for name, record in (('longer-model', dict(example(0), model_id=b'a model with a longer name')),
+                         ('other-cache', dict(example(0), cache_length=3, restart_cache=[1.0, 2.0, 3.0]))):
+        folder = tmp / name
+        folder.mkdir()
+        hdf_record(record, folder / 'input')
+        require(run(driver, folder, 'reject').strip().endswith('REFUSED'), name)
+        require(run(driver, folder, 'import').strip().endswith('IMPORTED'), 'import ' + name)
 
 
 def legacy(driver, tmp):

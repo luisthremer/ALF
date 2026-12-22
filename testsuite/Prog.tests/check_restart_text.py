@@ -64,7 +64,7 @@ class Probe:
         require((base / 'input').read_bytes() == data and protected.read_bytes() == data, 'overwrote a checkpoint')
         if mode.startswith('reject') or mode == 'bad-write':
             require(not stage.exists(), 'attempted to stage invalid record')
-        if expected != 'REFUSED':
+        if expected != 'REFUSED' and mode != 'import':
             require(stage.is_file(), (self.count, mode, 'no stage'))
             saved = stage.read_bytes()
             if data.startswith(b'#ALF_RESTART 2\n') and saved != data:
@@ -77,6 +77,53 @@ class Probe:
         data = path.read_bytes()
         path.unlink()
         return data
+
+
+def import_cases(probe):
+    """Import accepts another model, cache and runtime; continuation keeps rejecting each of them (#373)."""
+    n, width, runtime = subprocess.check_output([probe.driver, 'layout'], text=True, cwd=probe.path).split()
+    same = probe.fixture(example(0))
+
+    def both(record, imported):
+        data = probe.fixture(record)
+        probe.run('reject', data, 'REFUSED')
+        probe.run('import', data, imported)
+
+    def neither(data):
+        probe.run('reject', data, 'REFUSED')
+        probe.run('rejectimport', data, 'REFUSED')
+
+    probe.run('import', same, 'IMPORTED 2 9')
+    both(dict(example(0), model_id=b'another model, longer than the target'), 'IMPORTED 2 37')
+    both(dict(example(0), cache_id=b'other'), 'IMPORTED 2 9')
+    both(dict(example(0), cache_length=3, restart_cache=[1.0, 2.0, 3.0]), 'IMPORTED 2 9')
+    record = dict(example(0), cache_length=0)
+    del record['cache_id'], record['restart_cache']
+    both(record, 'IMPORTED 2 9')
+    native = {}
+    for key, value in example(0).items():
+        if key == 'rng/rounds':
+            native.update({'rng/runtime': b'a foreign compiler', 'rng/word_bits': 32,
+                           'rng/word_count': 3, 'rng/words': [1, -2, 3]})
+        if key not in ('rng/rounds', 'rng/key', 'rng/counter', 'rng/p', 'rng/has_spare', 'rng/spare'):
+            native[key] = value
+    native['rng/algorithm'] = 1
+    both(native, 'IMPORTED 2 9')
+    # Refused by both: version numbers, algorithm, owner, extents, field and cache values, state shape.
+    for key, value in (('walker_id', 1), ('parameter_group', 1), ('n_time', 3), ('generation', 0),
+                       ('rng/algorithm', 3), ('rng/state_version', 2), ('rng/stream_version', 2),
+                       ('rng/position', -1), ('rng/p', 5)):
+        neither(probe.fixture(dict(example(0), **{key: value})))
+    neither(probe.fixture(dict(example(0), restart_cache=[float('nan'), 1.0])))
+    for bad in ({'rng/word_bits': 64}, {'rng/word_count': 1025, 'rng/words': [0] * 1025},
+                {'rng/word_count': 0, 'rng/words': []}):
+        neither(probe.fixture(dict(native, **bad)))
+    broken = dict(example(0), configuration=[[[7.0, 0.0] for _ in column] for column in example(0)['configuration']])
+    neither(probe.fixture(broken))
+    neither(same[:-1])
+    neither(same + b'x\n')
+    neither(same.replace(b'#ALF_RESTART 2', b'#ALF_RESTART 3', 1))
+    neither(same.replace(b'model_id ', b'model_id g', 1))
 
 
 def philox_cases(probe):
@@ -146,6 +193,12 @@ def native_cases(probe):
     flipped = probe.run('flip', legacy + cache, 'NATIVE 1 0')
     require(int(flipped.splitlines()[-16]) == -1, 'real flip with negative imaginary zero')
     probe.run('limit-write', legacy + cache, 'REFUSED')
+    # Import (#373): a cache of another length is dropped there and refused on continuation.
+    probe.run('import', legacy + cache, 'IMPORTED 1 0')
+    probe.run('reject', legacy + b'#restart_cache\n3\n1\n2\n3\n', 'REFUSED')
+    probe.run('import', legacy + b'#restart_cache\n3\n1\n2\n3\n', 'IMPORTED 1 0')
+    probe.run('rejectimport', legacy + b'#restart_cache\n2\nNaN\n1\n', 'REFUSED')
+    probe.run('rejectimport', legacy + b'extra\n', 'REFUSED')
     # Compatibility readers can still consume an old final line without LF.
     probe.run('copy', (legacy + cache).rstrip(b'\n'), 'NATIVE 1 0')
     for trailer in (cache, b'', b'#restart_cache\n0\n'):
@@ -315,6 +368,7 @@ if __name__ == '__main__':
         elif len(sys.argv) > 2:
             old_reader(probe, Path(sys.argv[2]).resolve())
         else:
+            import_cases(probe)
             philox_cases(probe)
             native_cases(probe)
             faults(probe)

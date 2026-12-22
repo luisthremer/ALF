@@ -36,13 +36,13 @@ Module restart_text_mod
   Use, intrinsic :: iso_fortran_env, only: int64, compiler_version
   Use, intrinsic :: ieee_arithmetic, only: ieee_support_underflow_control, ieee_get_underflow_mode, ieee_set_underflow_mode
   Use, intrinsic :: ieee_exceptions, only: ieee_all, ieee_get_flag, ieee_set_flag
-  Use runtime_error_mod, only: Is_finite
   Use Random_Wrap, only: Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_STATE_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_extents, &
-       & Restart_matches, Restart_payload_matches, Restart_legacy_valid, RESTART_VERSION, RESTART_TEXT
+       & Restart_matches, Restart_payload_matches, Restart_legacy_valid, Restart_legacy_importable, RESTART_VERSION, RESTART_TEXT
+  Use runtime_error_mod, only: Is_finite
   Implicit none
   Private
-  Public :: Restart_read_text, Restart_write_text, Legacy_read_text, Legacy_write_text
+  Public :: Restart_read_text, Restart_import_text, Restart_write_text, Legacy_read_text, Legacy_write_text
 
   Character(*), parameter :: magic = '#ALF_RESTART 2', hex = '0123456789ABCDEF'
   Integer, parameter :: dp = Kind(0.d0)
@@ -53,6 +53,7 @@ Module restart_text_mod
      Integer(int64) :: bytes,remaining
      Character(8192) :: buffer
      Logical :: ok = .false., require_eol = .true.
+     Logical :: import = .false.   ! configuration-only import: foreign identity and cache are accepted
   End Type text_input_t
 
 Contains
@@ -204,6 +205,28 @@ Contains
     Type(restart_target_t), intent(in) :: target
     Type(restart_record_t), allocatable, intent(inout) :: record
     Logical, intent(out) :: ok
+
+    Call Read_record(path,target,record,.false.,ok)
+  End Subroutine Restart_read_text
+
+  !> @brief Read a checkpoint for a configuration-only import (#373).
+  !> @details Model, cache and runtime identity may differ and are returned as stored (legacy files
+  !> have none). A restart cache is parsed and dropped. Never use the result to continue a run.
+  Subroutine Restart_import_text(path,target,record,ok)
+    Character(*), intent(in) :: path
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), allocatable, intent(inout) :: record
+    Logical, intent(out) :: ok
+
+    Call Read_record(path,target,record,.true.,ok)
+  End Subroutine Restart_import_text
+
+  Subroutine Read_record(path,target,record,import,ok)
+    Character(*), intent(in) :: path
+    Logical, intent(in) :: import
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), allocatable, intent(inout) :: record
+    Logical, intent(out) :: ok
     Type(restart_record_t), allocatable :: staged
     Type(text_input_t) :: s
     Integer :: ios
@@ -218,6 +241,7 @@ Contains
     If (ios/=0) return
     Call Open_input(path,s)
     If (.not.s%ok) return
+    s%import=import
     Call Fill(s)
     staged%encoding=RESTART_TEXT
     If (s%ok) then
@@ -231,8 +255,13 @@ Contains
     Call Close_input(s,ok)
     ! Move the whole record, including the deferred lengths and allocation
     ! state of all nested components, without any further allocations.
-    If (ok) Call move_alloc(staged,record)
-  End Subroutine Restart_read_text
+    If (.not.ok) return
+    If (import) then
+       If (allocated(staged%cache)) Deallocate(staged%cache)
+       If (allocated(staged%cache_id)) Deallocate(staged%cache_id)
+    Endif
+    Call move_alloc(staged,record)
+  End Subroutine Read_record
 
   Subroutine Read_label(s,label)
     Type(text_input_t), intent(inout) :: s
@@ -373,12 +402,48 @@ Contains
     Decode_bits=.true.
   End Function Decode_bits
 
+  ! Import: any identity of even hex length, returned as stored.
+  Subroutine Read_stored(s,label,saved)
+    Type(text_input_t), intent(inout) :: s
+    Character(*), intent(in) :: label
+    Character(:), allocatable, intent(out) :: saved
+    Character(:), allocatable :: row
+    Character(256) :: detail
+    Integer :: n,i,j,ios,high,low,first
+
+    If (.not.s%ok) return
+    s%ok=s%remaining<huge(0)-1
+    If (.not.s%ok) return
+    Allocate(character(int(s%remaining)+1) :: row,stat=ios,errmsg=detail)
+    If (ios/=0) then
+       s%ok=.false.
+       return
+    Endif
+    Call Named_row(s,label,row,n)
+    If (.not.s%ok) return
+    first=len(label)+2
+    s%ok=n>=first+1 .and. mod(n-first+1,2)==0
+    If (.not.s%ok) return
+    Allocate(character((n-first+1)/2) :: saved,stat=ios,errmsg=detail)
+    s%ok=ios==0
+    If (.not.s%ok) return
+    Do i=1,len(saved)
+       j=first+2*(i-1)
+       high=index(hex,row(j:j))
+       low=index(hex,row(j+1:j+1))
+       s%ok=high>0 .and. low>0
+       If (.not.s%ok) return
+       saved(i:i)=achar(16*(high-1)+low-1)
+    Enddo
+  End Subroutine Read_stored
+
   Subroutine Read_rng(s,record)
     Type(text_input_t), intent(inout) :: s
     Type(restart_record_t), intent(inout) :: record
     Character(64) :: row
     Character(256) :: detail
     Integer(int64), allocatable :: words(:)
+    Integer(int64) :: count
     Integer :: ios,flag,n,k
 
     Associate(r=>record%rng)
@@ -404,10 +469,19 @@ Contains
          Call Named_row(s,'rng/spare',row,n)
          If (s%ok) s%ok=Decode_bits(row(len('rng/spare')+2:n),r%philox%spare)
       Case(RNG_FORTRAN)
-         Call Read_identity(s,'rng/runtime',compiler_version(),r%runtime)
-         r%word_bits=Small(s,'rng/word_bits')
-         Call Get_seed_Len(k)
-         If (Number(s,'rng/word_count')/=k) s%ok=.false.
+         If (s%import) then
+            Call Read_stored(s,'rng/runtime',r%runtime)
+            r%word_bits=Small(s,'rng/word_bits')
+            count=Number(s,'rng/word_count')
+            If (count<1 .or. count>1024) s%ok=.false.
+            k=0
+            If (s%ok) k=int(count)
+         Else
+            Call Read_identity(s,'rng/runtime',compiler_version(),r%runtime)
+            r%word_bits=Small(s,'rng/word_bits')
+            Call Get_seed_Len(k)
+            If (Number(s,'rng/word_count')/=k) s%ok=.false.
+         Endif
          If (k<=0 .or. k>(huge(0)-32)/32 .or. k>s%remaining/2) s%ok=.false.
          If (.not.s%ok) return
          Allocate(words(k),r%words(k),stat=ios,errmsg=detail)
@@ -435,6 +509,7 @@ Contains
     Character(34) :: row
     Character(256) :: detail
     Real(dp) :: x,y
+    Type(restart_target_t) :: extents
 
     ok=.false.
     Call Read_label(s,magic)
@@ -451,17 +526,27 @@ Contains
     times=Number(s,'n_time')
     cache_length=Number(s,'cache_length')
     If (.not.s%ok) return
-    If (.not.Restart_extents(target,ops,times,cache_length)) return
-    If (.not.allocated(target%model_id)) return
-    Call Read_identity(s,'model_id',target%model_id,record%model_id)
-    If (cache_length>0) then
-       If (.not.allocated(target%cache_id)) return
-       Call Read_identity(s,'cache_id',target%cache_id,record%cache_id)
+    ! An import drops the cache, so the file may hold any length.
+    extents=target
+    If (s%import) extents%cache_length=cache_length
+    If (.not.Restart_extents(extents,ops,times,cache_length)) return
+    If (s%import) then
+       Call Read_stored(s,'model_id',record%model_id)
+       If (cache_length>0) Call Read_stored(s,'cache_id',record%cache_id)
+    Else
+       If (.not.allocated(target%model_id)) return
+       Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       If (cache_length>0) then
+          If (.not.allocated(target%cache_id)) return
+          Call Read_identity(s,'cache_id',target%cache_id,record%cache_id)
+       Endif
     Endif
     Call Read_rng(s,record)
     Call Read_label(s,'configuration')
     If (.not.s%ok) return
-    If (.not.record%rng%valid(target%parameter_group,target%walker_id)) return
+    If (.not.s%import) then
+       If (.not.record%rng%valid(target%parameter_group,target%walker_id)) return
+    Endif
     ! B8 bounds the in-memory product. Check the larger text payload against
     ! bytes remaining before allocating, including every required newline.
     If (ops*times>s%remaining/34) return
@@ -489,7 +574,13 @@ Contains
           If (.not.Decode_bits(row(:n),record%cache(i))) return
        Enddo
     Endif
-    ok=s%remaining==0 .and. record%valid(target)
+    ok=s%remaining==0
+    If (.not.ok) return
+    If (s%import) then
+       ok=record%importable(target)
+    Else
+       ok=record%valid(target)
+    Endif
   End Subroutine Read_v2
 
   ! Decimal I/O can flush subnormals to zero and raise sticky flags. Set
@@ -554,7 +645,11 @@ Contains
     Call ieee_get_flag(ieee_all,flags)
     abrupt=Abrupt_underflow()
     If (abrupt) Call ieee_set_underflow_mode(.true.)
-    Call Legacy_payload(s,target%vertex_type,record%field,record%rng%words,record%cache,problem,target%cache_length)
+    If (s%import) then
+       Call Legacy_payload(s,target%vertex_type,record%field,record%rng%words,record%cache,problem)
+    Else
+       Call Legacy_payload(s,target%vertex_type,record%field,record%rng%words,record%cache,problem,target%cache_length)
+    Endif
     If (abrupt) Call ieee_set_underflow_mode(.false.)
     Call ieee_set_flag(ieee_all,flags)
     If (problem/='') return
@@ -572,7 +667,11 @@ Contains
       If (ios/=0) return
       r%runtime(:)=compiler_version()
     End associate
-    ok=Restart_legacy_valid(record,target)
+    If (s%import) then
+       ok=Restart_legacy_importable(record,target)
+    Else
+       ok=Restart_legacy_valid(record,target)
+    Endif
   End Subroutine Read_v1
 
   ! Empty records never supply another copy of the preceding word or field.
