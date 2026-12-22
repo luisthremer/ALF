@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#373: ALF.out continues a restart set exactly as it continues the legacy checkpoint of the same state.
 usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
+--sets (PARALLEL_PARAMS build, with out_to_in_temper.sh): two parameter sets on two ranks, and only the cases for them.
 Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
@@ -12,7 +13,7 @@ import proc_run
 
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
-ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep'); ap.add_argument('--sets', action='store_true')
 a = ap.parse_args()
 EXE, SEED, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed, a.out_to_in))
 NP = 2 if a.mpiexec else 1
@@ -479,6 +480,58 @@ def t_miscount():
     if list(d.glob('confout*')): bad.append(f"miscount: written: {[f.name for f in d.glob('confout*')]}")
     return bad
 
+# PARALLEL_PARAMS: two parameter sets publish one restart set.
+def two_sets(name):
+    d = TMP / name; d.mkdir()
+    temp = '&VAR_TEMP\nN_exchange_steps = 0, N_Tempering_frequency = 10, mpi_per_parameter_set = 1\n/\n'
+    (d / 'parameters').write_text(params('sequential', ', Ltau = 1') + temp)
+    (d / 'seeds').write_text(SEEDS)
+    for g in (0, 1):
+        (d / f'Temp_{g}').mkdir()
+        (d / f'Temp_{g}' / 'parameters').write_text(params('sequential', ', Ltau = 1'))
+    return d
+
+def two_seeded(name):
+    """A folder whose input is a set of both parameter sets, and the legacy folder it was made from."""
+    legacy = two_sets(f'{name}_legacy'); ok(legacy)
+    d = TMP / name; shutil.copytree(legacy, d)
+    shift(d); ok(d, SEED); shift(d)
+    return d, legacy
+
+def setting(d, g, key, value):
+    f = d / f'Temp_{g}' / 'parameters'
+    text = f.read_text()
+    text, n = re.subn(rf'{key} = [0-9.]+', f'{key} = {value}', text)
+    if not n: text = text.replace('&VAR_QMC\n', f'&VAR_QMC\n{key} = {value},\n')
+    f.write_text(text)
+
+def t_sets_chain():
+    d, legacy = two_seeded('pp_chain')
+    shift(legacy); ok(legacy); ok(d)
+    bad = [f'set {g}: measurements differ' for g in (0, 1) if measurements(d / f'Temp_{g}') != measurements(legacy / f'Temp_{g}')]
+    got = [(o['folder'], o['bins']) for o in manifest(d)]
+    if got != [('Temp_0', '1'), ('Temp_1', '1')]: bad.append(f'manifest: {got}')
+    return bad
+
+def t_sets_nbin():
+    d, _ = two_seeded('pp_nbin')
+    setting(d, 1, 'NBin', 2)
+    before = snapshot(d)
+    rc, out = run(d)
+    bad = [] if rc not in (0, None) and 'NBin differs between parameter sets' in out else [f'NBin: rc={rc}: {out[-400:]}']
+    if snapshot(d) != before: bad.append('NBin: files changed')
+    return bad
+
+def t_sets_cpu_max():
+    """The time limit of the faster-to-stop set ends both after the same bin: they publish one set together."""
+    d, _ = two_seeded('pp_cpu_max')
+    for g, sweeps, hours in ((0, 2, '0.001'), (1, 100, '0.002')):
+        setting(d, g, 'NSweep', sweeps); setting(d, g, 'CPU_MAX', hours)
+    rc, out = run(d, timeout=60)
+    if rc != 0: return [f'CPU_MAX: rc={rc}: {out[-400:]}']
+    bins = [int(o['bins']) for o in manifest(d)]
+    return [] if bins[0] == bins[1] > 1 else [f'CPU_MAX: bins {bins}']
+
 def kill_library():
     lib = TMP / 'restart_kill.so'
     flags = ['-dynamiclib'] if sys.platform == 'darwin' else ['-shared', '-fPIC', '-ldl']
@@ -680,6 +733,8 @@ TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('
           ('damaged_write', t_damaged_write),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
+
+if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max)]
 
 failures = []
 for name, test in TESTS:
