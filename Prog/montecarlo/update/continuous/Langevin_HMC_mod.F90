@@ -49,7 +49,8 @@
         Use device_memory_mod, only: Device_workspace
         Use cgr1_mod, only: CGR, CGR_workspace
         Use iso_fortran_env, only: output_unit, error_unit
-        Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
+        Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv, comm_barrier, comm_world
+        Use fs_mod, only: Rename_path
         Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
         Use accel_config_mod, only: ACCEL_STABLE
 
@@ -58,6 +59,7 @@
 
         Private
         
+        Public :: Langevin_history_prepare, Langevin_history_commit, Langevin_history_invalidate
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
              &         Langevin_HMC_cache_pack, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
@@ -1071,6 +1073,70 @@
       end SUBROUTINE Langevin_HMC_setup
 
 !--------------------------------------------------------------------
+!> @brief
+!>   First half of publishing Langevin_time_steps (#373): collects the step of every world rank,
+!>   writes Langevin_time_steps.tmp and removes the old file. Call it before the checkpoint the
+!>   steps belong to is written, and Langevin_history_commit after it. In between there is no
+!>   history, so an interrupted run is refused and not continued with another checkpoint's steps.
+!> @details Collective over all ranks.
+!--------------------------------------------------------------------
+      Subroutine Langevin_history_prepare(step)
+        Real (Kind=Kind(0.d0)), intent(in) :: step
+        Real (Kind=Kind(0.d0)) :: X
+        Integer :: I, unit, ios, first
+
+        If (comm_world_rank() /= 0) then
+           Call comm_send(step, 0, comm_world_rank() + 1024)
+        else
+           Open(newunit=unit, file='Langevin_time_steps.tmp', status='replace', action='write', iostat=first)
+           If (first == 0) Write(unit,*,iostat=first) step
+           Do I = 1, comm_world_size()-1
+              Call comm_recv(X, I, I + 1024)
+              If (first == 0) Write(unit,*,iostat=first) X
+           Enddo
+           If (first == 0) Flush(unit,iostat=first)
+           If (first == 0) Close(unit,iostat=first)
+           If (first /= 0) then
+              Write(error_unit,*) 'Cannot write Langevin_time_steps.tmp'
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Endif
+           Call Langevin_history_remove()
+        Endif
+        Call comm_barrier(comm_world())
+      End Subroutine Langevin_history_prepare
+
+      !> @brief Publishes the prepared history once every rank has written its checkpoint. Collective.
+      Subroutine Langevin_history_commit()
+        Call comm_barrier(comm_world())
+        If (comm_world_rank() /= 0) return
+        If (.not.Rename_path('Langevin_time_steps.tmp','Langevin_time_steps')) then
+           Write(error_unit,*) 'Cannot rename Langevin_time_steps.tmp to Langevin_time_steps'
+           Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Endif
+      End Subroutine Langevin_history_commit
+
+      !> @brief For runs that write the history only at the end: no file may describe an older
+      !> checkpoint while this run replaces the checkpoints. Collective.
+      Subroutine Langevin_history_invalidate()
+        If (comm_world_rank() == 0) Call Langevin_history_remove()
+        Call comm_barrier(comm_world())
+      End Subroutine Langevin_history_invalidate
+
+      Subroutine Langevin_history_remove()
+        Integer :: unit, ios
+        Logical :: present
+
+        Inquire(file='Langevin_time_steps', exist=present)
+        If (.not.present) return
+        Open(newunit=unit, file='Langevin_time_steps', status='old', iostat=ios)
+        If (ios == 0) Close(unit, status='delete', iostat=ios)
+        If (ios /= 0) then
+           Write(error_unit,*) 'Cannot remove the old Langevin_time_steps'
+           Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Endif
+      End Subroutine Langevin_history_remove
+
+!--------------------------------------------------------------------
 !> @author
 !> ALF Collaboration
 !>
@@ -1084,29 +1150,11 @@
 
         class (Langevin_HMC_type) :: this
 
-        !Local
-        Integer :: IERR
-
-        Real (Kind=Kind(0.d0)) :: X
-        INTEGER                :: I
-        INTEGER                :: ISIZE, IRANK
-        ISIZE = comm_world_size()
-        IRANK = comm_world_rank()
-
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")
            
-           IF (IRANK .ne. 0) THEN
-              CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
-           ELSE
-              OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
-              Write(10,*) this%Delta_t_running
-              Do I = 1, Isize-1
-                 CALL comm_recv(X, I, I + 1024)
-                 Write(10,*) X
-              enddo
-              Close(10)
-           ENDIF
+           Call Langevin_history_prepare(this%Delta_t_running)
+           Call Langevin_history_commit()
            Deallocate ( this%Forces, this%Forces_0 )
         case(Scheme_HMC) !("HMC")
            Deallocate ( this%Forces, this%Forces_0 )

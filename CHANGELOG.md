@@ -11,7 +11,15 @@ A continuation no longer needs the `seeds` file.
 
 Continuing a Langevin run now requires its `Langevin_time_steps` file with exactly one finite
 positive step per MPI rank. Without it the run was started with the step from `parameters` and
-was therefore not an exact continuation; it is now refused.
+was therefore not an exact continuation; it is now refused. The file is now replaced together
+with the checkpoints of every bin (at the end of the run only, as before, with PARALLEL_PARAMS,
+where it is removed at the start), so a killed run leaves matching checkpoints and steps or no
+steps file.
+
+A directory left by a killed run of an older ALF has no `Langevin_time_steps` if it was the first
+run, and stays refused; use the configuration-only import (`Restart_import_configuration`, #373)
+once it is available. If it was a later run, the file is left over from the run before and ALF
+cannot detect that: do not rely on such a continuation being exact, delete the file and import.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 

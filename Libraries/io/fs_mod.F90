@@ -35,7 +35,7 @@ Module fs_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
   Private
-  Public :: List_directory, Sync_path, Digest_start, Digest_add
+  Public :: List_directory, Sync_path, Rename_path, Digest_start, Digest_add
 
   Interface
      Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
@@ -45,6 +45,11 @@ Module fs_mod
        Integer(c_long), value :: cap
        Integer(c_long) :: used
      End Function alf_dir_list
+     Function c_rename(old,new) Bind(C,name='rename') Result(rc)
+       Import :: c_char, c_int
+       Character(kind=c_char), Intent(in) :: old(*), new(*)
+       Integer(c_int) :: rc
+     End Function c_rename
      Function alf_fsync(path) Bind(C,name='alf_fsync') Result(rc)
        Import :: c_char, c_int
        Character(kind=c_char), Intent(in) :: path(*)
@@ -111,6 +116,12 @@ Contains
     Enddo
     ok = .true.
   End Subroutine List_directory
+
+  !> @brief Rename old to new, replacing a file new. Atomic on one file system.
+  Logical Function Rename_path(old,new)
+    Character(*), intent(in) :: old, new
+    Rename_path = c_rename(trim(old)//c_null_char, trim(new)//c_null_char) == 0
+  End Function Rename_path
 
   !> @brief fsync of a file or folder.
   Logical Function Sync_path(path)

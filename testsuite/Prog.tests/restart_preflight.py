@@ -4,7 +4,7 @@ usage: restart_preflight.py <ALF.out> [--mpiexec <mpiexec>] [--only NAME ...]   
 With --tempering <Start_Tempering dir> (TEMPERING build) the tempering cases run instead.
 A refused start must: exit non-zero in time, print 'restart inventory:' and the owner or file, add or change
 nothing but info files, and leave no RUNNING. Exit code 1 if any case fails."""
-import argparse, hashlib, os, re, shutil, subprocess as sp, sys, tempfile
+import argparse, hashlib, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
@@ -148,12 +148,59 @@ def s_token(d):     return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] +
 def s_short(d):     return steps(d, lambda p, l: p.write_text(''.join(x + '\n' for x in l[:-1])))
 def s_nan(d):       return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['NaN']) + '\n'))
 
+# The step history is published with every checkpoint (#373).
+def long_run(name, bins):
+    d = TMP / name; d.mkdir()
+    (d / 'parameters').write_text(params('langevin').replace('NSweep = 2, NBin = 1', f'NSweep = 3000, NBin = {bins}'))
+    (d / 'seeds').write_text('8752143\n6469788\n')
+    return d
+def bins_written(d):
+    p = d / 'Ener_scal'
+    return len(p.read_text().splitlines()) if p.exists() else 0
+def s_killed(d):
+    """A killed run leaves a history that belongs to its checkpoint, or none (then it is refused)."""
+    for attempt in range(5):
+        k = long_run(f'killed-{attempt}', 100000)
+        p = sp.Popen(LAUNCH + [EXE], cwd=k, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
+        end = time.time() + 40
+        while p.poll() is None and time.time() < end and not (bins_written(k) >= 2 and (k / 'Langevin_time_steps').exists()):
+            time.sleep(0.005)
+        seen = bins_written(k) >= 2 and (k / 'Langevin_time_steps').exists()
+        if p.poll() is None: os.killpg(p.pid, signal.SIGTERM)      # mpiexec forwards it to its ranks
+        p.wait(timeout=30)
+        if not seen: return ['no step history while the run is going']
+        if (k / 'Langevin_time_steps').exists(): break
+    else:
+        return ['every kill fell between removing and publishing the history']
+    history = (k / 'Langevin_time_steps').read_bytes()
+    if len(history.split()) != NP: return [f'history has {len(history.split())} values']
+    n = bins_written(k)
+    for bins in (n, n - 1):             # killed before the old history of bin n-1 was removed
+        r = long_run(f'reference-{attempt}-{bins}', bins)
+        rc, out = run(r)
+        if rc != 0: return [f'reference rc={rc}']
+        same = all((r / f.name).read_bytes() == f.read_bytes() for f in k.glob('confout_*') if f.suffix != '.h5')
+        if same and (r / 'Langevin_time_steps').read_bytes() == history: return []
+    return [f'history does not belong to the checkpoint after {n} bins']
+def s_blocked(d):   # the new history cannot be written: stop, keep the old pair, publish no checkpoint
+    before = (d / 'Langevin_time_steps').read_bytes()
+    (d / 'Langevin_time_steps.tmp').mkdir()
+    rc, out = run(d)
+    why = []
+    if rc in (0, None): why.append(f'rc={rc}')
+    if 'Langevin_time_steps' not in out: why.append('message does not name the file')
+    if not (d / 'Langevin_time_steps').exists() or (d / 'Langevin_time_steps').read_bytes() != before:
+        why.append('old history changed')
+    if list(d.glob('confout_*')): why.append('checkpoint written')
+    return why
+
 CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('badseeds', 'discrete', c_badseeds), ('orphan', 'discrete', c_orphan),
          ('alias', 'discrete', c_alias), ('surplus', 'discrete', c_surplus), ('mixed', 'discrete', c_mixed),
          ('late', 'discrete', c_late),
          ('steps-valid', 'langevin', c_valid), ('steps-missing', 'langevin', s_missing),
          ('steps-extra', 'langevin', s_extra), ('steps-token', 'langevin', s_token),
-         ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan)]
+         ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan),
+         ('steps-killed', 'langevin', s_killed), ('steps-blocked', 'langevin', s_blocked)]
 if a.tempering:
     start = tempering_base()
     CASES = [('tempering-valid', start, t_valid), ('tempering-unused', start, t_unused),
