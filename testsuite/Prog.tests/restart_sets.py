@@ -371,6 +371,23 @@ def t_kill_chain(kind):
     if len(files()) > settled: bad.append(f'long {kind}: files pile up: {settled} -> {files()}')
     return bad
 
+def t_way_out():
+    """A file a tool rewrote keeps its data but not its bytes: the refusal names the import, and that works."""
+    d = TMP / 'way_out'; shutil.copytree(TMP / 'sequential_set', d)
+    shift(d)
+    files = named(d, 'confin.manifest', 'confin')
+    with files[-1].open('ab') as f: f.write(b'\n')
+    rc, out = run(d)
+    bad = [] if rc not in (0, None) and 'Restart_import_configuration=.true.' in out else [f'way out: rc={rc}, not named']
+    (d / 'confin.manifest').unlink()
+    for f in files: f.rename(f.with_name(re.sub(r'\.g\d+', '', f.name)))
+    for f in d.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info', 'confout.manifest.previous'): f.unlink()
+    nbin(d, 1)
+    edit(d, 'NBin = 1', 'NBin = 1, Restart_import_configuration = .true.')
+    ok(d)
+    return bad
+
 def t_import():
     """A configuration import takes its fields from a set and writes legacy checkpoints."""
     d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
@@ -387,7 +404,7 @@ def t_import():
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS]
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
-          ('miscount', t_miscount), ('kills', t_kills),
+          ('way_out', t_way_out), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 failures = []

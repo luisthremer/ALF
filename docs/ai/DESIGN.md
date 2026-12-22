@@ -458,6 +458,9 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
   `bins <= sweeps`, both measurement counts zero without sweeps, and at most two time-displaced
   passes per sweep. `NSweep` and the measured slices may change between segments, so a restart
   requires no more of the absolute values.
+  Manifest and step record name files by their bytes, and HDF5 stores when each dataset was written:
+  an HDF5 checkpoint that a tool rewrites no longer matches, even with the same data. ALF refuses it
+  and names the configuration-only import.
   Every rank participates in the same ordered status reductions even on local error.
   Agree on each stage before dependent collectives. For v2 verify every record against the
   committed manifest, including its length, content digest and progress. Reserve resources

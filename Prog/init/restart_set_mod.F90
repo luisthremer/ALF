@@ -238,7 +238,7 @@ Contains
     Type(set_owner_t), intent(out) :: owner
     Logical, intent(out) :: ok
     Character(64) :: word(12)
-    Integer :: i, a, b, ios(10)
+    Integer :: i, a, b, ios
 
     a = 1
     Do i = 1, 12
@@ -256,16 +256,23 @@ Contains
     owner%folder = word(5)
     owner%suffix = word(6)(1:2)
     owner%digest = word(8)(1:16)
-    Read(word(2),*,iostat=ios(1)) owner%group
-    Read(word(3),*,iostat=ios(2)) owner%id
-    Read(word(4),*,iostat=ios(3)) owner%generation
-    Read(word(7),*,iostat=ios(4)) owner%length
-    Read(word(9),*,iostat=ios(5)) owner%bins
-    Read(word(10),*,iostat=ios(6)) owner%sweeps
-    Read(word(11),*,iostat=ios(7)) owner%equal_count
-    Read(word(12),*,iostat=ios(8)) owner%tau_count
-    ios(9:10) = 0
-    ok = all(ios==0) .and. line(a:)=='' .and. (word(6)=='-' .or. word(6)=='h5')
+    ok = line(a:)=='' .and. (word(6)=='-' .or. word(6)=='h5')
+    Read(word(2),*,iostat=ios) owner%group
+    If (ios/=0) ok = .false.
+    Read(word(3),*,iostat=ios) owner%id
+    If (ios/=0) ok = .false.
+    Read(word(4),*,iostat=ios) owner%generation
+    If (ios/=0) ok = .false.
+    Read(word(7),*,iostat=ios) owner%length
+    If (ios/=0) ok = .false.
+    Read(word(9),*,iostat=ios) owner%bins
+    If (ios/=0) ok = .false.
+    Read(word(10),*,iostat=ios) owner%sweeps
+    If (ios/=0) ok = .false.
+    Read(word(11),*,iostat=ios) owner%equal_count
+    If (ios/=0) ok = .false.
+    Read(word(12),*,iostat=ios) owner%tau_count
+    If (ios/=0) ok = .false.
   End Subroutine Parse_line
 
   !> @brief The input file of one owner, from confin.manifest, checked against its line. No communication.
@@ -329,7 +336,9 @@ Contains
     Endif
     Call File_digest(file,digest,length,ok)
     If (.not.ok .or. digest/=owner%digest .or. length/=owner%length) &
-         & problem = 'a file of the set named in confin.manifest is missing or changed: '//file
+         & problem = 'a file of the set named in confin.manifest is missing or changed: '//file &
+         & //'. To start a new run from these fields: remove confin.manifest, rename each confin_<n>.g<G> to ' &
+         & //'confin_<n> and set Restart_import_configuration=.true.'
   End Subroutine Set_input_file
 
   !> @brief Decode the named file for continuation and compare it with its manifest line. No communication.
