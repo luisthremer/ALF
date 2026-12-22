@@ -17,10 +17,15 @@ Driver: philox_cases_mod.F90 (85-resident, mode `cases <manifest> <section> <wid
   PC W <w> <i> <ok> <on_host> w1..w8 u1..u4
   PC S <i> <w> <owner> w1..w8 u1..u4 c0 c1 c2 c3 p position
   PC H <i> <w> <leg> <owner> gcos saved ndev w1..w8 du1..du4 nh hu1..hu4 odd drawn refused c0 c1 c2 c3 p position
+      returned moved        (returned: value of the refused uniform, -1 if none was tried; moved: new generation)
   PC X <stage> <w> <owner> (same fields as H from gcos on)
-  PC R <i> <w> <refused> <state_equal> <bytes> <control_ok>
+  PC R <i> <w> <refused> <equal1..equal4> <bytes> <control_ok> <asked>   (asked: request columns the refused
+      call filled; 0 for width 1, wrong-group and swapped-owners at width 2, where no lane precedes the refusal)
+  PC Q <i> <w> <owner> <held1> <held2> u1 u2 u3 c0 c1 c2 c3 p position   (<i>: line of philox_supplement.py)
 """
 import argparse
+import contextlib
+import io
 import struct
 import subprocess
 import sys
@@ -31,8 +36,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "Prog.tests")]
 import philox_manifest as manifest  # noqa: E402
 import philox_reference as ref  # noqa: E402
+import philox_supplement as supplement  # noqa: E402
 
-SECTIONS = ("W", "S", "H", "R", "X")
+SECTIONS = ("W", "S", "H", "R", "X", "Q")
 SEED, GROUP, IDS = 4711, 7, (0, 1, 2, 3)
 SPARE = float(ref.GAUSSIANS[3][3])
 ZERO = "0" * 16
@@ -160,6 +166,37 @@ class Owner:
         return value
 
 
+def asked(fault, w):
+    """Lanes accepted before the refused one. The faulty owner is the last lane of the group; a foreign group
+    handle already fails the view check, before any request."""
+    if fault == "wrong-group":
+        return 0
+    if fault == "swapped-owners":
+        return max(w - 2, 0)
+    return w - 1
+
+
+def expected_q(w):
+    out = {}
+    for i, row in enumerate(supplement.text().splitlines()):
+        _, width, kind = row.split()
+        if int(width) != w:
+            continue
+        for j in IDS:
+            o = Owner(*ref.fresh(SEED, GROUP, j))
+            if kind == "queued-window":
+                us = uniforms(o.uniforms(2))
+            elif kind == "prepared-ticket":
+                us = uniforms(o.uniforms(1)) + [ZERO]
+            else:      # one raw word, then a staged window of the two given draws
+                o.words(1)
+                o.uniforms(2)
+                us = [bits(0.5), bits(0.25)]
+            us += uniforms(o.uniforms(1))
+            out["Q", i, w, j] = [1, 1, *us, *o.c, o.p, o.position]
+    return out
+
+
 def tail(o, ndev, by_host, gcos, saved):
     """Fields gcos..position of an H or X record. Gaussians are Decimal (tolerance), the rest exact."""
     nh, hu, odd = 0, [], -1
@@ -175,14 +212,15 @@ def tail(o, ndev, by_host, gcos, saved):
     if n % 2:
         odd = o.words(1)[0]
     drawn = o.gaussian() if o.spare is not None else ZERO
-    refused = 0
+    refused, returned = 0, bits(-1.0)
     if o.c[:2] == ref.LAST[:2]:
+        returned = bits(0.0)
         try:
             ref.take_words(o.key, o.c, o.p, 2)
         except (ValueError, OverflowError):
             refused = 1
     return [gcos, saved, ndev, *pad(raw, 8, 0), *pad(du, 4, ZERO), nh, *pad(hu, 4, ZERO), odd, drawn,
-            refused, *o.c, o.p, o.position]
+            refused, *o.c, o.p, o.position, returned, 1]
 
 
 def expected_h(data, w):
@@ -225,13 +263,13 @@ def chain():
                 o.words(1)
             raw = o.uniforms(n)
             out["X", stage, w, j] = [gcos, saved, n, *pad(raw, 8, 0), *pad(uniforms(raw), 4, ZERO), 0,
-                                     *[ZERO] * 4, -1, ZERO, 0, *o.c, o.p, o.position]
+                                     *[ZERO] * 4, -1, ZERO, 0, *o.c, o.p, o.position, bits(-1.0), 1]
         m = left(o.c, o.p)
         hu = uniforms(o.uniforms(m // 2))
         odd = o.words(1)[0] if m % 2 else -1
         drawn = o.gaussian()
         out["X", 4, 0, j] = [gcos, saved, 0, *[0] * 8, *[ZERO] * 4, m // 2, *pad(hu, 4, ZERO), odd, drawn, 0,
-                             *o.c, o.p, o.position]
+                             *o.c, o.p, o.position, bits(-1.0), 1]
     return out
 
 
@@ -240,13 +278,16 @@ def expected(section, w):
     if section == "X":
         return chain()
     if section == "R":
-        return {("R", i, w): [1, 1, 0, 1] for i, row in enumerate(data) if row[0] == "R" and int(row[1]) == w}
+        return {("R", i, w): [1, 1, 1, 1, 1, 0, 1, asked(row[2], w)]
+                for i, row in enumerate(data) if row[0] == "R" and int(row[1]) == w}
+    if section == "Q":
+        return expected_q(w)
     return {"W": expected_w, "S": expected_s, "H": expected_h}[section](data, w)
 
 
 # gcos, saved and drawn inside an H/X record
 GCOS, SAVED, DRAWN = 0, 1, 21
-KEYS = {"W": 3, "S": 4, "H": 5, "X": 4, "R": 3}
+KEYS = {"W": 3, "S": 4, "H": 5, "X": 4, "R": 3, "Q": 4}
 
 
 def parse(text):
@@ -285,10 +326,15 @@ def differences(actual, want, on_host):
                     yield key, i, a, str(b)
             elif a != b:
                 yield key, i, a, b
-        # Restore invariance, only where the reference left a tolerance: the same bits come back.
-        if key[0] in "HX" and not isinstance(exp[SAVED], str) and not isinstance(exp[DRAWN], str) \
-                and got[DRAWN] != got[SAVED]:
+        # Restore invariance: the saved spare that is drawn after the exchange has the same bits, also where the
+        # value itself has only the tolerance of a fresh Gaussian.
+        if key[0] in "HX" and exp[SAVED] != ZERO and exp[DRAWN] != ZERO and got[DRAWN] != got[SAVED]:
             yield key, "spare-bits", got[DRAWN], got[SAVED]
+    # The width chain restores one spare four times: the bits of the first one, not only within the tolerance.
+    for key in sorted(k for k in actual if k[0] == "X" and k[1] > 1):
+        first = actual.get(("X", 1, 1, key[3]))
+        if first and len(actual[key]) > SAVED and actual[key][SAVED] != first[SAVED]:
+            yield key, "spare-bits", actual[key][SAVED], first[SAVED]
 
 
 def check(text, section, w, on_host):
@@ -320,8 +366,8 @@ def check_control(text, fault, w, on_host):
             raise AssertionError(f"control {fault}: unrelated failure {key} {i}")
         if fault == "c1":      # C0/C1 of two lanes swapped: words (and their uniforms) only
             good = i >= 2
-        elif fault == "c2":    # bit 0 of word 2: that word only, uniforms unchanged
-            good = i == 3 and got ^ exp == 1
+        elif fault == "c2":    # bit 0 of word 2: that word only, the uniforms computed from it unchanged
+            good = i == 3 and got ^ exp == 1 and want[key][10] != ZERO
         else:                  # c3: a record carries another case's result
             good = i != 1 and any(o[i] == got for k, o in want.items() if k != key)
         if not good:
@@ -379,7 +425,7 @@ def drive(command, section, width, fault="none", device=False):
     """Run the driver once and judge its records. command: how to start 85-resident."""
     with tempfile.TemporaryDirectory() as tmp:
         cases = Path(tmp) / "manifest.txt"
-        cases.write_text(manifest.text())
+        cases.write_text(supplement.text() if section == "Q" else manifest.text())
         run = subprocess.run([*command, "cases", str(cases), section, str(width), fault, bits(SPARE)], cwd=tmp,
                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600, check=False)
     out = run.stdout
@@ -429,10 +475,10 @@ def selftest():
         raise AssertionError(f"planted fault not detected: {name}")
 
     planted = 0
-    for section, w in [(s, w) for s in "WSHR" for w in manifest.WIDTHS] + [("X", 0)]:
+    for section, w in [(s, w) for s in "WSHRQ" for w in manifest.WIDTHS] + [("X", 0)]:
         want = expected(section, w)
         check(render(want), section, w, 0)
-        key = next(k for k, v in want.items() if section == "R" or any(x not in (0, ZERO) for x in v[3:11]))
+        key = next(k for k, v in want.items() if section in "RQ" or any(x not in (0, ZERO) for x in v[3:11]))
         good = render(want)
         lines = good.splitlines(True)
         for name, text in (("missing", "".join(lines[1:])), ("duplicate", good + lines[0])):
@@ -491,11 +537,98 @@ def selftest():
         other = (*key[:4], 1)
         wrong[other] = wrong[key]
         rejects(f"{fault} other owner", lambda: check_control(render(wrong), fault, 1, 0))
+    planted += 10 + selftest_records(rejects) + selftest_drive(rejects) + selftest_host(rejects)
     host = list(host_requests())
-    print(f"selftest PASS: {planted + 10} planted faults detected; manifest {manifest.SHA256[:12]}; "
+    print(f"selftest PASS: {planted} planted faults detected; manifest {manifest.SHA256[:12]}; "
+          f"supplement {supplement.SHA256[:12]} with {len(list(supplement.cases()))} cases; "
           f"host requests {len(host)}; records " +
-          " ".join(f"{s}{w}={len(expected(s, w))}" for s in "WSHR" for w in manifest.WIDTHS) +
+          " ".join(f"{s}{w}={len(expected(s, w))}" for s in "WSHRQ" for w in manifest.WIDTHS) +
           f" X={len(chain())}")
+
+
+def selftest_records(rejects):
+    """Extra records, record length, spare bits (also across the width chain) and the c1/c2 signatures."""
+    want = expected("W", 4)
+    key = next(iter(want))
+    extra = dict(want)
+    extra["W", 4, 10**6] = want[key]
+    rejects("extra record", lambda: check(render(extra), "W", 4, 0), "extra")
+    longer = {k: list(v) for k, v in want.items()}
+    longer[key] += [0]
+    rejects("record length", lambda: check(render(longer), "W", 4, 0), "length")
+    wrong = {k: list(v) for k, v in want.items()}
+    wrong[key][0] ^= 1
+    rejects("c1 in the ok flag", lambda: check_control(render(wrong), "c1", 4, 0), "wrong signature")
+    empty = next(k for k, v in want.items() if v[10] == ZERO)
+    wrong = {k: list(v) for k, v in want.items()}
+    wrong[empty][3] ^= 1
+    rejects("c2 without a uniform to keep", lambda: check_control(render(wrong), "c2", 4, 0), "wrong signature")
+    # One unit in the last place passes the tolerance of a fresh Gaussian and must still fail as a restore.
+    h = expected("H", 1)
+    key = next(k for k, v in h.items() if not isinstance(v[DRAWN], str))
+    both = {k: [bits(float(x)) if i in (GCOS, SAVED, DRAWN) and not isinstance(x, str) else x
+                for i, x in enumerate(v)] for k, v in h.items()}
+    check(render(both), "H", 1, 0)
+    wrong = {**both, key: [f"{int(y, 16) ^ 1:016x}" if i == DRAWN else y for i, y in enumerate(both[key])]}
+    rejects("restored spare one bit off", lambda: check(render(wrong), "H", 1, 0), "spare-bits")
+    x = {k: [bits(float(y)) if i in (GCOS, SAVED, DRAWN) and not isinstance(y, str) else y
+             for i, y in enumerate(v)] for k, v in expected("X", 0).items()}
+    check(render(x), "X", 0, 0)
+    key = ("X", 2, 2, 0)
+    wrong = {**x, key: [f"{int(y, 16) ^ 1:016x}" if i == SAVED else y for i, y in enumerate(x[key])]}
+    rejects("spare changed across widths", lambda: check(render(wrong), "X", 0, 0), "spare-bits")
+    silent = {k: [*v[:-1], 0] for k, v in expected("R", 4).items()}
+    rejects("refused call never made", lambda: check(render(silent), "R", 4, 0))
+    return 7
+
+
+def selftest_drive(rejects):
+    """The judgement of one driver run: exit code, completion line and the refusal of section T."""
+    good = render(expected("R", 1)) + "philox cases done R width 1\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        def fake(text, rc):
+            f = Path(tmp) / "fake.py"
+            f.write_text(f"import sys\nsys.stdout.write({text!r})\nsys.exit({rc})\n")
+            return [sys.executable, "-B", str(f)]
+
+        def run(text, rc, section="R", fault="none"):
+            with contextlib.redirect_stdout(io.StringIO()):
+                drive(fake(text, rc), section, 1, fault)
+
+        run(good, 0)
+        run(REFUSAL + "\n", 1, "T", "exhausted")
+        rejects("exit code", lambda: run(good, 1), "failed")
+        rejects("no completion line", lambda: run(render(expected("R", 1)), 0), "failed")
+        rejects("refusal with exit 0", lambda: run(REFUSAL + "\n", 0, "T", "exhausted"), "missing refusal")
+        rejects("refusal then signal", lambda: run(REFUSAL + "\n", 134, "T", "exhausted"), "missing refusal")
+    return 4
+
+
+def selftest_host(rejects):
+    """The host leg must compare the generator block as well as the word request."""
+    lines = []
+    for k, c, p, n in host_requests():
+        try:
+            raw, after, q = ref.take_words(k, c, p, n)
+            result = (1, *k, *after, q, *raw)
+        except OverflowError:
+            result = (0, *k, *c, p, *[-1] * n)
+        lines.append(" ".join(map(str, ref.BLOCKS.get((k, c), ref.block(k, c)))) + "|" +
+                     " ".join(map(str, result)))
+    with tempfile.TemporaryDirectory() as tmp:
+        def fake(rows):
+            (Path(tmp) / "out").write_text("\n".join(rows) + "\n")
+            f = Path(tmp) / "fake.sh"
+            f.write_text(f"#!/bin/sh\ncat > /dev/null\ncat '{Path(tmp) / 'out'}'\n")
+            f.chmod(0o700)
+            return str(f)
+
+        check_host(fake(lines))
+        block, result = lines[0].split("|")
+        first = block.split()
+        first[0] = str(int(first[0]) ^ 1)
+        rejects("host block word", lambda: check_host(fake([" ".join(first) + "|" + result, *lines[1:]])))
+    return 1
 
 
 def main():
