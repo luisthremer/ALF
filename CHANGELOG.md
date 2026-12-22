@@ -1,5 +1,17 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
+
+A failed HDF5 write of `confout_*.h5` could replace the previous checkpoint with an incomplete
+file and report success. Such a failure now stops the run and keeps the previous checkpoint.
+The written datasets are unchanged. Reading `confin_*.h5` is stricter: files with extra
+members or attributes, soft or external links, unwritten data, or a configuration or cache
+that is not stored as double precision are refused. Remove the additions, or continue from a
+checkpoint written by ALF.
+
+A run killed while it writes a checkpoint can leave `confout_*.h5.tmp.<number>`. ALF never reads
+or reuses such a file; it is safe to delete.
+
 ### 2026-12-20 Random generator selection (#340)
 
 The acceleration file accepts `rng = "auto"` (default) or `rng = "fortran"` for public runs.

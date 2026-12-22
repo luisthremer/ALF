@@ -38,6 +38,14 @@ class GenDepsSubfolders(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "OBJS = low_mod.o \\\n\ttop.o\n\nMODS = low_mod.mod\n\ntop.o: low_mod.o\n")
 
+    def test_separate_module_procedures_declare_no_module(self):
+        write(os.path.join(self.root, "a", "sub.F90"), "submodule (low_mod) sub\ncontains\n"
+              "  module subroutine s()\n  end subroutine s\n  Module Pure Logical Function f()\n"
+              "  end function f\nend submodule sub\n")
+        r = gen_deps(self.root, "--search", ".", "low_mod.F90", "sub.F90")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MODS = low_mod.mod\n", r.stdout)
+
     def test_same_name_in_two_folders_is_an_error(self):
         write(os.path.join(self.root, "c", "low_mod.F90"), "module low_mod\nend module low_mod\n")
         r = gen_deps(self.root, "--search", ".", "low_mod.F90", "top.F90")

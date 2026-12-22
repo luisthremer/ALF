@@ -54,12 +54,67 @@
       Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_FIELDS
       Use Lattices_v3, only: Lattice, Unit_cell
       Use iso_fortran_env, only: error_unit
+      Use restart_schema_mod, only: restart_record_t, restart_target_t
       Implicit none
       private
       public :: hdf5_enabled, io_hdf5_open, io_hdf5_create_data_file
       public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
+      public :: Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+      public :: Restart_h5_calls, Restart_h5_real_failure
+#if defined(HDF5)
+      public :: Restart_h5_written
+#endif
+
+      Interface
+         Module Subroutine Restart_read_hdf5(path,target,record,ok)
+           Character(*), intent(in) :: path
+           Type(restart_target_t), intent(in) :: target
+           Type(restart_record_t), allocatable, intent(inout) :: record
+           Logical, intent(out) :: ok
+         End Subroutine Restart_read_hdf5
+         Module Subroutine Restart_write_hdf5(path,target,record,ok)
+           Character(*), intent(in) :: path
+           Type(restart_target_t), intent(in) :: target
+           Type(restart_record_t), intent(in) :: record
+           Logical, intent(out) :: ok
+         End Subroutine Restart_write_hdf5
+         ! The legacy format of the production reader and writer below.
+         Module Subroutine Legacy_decode_h5(path,n_words,n_op,n_time,words,field,cache,problem)
+           Character(*), intent(in) :: path
+           Integer, intent(in) :: n_words, n_op, n_time
+           Integer, allocatable, intent(out) :: words(:)
+           Complex(Kind=Kind(0.d0)), allocatable, intent(out) :: field(:,:)
+           Real(Kind=Kind(0.d0)), allocatable, intent(out) :: cache(:)
+           Character(*), intent(out) :: problem
+         End Subroutine Legacy_decode_h5
+         Module Subroutine Legacy_write_h5(path,words,field,cache,created,ok)
+           Character(*), intent(in) :: path
+           Integer, intent(in) :: words(:)
+           Complex(Kind=Kind(0.d0)), intent(in) :: field(:,:)
+           Real(Kind=Kind(0.d0)), intent(in), optional :: cache(:)
+           Logical, intent(out) :: created, ok
+         End Subroutine Legacy_write_h5
+         ! Test only, all of these. The state lives in the submodule: nothing private crosses that
+         ! boundary (GCC 12 and 14 do not export private contained procedures).
+         ! Make the n-th checked HDF5 status read as failed; 0 (the default) is off. Resets the counts.
+         Module Subroutine Restart_h5_fail_at(n)
+           Integer, intent(in) :: n
+         End Subroutine Restart_h5_fail_at
+         ! True if the chosen status was reached.
+         Module Logical Function Restart_h5_fired()
+         End Function Restart_h5_fired
+         ! Identifiers the codec holds open.
+         Module Integer Function Restart_h5_open_count()
+         End Function Restart_h5_open_count
+         ! Statuses checked since the last reset.
+         Module Integer Function Restart_h5_calls()
+         End Function Restart_h5_calls
+         ! Number of the first status that HDF5 itself reported as failed; 0 if none.
+         Module Integer Function Restart_h5_real_failure()
+         End Function Restart_h5_real_failure
+      End Interface
 
 #if defined(HDF5)
       Interface
@@ -88,6 +143,22 @@
 #endif
 
     contains
+
+#if defined(HDF5)
+      !> True if H5Dget_space_status proves that all n elements of a dataset were written.
+      !> one_piece: contiguous, compact or a single chunk; it is written as a whole or not at all, so
+      !> everything but "not allocated" is proof. HDF5 1.10.6 to 1.12.1 report a complete compressed
+      !> chunk as partly allocated (bytes compared with the raw size). With several chunks only
+      !> "allocated" is proof: those versions cannot tell a complete compressed or edge-chunked
+      !> dataset from a half-written one. ALF writes one chunk (chunk = dims).
+      Pure Logical Function Restart_h5_written(status,one_piece,n)
+        Integer, intent(in) :: status
+        Logical, intent(in) :: one_piece
+        Integer(HSIZE_T), intent(in) :: n
+        Restart_h5_written = n==0 .or. status==H5D_SPACE_STS_ALLOCATED_F .or. &
+             & (one_piece .and. status==H5D_SPACE_STS_PART_ALLOCATED_F)
+      End Function Restart_h5_written
+#endif
 
       !> h5open_f (no-op without HDF5).
       Subroutine io_hdf5_open()
@@ -340,266 +411,70 @@
 ! Field configuration
 !--------------------------------------------------------------------
       !> Reads seed_vec, the fields f and (if the file has it) restart_cache from the HDF5 configuration file.
+      !> Nothing is assigned unless the whole file was read and closed; a damaged file stops the run.
       Subroutine io_conf_read_h5(filename, seed_vec, f, restart_cache)
-        Use, intrinsic :: iso_fortran_env, only: int64
         Character (len=*), intent(in) :: filename
         Integer, intent(out) :: seed_vec(:)
         Complex (Kind=Kind(0.d0)), intent(inout) :: f(:,:)
         Real (Kind=Kind(0.d0)), allocatable, intent(inout) :: restart_cache(:)
 #if defined(HDF5)
-        INTEGER             :: K, hdferr
-        INTEGER(HID_T)      :: file_id, dset_id, word_type, stored_type
-        Integer             :: stored_sign
-        Integer(int64)      :: words(size(seed_vec))
-        Character (len=64)  :: dset_name
-        INTEGER(HSIZE_T), allocatable :: dims(:)
-        INTEGER(HSIZE_T)    :: dims_file(3)
-        INTEGER(SIZE_T)     :: type_size
-        INTEGER             :: type_class
-        LOGICAL             :: exists
-        Character (len=64)  :: dataset_name_cache
+        Integer, allocatable :: words(:)
+        Complex (Kind=Kind(0.d0)), allocatable :: field(:,:)
+        Real (Kind=Kind(0.d0)), allocatable :: cache(:)
+        Character (len=96) :: problem
 
-        INTEGER :: rank
-        real    (Kind=Kind(0.d0)), allocatable :: f_tmp_real(:,:)
-        Complex (Kind=Kind(0.d0)), allocatable, target :: f_tmp_cplx(:,:)
-        TYPE(C_PTR)                   :: dat_ptr
-
-        K = size(seed_vec)
-
-        ! Every HDF5 call is checked: an unreadable file, a missing dataset or a dataset of another shape
-        ! (e.g. a confin of another lattice size) would otherwise leave the seed or the fields undefined or
-        ! overrun the buffers (KNOWN_ISSUES.md, P2.8 input fuzzing).
-        CALL h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, hdferr)
-        if (hdferr /= 0) call conf_h5_error("cannot be opened as an HDF5 file")
-
-        ! Never interpret a versioned or ambiguous record as a legacy restart.
-        ! No versioned payload is opened or read by the legacy adapter.
-        Call h5aexists_f(file_id,"restart_version",exists,hdferr)
-        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
-        Call h5lexists_f(file_id,"restart_version",exists,hdferr)
-        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
-        Call h5lexists_f(file_id,"rng",exists,hdferr)
-        If (hdferr/=0 .or. exists) Call conf_h5_error("unsupported versioned checkpoint metadata")
-
-        !Open and read random seed dataset
-        dset_name = "seed"
-        call dataset_shape(dset_name)
-        if (rank /= 1 .or. dims_file(1) /= int(K, HSIZE_T)) call conf_h5_error("dataset 'seed' does not hold the seed")
-        ! HDF5 silently rounds reals and saturates integers on overflow.
-        ! Stage the complete vector in a wider integer type before narrowing.
-        If (type_class/=H5T_INTEGER_F) Call conf_h5_error("dataset 'seed' must hold native signed integers")
-        Call h5dopen_f(file_id, dset_name, dset_id, hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be opened")
-        ! Some conversions of unsigned 64-bit data with the opposite
-        ! byte order return a negative value instead of reporting overflow.
-        Call h5dget_type_f(dset_id, stored_type, hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be read")
-        Call h5tget_sign_f(stored_type, stored_sign, hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' sign cannot be read")
-        Call h5tclose_f(stored_type, hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' type cannot be closed")
-        word_type = h5kind_to_type(int64, H5_INTEGER_KIND)
-        Call h5dread_f(dset_id, word_type, words, dims_file(1:1), hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be read")
-        Call h5dclose_f(dset_id, hdferr)
-        If (hdferr/=0) Call conf_h5_error("dataset 'seed' cannot be closed")
-        If ((stored_sign==H5T_SGN_NONE_F .and. any(words<0)) .or. &
-           & any(words>huge(0) .or. words < -int(huge(0),int64)-1)) &
-           & Call conf_h5_error("dataset 'seed' must hold native signed integers")
-        seed_vec = int(words)
-
-        ! ALF omits configuration when there are no fields. An explicit
-        ! empty dataset must still match both the field and slice counts.
-        dset_name = "configuration"
-        exists = .true.
-        if (size(f,kind=int64) == 0) then
-           call h5lexists_f(file_id, dset_name, exists, hdferr)
-           if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be inspected")
+        Call Legacy_decode_h5(filename, size(seed_vec), size(f,1), size(f,2), words, field, cache, problem)
+        if (problem /= '') then
+           write(error_unit,'(A,A,A,A)') "Fields_read_conf_h5: ", trim(filename), " ", trim(problem)
+           CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
         endif
-        if (exists) then
-           call dataset_shape(dset_name)
-           if (rank == 2) then
-              allocate( dims(2) )
-              dims = [SIZE(f,1), SIZE(f,2)]
-           elseif (rank == 3) then
-              allocate( dims(3) )
-              dims = [2, SIZE(f,1), SIZE(f,2)]
-           else
-              call conf_h5_error("dataset 'configuration' does not fit the fields")
-           endif
-           if (any(dims_file(1:rank) /= dims)) call conf_h5_error("dataset 'configuration' does not fit the fields")
-           if (size(f,kind=int64) == 0) then
-              ! Do not form a C address from an empty complex array.
-              deallocate(dims)
-           elseif (rank == 2) then
-              ! Read real config values
-              allocate(f_tmp_real(dims(1), dims(2)))
-              CALL h5ltread_dataset_double_f(file_id, dset_name, f_tmp_real, dims, hdferr)
-              if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
-              f(:,:) = f_tmp_real(:,:)
-              deallocate(dims, f_tmp_real)
-           else
-              ! Read complex config values
-              !Open the  dataset.
-              CALL h5dopen_f(file_id, dset_name, dset_id, hdferr)
-              if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be opened")
-              allocate(f_tmp_cplx(SIZE(f,1), SIZE(f,2)))
-              dat_ptr = C_LOC(f_tmp_cplx(1,1))
-              CALL H5dread_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-              if (hdferr /= 0) call conf_h5_error("dataset 'configuration' cannot be read")
-              f(:,:) = f_tmp_cplx(:,:)
-              deallocate(dims, f_tmp_cplx)
-              CALL h5dclose_f(dset_id, hdferr)
-           endif
-        endif
+        seed_vec = words
+        f(:,:) = field(:,:)
         ! Optional extra state of Langevin/HMC runs; files without it are valid
-        CALL h5lexists_f(file_id, "restart_cache", exists, hdferr)
-        if (hdferr == 0 .and. exists) then
-           dataset_name_cache = "restart_cache"
-           call dataset_shape(dataset_name_cache)
-           if (rank /= 1) call conf_h5_error("dataset 'restart_cache' has an unexpected shape")
-           if (allocated(restart_cache)) deallocate(restart_cache)
-           allocate(restart_cache(dims_file(1)))
-           allocate( dims(1) )
-           dims(1) = dims_file(1)
-           CALL h5ltread_dataset_double_f(file_id, "restart_cache", restart_cache, dims, hdferr)
-           if (hdferr /= 0) call conf_h5_error("dataset 'restart_cache' cannot be read")
-           deallocate(dims)
-        endif
-        CALL h5fclose_f(file_id, hdferr)
-
-      contains
-
-        ! rank and dims_file of dataset name; stops if it does not exist
-        subroutine dataset_shape(name)
-          Character (len=*), intent(in) :: name
-          CALL h5lexists_f(file_id, trim(name), exists, hdferr)
-          if (hdferr /= 0 .or. .not. exists) call conf_h5_error("has no dataset '" // trim(name) // "'")
-          CALL h5ltget_dataset_ndims_f(file_id, trim(name), rank, hdferr)
-          if (hdferr /= 0 .or. rank < 1 .or. rank > 3) &
-               & call conf_h5_error("dataset '" // trim(name) // "' has an unexpected shape")
-          dims_file = 0
-          CALL h5ltget_dataset_info_f(file_id, trim(name), dims_file, type_class, type_size, hdferr)
-          if (hdferr /= 0) call conf_h5_error("dataset '" // trim(name) // "' cannot be inspected")
-        end subroutine dataset_shape
-
-        subroutine conf_h5_error(what)
-          Character (len=*), intent(in) :: what
-          write(error_unit,'(A,A,A,A)') "Fields_read_conf_h5: ", trim(filename), " ", what
-          CALL Terminate_on_error(ERROR_FIELDS,__FILE__,__LINE__)
-        end subroutine conf_h5_error
+        if (allocated(cache)) call move_alloc(cache, restart_cache)
 #endif
       end Subroutine io_conf_read_h5
 
       !> Writes seed_vec, the fields f and (if present) restart_cache to the HDF5 configuration file.
+      !> A complete file is staged, read back and renamed over filename; any failure stops the run and
+      !> leaves the previous checkpoint (issues #179, #265).
       Subroutine io_conf_write_h5(filename, seed_vec, f, restart_cache)
         Character (len=*), intent(in) :: filename
         Integer, intent(in) :: seed_vec(:)
         Complex (Kind=Kind(0.d0)), intent(in) :: f(:,:)
         Real (Kind=Kind(0.d0)), intent(in), optional :: restart_cache(:)
 #if defined(HDF5)
-        INTEGER             :: K, hdferr, rank
-        INTEGER(HSIZE_T), allocatable :: dims(:)
-        Character (len=:), allocatable :: tmpname
-        Logical             :: tmp_exists
-        Integer             :: tmp_unit
-        INTEGER(HID_T)      :: file_id, crp_list, space_id, dset_id
-        Character (len=64)  :: dset_name
-        Complex (Kind=Kind(0.d0)), allocatable, target :: f_tmp(:,:)
-        TYPE(C_PTR) :: dat_ptr
+        Character (len=:), allocatable :: tmpname, stage
+        Integer (Kind=Kind(0_8)) :: stamp
+        Integer :: ios, unit
+        Logical :: created, ok
 
-        K = size(seed_vec)
-
-        ! Always write a complete new file <filename>.tmp, close it and rename it over <filename>: a kill during the
-        ! write leaves the previous configuration intact (issue #179). Layout and dataset names are unchanged.
         tmpname = trim(filename)//".tmp"
-        ! a stale .tmp of a killed run is removed first (it may not be a valid HDF5 file)
-        inquire (file=tmpname, exist=tmp_exists)
-        if (tmp_exists) then
-           open (newunit=tmp_unit, file=tmpname, status='old')
-           close (tmp_unit, status='delete')
+        ! The stage name is new: an existing path is never truncated or removed, it may alias a checkpoint.
+        allocate(character(len=len(tmpname)+24) :: stage, stat=ios)
+        if (ios /= 0) CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        call system_clock(stamp)
+        write(stage,'(ss,a,".",i0)',iostat=ios) tmpname, stamp
+        if (ios /= 0) CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        call Legacy_write_h5(trim(stage), seed_vec, f, restart_cache, created, ok)
+        if (.not. ok) then
+           if (created) then
+              open (newunit=unit, file=trim(stage), status='old', iostat=ios)
+              if (ios == 0) close (unit, status='delete', iostat=ios)
+              if (ios /= 0) write(error_unit,*) "io_conf_write_h5: cannot remove ", trim(stage)
+           endif
+           write(error_unit,*) "io_conf_write_h5: cannot write ", trim(stage)
+           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
-        IF (.true.) THEN
-            CALL h5fcreate_f(tmpname, H5F_ACC_TRUNC_F, file_id, hdferr)
-
-            !Create and write dataset for random seed
-            dset_name = "seed"
-            rank = 1
-            allocate( dims(1) )
-            dims(1) = K
-            CALL  h5ltmake_dataset_int_f(file_id, dset_name, rank, dims, seed_vec, hdferr)
-            deallocate( dims )
-
-
-            if (SIZE(f) > 0) then
-              !Create and write dataset for configuration
-              dset_name = "configuration"
-              rank = 3
-              allocate( dims(rank) )
-              dims = [2, SIZE(f,1), SIZE(f,2)]
-              !Create Dataspace
-              CALL h5screate_simple_f(rank, dims, space_id, hdferr)
-              !Modify dataset creation properties, i.e. enable chunking
-              CALL h5pcreate_f(H5P_DATASET_CREATE_F, crp_list, hdferr)
-              CALL h5pset_chunk_f(crp_list, rank, dims, hdferr)
-#if defined HDF5_ZLIB
-              ! Set ZLIB / DEFLATE Compression using compression level HDF5_ZLIB
-              CALL h5pset_deflate_f(crp_list, HDF5_ZLIB, hdferr)
-#endif
-              !Create a dataset using cparms creation properties.
-              CALL h5dcreate_f(file_id, dset_name, H5T_NATIVE_DOUBLE, space_id, &
-                             dset_id, hdferr, crp_list )
-              !Write configuration
-              allocate(f_tmp(SIZE(f,1), SIZE(f,2)))
-              f_tmp(:,:) = f(:,:)
-              dat_ptr = C_LOC(f_tmp(1,1))
-              CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr)
-              !Close objects
-              deallocate(dims, f_tmp)
-              CALL h5sclose_f(space_id, hdferr)
-              CALL h5pclose_f(crp_list, hdferr)
-              CALL h5dclose_f(dset_id, hdferr)
-            endif
-            call write_restart_cache_h5()
-            CALL h5fclose_f(file_id, hdferr)
-            if (hdferr /= 0) then
-               write(error_unit,*) "io_conf_write_h5: cannot write ", tmpname
-               CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            endif
-        ENDIF
+        ! The first rename replaces a stale <filename>.tmp by name, the second publishes.
+        if (c_rename(trim(stage)//c_null_char, tmpname//c_null_char) /= 0) then
+           write(error_unit,*) "io_conf_write_h5: cannot rename ", trim(stage), " to ", tmpname
+           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        endif
         if (c_rename(tmpname//c_null_char, trim(filename)//c_null_char) /= 0) then
            write(error_unit,*) "io_conf_write_h5: cannot rename ", tmpname, " to ", trim(filename)
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         endif
-      contains
-        ! Dataset "restart_cache" (extra state of Langevin/HMC runs, see Fields%restart_cache); replaced if it exists.
-        subroutine write_restart_cache_h5()
-          Logical :: ex
-          INTEGER(HSIZE_T) :: dims1(1), dims_file1(1)
-          INTEGER(SIZE_T)  :: tsize
-          INTEGER          :: tclass, rank_file1
-          INTEGER(HID_T)   :: did
-          CALL h5lexists_f(file_id, "restart_cache", ex, hdferr)
-          if (.not. present(restart_cache)) then
-             ! a cache of an earlier run must not survive in a file that now has none
-             if (ex) CALL h5ldelete_f(file_id, "restart_cache", hdferr)
-             return
-          endif
-          dims1(1) = size(restart_cache)
-          if (ex) then
-             ! same size: overwrite in place (deleting and recreating would grow the file with every bin)
-             CALL h5ltget_dataset_ndims_f(file_id, "restart_cache", rank_file1, hdferr)
-             if (hdferr == 0 .and. rank_file1 == 1) CALL h5ltget_dataset_info_f(file_id, "restart_cache", dims_file1, tclass, tsize, hdferr)
-             if (hdferr == 0 .and. rank_file1 == 1 .and. dims_file1(1) == dims1(1)) then
-                CALL h5dopen_f(file_id, "restart_cache", did, hdferr)
-                CALL h5dwrite_f(did, H5T_NATIVE_DOUBLE, restart_cache, dims1, hdferr)
-                CALL h5dclose_f(did, hdferr)
-                return
-             endif
-             CALL h5ldelete_f(file_id, "restart_cache", hdferr)
-          endif
-          CALL h5ltmake_dataset_double_f(file_id, "restart_cache", 1, dims1, restart_cache, hdferr)
-        end subroutine write_restart_cache_h5
 #endif
       end Subroutine io_conf_write_h5
 
