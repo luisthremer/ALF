@@ -7,7 +7,9 @@ A run directory that was accepted before is now refused if a parameter-set folde
 ranks or walkers), a name with a leading zero such as `confin_00`, both `confin_<n>` and
 `confin_<n>.h5`, or, with tempering, a record in a `Temp_<n>` folder the run does not use.
 Move these files away to continue. A refused start changes no file and leaves no `RUNNING`.
-A continuation no longer needs the `seeds` file.
+A continuation no longer needs the `seeds` file. A model that draws random numbers in
+`Hamiltonian_set_nsigma` gets the same numbers as before from `seeds`; without that file it gets a
+fixed stream and ALF prints a warning.
 
 Continuing a Langevin run now requires its `Langevin_time_steps` file with exactly one finite
 positive step per MPI rank. Without it the run was started with the step from `parameters` and
@@ -16,9 +18,13 @@ with the checkpoints of every bin (at the end of the run only, as before, with P
 where it is removed at the start), so a killed run leaves matching checkpoints and steps or no
 steps file.
 
-A directory left by a killed run of an older ALF has no `Langevin_time_steps` if it was the first
-run, and stays refused; use the configuration-only import (`Restart_import_configuration`, #373)
-once it is available. If it was a later run, the file is left over from the run before and ALF
+The file is read strictly: a blank line before a value, a second token or a trailing comma on a
+line, lines beyond the number of ranks, and values that are zero, negative or not finite are refused.
+
+Two cases have no `Langevin_time_steps` and are refused: switching to Langevin from a warm-up with
+another update scheme (sequential, HMC or MALA), and a directory left by the first run of an older
+ALF that was killed. Use the configuration-only import (`Restart_import_configuration`, #373) for
+both once it is available; do not write the file by hand. If it was a later run, the file is left over from the run before and ALF
 cannot detect that: do not rely on such a continuation being exact, delete the file and import.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)

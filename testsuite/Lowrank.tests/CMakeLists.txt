@@ -248,6 +248,17 @@ if(Python3_FOUND)
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs)
     set_tests_properties(model-identity PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
+  # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")
+    add_executable(hook-stream ${a3_dir}/hook_stream.F90)
+    target_compile_options(hook-stream PRIVATE ${FLAG_LIST})
+    target_include_directories(hook-stream PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(hook-stream ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    add_test(NAME restart-hook-stream COMMAND ${Python3_EXECUTABLE} ${a3_dir}/hook_stream.py $<TARGET_FILE:hook-stream>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/hook_stream_runs ${LOWRANK_MPIRUN})
+    set_tests_properties(restart-hook-stream PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
   # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not
   # HDF5 (the gate compares the plain confout_<c> files).

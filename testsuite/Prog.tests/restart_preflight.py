@@ -18,6 +18,8 @@ os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_
 
 def params(kind):
     b = lambda x: '.true.' if x else '.false.'
+    walkers = 'N_walkers = 2, ' if kind == 'walkers' else ''
+    kind = 'discrete' if kind == 'walkers' else kind
     return f"""&VAR_ham_name
 ham_name = 'Hubbard'
 /
@@ -31,7 +33,7 @@ Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
 ham_T = 1.0, ham_U = 4.0, Mz = .true., Continuous = {b(kind != 'discrete')}
 /
 &VAR_QMC
-Nwrap = 5, NSweep = 2, NBin = 1, Ltau = 0, Sequential = {b(kind == 'discrete')}, Langevin = {b(kind == 'langevin')}
+{walkers}Nwrap = 5, NSweep = 2, NBin = 1, Ltau = 0, Sequential = {b(kind == 'discrete')}, Langevin = {b(kind == 'langevin')}
 Max_Force = 0.25, Delta_t_Langevin_HMC = 0.1
 /
 """
@@ -49,7 +51,7 @@ def base(kind):
     if kind not in BASES:
         d = TMP / f'base-{kind}'; d.mkdir()
         (d / 'parameters').write_text(params(kind))
-        (d / 'seeds').write_text('8752143\n6469788\n')
+        (d / 'seeds').write_text('8752143\n6469788\n7345512\n5521091\n')   # two walkers on two ranks need four lines
         rc, out = run(d)
         if rc != 0:
             sys.exit(f'SETUP FAIL {kind}: rc={rc}\n{out[-1500:]}')
@@ -93,7 +95,7 @@ SFX = ''
 def continuation(name, kind):
     d = TMP / name
     shutil.copytree(base(kind), d)
-    for i in range(NP):
+    for i in range(NP * (2 if kind == 'walkers' else 1)):
         take(d, i)
     return d
 
@@ -129,15 +131,21 @@ def c_surplus(d):   shutil.copy(d / rec(0), d / rec(7)); return refused(d, 'conf
 def c_mixed(d):                                        # a record of the other format beside it
     (d / f'confin_{NP-1}{"" if SFX else ".h5"}').write_bytes(b'not read')
     return refused(d, 'confin_')
-def c_late(d):                                                  # damaged record of the last rank
-    p = d / rec(NP-1)
+def c_late(d):  return damaged(d, NP-1)                        # damaged record of the last rank
+def w_valid(d): return accepted(d)
+def w_late(d):  return damaged(d, 2*NP-1)                       # only a later walker's record is damaged
+def w_format(d):                                                # only a later walker fails the input validation
+    (d / rec(1)).unlink()
+    return refused(d, 'inconsistent formats at confin_1')
+def damaged(d, owner):
+    p = d / rec(owner)
     if SFX:
         p.write_bytes(p.read_bytes()[:200])
     else:
         lines = p.read_text().splitlines()
         lines[-1] = 'junk'
         p.write_text('\n'.join(lines) + '\n')
-    return refused(d, rec(NP-1))
+    return refused(d, rec(owner))
 def steps(d, fn):
     p = d / 'Langevin_time_steps'
     fn(p, p.read_text().splitlines())
@@ -145,6 +153,14 @@ def steps(d, fn):
 def s_missing(d):   return steps(d, lambda p, l: p.unlink())
 def s_extra(d):     return steps(d, lambda p, l: p.write_text('\n'.join(l + [l[0]]) + '\n'))
 def s_token(d):     return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + [l[-1] + ' junk']) + '\n'))
+def s_zero(d):      return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['0.0']) + '\n'))
+def s_negative(d):  return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['  -' + l[-1].strip()]) + '\n'))
+def s_spellings(d):   # one value per line as other compilers may write it: blanks, exponent letters, padding
+    p = d / 'Langevin_time_steps'
+    forms = ('%.17E', '      %.16f     ', '  %.15e  ', '\t%.17G')
+    values = [float(x) for x in p.read_text().split()]
+    p.write_text(''.join(forms[(i + 1) % len(forms)] % v + '\n' for i, v in enumerate(values)) + '\n')
+    return accepted(d)
 def s_short(d):     return steps(d, lambda p, l: p.write_text(''.join(x + '\n' for x in l[:-1])))
 def s_nan(d):       return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['NaN']) + '\n'))
 
@@ -200,6 +216,10 @@ def s_blocked(d):   # the new history cannot be written: stop, keep the old pair
 CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('badseeds', 'discrete', c_badseeds), ('orphan', 'discrete', c_orphan),
          ('alias', 'discrete', c_alias), ('surplus', 'discrete', c_surplus), ('mixed', 'discrete', c_mixed),
          ('late', 'discrete', c_late),
+         ('walkers-valid', 'walkers', w_valid), ('walkers-late', 'walkers', w_late),
+         ('walkers-format', 'walkers', w_format),
+         ('steps-zero', 'langevin', s_zero), ('steps-negative', 'langevin', s_negative),
+         ('steps-spellings', 'langevin', s_spellings),
          ('steps-valid', 'langevin', c_valid), ('steps-missing', 'langevin', s_missing),
          ('steps-extra', 'langevin', s_extra), ('steps-token', 'langevin', s_token),
          ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan),

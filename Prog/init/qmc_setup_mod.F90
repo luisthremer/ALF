@@ -88,7 +88,7 @@ Module qmc_setup_mod
   Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
-  Use set_random, only: Set_Random_number_Generator
+  Use set_random, only: Set_Random_number_Generator, Read_scratch_seed
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
@@ -235,6 +235,7 @@ Module qmc_setup_mod
       Type(field_input_t), target :: local_input
       Type(field_input_t), pointer :: source
       Integer :: id, igroup, Seed_in
+      Logical :: continuation, seeds_usable
       Character (len=64) :: file_seeds
       Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: Initial_field
 
@@ -249,17 +250,25 @@ Module qmc_setup_mod
       endif
       Call nsigma%make(N_op, Ltrot, shared=.true.)
 
-      If (Field_input_staged(source)) then
-         ! A continuation reads no seeds. The model hook below may draw: it gets a scratch stream,
-         ! which the saved state replaces, and its initial field is not used.
-         Call rng%fresh(0,igroup,id)
+      continuation = Field_input_staged(source)
+      seeds_usable = .true.
+      File_seeds="seeds"
+      If (continuation) then
+         ! A continuation needs no seeds. The model hook below may draw: it gets the stream of a
+         ! fresh start from seeds (or a fixed one), which the saved state replaces; its initial field
+         ! is not used.
+         Call Read_scratch_seed(File_seeds,Seed_in,seeds_usable,chain,n_chains)
+         Call rng%fresh(Seed_in,igroup,id)
       else
-         File_seeds="seeds"
          Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
       endif
       !Write(6,*) Seed_in
 
       Call ham%Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
+      If (.not.seeds_usable) then
+         If (rng%position()>0) Write(error_unit,'(a,i0,a,i0)') ' WARNING: the model drew in Hamiltonian_set_nsigma, ' &
+              & //'but seeds is missing or unreadable: it got a fixed stream (parameter group ', igroup, ', walker ', id
+      Endif
       if (allocated(Initial_field)) then
          Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source)
          deallocate(Initial_field)

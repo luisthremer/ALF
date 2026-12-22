@@ -83,6 +83,7 @@ Contains
           found(int(id),merge(2,1,binary)) = .true.
        Endif
     Enddo
+    ! Validate_field_input reports these two first; kept so that this inventory is complete on its own.
     Do j = 0, n_owners-1
        If (all(found(int(j),:))) Call First(problem,'incomplete restart inventory or inconsistent formats, both '//folder//'confin_' &
             & //Number(j)//' and confin_'//Number(j)//'.h5 exist')
