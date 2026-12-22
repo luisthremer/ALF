@@ -230,7 +230,9 @@ def inspect_run(args, path, layout, case, changes, width, ids, previous, disable
                 f"{label}: unexpected RNG start or import")
         expected = [NWRAP_WARNING] if previous and generator == "philox" and wrap == 5 else []
         for source, text in (("info", info), ("stderr", (path / "stderr").read_text())):
-            warnings = [line.strip() for line in text.splitlines() if "warning" in line.lower()]
+            # Builds with runtime checks print notices of the compiler's library; they are not warnings of ALF.
+            warnings = [line.strip() for line in text.splitlines() if "warning" in line.lower()
+                        and not line.strip().startswith(("Fortran runtime warning:", "forrtl: warning"))]
             if source == "info" or warnings:
                 require(warnings == expected, f"{label}: missing or unexpected warning in {source}: {warnings}")
     verify_settings(info, case, changes)
