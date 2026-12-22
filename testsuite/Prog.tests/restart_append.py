@@ -73,6 +73,9 @@ CASES['rank of obser'] = reshape('Ener_scal/obser', e + (1,))
 CASES['rank of sign'] = reshape('Ener_scal/sign', shape('Ener_scal/sign') + (2,))
 g = shape('Green_eq/obser')
 CASES['sites'] = reshape('Green_eq/obser', g[:-2] + (1, g[-1]))
+def retype(name, stored): return lambda f: h5mini.tool('retype', f, name, stored)
+CASES.update({f'{stored} {n}': retype(n, stored) for n, stored in
+              (('Ener_scal/obser', 'real4'), ('Green_eq/sign', 'int4'), ('Green_eq/back', 'int8'))})
 
 failed = 0
 def report(name, why):

@@ -177,7 +177,8 @@
 !> \endverbatim
 !> @param [IN] extents(:) Integer, optional
 !> \verbatim
-!>  Shape of one bin of the data; a dataset of another rank or shape is not written (#266)
+!>  Shape of one bin of the data; a dataset of another rank or shape, or one that does not store 8 byte
+!>  floating point numbers, is not written (#266)
 !> \endverbatim
 !> @param [OUT] ok Logical, optional
 !> \verbatim
@@ -205,6 +206,9 @@
            INTEGER                       :: rank, hdferr, i, Nbins, closeerr
            LOGICAL                       :: wrote
            INTEGER(HSIZE_T)              :: mem_dims(1)
+           INTEGER(HID_T)                :: stored_type
+           INTEGER(SIZE_T)               :: stored_bytes
+           INTEGER                       :: stored_class
            INTEGER(HSIZE_T), allocatable :: dims(:), maxdims(:), offset(:), count(:)
            INTEGER(HID_T)                :: dset_id, dataspace, memspace
            
@@ -235,10 +239,21 @@
            !Get dataspace's dimensions.
            CALL h5sget_simple_extent_dims_f(dataspace, dims, maxdims, hdferr)
            
-           !The data must have the shape of one bin of the dataset (#266).
+           !The data must have the type and the shape of one bin of the dataset (#266). The byte order may differ.
            if (present(extents)) then
              wrote = hdferr >= 0 .and. rank == size(extents)+1
              if (wrote) wrote = all(dims(1:rank-1) == int(extents,HSIZE_T))
+             if (wrote) then
+               CALL h5dget_type_f(dset_id, stored_type, hdferr)
+               wrote = hdferr == 0
+               if (wrote) then
+                 CALL h5tget_class_f(stored_type, stored_class, hdferr)
+                 wrote = hdferr == 0
+                 if (wrote) CALL h5tget_size_f(stored_type, stored_bytes, hdferr)
+                 if (wrote) wrote = hdferr == 0 .and. stored_class == H5T_FLOAT_F .and. stored_bytes == 8
+                 CALL h5tclose_f(stored_type, closeerr)
+               endif
+             endif
              if (.not.wrote) then
                CALL h5sclose_f(dataspace, closeerr)
                CALL h5dclose_f(dset_id, closeerr)

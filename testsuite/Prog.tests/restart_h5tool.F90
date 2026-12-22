@@ -8,6 +8,7 @@
 !>   restart_h5tool remove FILE NAME          delete a link
 !>   restart_h5tool freeze FILE DATASET       recreate the dataset so that it can not be extended
 !>   restart_h5tool reshape FILE DATASET N... new empty-valued dataset of these C order extents, the first unlimited
+!>   restart_h5tool retype FILE DATASET T     new empty-valued dataset of the same extents, T = int4|int8|real4
 !>   restart_h5tool create FILE SPEC          new file: name (quoted), int|byte|real, rank, extents, one per line, values;
 !>                                            a name "@..." is an attribute of the root group
 Program restart_h5tool
@@ -30,7 +31,7 @@ Program restart_h5tool
      Call Check(err)
      Call Attributes(f,'/')
      Call Walk(f,'')
-  Case ('set','remove','freeze','reshape')
+  Case ('set','remove','freeze','reshape','retype')
      Call h5fopen_f(trim(file),H5F_ACC_RDWR_F,f,err)
      Call Check(err)
      If (command=='set') Call Set_integers(f,trim(name))
@@ -38,6 +39,7 @@ Program restart_h5tool
      If (command=='remove') Call Check(err)
      If (command=='freeze') Call Freeze(f,trim(name))
      If (command=='reshape') Call Reshape_dataset(f,trim(name))
+     If (command=='retype') Call Retype_dataset(f,trim(name))
   Case ('create')
      Call h5fcreate_f(trim(file),H5F_ACC_EXCL_F,f,err)
      Call Check(err)
@@ -227,6 +229,43 @@ Contains
     Call h5sclose_f(space,err)
     Call Check(err)
   End Subroutine Reshape_dataset
+
+  Subroutine Retype_dataset(file, path)
+    Integer(HID_T), intent(in) :: file
+    Character(*), intent(in) :: path
+    Integer(HID_T) :: set, space, plist, filetype
+    Integer(HSIZE_T) :: extent(7), most(7)
+    Character(32) :: word
+    Integer :: rank, err
+
+    Call get_command_argument(4,word)
+    Select Case (word)
+    Case ('int4')
+       filetype = H5T_STD_I32LE
+    Case ('int8')
+       filetype = H5T_STD_I64LE
+    Case ('real4')
+       filetype = H5T_IEEE_F32LE
+    Case default
+       Error stop 'unknown type'
+    End Select
+    Call h5dopen_f(file,path,set,err)
+    Call Check(err)
+    Call h5dget_space_f(set,space,err)
+    Call h5dget_create_plist_f(set,plist,err)
+    Call h5sget_simple_extent_ndims_f(space,rank,err)
+    Call h5sget_simple_extent_dims_f(space,extent,most,err)
+    Call Check(err)
+    Call h5dclose_f(set,err)
+    Call h5ldelete_f(file,path,err)
+    Call Check(err)
+    Call h5dcreate_f(file,path,filetype,space,set,err,plist)
+    Call Check(err)
+    Call h5dclose_f(set,err)
+    Call h5pclose_f(plist,err)
+    Call h5sclose_f(space,err)
+    Call Check(err)
+  End Subroutine Retype_dataset
 
   Subroutine Freeze(file, path)
     Type(c_ptr) :: address
