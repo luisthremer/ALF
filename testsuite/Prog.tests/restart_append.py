@@ -26,7 +26,7 @@ Lattice_type = 'N_leg_ladder', Model = 'Hubbard', L1 = 4, L2 = 1
 Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
 /
 &VAR_Hubbard
-ham_T = 1.0, ham_U = 4.0, Mz = .true., Continuous = .false.
+ham_T = 1.0, ham_U = 4.0, Mz = .true., Continuous = .false., ham_h0 = 0.1
 /
 &VAR_QMC
 Nwrap = 5, NSweep = 2, NBin = 1, Ltau = 1
@@ -53,8 +53,8 @@ for f in folders:
 faulty = folders[-1]
 targets = [n for n, _, _ in h5mini.datasets(first / faulty / 'data.h5') if n.split('/')[-1] in ('obser', 'back', 'sign')]
 pick = [n for n in ('Ener_scal/obser', 'Ener_scal/sign', 'Green_eq/obser', 'Green_eq/back', 'Green_eq/sign', 'Green_tau/obser',
-                    'Green_tau/sign') if n in targets]
-if len(pick) < 5: sys.exit(f'SETUP FAIL: datasets {targets}')
+                    'Green_tau/sign', 'SpinZ_local/obser', 'SpinZ_local/sign') if n in targets]
+if len(pick) < 9: sys.exit(f'SETUP FAIL: datasets {targets}')
 
 def checkpoints(d): return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob('confout_*')}
 
@@ -70,7 +70,9 @@ e = shape('Ener_scal/obser')
 CASES['shape larger'] = reshape('Ener_scal/obser', (e[0], e[1] + 1) + e[2:])
 CASES['shape smaller'] = reshape('Ener_scal/obser', e[:-1] + (e[-1] - 1,))
 CASES['rank of obser'] = reshape('Ener_scal/obser', e + (1,))
-CASES['rank of sign'] = reshape('Ener_scal/sign', shape('Ener_scal/sign') + (2,))
+# the three writers (vector, lattice, local lattice) each name the shape of their sign themselves
+for n in ('Ener_scal/sign', 'Green_eq/sign', 'SpinZ_local/sign'):
+    CASES[f'rank of {n}'] = reshape(n, shape(n) + (2,))
 g = shape('Green_eq/obser')
 CASES['sites'] = reshape('Green_eq/obser', g[:-2] + (1, g[-1]))
 def retype(name, stored): return lambda f: h5mini.tool('retype', f, name, stored)
@@ -127,6 +129,15 @@ for word in (f'Ener_scal/sign: {e[0] + 1} bins, cut to {e[0]}', f'Ener_scal/obse
     if word not in out: why.append(f'message without "{word}": {out[-600:]}')
 if (checkpoints(d), (d / faulty / 'data.h5').read_bytes()) != before: why.append('files changed')
 report('continuation with unequal bins', why)
+
+d = TMP / 'unequal_back'; shutil.copytree(first, d)
+e = shape('Green_eq/back')
+h5mini.tool('reshape', d / faulty / 'data.h5', 'Green_eq/back', e[0] + 1, *e[1:])
+before = checkpoints(d), (d / faulty / 'data.h5').read_bytes()
+rc, out = run(d)
+why = [] if rc not in (0, None) and f'Green_eq/back: {e[0] + 1} bins, cut to {e[0]}' in out else [f'rc={rc}: {out[-600:]}']
+if (checkpoints(d), (d / faulty / 'data.h5').read_bytes()) != before: why.append('files changed')
+report('continuation with more bins of the background', why)
 # Observables may hold different numbers of bins: here the time-displaced ones miss a segment.
 d = TMP / 'ltau'; shutil.copytree(first, d)
 why = []
@@ -159,7 +170,9 @@ if a.h5fault:
 
     # (fault, bins published before it); the check at the start closes every dataset once, before the first bin
     for spec, k in (('H5Dwrite:Ener_scal/sign', 0), ('H5Dwrite:Green_eq/sign:2', 1), ('H5Dset_extent:Green_eq/obser:2', 1),
-                    ('H5Dclose:' + last + ':4', 2), ('H5Dwrite:Ener_scal/obser:3', 2), ('H5Fclose:data.h5:12', None)):
+                    ('H5Dclose:' + last + ':4', 2), ('H5Dwrite:Ener_scal/obser:3', 2), ('H5Fclose:data.h5:12', None),
+                    ('H5Fclose_after_write:Ener_scal/sign', 0), ('H5Fclose_after_write:Green_eq/sign:2', 1),
+                    ('H5Fclose_after_write:SpinZ_local/sign:3', 2)):
         d = TMP / ('fail_' + spec.replace('/', '-').replace(':', '_')); shutil.copytree(first, d); set_nbin(d, NBIN)
         rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL=spec))
         why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']

@@ -3,7 +3,8 @@
 
 /* Test code of restart_append.py (#266), not part of ALF.out: linked with -Wl,--wrap into a second ALF.
    ALF_H5FAIL = <call>:<end of the dataset or file name>[:n][,...]: from the n-th matching call (only that one;
-   n = 1 if left out) the call reports a failure. call is H5Dset_extent, H5Dwrite, H5Dclose or H5Fclose.
+   n = 1 if left out) the call reports a failure. call is H5Dset_extent, H5Dwrite, H5Dclose, H5Fclose or
+   H5Fclose_after_write: the first H5Fclose after that dataset was written, the close of the writer that appended it.
    ALF_H5FAILFILE, if set, restricts the faults to files whose name contains it.
    hid_t is a 64 bit integer since HDF5 1.10. */
 #include <stdint.h>
@@ -49,8 +50,11 @@ int __wrap_H5Dset_extent(int64_t set, const void *dims)
     return __real_H5Dset_extent(set, dims);
 }
 
+static int armed;
+
 int __wrap_H5Dwrite(int64_t set, int64_t type, int64_t mem, int64_t file, int64_t plist, const void *data)
 {
+    if (hit("H5Fclose_after_write", H5Iget_name, set)) armed = 1;
     if (hit("H5Dwrite", H5Iget_name, set)) return -1;
     return __real_H5Dwrite(set, type, mem, file, plist, data);
 }
@@ -64,6 +68,7 @@ int __wrap_H5Dclose(int64_t set)
 
 int __wrap_H5Fclose(int64_t file)
 {
-    int fail = hit("H5Fclose", H5Fget_name, file), rc = __real_H5Fclose(file);
+    int fail = hit("H5Fclose", H5Fget_name, file) || armed, rc = __real_H5Fclose(file);
+    armed = 0;
     return fail ? -1 : rc;
 }
