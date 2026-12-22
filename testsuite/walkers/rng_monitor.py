@@ -72,13 +72,18 @@ def require_idle(limit):
 
 
 def foreign_gpu(session):
-    text = smi("--query-compute-apps=pid", "--format=csv,noheader")
-    if text is None:
-        return None
-    try:
-        pids = [int(x) for x in text.split()]
-    except ValueError:
-        return None
+    if m4_machine.query() == "xpu-smi":
+        pids = m4_machine.xpu_pids()
+        if pids is None:
+            return None
+    else:
+        text = smi("--query-compute-apps=pid", "--format=csv,noheader")
+        if text is None:
+            return None
+        try:
+            pids = [int(x) for x in text.split()]
+        except ValueError:
+            return None
     table = processes()
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
@@ -105,8 +110,8 @@ def main(out, session, rehearsal):
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
                           cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
             if n % 10 == 0 and not rehearsal:
-                sample["gpu"] = smi("--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used",
-                                    "--format=csv,noheader")
+                sample["gpu"] = m4_machine.xpu_stats() if m4_machine.query() == "xpu-smi" else smi(
+                    "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used", "--format=csv,noheader")
             sample["cost_s"] = time.monotonic() - start
             print(json.dumps(sample), file=log, flush=True)
             n += 1

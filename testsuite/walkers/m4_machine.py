@@ -2,6 +2,7 @@
 """One manager-selected machine for B14 and B15. No discovery or scheduling."""
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -12,11 +13,28 @@ import sys
 from science_plan import require
 
 CARDS = {"nividia": ("a30",), "maksim": ("rtx 4060",),
-         "julia2": ("l40", "l40s", "h100"), "helma": ("h100",)}
+         "julia2": ("l40", "l40s", "h100"), "helma": ("h100",), "supermuc-ng2": ("max 1550",)}
+# The declaration names the card query tool of these machines ("query"). Without the key it is nvidia-smi.
+QUERY = {"supermuc-ng2": "xpu-smi"}
+MAX = "Intel(R) Data Center GPU Max 1550"  # two tiles; a job uses tile 0 of board 0
+# configure machine, GPU option, compiler, flag of the linear algebra backend
+BUILD = {"nvidia-smi": ("PGI", "GPU=nvidia", "nvfortran", "-DALF_LA_CUDA"),
+         "xpu-smi": ("SuperMUCNG2", "GPU=intel", "ifx", "-DALF_LA_ONEMKL")}
+WORK = {"supermuc-ng2": "/hppfs/work/pn93la/di38zuw"}  # never the home on this cluster
+ABSENT = "not available on this machine"
+NOT_TESTED = "not tested (no tool on this machine)"
 CC = {"a30": "cc80", "rtx 4060": "cc89", "l40": "cc89", "l40s": "cc89", "h100": "cc90"}
 
 
 UUID = re.compile(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+XUUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def query(m=None):
+    """The declared card query tool, by default of the job's own declaration."""
+    if m is None:
+        m = json.loads(os.environ.get("M4_MACHINE", "{}"))
+    return m.get("query", "nvidia-smi")
 
 
 def model(m):
@@ -24,10 +42,17 @@ def model(m):
     keys = {"host", "access", "card", "driver"}
     if m.get("access") == "ssh":
         keys.add("uuid")
+    if m.get("host") in QUERY:
+        keys.add("query")
     require(set(m) == keys, "expected " + ", ".join(sorted(keys)))
     host = m["host"]
     require(host in CARDS and m["access"] == ("ssh" if host in ("nividia", "maksim") else "batch"),
             "wrong host or access")
+    if host in QUERY:
+        require(m["query"] == QUERY[host] and re.fullmatch(r"[A-Za-z0-9_.]+", m["driver"]),
+                "expected the query tool of this machine and its driver")
+        require(m["card"] == MAX, "card does not belong to declared machine")
+        return CARDS[host][0]
     require((m["access"] == "batch" or UUID.fullmatch(m["uuid"]))
             and re.fullmatch(r"\d+(?:\.\d+)*", m["driver"]), "expected full GPU UUID and driver")
     card = m["card"].lower()
@@ -38,6 +63,8 @@ def model(m):
 
 
 def folder(m):
+    if m["host"] in WORK:
+        return Path(WORK[m["host"]]) / "alf-gpu-check"
     return Path.home() / ("alf-gpu" if m["host"] == "nividia" else "alf-gpu-check")
 
 
@@ -54,6 +81,12 @@ def node(m):
     model(m)
     if m["access"] == "batch":
         slurm_node()
+        if query(m) == "xpu-smi":
+            # The job script selects the tile. Slurm gives the whole node and names no card.
+            require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"]
+                    and os.environ.get("ZE_FLAT_DEVICE_HIERARCHY") == "FLAT" and os.environ.get("ZE_AFFINITY_MASK") == "0",
+                    "need tile 0 on the declared Slurm compute node")
+            return
         visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
         index = os.environ.get("SLURM_JOB_GPUS", "")
         require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"] and index.isdigit()
@@ -70,17 +103,22 @@ def current():
 def check(m, place):
     """Validate a sealed observation without consulting the reviewing node."""
     model(m)
-    require(isinstance(place, dict) and set(place) == {"node", "partition", "card", "uuid", "driver"}
+    intel = query(m) == "xpu-smi"
+    require(isinstance(place, dict)
+            and set(place) == {"node", "partition", "card", "uuid", "driver"} | ({"tile"} if intel else set())
             and all(isinstance(s, str) and s.strip() for s in place.values())
-            and UUID.fullmatch(place["uuid"]) and place["card"] == m["card"] and place["driver"] == m["driver"]
+            and (XUUID if intel else UUID).fullmatch(place["uuid"]) and place["card"] == m["card"] and place["driver"] == m["driver"]
             and (m["access"] == "batch" or place["uuid"] == m["uuid"]), "wrong declared GPU or missing allocation")
     return ", ".join(place[k] for k in ("card", "uuid", "driver"))
 
 
 def allocation(m):
     # bind has verified this UUID against nvidia-smi and fixed it for all children.
+    intel = query(m) == "xpu-smi"
     place = dict(node=platform.node(), partition=os.environ["SLURM_JOB_PARTITION"] if m["access"] == "batch" else "ssh",
-                 card=m["card"], uuid=os.environ["CUDA_VISIBLE_DEVICES"], driver=m["driver"])
+                 card=m["card"], uuid=os.environ["M4_GPU_UUID" if intel else "CUDA_VISIBLE_DEVICES"], driver=m["driver"])
+    if intel:
+        place["tile"] = os.environ["ZE_AFFINITY_MASK"]
     check(m, place)
     return place
 
@@ -91,9 +129,82 @@ def inventory(index):
                                     "--format=csv,noheader"], timeout=15, text=True).strip()
 
 
+def xpu(what, timeout=10):
+    """JSON of one xpu-smi call for board 0. None for a missing tool, a non-zero return, a timeout or no JSON."""
+    try:
+        done = subprocess.run(["xpu-smi", what, "-d", "0", "-j"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, timeout=timeout)
+        return json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def xpu_card(timeout=10):
+    """Name, UUID, driver and memory in MiB of board 0."""
+    d = xpu("discovery", timeout)
+    try:
+        name, uuid, driver = d["device_name"], d["uuid"], d["driver_version"]
+        mib, rest = divmod(int(d["memory_physical_size_byte"]), 2**20)
+        require(all(isinstance(s, str) and s and "," not in s for s in (name, uuid, driver)) and XUUID.fullmatch(uuid)
+                and mib > 0 and not rest and d["number_of_tiles"] == "2", "")
+    except (TypeError, KeyError, ValueError) as exc:
+        raise ValueError(f"unreadable xpu-smi discovery: {d}") from exc
+    return name, uuid, driver, mib
+
+
+def xpu_pids(timeout=10):
+    """PIDs holding memory on board 0, None if unreadable. The query tool lists itself: it is not a compute process."""
+    d = xpu("ps", timeout)
+    try:
+        rows = [(p["process_id"], p["process_name"]) for p in d["device_util_by_proc_list"]]
+        require(all(type(pid) is int and isinstance(name, str) for pid, name in rows), "")
+    except (TypeError, KeyError, ValueError):
+        return None
+    return [pid for pid, name in rows if name != "xpu-smi"]
+
+
+def xpu_stats(timeout=10):
+    """One sample of board 0, each value under its own name and unit. None if unreadable or a tile is missing."""
+    names = dict(XPUM_STATS_GPU_UTILIZATION="utilization_percent", XPUM_STATS_GPU_FREQUENCY="frequency_MHz",
+                 XPUM_STATS_POWER="power_W", XPUM_STATS_MEMORY_USED="memory_MiB")
+    d = xpu("stats", timeout)
+    try:
+        board = {x["metrics_type"]: x["value"] for x in d["device_level"]}
+        tiles = {t["tile_id"]: {x["metrics_type"]: x["value"] for x in t["data_list"]} for t in d["tile_level"]}
+        sample = dict(power_W=board["XPUM_STATS_POWER"],
+                      tiles=[{name: tiles[i][key] for key, name in names.items()} for i in (0, 1)])
+        values = [sample["power_W"], *(v for t in sample["tiles"] for v in t.values())]
+        require(len(tiles) == 2 and all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values)
+                and all(t["utilization_percent"] <= 100 for t in sample["tiles"]), "")
+    except (TypeError, KeyError, ValueError):
+        return None
+    sample["temperature_C"] = ABSENT + ": xpu-smi reports no temperature here"
+    return sample
+
+
+def xpu_line(timeout=15):
+    """Card line and PID list of B14 F3: name, UUID, driver, utilisation of the busier tile rounded up."""
+    card = xpu_card(timeout)[:3]
+    stats, pids = xpu_stats(timeout), xpu_pids(timeout)
+    require(stats is not None and pids is not None, "unreadable xpu-smi stats or process list")
+    busy = math.ceil(max(t["utilization_percent"] for t in stats["tiles"]))
+    return ", ".join([*card, str(busy)]), [str(p) for p in pids]
+
+
+def profile_tool(m):
+    """The trace and memory runs of B15 take everything from nsys and the per-process memory of nvidia-smi."""
+    require(query(m) != "xpu-smi", "profile refused: nsys and the nvidia-smi memory sample are " + ABSENT + " (xpu-smi)")
+
+
 def bind(m):
     """Match the single workstation card or Slurm's global GPU index before using its UUID."""
     node(m)
+    if query(m) == "xpu-smi":
+        name, uuid, driver, _ = xpu_card()
+        require(name == m["card"] and driver == m["driver"] and os.environ.get("M4_GPU_UUID", uuid) == uuid,
+                f"undeclared GPU or driver: {name}, {uuid}, {driver}")
+        os.environ["M4_GPU_UUID"] = uuid
+        return allocation(m)
     index = os.environ["SLURM_JOB_GPUS"] if m["access"] == "batch" else None
     row = inventory(index)
     number, name, uuid, driver = row.split(", ")
@@ -111,13 +222,17 @@ def probe(cluster):
     slurm_node()
     env = os.environ
     path = folder({"host": cluster}) / "gpu.lock"
+    names = ("ZE_FLAT_DEVICE_HIERARCHY", "ZE_AFFINITY_MASK") if cluster in QUERY else ("SLURM_JOB_GPUS", "CUDA_VISIBLE_DEVICES")
     print(json.dumps(dict(node=platform.node(), partition=env["SLURM_JOB_PARTITION"],
-                          cluster=env.get("SLURM_CLUSTER_NAME"), SLURM_JOB_GPUS=env.get("SLURM_JOB_GPUS"),
-                          CUDA_VISIBLE_DEVICES=env.get("CUDA_VISIBLE_DEVICES"), home_symlink=Path.home().is_symlink(),
-                          lock=str(path))), flush=True)
-    index = env.get("SLURM_JOB_GPUS", "")
-    require(index.isdigit(), "probe requires one allocated GPU index")
-    print("index, name, UUID, driver:", inventory(index), flush=True)
+                          cluster=env.get("SLURM_CLUSTER_NAME"), **{name: env.get(name) for name in names},
+                          home_symlink=Path.home().is_symlink(), lock=str(path))), flush=True)
+    if cluster in QUERY:
+        print("name, UUID, driver, MiB:", ", ".join(map(str, xpu_card())), flush=True)
+        print("other PIDs on the board:", xpu_pids(), "sample:", json.dumps(xpu_stats()), flush=True)
+    else:
+        index = env.get("SLURM_JOB_GPUS", "")
+        require(index.isdigit(), "probe requires one allocated GPU index")
+        print("index, name, UUID, driver:", inventory(index), flush=True)
     try:
         with path.open("a") as lock, path.open("a") as other:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -136,8 +251,9 @@ def selector():
 
 
 def compiler():
-    version = subprocess.check_output(["nvfortran", "--version"], text=True, timeout=15).strip()
-    require("nvfortran" in version.lower(), "expected NVIDIA HPC SDK")
+    fc = BUILD[query()][2]
+    version = subprocess.check_output([fc, "--version"], text=True, timeout=15).strip()
+    require(fc in version.lower(), "expected NVIDIA HPC SDK" if fc == "nvfortran" else "expected " + fc)
     return version
 
 
@@ -146,5 +262,7 @@ if __name__ == "__main__":
         probe(sys.argv[2])
     elif sys.argv[1:] == ["--slurm"]:
         slurm_node()
+    elif sys.argv[1:] == ["--build"]:
+        print(*BUILD[query(current())][:3])
     else:
         current()  # check the allocation before running even the setup line

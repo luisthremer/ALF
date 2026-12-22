@@ -193,12 +193,20 @@ def rtx(ended=None, expected=None):
     until = time.monotonic() + 2.0
     while True:
         started = time.monotonic()
-        card = query("gpu=name,uuid,driver_version,utilization.gpu")
-        pids = query("compute-apps=pid").splitlines()
+        intel = machine.query() == "xpu-smi"
+        if intel:
+            try:
+                card, pids = machine.xpu_line()
+            except ValueError as exc:
+                raise Infrastructure(str(exc)) from exc
+        else:
+            card = query("gpu=name,uuid,driver_version,utilization.gpu")
+            pids = query("compute-apps=pid").splitlines()
         until += time.monotonic() - started  # Query time still counts against the step deadline.
         fields = [v.strip() for v in card.split(",")]
         if ("\n" in card or len(fields) != 4 or not fields[0]
-                or not fields[1].startswith("GPU-") or not re.fullmatch(r"[0-9.]+", fields[2])
+                or not (machine.XUUID.fullmatch(fields[1]) if intel else fields[1].startswith("GPU-"))
+                or not re.fullmatch(r"[A-Za-z0-9_.]+" if intel else r"[0-9.]+", fields[2])
                 or not re.fullmatch(r"\d{1,3}", fields[3]) or int(fields[3]) > 100):
             raise Infrastructure(f"wrong or unreadable GPU {card}")
         idle = ", ".join(fields[:3] + ["0"])

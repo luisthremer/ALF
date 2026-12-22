@@ -75,12 +75,12 @@ def build(args):
     pristine(base, git)
     device = args.name in ("dev", "dh")
     require(device or not args.rtx, "unexpected device build")
-    options = ["PGI" if args.rtx else "GNU", "MPI" if args.name in ("mpi", "mh") else "noMPI"]
+    conf, gpu, fc = machine.BUILD[machine.query()][:3] if args.rtx else ("GNU", "GPU=host", "gfortran")
+    options = [conf, "MPI" if args.name in ("mpi", "mh") else "noMPI"]
     if device:
-        options += ["DEBUG", "GPU=nvidia" if args.rtx else "GPU=host"]
+        options += ["DEBUG", gpu]
     if args.name in ("h5", "mh", "dh"):
         options.append("HDF5")
-        fc = "nvfortran" if args.rtx else "gfortran"
         tool = base / "testsuite/compiler-version"
         subprocess.run([fc, "-o", tool, "config/get_compiler_version.F90"], cwd=base, timeout=40, check=True)
         version = subprocess.check_output([tool], timeout=10, text=True).rstrip("\n")
@@ -88,7 +88,7 @@ def build(args):
         require(all(os.access(h5 / "bin" / name, os.X_OK) for name in ("h5fc", "h5dump")), "need installed HDF5")
     flags = "-DALF_MALA_TESTS=ON -DALF_EXACT_TESTS=ON" if args.name == "cpu" else ""
     # A missing HDF5 installation must never trigger the configure download.
-    compiler = 'export ALF_FC=nvfortran && ' if args.rtx else ''
+    compiler = 'export ALF_FC=nvfortran && ' if fc == "nvfortran" else ''
     steps = ('source configure.sh "$@" <<<n && ' + compiler + 'make -j2 all && '
              f'cmake -S testsuite -B testsuite/check {flags} && cmake --build testsuite/check -j2')
     subprocess.run(["bash", "-c", steps, "_", *options], cwd=base, check=True, timeout=1800)

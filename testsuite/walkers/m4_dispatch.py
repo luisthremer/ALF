@@ -16,7 +16,11 @@ from science_plan import require
 B14 = {"build": 30, "declare-device": 15, "trial": 20, "device": 180}
 MINUTES = dict(rng_guard.MINUTES, **B14, probe=5)
 B13 = "ddd7fa9a187dd9daa2e1aa6260f4c8764d7d886a"
-SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh"}
+SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh",
+         "supermuc-ng2": "module load slurm_setup cmake/3.30.0 git/2.47.0\n"
+                         "export PATH=/lrz/sys/spack/release/sles15.5/24.5.0/views/python/3.10.12-extended/bin:$PATH\n"
+                         "export ALF_INTEL_AOT=pvc ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0 ZES_ENABLE_SYSMAN=1 "
+                         "OMP_TARGET_OFFLOAD=MANDATORY\nunset ONEAPI_DEVICE_SELECTOR OMP_DEFAULT_DEVICE"}
 
 
 def commit():
@@ -24,7 +28,7 @@ def commit():
                                    timeout=10, text=True).strip()
 
 
-def stage_command(a, sha):
+def stage_command(a, sha, fc="nvfortran"):
     stage, pins = a.stage, a.pins
     if stage not in B14:
         if stage == "prepare":
@@ -47,7 +51,7 @@ def stage_command(a, sha):
                "--commit", sha, "--require-merged", *pins[:2], "--declaration", pins[2], "--freeze", pins[3]]
     if len(pins) == 5:
         command.extend(["--device-sha256", pins[4]])
-    return 'export OMP_TARGET_OFFLOAD=MANDATORY\n' + shlex.join(command) + ' --compiler "$(nvfortran --version)"'
+    return 'export OMP_TARGET_OFFLOAD=MANDATORY\n' + shlex.join(command) + f' --compiler "$({fc} --version)"'
 
 
 def job_folder(a, m):
@@ -59,10 +63,15 @@ def script(a, m, sha):
     minutes = MINUTES[stage]
     seconds = 60 * minutes
     batch = m["access"] == "batch"
+    intel = machine.query(m) == "xpu-smi"
+    if stage == "profile":
+        machine.profile_tool(m)
     lines = ["#!/bin/bash"]
     if batch:
-        require(a.setup and "\n" not in a.setup, "batch requires one --setup line")
-        for key in ("account", "partition", "qos"):
+        # The Phase 2 environment is fixed here. Every job has a whole node: 112 cores, no card request, no QOS.
+        require(not a.setup if intel else a.setup and "\n" not in a.setup,
+                "this cluster has a fixed setup" if intel else "batch requires one --setup line")
+        for key in ("account", "partition") + (() if intel else ("qos",)):
             value = getattr(a, key)
             require(value and re.fullmatch(r"[a-zA-Z0-9_.-]+", value), f"need --{key}")
             lines.append(f"#SBATCH --{key}={value}")
@@ -70,6 +79,7 @@ def script(a, m, sha):
             require(a.seconds is not None, "pass the published calibration seconds")
             seconds = rng_guard.bound(stage, {stage: a.seconds})
         cpus = 3 if stage == "prepare" else 2 if stage in ("build", "correctness", "calibrate", "run", "repeat", "profile") else 1
+        cpus, extra = (112, ["#SBATCH --export=NONE", "#SBATCH --get-user-env", "#SBATCH --no-requeue"]) if intel else (cpus, [])
         limit = minutes if seconds == 60 * minutes else f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}"
         # Only run and repeat have whole-cell timing windows (B15 section 5).
         if stage in ("run", "repeat"):
@@ -78,27 +88,29 @@ def script(a, m, sha):
         output = job_folder(a, m) / stage
         require(not re.search(r"[\s%]", str(output)), "invalid Slurm output path")
         lines += ["#SBATCH --nodes=1", "#SBATCH --ntasks=1", f"#SBATCH --output={output}.%j.out",
-                  f"#SBATCH --gres={gpu}", f"#SBATCH --cpus-per-task={cpus}",
-                  f"#SBATCH --time={limit}"]
+                  *([] if intel else [f"#SBATCH --gres={gpu}"]), f"#SBATCH --cpus-per-task={cpus}",
+                  f"#SBATCH --time={limit}", *extra]
     else:
         require(not a.job, "workstation declaration cannot write a batch job")
     package, tree = ("b14", "dev") if stage in B14 else ("b15", "work")
-    folder = machine.folder(m).name
-    lines += ["set -eo pipefail", "umask 077", f'cd "$HOME/{folder}/gate/{package}-{sha}"']
+    folder = machine.folder(m) if intel else "$HOME/" + machine.folder(m).name
+    setup = a.setup or SETUP.get(m["host"])
+    lines += ["set -eo pipefail", "umask 077", f'cd "{folder}/gate/{package}-{sha}"']
+    tool = f"python3 -B {tree}/testsuite/walkers/m4_machine.py"
+    check = "timeout 10 " + tool
+    # On Phase 2 the setup brings the python and selects the tile, so it comes before the first tool call.
     if stage == "probe":
-        tool = f"python3 -B {tree}/testsuite/walkers/m4_machine.py"
-        return "\n".join([*lines, f"timeout 10 {tool} --slurm", a.setup,
+        return "\n".join([*lines, *([setup, check + " --slurm"] if intel else [check + " --slurm", setup]),
                           f"exec timeout 30 {tool} probe {m['host']}", ""])
     lines += ["export M4_MACHINE=" + shlex.quote(json.dumps(m)), f"export M4_SECONDS={seconds}",
-              f"timeout 10 python3 -B {tree}/testsuite/walkers/m4_machine.py",
-              a.setup or SETUP[m["host"]], "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1",
+              *([setup, check] if intel else [check, setup]), "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1",
               "export PYTHONDONTWRITEBYTECODE=1"]
-    if stage in ("prepare", "build"):
+    if stage in ("prepare", "build") and not intel:
         # PGI configure also calls pgfortran in a child /bin/sh. All probes must use the same SDK.
         lines += ['bindir=$(mktemp -d "$PWD/compiler.XXXXXXXX")',
                   r'''printf '%s\n' '#!/bin/sh' 'exec nvfortran "$@"' >"$bindir/pgfortran"''',
                   'chmod 700 "$bindir/pgfortran"', 'export PATH="$bindir:$PATH"']
-    cmd = stage_command(a, sha)
+    cmd = stage_command(a, sha, machine.BUILD[machine.query(m)][2])
     if stage in B14:
         lines += ["export ALF_HDF5_DIR=" + shlex.quote(a.hdf5), 'export TMPDIR="$PWD/tmp"', 'mkdir -p "$TMPDIR"',
                   f"exec timeout {seconds} bash -ec " + shlex.quote(cmd)]
@@ -111,7 +123,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--machine", type=Path)
-    source.add_argument("--cluster", choices=("julia2", "helma"), help="probe before declaration")
+    source.add_argument("--cluster", choices=("julia2", "helma", *machine.QUERY), help="probe before declaration")
     parser.add_argument("--job", type=Path)
     for name in ("account", "partition", "qos", "setup", "hdf5"):
         parser.add_argument("--" + name)
@@ -121,7 +133,7 @@ def main(argv):
     a = parser.parse_args(argv)
     if a.stage == "probe":
         require(a.cluster and not a.pins, "probe needs --cluster and no pins")
-        m = dict(host=a.cluster, access="batch")
+        m = dict(host=a.cluster, access="batch", **({"query": machine.QUERY[a.cluster]} if a.cluster in machine.QUERY else {}))
     else:
         require(a.machine, "need --machine")
         m = json.loads(a.machine.read_text())

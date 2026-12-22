@@ -37,8 +37,11 @@ case "$1" in
             timeout 120 git archive --format=tar.gz "$2" Analysis Libraries Prog Scripts_and_Parameters_files config \
                 configure.sh Makefile testsuite tools LICENSE LICENSES >../source.tgz
             check_idle
-            CUDA_VISIBLE_DEVICES="" source configure.sh PGI noMPI NO-INTERACTIVE GPU=nvidia >../configure.log 2>../configure.err
-            export ALF_FC=nvfortran
+            # The declared machine names its build: PGI GPU=nvidia nvfortran, or SuperMUCNG2 GPU=intel ifx.
+            read -r conf gpu fc < <(timeout 10 python3 -B testsuite/walkers/m4_machine.py --build)
+            [[ -n $fc ]]
+            CUDA_VISIBLE_DEVICES="" source configure.sh "$conf" noMPI NO-INTERACTIVE "$gpu" >../configure.log 2>../configure.err
+            [[ $fc != nvfortran ]] || export ALF_FC=nvfortran
             check_idle
             CUDA_VISIBLE_DEVICES="" timeout 20m make -j"$jobs" all >../make.log 2>../make.err
             check_idle
@@ -46,12 +49,12 @@ case "$1" in
             check_idle
             CUDA_VISIBLE_DEVICES="" timeout 10m cmake --build testsuite/check -j"$jobs" --target 91-rng-bench rng-demand resident-seed-layout \
                 >../targets.log 2>../targets.err
-            timeout 30 python3 - "$2" "$3" "$4" <<'PY'
+            timeout 30 python3 - "$2" "$3" "$4" "$fc" <<'PY'
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
 src = Path("../source.tgz")
-record = dict(commit=sys.argv[1], merged=sys.argv[2:], flags=os.environ["ALF_FLAGS_PROG"],
-              compiler=subprocess.check_output(["nvfortran", "--version"], text=True, timeout=15).strip(),
+record = dict(commit=sys.argv[1], merged=sys.argv[2:4], flags=os.environ["ALF_FLAGS_PROG"],
+              compiler=subprocess.check_output([sys.argv[4], "--version"], text=True, timeout=15).strip(),
               machine=json.loads(os.environ["M4_MACHINE"]), allocation=json.loads(os.environ["M4_ALLOCATION"]),
               archive=hashlib.sha256(src.read_bytes()).hexdigest())
 path = Path("../build.json")

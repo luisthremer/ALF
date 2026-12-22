@@ -39,6 +39,13 @@ SOURCES = ("testsuite/Prog.tests/philox_reference.py",
            "Scripts_and_Parameters_files/Start/parameters", "Scripts_and_Parameters_files/Start/seeds")
 STAGES = ("correctness", "calibrate", "run", "repeat", "profile")
 BATCH_FIELDS = ("host", "allocation", "gpu", "lscpu")
+# PLAN rows whose value comes only from nsys or from the per-process memory of nvidia-smi (section 9, 2026-12-22).
+NO_TOOL = {"A3": "100 ms memory sample of own PIDs (the resident budget from info stays)",
+           "A4": "launches and synchronisations from nsys (the info transfer table stays)",
+           "M11": "nsys kernel durations", "M22": "memory peak, launch and synchronisation counts",
+           "M24": "separate trace runs (no profiler exists, so none is in a timed argv)",
+           "M25": "kernel proof from the untimed trace", "V7": "nsys kernel and copy tables",
+           "R": "traces for the reviewer"}
 RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
 ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")
 
@@ -74,14 +81,19 @@ def identity(real):
     result = dict(tools={p.name: k.sha(p) for p in tools if p.is_file()},
                   sources={s: k.sha(REPO / s) for s in SOURCES},
                   host=platform.node(), uname=platform.platform(), lscpu=[x for x in capture("lscpu").splitlines() if "MHz" not in x and "BogoMIPS" not in x],
-                  compiler=capture("nvfortran" if real else "gfortran", "--version"),
+                  compiler=capture(machine.BUILD[machine.query()][2] if real else "gfortran", "--version"),
                   ctest=capture("ctest", "--version"), python=platform.python_version(), ranks=1,
                   **{n: k.sha(p) for n, p in executable_paths().items()})
     if real:
         m = machine.current()
-        gpu = capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
-                      "--format=csv,noheader")
-        result.update(machine=m, allocation=machine.allocation(m), gpu=gpu, nsys=capture("nsys", "--version"))
+        if machine.query(m) == "xpu-smi":
+            gpu = "{}, {}, {}, {} MiB".format(*machine.xpu_card())
+            nsys = machine.ABSENT + ": nsys is an NVIDIA tool"
+        else:
+            gpu = capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
+                          "--format=csv,noheader")
+            nsys = capture("nsys", "--version")
+        result.update(machine=m, allocation=machine.allocation(m), gpu=gpu, nsys=nsys)
         k.check_gpu(result, result)
         require(not any(x in os.environ for x in ("LD_PRELOAD", "NVCOMPILER_ACC_NOTIFY", "NVCOMPILER_ACC_TIME",
                                                   "ALF_TEST_ACCEL", "ALF_TEST_DEBUG")), "profiling or test override")
@@ -113,7 +125,7 @@ def declare(root, a):
         require(build["compiler"] == declared["compiler"] and build["machine"] == declared["machine"] and
                 build["allocation"] == declared["allocation"] and
                 build["commit"] == a.commit and build["flags"] == a.flags and
-                len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and "-DALF_LA_CUDA" in a.flags,
+                len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and machine.BUILD[machine.query()][3] in a.flags,
                 "unpinned B11/B13 build, missing CUDA or DEBUG")
         require(a.cpu is not None and a.cpu in os.sched_getaffinity(0) and len(os.sched_getaffinity(0)) > 1,
                 "reserve a measurement core and a separate monitor core")
@@ -215,7 +227,7 @@ class Watch:
             cores = os.sched_getaffinity(0) - {self.d["cpu"]}
             cmd = ["taskset", "-c", ",".join(map(str, sorted(cores)))] + cmd
         self.graphics = None
-        if self.d["data"]:
+        if self.d["data"] and machine.query(self.d["machine"]) != "xpu-smi":  # xpu-smi has no pmon
             # Persistent pmon. It must not extend the period of the compute and CPU samples.
             with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
                 self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", *machine.selector(), "-d", "1", "-o", "DT"],
@@ -534,6 +546,8 @@ def incomplete_repeat(root, d, digest):
 
 
 def session(root, d, digest, a, stage):
+    if stage == "profile" and d["data"]:
+        machine.profile_tool(d["machine"])  # before the lock and the attempt marker
     folder = lock_dir(root, d)
     dest = root / stage
     inherited = os.environ.get("B15_LOCK_FD") if d["data"] else None
@@ -892,20 +906,23 @@ def assess(root, d, digest, a):
     selected = verify_inventory(root, d, digest, a)
     windows = attempts(root, d, selected, a)
     incomplete = missing_profile(root, a.pins)
+    # A machine without nsys has no profile stage. Its rows say so. Section 5 still withholds what needs them.
+    absent = d["data"] and machine.query(d["machine"]) == "xpu-smi"
+    lost = machine.NOT_TESTED if absent else "missing"
     # Kernel and production share attempt markers but use different row schemas.
     report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if "repeat" in windows else None, windows)
     for i, cell in enumerate(d["cells"]):
         entry = report["cells"][cell["id"]]
         try:
             if incomplete and cell["target"] == "device":
-                raise FileNotFoundError("missing profile completion")
+                raise FileNotFoundError(lost if absent else "missing profile completion")
             entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
         except prod.ERRORS as exc:
             entry["reasons"].append(f"profile: {exc}")
             for key in ("rates", "speed_P_over_F", "verdict", "F", "P"):
                 entry.pop(key, None)
             if isinstance(exc, FileNotFoundError):
-                entry.update(status="missing", profile=dict(status="missing"))
+                entry.update(status="missing", profile=dict(status=lost))
             else:
                 entry["status"] = "invalid"
         if d["data"] and entry["status"] != "valid":
@@ -946,14 +963,14 @@ def assess(root, d, digest, a):
             if cid in selected and "repeat" not in windows:
                 raise FileNotFoundError("incomplete repeat")
             if incomplete:
-                raise FileNotFoundError("missing profile completion")
+                raise FileNotFoundError(lost if absent else "missing profile completion")
             profile, profile_errors = profile_production(d, a, root / "profile", cell,
                                                           root / final_attempt["stage"], None)
         except prod.ERRORS as exc:
             profile_errors = {r: [f"profile: {exc}"] for r in bad}
         for kind in ("trace", "memory"):
             for spec in production_specs(cell, kind, {}):
-                profile.setdefault(kind + "/" + spec["key"], dict(status="missing", data=False))
+                profile.setdefault(kind + "/" + spec["key"], dict(status=lost, data=False))
         for route in bad:
             bad[route].extend(profile_errors[route])
         valid = [r for r in bad if not bad[r] and not final_attempt["load"] and d["data"]]
@@ -965,8 +982,8 @@ def assess(root, d, digest, a):
             if final_attempt["load"]:
                 reasons.append(final_attempt["load"])
                 status = "missing"
-            if any(row.get("status") == "missing" and key.endswith("-"+route) for key, row in profile.items()):
-                reasons.append("missing profile")
+            if any(row.get("status") == lost and key.endswith("-"+route) for key, row in profile.items()):
+                reasons.append("profile " + lost if absent else "missing profile")
                 status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
             if route == "1":
@@ -988,7 +1005,7 @@ def assess(root, d, digest, a):
         digests["repeat"] = None
     for stage in ("correctness", "calibrate", *windows, "profile"):
         if stage == "profile" and incomplete:
-            telemetry[stage] = dict(status="missing profile completion")
+            telemetry[stage] = dict(status=lost if absent else "missing profile completion")
             digests[stage] = None
             continue
         if d["data"]:
@@ -1004,11 +1021,14 @@ def assess(root, d, digest, a):
         telemetry[stage] = dict(samples=len(samples), max_period_s=max(periods), max_query_s=max(costs),
                                 median_query_s=prod.median(costs), median_period_s=prod.median(periods))
         if d["data"]:
-            telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
+            telemetry[stage]["graphics_pids_advisory"] = machine.ABSENT + ": xpu-smi has no pmon" if absent \
+                else graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
                      stage_digests=digests, stage_cards=cards,
                      coverage_assumption="independent repetitions, paired ranges include every observation")
+        if absent:
+            table["plan_rows"] = {row: dict(status=lost, value=what) for row, what in NO_TOOL.items()}
     return report, full
 
 
