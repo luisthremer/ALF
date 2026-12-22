@@ -777,16 +777,13 @@ def t_ways_out():
     return bad
 
 def t_import():
-    """Refuse an in-place import even without measurements. Import in another folder and continue as plain."""
+    """Import in place and in a new folder. Continue both as plain."""
     source = segment('import source', 'walkers2_set', 1)
     for f in source.iterdir():
         if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
     switch_import(source, True)
     before = snapshot(source)
-    rc, out = run(source)
     bad = []
-    if rc in (0, None) or 'new folder' not in out or 'Restart_import_configuration=.false.' not in out:
-        bad.append('import: in-place import not refused with instructions')
     d = copy_fields(source, 'import', 'walkers2')
     ok(d)
     if 'format=v2' not in (d / 'info').read_text(): bad.append('import: info does not name a v2 source')
@@ -807,7 +804,109 @@ def t_import():
     switch_import(d, False); shift(d); ok(d)
     if 'input=legacy' not in (d / 'info').read_text(): bad.append('did not continue plain output')
     if snapshot(source) != before: bad.append('source changed')
+    saved = (source / MANIFESTS[0]).read_bytes()
+    ok(source)
+    if (source / MANIFESTS[0]).exists() or (source / MARKER).read_bytes() != saved:
+        bad.append('plain import lost the way back')
+    switch_import(source, False)
+    half = TMP / 'half moved'
+    shutil.copytree(source, half)
+    (half / ('confout_0' + H5)).rename(half / ('confin_0' + H5))
+    bad += blocked(half, 'confout')
+    shift(source); ok(source)
+    if measurements(d) != measurements(source): bad.append('plain import measurements differ')
+    for f in d.glob('confout_*'):
+        if '.g' in f.name: continue
+        read = h5mini.dump if H5 else Path.read_bytes
+        if read(f) != read(source / f.name): bad.append(f'plain import differs: {f}')
     return bad
+
+MARKER = 'confout.manifest.import'
+
+def blocked(d, word):
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or word not in out or snapshot(d) != before or (d / 'RUNNING').exists():
+        return [f'{d.name}: expected refusal with {word}: rc={rc} {out[-400:]}']
+    return []
+
+def t_import_kills():
+    """Crash before and after each rename, including the first publication and rotation."""
+    base = folder('import_kills', 'walkers2')
+    philox(base)
+    ok(base); ok(base); ok(base)
+    def clear(d):
+        for f in d.iterdir():
+            if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+    clear(base)
+    switch_import(base, True)
+    (base / 'seeds').write_text('111\n222\n333\n444\n')
+    current, previous, start = MANIFESTS
+    saved = (base / current).read_bytes()
+    files = {f.name: f.read_bytes() for f in named(base, current)}
+    bad = []
+    if sys.platform != 'darwin':
+        d = TMP / 'import_no_sync'
+        shutil.copytree(base, d)
+        rc, out = run(d, env={'LD_PRELOAD': kill_library(), 'ALF_NOSYNC': d.name})
+        if rc in (0, None) or 'cannot rename or sync' not in out or (d / MARKER).read_bytes() != saved or measurements(d):
+            bad.append(f'failed import sync: rc={rc}: {out[-300:]}')
+    for case, (point, state) in enumerate((
+            ('rename:confout.manifest:1', 'old'),
+            ('renamed:confout.manifest:1', 'retry'),
+            ('sync:{folder}:1', 'retry'),
+            (f'sync:.g4{H5}:1', 'measured'),
+            ('sync:confout.manifest.tmp:1', 'measured'),
+            ('rename:confout.manifest.tmp:1', 'measured'),
+            ('renamed:confout.manifest.tmp:1', 'both'),
+            ('sync:{folder}:4', 'both'),
+            (f'remove:.g2{H5}:1', 'both'),
+            ('remove:confout.manifest.previous:1', 'both'),
+            ('rename:confout.manifest.import:1', 'both'),
+            ('renamed:confout.manifest.import:1', 'new'),
+            ('sync:{folder}:5', 'new'))):
+        d = TMP / f'importkill{case}'
+        point = point.format(folder=d.name)
+        shutil.copytree(base, d)
+        killed(d, point)
+        shift(d)
+        source = {'old': current, 'new': start}.get(state, MARKER)
+        if (d / source).read_bytes() != saved or any((d / f).read_bytes() != b for f, b in files.items()):
+            bad.append(f'{point}: source lost')
+        if (d / current).exists() != (state in ('old', 'both', 'new')): bad.append(f'{point}: wrong manifest')
+        if state in ('both', 'new', 'measured'):
+            bad += blocked(d, 'Restart_import_configuration=.false.')
+        if state in ('retry', 'measured'):
+            switch_import(d, False)
+            bad += blocked(d, 'mv confout.manifest.import confout.manifest')
+            if point == 'renamed:confout.manifest:1':
+                back = TMP / 'back_before_publication'
+                shutil.copytree(d, back)
+                sp.run(['mv', MARKER, current], cwd=back, check=True, timeout=30)
+                ok(back)
+                if any(o['bins'] != '4' for o in manifest(back)): bad.append('did not restore the old run')
+            switch_import(d, True)
+            if state == 'measured': clear(d)
+        if state in ('both', 'new'): switch_import(d, False)
+        ok(d)
+        bins = '2' if state in ('both', 'new') else '1'
+        if (d / MARKER).exists() or any(o['bins'] != bins for o in manifest(d)):
+            bad.append(f'{point}: did not recover the right run')
+        if bins == '1' and (d / start).read_bytes() != saved: bad.append(f'{point}: lost start')
+    return bad
+
+def t_plain_kill():
+    """A later partial plain write over a complete input must not look complete after the move."""
+    d = folder('plain_kill', 'walkers2')
+    philox(d); ok(d)
+    for f in d.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+    switch_import(d, True)
+    (d / 'acceleration').write_text('&ACCEL\nrng = "fortran"\n/\n')
+    ok(d); shift(d); switch_import(d, False)
+    killed(d, f'renamed:confout_0{H5}.tmp:1')
+    shift(d)
+    return blocked(d, 'interrupted') + ([] if (d / MARKER).exists() else ['plain kill: source lost'])
 
 def t_script_and_alf():
     """Stale, partial and complete plain checkpoints cannot take precedence, in either format."""
@@ -835,7 +934,8 @@ TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills), ('first_publication', t_first_publication), ('kill_first_set', t_kill_first_set),
-          ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
+          ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import),
+          ('import_kills', t_import_kills), ('plain_kill', t_plain_kill)]
 
 if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]
 

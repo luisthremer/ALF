@@ -66,7 +66,7 @@ module qmc_init_mod
   Use program_variant_mod, only: parallel_params_enabled
   Use Langevin_HMC_mod, only: Langevin_history_select
   Use fs_mod, only: Remove_path
-  Use restart_set_mod, only: Set_writes_v2, Set_present, Set_preflight, set_owner_t
+  Use restart_set_mod, only: Set_writes_v2, Set_present, Set_preflight, Set_accept, set_owner_t
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
@@ -95,7 +95,7 @@ contains
     Integer :: N_op, iw
     Type(rng_selection_t) :: selection
     Type(set_owner_t), allocatable :: inputs(:)
-    Logical :: published
+    Logical :: published, importing_set
 
     chunk_size_gb = 0.d0
     Call Start_parallel()
@@ -107,10 +107,11 @@ contains
     Call Write_info_start(file_info, file_git_info)
     Call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
     Call Setup_accel()
+    importing_set = published .and. get_Restart_import_configuration()
     If (published) then
        Call Set_preflight(igroup,get_N_walkers(),comm_size(Group_Comm),get_Restart_import_configuration(),inputs)
        Call Claim_run_directory()
-       Call Tempering_probe()
+       If (.not.importing_set) Call Tempering_probe()
     Endif
     Call Init_shared_memory()
     NBin_eff = get_NBin()
@@ -121,7 +122,7 @@ contains
 
     allocate(walkers(get_N_walkers()))
     Call Setup_walker_fields(walkers, N_op, selection, inputs)
-    Call Open_data_file()
+    If (.not.importing_set) Call Open_data_file()
 
     Call Control_set_threshold(get_Unstable_threshold())
     Call Trace_init(comm_world_rank(),comm_world_size())
@@ -139,6 +140,9 @@ contains
     Enddo
     Call Write_info_parameters(walkers(1)%sigma, file_info, walkers(1)%NSTM, N_op, chunk_size_gb, selection)
 
+    If (importing_set) Call Tempering_probe()
+    If (published) Call Set_accept(importing_set)
+    If (importing_set) Call Open_data_file()
   end Subroutine QMC_init
 
   !> @brief Finish each complete parameter set. Remove RUNNING and end MPI only on success.

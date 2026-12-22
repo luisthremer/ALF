@@ -167,14 +167,15 @@ To recover the input of the last segment that published a set, use instead
 mv confout.manifest.start confout.manifest
 \end{lstlisting}
 ALF preserves that input through the first publication of the next segment.
-A fresh run has no such input. If interrupted while replacing \path{.start}, the input is
-in \path{.previous} and the older \path{.start} may be incomplete. Check the bin and files
+A fresh run has no such input. If interrupted while replacing \path{.start}, look for
+the input in \path{.import} after an import or \path{.previous} after a continuation.
+The older \path{.start} may be incomplete. Check the bin and files
 before choosing either copy. \textbf{Measurement files still contain later bins.}
 Restore matching copies or move the measurements aside before resuming, or ALF will append
 those bins again.
 
 \subsubsection*{Plain checkpoints}
-Without \path{confout.manifest}, ALF continues from \path{confin_<id>} files (with
+Without \path{confout.manifest} or \path{confout.manifest.import}, ALF continues from \path{confin_<id>} files (with
 \path{.h5} for HDF5) and starts fresh if none exist. For plain Fortran output move
 \path{confout_<id>} to input with \path{bash ./out_to_in.sh} from \path{Start/}.
 For tempering and parallel parameter sets run \path{bash ./out_to_in_temper.sh} once
@@ -218,17 +219,36 @@ have an extra bin. On a full disk text output can lose bins even if ALF reports 
 (\href{https://github.com/luisthremer/ALF/issues/417}{issue~\#417}).
 
 \subsubsection*{Starting new statistics from saved configurations}
-For a warm-up followed by a different update scheme, for example, prepare the restart input
-in a separate directory and supply new \path{seeds}. For a set, copy each listed file to
-the corresponding folder under its plain input name, e.g. \path{confout_0.g5.h5} becomes
-\path{confin_0.h5}. Leave the manifest in the original directory. Set
-\texttt{Restart\_import\_configuration = .true.} in \texttt{\&VAR\_QMC} for one run only,
-then restore \texttt{.false.} before continuing. This imports the fields and discards the saved random stream,
-forces, adaptive step and counters. For Philox use new seeds for each walker.
-ALF checks for reuse against the immediate Philox source only. Reusing an earlier seed can
-repeat a stream. The import refuses measurement files (\path{data.h5} or names ending in
-\path{_scal}, \path{_eq} or \path{_tau}) in any participating folder. ALF refuses imports beside \path{confout.manifest}. All parameter sets must request the import.
-For parallel tempering the switch is read from the root \path{parameters} only.
+To reuse thermalised fields in the same directory with new parameters or new statistics,
+leave the restart set in place.
+\begin{enumerate}
+\item Move the measurements (\path{data.h5} and files ending in \path{_scal}, \path{_eq}
+or \path{_tau}) out of every participating directory. Also move away any plain
+\path{confin_<id>} and \path{confout_<id>} files, including \path{.h5} versions.
+\item Supply new \path{seeds}. You can change parameters if the walkers and fields remain compatible.
+\item Set \texttt{Restart\_import\_configuration = .true.} in \texttt{\&VAR\_QMC} and start ALF directly.
+\item Set the switch back to \texttt{.false.} before continuing.
+\end{enumerate}
+All parameter sets must request the import. Parallel tempering reads the switch from
+the root \path{parameters} only. For a separate directory, copy the manifest and the files
+it lists unchanged, preserving the subdirectories. Plain input files can still be imported
+without a manifest. ALF discards the random stream, forces, adaptive step and counters.
+Use new seeds for every walker. Philox detects reuse only against the immediate source.
+
+Before measurements ALF renames the manifest to \path{confout.manifest.import}.
+If no new manifest exists, retry the import after moving away unfinished measurements and
+plain files, or continue from complete plain inputs after running the script.
+If \path{confout.import.partial} remains, a checkpoint write was interrupted. Restore
+a complete backup or repeat the import. The script alone cannot repair a partial write.
+A new restart set saves the source as \path{confout.manifest.start}. Fortran output stays
+plain and keeps \path{confout.manifest.import}. To return to that set, stop ALF, restore
+its parameters and measurements, switch the import off and run
+\begin{lstlisting}[style=bash]
+mv confout.manifest.import confout.manifest
+\end{lstlisting}
+To retire the backup instead, first verify a complete plain restart. Archive the numbered
+files listed only by \path{confout.manifest.import} and move that manifest out last.
+Without it, missing plain input permits a fresh start again.
 
 An HDF5 build checks the parameters in existing data files against the parameter file and stops on a mismatch.
 

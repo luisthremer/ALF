@@ -32,6 +32,8 @@ class RestartJobs(unittest.TestCase):
                  (None, None, 0, True), (None, "confin_0", 0, True),
                  (None, "confout_0", 0, False), (None, "confout.manifest", 0, True),
                  (None, "Temp_0/confout_2.g1.h5", 0, True),
+                 (None, "confout.manifest.import", 0, True),
+                 (PLAIN, "confout.manifest.import", 0, True),
                  (None, "confout.manifest", 7, True, PLAIN, TEMPER),
                  (None, "dangling", 7, True, PLAIN),
                  (None, "confout_1.g5", 0, True), (None, "confout.log", 0, True),
@@ -157,9 +159,10 @@ mpiexec() { echo launch >> trace; }
 
         self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER])), (0, [TEMPER, "submit Lx1"]))
         self.assertEqual(self.sims(entry, folder([PLAIN], "Temp_0/confout_0")), (1, []))
-        for name_of_output in ("confout.manifest", "Temp_0/confout_0.g2.h5", "confout_0.g2"):
+        for name_of_output in ("confout.manifest", "confout.manifest.import", "Temp_0/confout_0.g2.h5", "confout_0.g2"):
             self.assertEqual(self.sims(entry, folder([], name_of_output)), (0, ["submit Lx1"]))
         self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER], "confout.manifest")), (0, ["submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN], "confout.manifest.import")), (0, [PLAIN, "submit Lx1"]))
         self.assertEqual(self.sims(entry, folder([PLAIN], "dangling")), (0, ["submit Lx1"]))
         self.assertEqual(self.sims(entry, no_parameters), (1, []))
 
