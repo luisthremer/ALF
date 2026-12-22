@@ -209,6 +209,7 @@ class Watch:
         self.segment = 0
         self.streak = self.seen = 0
         self.shared = path.parent.name in ("run", "repeat", "profile")
+        self.xpu = bool(d["data"]) and machine.query(d.get("machine", {})) == "xpu-smi"
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
@@ -289,7 +290,9 @@ class Watch:
         self.update(time.time_ns() - 1_500_000_000)
         self.check_streak()
         if self.d["data"]:
-            if monitor.foreign_gpu(self.sid) != []:
+            # On an xpu-smi machine a query costs 1.5 s, more than a whole launch may. update() has just waited for
+            # a sampler query that began inside the last 1.5 s: that answer is the check before this process.
+            if (self.samples[-1].get("gpu_pids") if self.xpu else monitor.foreign_gpu(self.sid)) != []:
                 raise Busy("foreign GPU process or unreadable query")
             # Only latch work inside the current whole-cell window, including between its processes.
             last = self.samples[-1]
