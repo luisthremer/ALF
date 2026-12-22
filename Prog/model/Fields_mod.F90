@@ -43,6 +43,7 @@
 
      Module Fields_mod
        
+       Use iso_fortran_env, only: int64
        Use field_state_mod, only: Fields, Fields_init, Field_Phi, Field_Gama
        Use program_variant_mod, only: Tempering_folder
        
@@ -62,7 +63,7 @@
        Public Field_Phi, Field_Gama
        Public Chain_seed, Validate_field_input, Stage_field_input, Field_input_origin, field_input_t
        Public Field_input_staged
-       Public Field_input_present, Stage_field_import, Field_input_use_file, Field_input_stage_record, Field_input_imported, Field_input_source, Field_input_take_import
+       Public Field_input_present, Stage_field_import, Field_input_use_file, Field_input_stage_record, Field_input_imported, Field_input_source, Field_input_take_import, Field_input_same_stream
 
        Private
 
@@ -86,6 +87,7 @@
           Logical :: imported = .false.
           Integer :: format_version = 0, algorithm = 0
           Character(:), allocatable :: model_id
+          Integer(int64) :: philox_key(2) = -1   ! of an imported Philox record
        End Type field_input_t
 
     Contains
@@ -266,8 +268,17 @@
         source%format_version = record%format_version
         source%algorithm = record%rng%algorithm
         If (allocated(record%model_id)) source%model_id = record%model_id
+        If (allocated(record%rng%philox)) source%philox_key = record%rng%philox%key
       End Subroutine Stage_field_import
 
+      !> @brief Whether a fresh Philox stream of this seed is the one the imported record was drawn from.
+      !> @details The owner of the record is the walker it is imported into, so the key decides.
+      Logical Function Field_input_same_stream(source, seed)
+        Type(field_input_t), intent(in) :: source
+        Integer, intent(in) :: seed
+        Field_input_same_stream = source%philox_key(1)==modulo(int(seed,int64),4294967296_int64) &
+             & .and. source%philox_key(2)==0
+      End Function Field_input_same_stream
 
       !> @brief Read this file instead of confin_<id>: the one a restart set names.
       Subroutine Field_input_use_file(source, file, binary)

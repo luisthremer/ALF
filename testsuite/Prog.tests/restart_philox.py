@@ -176,6 +176,37 @@ REFUSED = {
 def splits(*names):
     return lambda: sum((split(n, SETUPS[n]) for n in names), [])
 
+def imported(d, source, name, seeds):
+    """A new folder d that imports the configuration of the set in source; returns its parameters' owner files."""
+    setup = Setup(var='N_walkers = 2')
+    setup.write(d, 1)
+    edit = (d / 'parameters').read_text().replace('NBin = 1', 'NBin = 1, Restart_import_configuration = .true.')
+    (d / 'parameters').write_text(edit)
+    (d / 'seeds').write_text(''.join(f'{s}\n' for s in seeds))
+    for f in source.glob('confin*'): shutil.copy(f, d / f.name)
+
+def t_import():
+    """An import takes the fields and nothing else: new streams from seeds, and never the imported ones again (C2)."""
+    source = WALKERS(2).write(TMP / 'import_source', 2); ok(source)
+    fields = [read_field(f) for f in named(source)] if not a.h5tool else None
+    shift(source)
+    d = TMP / 'import_same'; imported(d, source, 'same', SEEDS)
+    before = snapshot(d)
+    rc, out = run(d, exe=SEED_TOOL)
+    bad = []
+    if rc in (0, None) or 'repeat the random numbers' not in out: bad.append(f'import: same seeds rc={rc}: {out[-300:]}')
+    if snapshot(d) != before: bad.append('import: the refused run changed files')
+    d = TMP / 'import_new'; imported(d, source, 'new', [s + 1 for s in SEEDS])
+    rc, out = run(d, exe=SEED_TOOL)
+    if rc != 0: raise Failed(f'import: rc={rc}: ' + out[-600:])
+    if a.h5tool: return bad
+    if [read_field(f) for f in named(d)] != fields: bad.append('import: other fields than the source')
+    for path, owner in zip(named(d), manifest(d)):
+        lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
+        if lines['rng/position'] != '0': bad.append(f'import: {path.name} at position {lines["rng/position"]}')
+        if [owner[k] for k in ('bins', 'sweeps')] != ['0', '0']: bad.append(f'import: counts {owner}')
+    return bad
+
 def t_conflict():
     """The set keeps its generator, and a legacy checkpoint is native."""
     d = Setup().write(TMP / 'conflict', 1); ok(d); shift(d)
@@ -195,7 +226,7 @@ def t_conflict():
     if snapshot(old) != before: bad.append('legacy: files changed')
     return bad
 
-TESTS = [('fresh_blocks', t_fresh_blocks), ('conflict', t_conflict)]
+TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict)]
 TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
 TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
 TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]

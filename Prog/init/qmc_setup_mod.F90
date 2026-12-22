@@ -78,7 +78,7 @@ Module qmc_setup_mod
        & Field_input_staged
   Use Fields_mod, only: Stage_field_import, Field_input_imported, Field_input_source, Field_input_take_import, &
        & Field_input_use_file, Field_input_stage_record, &
-       & Field_input_present
+       & Field_input_present, Field_input_same_stream
   Use restart_preflight_mod, only: Restart_check_inventory, Restart_check_step_history, &
        & Restart_refuse_unless_agreed, Restart_check_import_folder
   Use fs_mod, only: Digest_start, Digest_add, Remove_path
@@ -324,7 +324,7 @@ Module qmc_setup_mod
       Type(rng_state_t) :: stored(size(walkers))
       Logical :: ok
       Real(Kind=Kind(0.d0)), allocatable :: cache(:)
-      Integer :: n_philox, i
+      Integer :: seed_of(size(walkers)), n_philox, i
       Logical :: philox
       Character(128) :: refusal
 
@@ -389,6 +389,7 @@ Module qmc_setup_mod
                Call Read_scratch_seed('seeds',Seed_in,seeds_usable,first_id+iw-1,comm_size(Group_Comm)*N_w)
             Endif
             If (problem=='' .and. .not.seeds_usable) problem = 'a configuration import needs a readable seeds file'
+            seed_of(iw) = Seed_in
          Enddo
       Endif
       ! Runs from a restart set and Philox runs publish sets.
@@ -441,6 +442,12 @@ Module qmc_setup_mod
          Enddo
       Endif
       If (import) Call Check_import_sources(source, problem)
+      If (import .and. philox .and. problem=='') then
+         Do iw = 1, N_w
+            If (Field_input_same_stream(source(iw), seed_of(iw))) problem = 'a configuration import would '&
+                 & //'repeat the random numbers of the imported run: change the seeds file'
+         Enddo
+      Endif
       ! The Langevin step of a continuation: the record of the walker, else Langevin_time_steps (C4).
       has_record = .false.
       If (problem=='' .and. get_Langevin()) then
@@ -470,6 +477,10 @@ Module qmc_setup_mod
          Call Field_input_source(source(1),format_version,algorithm,binary)
          Call Philox_check(N_op,described,refusal)
          Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
+         If (algorithm==RNG_PHILOX .and. decision%algorithm==RNG_PHILOX .and. comm_world_rank()==0) &
+              & Write(error_unit,'(a)') ' WARNING: importing the configuration of a Philox run: the new run '&
+              & //'starts new streams from seeds'
+         decision%imported_format = format_version
          ! The steps belong to the old run. Every rank may remove the file.
          If (.not.Remove_path('Langevin_time_steps')) then
             Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
