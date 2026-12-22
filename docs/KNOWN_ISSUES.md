@@ -12,6 +12,10 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 | ID | Issue | Class | Status |
 |---|---|---|---|
+| RS1 | Builds without HDF5: text measurement files are written without status checks; a full disk loses bins silently | A | open; own issue, after M4 |
+| RS2 | Analysis converters ignore a failed HDF5 append | C | open |
+| RS3 | `Langevin_time_steps` is not written crash-safely | C | open |
+| RS4 | A run killed between an append and the checkpoint counts one bin twice | C | open |
 | LIC1 | Upstream master (ALF-QMC/ALF) needs to update its licenses: GitHub shows "Other" instead of GPL-3.0; wrong file names `license.GPL`/`license.BSD` in README, license.tex and the start-up text; LAPACK named 3.6.1 (files are 3.7.0); `Libraries/io/iso8601_datetime_mod.F90` copied from a CC BY 4.0 site without attribution; unused REVTeX/SciPost template files of unclear license; 29 "along with Foobar" headers; header-less source files; no HDF5/MKL notices for binaries | C | open; fork issue luisthremer/ALF#311, upstream not yet informed (manager files it, see detail) |
 | AN1 | Analysis modules with no user (found in ticket ALF#7 by searching every `use` in `Prog/`, `Analysis/`, `Libraries/`, `testsuite/`): `Analysis/maxent/fourier_mod.F90` (`Fourier`), `histograms_mod.F90` (`Histograms`), `histograms_v2_mod.F90` (`Histograms_v2`) and `log_mesh_mod.F90` (`Log_Mesh`, used only by `Histograms_v2`). Kept, not deleted; the analysis Makefile still compiles them (`OBJS_UNUSED`) so they do not rot | C (dead code) | open (decision to delete is the owner's); **decision #113:** kept, not deleted. The four modules still compile (`OBJS_UNUSED`), cost nothing at run time, and deleting public analysis code needs a maintainers' decision (users outside this fork may call them) |
 | AN2 | `ana.out`, time-displaced susceptibilities (`*_tauJK` files, `ana_tau` in `Analysis/jackknife/ana_mod.F90`, `Xerr_st(n) = Sqrt(Xcov(1,1))*dtau`): `COV` returns the covariance of the real part plus i times the covariance of the imaginary part, so the complex `Sqrt` mixes the two. The written error columns are Re and Im of sqrt(varRe + i varIm), not sqrt(varRe) and sqrt(varIm), so the error bars of the susceptibility are wrong (the means are right). Fix: `cmplx(sqrt(dble(Xcov(1,1))), sqrt(aimag(Xcov(1,1))), kind(0.d0))*dtau`. Same line on ALF-QMC/ALF master (`Analysis/ana_mod.F90:1268`): upstream candidate. Found by the cov-retire session (#302) while comparing `cov_tau.out` with `ana.out`; confirmed by reading `COVJS_C` in `errors_mod.F90` | B (proposed; A if production results use these error bars: owner to decide) | fixed in cm/dev/known-issues-an2 (688d302a: `ana_tau`, `*_tauJK`, test `Analysis.tests/4-tau-suscep-errors`; 544abf09: the same complex `Sqrt` in `ana_eq` with `Extended_Zone = .true.`, `*_eq_eJK`, test `Analysis.tests/5-eq-ezone-errors`); only the error columns 4 and 6 change; upstream issue through #201 |
@@ -906,3 +910,29 @@ stored factorisations were rebuilt or not depending on what the memory held; a b
 undefined variables stops there. Reproduction: a TEMPERING build with such checks (ifx `-check all`), Start_Tempering
 with `N_exchange_steps = 0` in the root `parameters`, `NSweep` at least `N_Tempering_frequency`. Older than #373.
 Fixed: `TOGGLE` starts as `.false.`, so the factorisations are rebuilt. Runs with exchange steps are unchanged.
+
+## RS1. Text measurement files: bins are lost without an error on a full disk (2026-12-22; class A; open)
+
+Builds without HDF5 write the text measurement files (`Prog/observables/observables_mod.F90`, the three
+`Open(Unit=10, File=File_pr, ..., position="append")` blocks) without any status check. On a full disk
+bins are lost, ALF ends with status 0 and publishes the checkpoint. Tracked in its own issue
+(luisthremer/ALF), to be fixed after M4.
+
+## RS2. The analysis converters ignore a failed HDF5 append (2026-12-22; class C; open)
+
+`write_obs_vec_hdf5` and `write_obs_latt_hdf5` (`Libraries/io/io_adapter_mod.F90`, used by
+`Analysis/jackknife/convert_scal.F90` and `convert_latt.F90`) call `append_dat` without its `ok`
+argument. A bin that could not be written is missing from the converted file and the converter ends
+normally.
+
+## RS3. `Langevin_time_steps` is not written crash-safely (2026-12-22; class C; open)
+
+`Langevin_HMC_clear` writes it in place at the end of a run; a kill or a full disk can leave it short.
+A continuation then refuses it. Runs written since #373 take the step from `Langevin_step_<id>`, which
+is replaced by rename and checked.
+
+## RS4. A run killed between an append and the checkpoint counts one bin twice (2026-12-22; class C; open)
+
+Kill, power loss, `SIGXFSZ` or an `MPI_Abort` for another reason between writing the measurements of a
+bin and publishing the checkpoint: the rerun from the kept checkpoint appends that bin again. Older than
+#373, text and HDF5.

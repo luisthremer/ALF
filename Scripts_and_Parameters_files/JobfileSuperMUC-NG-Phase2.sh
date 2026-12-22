@@ -67,5 +67,5 @@ exec numactl --physcpubind=$c0-$c1,$(( c0 + 112 ))-$(( c1 + 112 )) --membind=$s 
 EOF
 chmod +x pin_tile.sh
 
-bash ./out_to_in.sh
+bash ./out_to_in.sh || exit 1
 mpiexec -n $SLURM_NTASKS ./pin_tile.sh ##EXECUTABLE##

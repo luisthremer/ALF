@@ -26,7 +26,7 @@ while [ ! ${Variable[0]} = "stop" ];   do
 	else
 	    cd $Dir
 	    cp ../Start/parameters .
-	    bash out_to_in.sh
+	    bash out_to_in.sh || exit 1
 	    cd ..
 	fi
 	cd $Dir

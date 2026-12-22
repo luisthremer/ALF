@@ -41,6 +41,6 @@ export I_MPI_PIN_ORDER=scatter
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
 
-bash ./out_to_in.sh
+bash ./out_to_in.sh || exit 1
 srun ##EXECUTABLE##
 
