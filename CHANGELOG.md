@@ -103,16 +103,19 @@ To request Philox4x32-10, set `rng = "philox"` in the acceleration file. A resta
 state needed for the next draw, including any unused Gaussian value, along with the adaptive step
 and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#version-2-restart-record).
 
-* Builds without a GPU backend support discrete and continuous fields of types 1–3, sequential
-  updates, global moves, Langevin, HMC and global MALA, with or without MPI. Multiple walkers per
-  process remain unavailable with Langevin, HMC, MALA, parallel tempering or parallel parameter sets.
-* Philox requires a Hamiltonian that records its parameters for restart checks. It excludes type 4
-  fields and sequential or global-tau MALA.
-* In serial `GPU=host` and `GPU=nvidia` builds the device path supports discrete fields and plain
-  sequential sweeps at finite temperature, with one or more walkers. It excludes MPI, projector
-  runs, `Propose_S0` and global moves. **Whole Philox runs on a real GPU have not yet been tested.**
-  Intel and AMD GPU builds refuse Philox. All GPU builds refuse Philox with continuous fields or
-  continuous updates, even with `gpu_disable`.
+* Philox requires a Hamiltonian that records its parameters for restart checks. Builds without
+  a GPU backend and individual walkers with `GPU=host` support field types 1–4, MPI, tempering,
+  parallel parameter sets, projector runs, `Propose_S0`, sequential, global and global-tau moves,
+  Langevin, HMC and all three MALA updates. Sequential and global-tau MALA use host sweeps
+  and fail strict device coverage. Multiple walkers per process remain unavailable with
+  Langevin, HMC, MALA, tempering or parallel parameter sets.
+* The `GPU=host` device path needs sequential sweeps, Langevin, HMC or global MALA to measure
+  a bin. With sequential sweeps and device forces, HMC and global MALA rebuild the stack
+  once per Philox bin so a restart gives the same proposals as an uninterrupted run.
+* Resident groups and the `GPU=nvidia` device path still require a serial build, discrete
+  fields and plain sequential sweeps at finite temperature. NVIDIA builds refuse continuous
+  fields and continuous updates even with `gpu_disable`. Intel and AMD builds refuse Philox.
+  **Whole Philox runs on a real GPU have not yet been tested.**
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 

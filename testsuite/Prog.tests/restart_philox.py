@@ -3,7 +3,7 @@
 usage: restart_philox.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
 A split run (2 bins, out_to_in.sh, 2 bins) must end in the same set as 4 bins at once: fields, key, counter,
 spare Gaussian, position, caches and counts; and write the same measurements."""
-import argparse, math, os, re, shutil, struct, subprocess as sp, sys, tempfile
+import argparse, copy, math, os, re, shutil, struct, subprocess as sp, sys, tempfile
 from pathlib import Path
 import h5mini
 import proc_run
@@ -12,7 +12,11 @@ import philox_reference
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed_tool'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
 ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
-ap.add_argument('--device', action='store_true', help='GPU=host build: the device path')
+ap.add_argument('--device', action='store_true', help='test the device path and its refusals')
+ap.add_argument('--host-target', '--individual', action='store_true', help='full individual-walker suite')
+ap.add_argument('--expect-backend', help='require this backend in active runs')
+ap.add_argument('--backend-refusal', action='store_true', help='backend excludes Philox in this build')
+ap.add_argument('--trace', help='debug driver with raw-word tracing')
 ap.add_argument('--no-groups', action='store_true', help='LOG and STAB3 builds have no resident groups')
 ap.add_argument('--sets', choices=('tempering', 'parallel_params'), help='that build: parameter sets Temp_0, Temp_1')
 a = ap.parse_args()
@@ -95,7 +99,7 @@ class Model(Setup):
             text, n = re.subn(rf'(?im)^([ \t]*{name}[ \t]*=)[^!\n]*', lambda m: f'{m[1]} {value} ', text)
             if not n: raise Failed(f'{name} is not in the parameters file')
         (d / 'parameters').write_text(text)
-        (d / 'acceleration').write_text(f'&ACCEL\n{self.rng}/\n')
+        (d / 'acceleration').write_text(f'&ACCEL\n{self.rng}{self.accel}/\n')
         (d / 'seeds').write_text(''.join(f'{s}\n' for s in SEEDS))
         return d
 
@@ -105,7 +109,7 @@ def run(d, timeout=120, exe=EXE, ranks=NP):
 
 def ok(d, ranks=NP):
     rc, out = run(d, ranks=ranks)
-    if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
+    if rc != 0: raise Failed(f'{d.name}: rc={rc}: {out[:450]} ... {out[-300:]}')
     info = (d / FOLDERS[-1] / 'info').read_text() if (d / FOLDERS[-1] / 'info').exists() else ''
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
     if 'gpu_resident = .true.' in (d / FOLDERS[-1] / 'acceleration').read_text() and 'resident groups' not in info:
@@ -179,6 +183,11 @@ def split(name, setup, second=None, half=2):
     if second is not None: second.write(part, half)
     ok(part)
     if 'input=v2' not in (part / FOLDERS[-1] / 'info').read_text(): return [f'{name}: the second half did not read a set']
+    if a.device and a.sets:
+        require_path(whole)
+        require_path(part)
+    if name == 'type_4' and not all(any(read_field(f, 1)) for f in named(whole)):
+        return ['type_4: missing imaginary field displacements']
     return compare(part, whole, name)
 
 def snapshot(d): return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob('*')
@@ -248,13 +257,13 @@ def refused(name, setup, word):
     if snapshot(d) != before: bad.append(f'{name}: files changed')
     return bad
 
-def read_field(path):
+def read_field(path, component=0):
     """The field values of a set record, in the order of the file: time slice by time slice."""
-    if path.suffix == '.h5': return h5mini.values(path, 'configuration')[1][::2]
+    if path.suffix == '.h5': return h5mini.values(path, 'configuration')[1][component::2]
     lines = path.read_text().splitlines()
     n = {w[0]: int(w[1]) for w in (l.split() for l in lines) if w and w[0] in ('n_op', 'n_time')}
     start = lines.index('configuration') + 1
-    hexes = [l.split()[0] for l in lines[start:start + n['n_op'] * n['n_time']]]
+    hexes = [l.split()[component] for l in lines[start:start + n['n_op'] * n['n_time']]]
     return [struct.unpack('>d', bytes.fromhex(h))[0] for h in hexes]
 
 def t_fresh_blocks():
@@ -306,12 +315,17 @@ SETUPS.update({
     'lrc': Model(ham_name='"LRC"', Model='"LRC"', Ltau=0, Global_tau_moves=True),
     'z2_matter': Model(ham_name='"Z2_Matter"', Model='"Z2_Matter"', Ltau=0, Global_tau_moves=True),
 })
-REFUSED = {
-    'sequential_mala': (Setup(var='Sequential_MALA = .true.', continuous=True), 'sequential or global-tau MALA'),
-    'global_tau_mala': (Setup(var='Global_tau_MALA_moves = .true., N_Global_tau_MALA = 1', continuous=True),
-                        'sequential or global-tau MALA'),
-    'type_4': (Model(ham_name='"Spin_Peierls"', Model='"Spin_Peierls"', Ltau=0), 'fields of type 4'),
+SEQ_MALA = 'Sequential_MALA = .true., Delta_t_MALA_sequential = 1.0, Max_Force_MALA_sequential = 5.0'
+TAU_MALA = ('Global_tau_MALA_moves = .true., N_Global_tau_MALA = 1, '
+            'Delta_t_MALA_global_tau = 1.0, Max_Force_MALA_global_tau = 5.0')
+SWEEP_MALA = {
+    'sequential_mala': SEQ_MALA,
+    'global_tau_mala': TAU_MALA,
+    'mixed_mala': SEQ_MALA + ', ' + TAU_MALA + ', Nt_sequential_start = 1, Nt_sequential_end = 2',
+    'hmc_seq_mala': SEQ_MALA + ', HMC = .true., Leapfrog_Steps = 2, Delta_t_Langevin_HMC = 0.1',
 }
+SETUPS.update({n: Setup(var=var, continuous=True) for n, var in SWEEP_MALA.items()})
+SETUPS['type_4'] = Model(ham_name='"Spin_Peierls"', Model='"Spin_Peierls"', Ltau=0)
 
 def splits(*names):
     return lambda: sum((split(n, SETUPS[n]) for n in names), [])
@@ -404,12 +418,16 @@ for mz, tag in ((True, 'mz'), (False, 'su2')):
 DEVICE['ltau0_width2'] = (device(2, qmc='Sequential = .true., Ltau = 0'), None)
 # The reference of a change of path is the run on the first path.
 PLAIN, UPDATES = 'plain sequential sweeps', 'continuous fields or updates in GPU builds'
+NO_SWEEP = 'to measure a bin' if a.host_target else PLAIN
+# Exercise the proposal limit independently of the serial-only resident schedule.
+REFUSAL_WIDTH = 1 if a.mpiexec else 2
 DEVICE_REFUSED = {
     'propose_s0': (Setup(var='Propose_S0 = .true.'), PLAIN),
-    'non_sequential': (Setup('Sequential = .false., Ltau = 0'), PLAIN),
-    'projector': (device(2, model='Projector = .true., Theta = 0.5, '), PLAIN),
-    'global_tau': (device(2, var='N_walkers = 4, Global_tau_moves = .true., N_Global_tau = 2'), PLAIN),
-    'global_moves': (device(2, var='N_walkers = 4, Global_moves = .true., N_Global = 2'), PLAIN),
+    'non_sequential': (Setup('Sequential = .false., Ltau = 0'), NO_SWEEP),
+    'projector': (device(REFUSAL_WIDTH, model='Projector = .true., Theta = 0.5, '), PLAIN),
+    'global_tau': (device(REFUSAL_WIDTH, var='N_walkers = 4, Global_tau_moves = .true., N_Global_tau = 2'), PLAIN),
+    'global_moves': (device(REFUSAL_WIDTH, var='N_walkers = 4, Global_moves = .true., N_Global = 2'), PLAIN),
+    'type_4': (SETUPS['type_4'], 'fields of type 4'),
     'continuous': (device(2, continuous=True), UPDATES),
     'hmc': (Setup(HMC + ', Ltau = 1', continuous=True), UPDATES),
     'host_langevin': (Setup(LANGEVIN + ', Ltau = 1', continuous=True, accel='gpu_disable = .true.\n'), UPDATES),
@@ -437,11 +455,11 @@ def t_spare():
     for n in ('langevin', 'hmc'):
         name = f'spare_{n}'
         bad += split(name, Setup(CONTINUOUS[n], continuous=True, odd=True), half=1)
-        if a.h5tool: continue
-        # the set after the first half, kept as confin by the second
-        records = [p.read_text() for p in (TMP / f'{name}_split').glob('confin_*.g*')]
-        left += sum('rng/has_spare 1' in r for r in records)
-    if not a.h5tool and not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
+        # The set after the first half, kept as confin by the second.
+        for path in (TMP / f'{name}_split').glob('confin_*.g*'):
+            if a.h5tool: left += h5mini.values(path, 'rng/has_spare')[1][0]
+            else: left += int('rng/has_spare 1' in path.read_text())
+    if not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
     return bad
 
 def stream_state(path):
@@ -452,6 +470,120 @@ def stream_state(path):
         lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
         def values(name): return tuple(map(int, lines['rng/' + name].split()))
     return values('key'), values('counter'), values('p')[0], values('position')[0]
+
+def check_draws(d):
+    """The debug driver writes (position, raw words) before converting each uniform or Gaussian pair."""
+    records = manifest(d)
+    events = {}
+    for owner, path in zip(records, named(d)):
+        group, index = int(owner['group']), int(owner['id'])
+        key, start = philox_reference.fresh(SEEDS[len(records) - 1 - index], group, index)
+        raw, steps = [], []
+        for row in (d / f'draws.{group}.{index}').read_text().splitlines():
+            pos, *words = map(int, row.split())
+            if pos * 2 != len(raw) or len(words) not in (2, 4):
+                raise Failed(f'{path.name}: unexpected draw at {pos}')
+            raw.extend(words)
+            steps.append(len(words))
+        expected, counter, p = philox_reference.take_words(key, start, 0, len(raw))
+        if not raw or tuple(raw) != expected or stream_state(path) != (key, counter, p, len(raw) // 2):
+            raise Failed(f'{path.name}: words or cursor differ from the independent Philox reference')
+        events[index] = steps
+    decisions = {f.name: [tuple(map(int, row.split()[:2])) for row in f.read_text().splitlines()]
+                 for f in d.glob('replay_decisions*.txt')}
+    if len(decisions) != len(records): raise Failed(f'{d.name}: missing decision records')
+    return events, decisions
+
+def trace_pair(name, setup):
+    # The per-vertex device variant exposes natural decisions to the replay recorder.
+    traces = []
+    for side in ('host', 'device'):
+        probe = copy.copy(setup)
+        probe.accel += 'gpu_disable = .true.\n' if side == 'host' else 'allow_experimental = .true.\ngpu_vxb = .false.\n'
+        if isinstance(probe, Model): probe.fields = dict(probe.fields, Debug_file='"debug"')
+        else: probe.var += '\nDebug_file = "debug"'
+        d = probe.write(TMP / f'{name}_trace_{side}', 1)
+        (d / 'debug').write_text('&DEBUG\nreplay = "record"\n/\n')
+        rc, out = run(d, exe=a.trace)
+        if rc != 0: raise Failed(f'{d.name}: rc={rc}: {out[-600:]}')
+        require_path(d, side == 'device')
+        events, decisions = check_draws(d)
+        if 'Langevin = .true.' not in setup.qmc and not all(decisions.values()):
+            raise Failed(f'{name}: empty decision log')
+        for flag, site in (('Sequential_MALA', 2), ('Global_tau_MALA_moves', 3)):
+            if flag not in probe.var: continue
+            outcomes = {bit for rows in decisions.values() for kind, bit in rows if kind == site}
+            if outcomes != {0, 1}: raise Failed(f'{name}: missing acceptance or rejection at {flag}')
+        traces.append((events, decisions))
+    if traces[0] != traces[1]: raise Failed(f'{name}: raw draw order or natural decisions differ')
+
+def require_path(d, active=True):
+    for folder in FOLDERS:
+        marker = 'GPU path (gpu_state): ' + ('ACTIVE' if active else 'INACTIVE')
+        info = (d / folder / 'info').read_text()
+        if marker not in info: raise Failed(f'{d.name}/{folder}: expected {marker}')
+        if active and a.expect_backend and f'GPU build: backend {a.expect_backend}' not in info:
+            raise Failed(f'{d.name}/{folder}: expected {a.expect_backend}')
+
+def compare_dynamics(device_run, host_run, name):
+    """Forces on different variants round differently. Compare the full RNG state, schedule and bins.
+    The separate same-variant split check includes every field, force, determinant and adaptive step bit."""
+    def state(folder):
+        result = []
+        for o, f in zip(manifest(folder), named(folder)):
+            meta = tuple(o[k] for k in ('group', 'id', 'bins', 'sweeps', 'equal', 'tau'))
+            if f.suffix == '.h5':
+                stream = sorted((k, v) for k, v in h5mini.dump(f).items() if k.startswith('/rng/'))
+            else:
+                stream = [line for line in f.read_text().splitlines() if line.startswith('rng/')]
+            if not stream: raise Failed(f'{name}: missing stream')
+            result.append((meta, stream))
+        return result
+    bad = []
+    if state(device_run) != state(host_run): bad.append(f'{name}: streams or counts differ from host')
+    if not same_measurements(measurements(device_run), measurements(host_run)):
+        bad.append(f'{name}: measurements differ from host')
+    return bad
+
+def individual(name, setup):
+    """Require actual device execution, exact restart and agreement with a separate host run."""
+    bad = split(name, setup)
+    whole = TMP / f'{name}_whole'
+    require_path(whole)
+    require_path(TMP / f'{name}_split')
+    host = copy.copy(setup)
+    host.accel += 'gpu_disable = .true.\n'
+    baseline = host.write(TMP / f'{name}_host', 4)
+    ok(baseline)
+    require_path(baseline, False)
+    if a.trace: trace_pair(name, setup)
+    for flag, label in (('Sequential_MALA', 'sequential MALA sweeps'), ('Global_tau_MALA_moves', 'global tau MALA sweeps')):
+        if flag in setup.var and label not in (whole / 'info').read_text():
+            bad.append(f'{name}: host variant missing from coverage for {flag}')
+    if setup.continuous and name != 'continuous_sequential':
+        return bad + compare_dynamics(whole, baseline, name)
+    return bad + compare(whole, baseline, f'{name} against host')
+
+def t_strict_mala(name):
+    """A device mirror does not turn a MALA host sweep into a device variant."""
+    setup = copy.copy(SETUPS[name])
+    setup.accel += 'coverage_strict = .true.\n'
+    d = setup.write(TMP / f'strict_{name}', 1)
+    rc, out = run(d)
+    if rc in (0, None) or 'this run would use host variants' not in out or list(d.glob('confout*')):
+        return [f'{name}: missing strict coverage refusal or checkpoint published, rc={rc}: {out[-450:]}']
+    return []
+
+def t_redistribute():
+    """Two ranks with two walkers resume on one rank. IDs must keep their original streams."""
+    whole = WALKERS(2).write(TMP / 'ranks_whole', 4); ok(whole)
+    part = WALKERS(2).write(TMP / 'ranks_split', 2); ok(part)
+    shift(part)
+    WALKERS(4).write(part, 2)
+    (part / 'seeds').unlink()
+    ok(part, ranks=1)
+    require_path(part)
+    return compare(part, whole, 'redistribute')
 
 def t_exchange_draws():
     """Four sets distinguish both neighbours. An empty local range leaves only exchange draws after setup."""
@@ -509,25 +641,57 @@ def t_exchange():
 if a.sets:
     TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n]))
              for n in ('sequential', 'sequential_ltau0', 'su2', 'langevin', 'hmc', 'mala')]
-    if a.sets == 'tempering': TESTS += [('exchange', t_exchange), ('exchange_draws', t_exchange_draws)]
-    TESTS.append(('refused_sequential_mala', lambda: refused('refused_sequential_mala', *REFUSED['sequential_mala'])))
-elif a.device and a.mpiexec:
+    if a.sets == 'tempering':
+        TESTS.append(('exchange', t_exchange))
+        TESTS.append(('exchange_draws', t_exchange_draws))
+    TESTS += [(f'split_{n}', splits(n)) for n in SWEEP_MALA]
+elif a.backend_refusal:
+    TESTS = [('refused_backend_' + name, lambda name=name, accel=accel:
+              refused(name, Setup(accel=accel), 'Philox is not tested with this GPU backend'))
+             for name, accel in (('active', ''), ('disabled', 'gpu_disable = .true.\n'),
+                                 ('experimental', 'allow_experimental = .true.\n'))]
+elif a.device and a.mpiexec and not a.host_target:
     TESTS = [('refused_mpi', lambda: refused('refused_mpi', Setup(), 'Philox on the device path is tested in serial builds only'))]
 elif a.device:
     TESTS = [('queued', t_queued)]
+    if not a.host_target:
+        TESTS += [(f'refused_{n}', lambda n=n: refused(n, SETUPS[n], 'sequential or global-tau MALA'))
+                  for n in SWEEP_MALA]
     TESTS += [(f'individual_{s}', lambda s=s: t_individual(s)) for s in ('delayed', 'submatrix')]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE
-              if not (a.no_groups and any(s is not None and 'gpu_resident' in s.accel for s in DEVICE[n]))]
-    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *DEVICE_REFUSED[n])) for n in DEVICE_REFUSED]
+              if not ((a.no_groups or a.mpiexec) and any(s is not None and 'gpu_resident' in s.accel for s in DEVICE[n]))]
+    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *DEVICE_REFUSED[n])) for n in DEVICE_REFUSED
+              if not (a.host_target and n in ('propose_s0', 'projector', 'global_tau', 'global_moves', 'hmc', 'host_langevin', 'type_4'))]
 else:
     TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
     TESTS.append(('spare', t_spare))
+if a.device and a.host_target and not a.sets:
+    SETUPS['hmc_sequential'] = Setup(HMC.replace('Sequential = .false.', 'Sequential = .true.') + ', Ltau = 1', continuous=True)
+    SETUPS['hmc_global'] = Setup(HMC + ', Ltau = 1', var='Global_moves = .true., N_Global = 2', continuous=True)
+    SETUPS['mala_only'] = Setup(MALA.replace('Sequential = .true.', 'Sequential = .false.') + ', Ltau = 1', continuous=True)
+    for n in ('hmc', 'langevin'):
+        SETUPS['projector_' + n] = Setup(CONTINUOUS[n], continuous=True, model='Projector = .true., Theta = 0.5, ')
+    for n in ('sequential', 'su2', 'walkers2', 'type_4', 'projector', 'propose_s0', 'global_tau', 'global_moves', 'walkers_global',
+              *CONTINUOUS, *SWEEP_MALA, 'hmc_sequential', 'hmc_global', 'mala_only', 'projector_hmc', 'projector_langevin'):
+        TESTS.append((f'compare_{n}', lambda n=n: individual(n, SETUPS[n])))
+    TESTS += [(f'strict_{n}', lambda n=n: t_strict_mala(n)) for n in ('sequential_mala', 'global_tau_mala')]
+    TESTS += [('spare', t_spare), ('split_host_langevin', lambda: split('host_langevin', DEVICE_REFUSED['host_langevin'][0]))]
+    if not a.mpiexec:
+        for n in ('projector', 'global_tau', 'global_moves'):
+            TESTS.append((f'refused_resident_{n}', lambda n=n: refused(f'resident_{n}', *DEVICE_REFUSED[n])))
+    TESTS.append(('refused_global_only', lambda: refused('global_only',
+                  Setup('Sequential = .false., Ltau = 0, Global_moves = .true., N_Global = 2'), NO_SWEEP)))
+    if a.mpiexec:
+        TESTS += [('redistribute', t_redistribute),
+                  ('refused_resident_mpi', lambda: refused('resident_mpi', device(2), 'requires a serial build'))]
 if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_before_setup)]
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
-    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
 
+if a.only is not None:
+    missing = set(a.only) - {name for name, _ in TESTS}
+    if not a.only or missing: ap.error(f'empty or unknown test selection {sorted(missing)}')
 failures = []
 for name, test in TESTS:
     if a.only and name not in a.only: continue
