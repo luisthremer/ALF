@@ -67,8 +67,9 @@ Module qmc_setup_mod
        &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
-  Use restart_schema_mod, only: restart_record_t, restart_target_t
-  Use restart_set_mod, only: set_owner_t, Set_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
+  Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_saved_nwrap
+  Use restart_set_mod, only: set_owner_t, Set_file, Set_read_record, Set_identity, Set_start, Set_check_manifests, &
+       & Set_record_error
   Use model_identity_mod, only: Build_model_id
   Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
@@ -318,7 +319,7 @@ Module qmc_setup_mod
       Character(256) :: fault, problem
       ! Restart sets (#373)
       Logical :: from_set, described
-      Integer :: length, input_generation
+      Integer :: length, input_generation, old_nwrap, walker_nwrap, group_nwrap, info_unit
       Character(:), allocatable :: model_id, cache_id, file
       Type(set_owner_t) :: owner
       Type(restart_target_t) :: target
@@ -389,6 +390,7 @@ Module qmc_setup_mod
       Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
       If (n_philox/=0) Call Check_equal_bins(problem)
       If (n_philox/=0 .and. .not.from_set) Call Set_check_manifests(problem)
+      old_nwrap = get_Nwrap()
       If (from_set .and. described) then
          Do iw = 1, N_w
             owner = inputs(iw)
@@ -399,16 +401,24 @@ Module qmc_setup_mod
             target%ntime = Ltrot
             target%vertex_type = Op_V(:,1)%type
             target%model_id = model_id
+            target%allow_nwrap_change = get_Nwrap()>0
             target%cache_length = length
             If (allocated(cache_id)) target%cache_id = cache_id
             Call Set_read_record(owner, file, target, record, problem)
             If (problem/='') exit
+            walker_nwrap = get_Nwrap()
+            If (record%model_id/=model_id) walker_nwrap = Restart_saved_nwrap(record%model_id,model_id)
+            If (iw==1) old_nwrap = walker_nwrap
+            If (walker_nwrap/=old_nwrap) then
+               problem = Set_record_error(file)
+               exit
+            Endif
+            ! The last step weights the move that produced these fields, even on a new stabilisation grid.
+            If (get_Langevin() .and. iw==1) step = record%cache(length)
             cache = [Real(Kind=Kind(0.d0)) ::]
-            If (length>0) cache = record%cache
-            ! The adaptive step is the last value of a Langevin cache and not part of the force cache.
-            If (get_Langevin()) then
-               If (iw==1) step = cache(length)
-               cache = cache(1:length-1)
+            If (length>0 .and. old_nwrap==get_Nwrap()) then
+               cache = record%cache
+               If (get_Langevin()) cache = cache(1:length-1)
             Endif
             stored(iw) = record%rng
             If (.not.allocated(record%rng%words)) then
@@ -433,6 +443,12 @@ Module qmc_setup_mod
             Endif
             If (problem=='') problem = fault
          Enddo
+      Endif
+      ! Every rank participates even if its own record failed. Different parameter groups are independent.
+      If (from_set) then
+         group_nwrap = old_nwrap
+         Call comm_bcast(group_nwrap,Group_Comm)
+         If (problem=='' .and. group_nwrap/=old_nwrap) problem = Set_record_error(Set_file(inputs(1)))
       Endif
       If (import) Call Check_import_sources(source, problem)
       If (import .and. philox .and. problem=='') then
@@ -496,6 +512,14 @@ Module qmc_setup_mod
          Else
             Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
          Endif
+      Endif
+      If (old_nwrap/=get_Nwrap() .and. is_root(Group_Comm)) then
+         Open(newunit=info_unit, file=Tempering_folder(parameter_group)//'info', status='unknown', &
+              & position='append', action='write')
+         Write(info_unit,'(a,i0,a,i0)') ' WARNING: restart Nwrap old=',old_nwrap,' new=',get_Nwrap()
+         Close(info_unit)
+         If (comm_world_rank()==0) Write(error_unit,'(a,i0,a,i0)') ' WARNING: restart Nwrap old=',old_nwrap, &
+              & ' new=',get_Nwrap()
       Endif
       ! Only after the start has been accepted. Remove stale history before any rank can
       ! publish a checkpoint, even if the run is killed before cleanup.

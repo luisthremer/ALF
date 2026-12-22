@@ -402,19 +402,23 @@ Contains
     Decode_bits=.true.
   End Function Decode_bits
 
-  ! Import: any identity of even hex length, returned as stored.
-  Subroutine Read_stored(s,label,saved)
+  ! Decode the stored identity when its length can differ. Bound a set read by the target.
+  Subroutine Read_stored(s,label,saved,max_bytes)
     Type(text_input_t), intent(inout) :: s
     Character(*), intent(in) :: label
     Character(:), allocatable, intent(out) :: saved
     Character(:), allocatable :: row
     Character(256) :: detail
     Integer :: n,i,j,ios,high,low,first
+    Integer(int64), intent(in), optional :: max_bytes
+    Integer(int64) :: capacity
 
     If (.not.s%ok) return
-    s%ok=s%remaining<huge(0)-1
+    capacity=s%remaining
+    If (present(max_bytes)) capacity=min(capacity,len(label)+1+2*max_bytes)
+    s%ok=capacity<huge(0)-1
     If (.not.s%ok) return
-    Allocate(character(int(s%remaining)+1) :: row,stat=ios,errmsg=detail)
+    Allocate(character(int(capacity)+1) :: row,stat=ios,errmsg=detail)
     If (ios/=0) then
        s%ok=.false.
        return
@@ -574,7 +578,12 @@ Contains
        If (cache_length>0) Call Read_stored(s,'cache_id',record%cache_id)
     Else
        If (.not.allocated(target%model_id)) return
-       Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       If (target%allow_nwrap_change) then
+          ! Nwrap can gain at most range(0) decimal places. Record_valid checks the decoded bytes.
+          Call Read_stored(s,'model_id',record%model_id,len(target%model_id,kind=int64)+range(0))
+       Else
+          Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       Endif
        If (cache_length>0) then
           If (.not.allocated(target%cache_id)) return
           Call Read_identity(s,'cache_id',target%cache_id,record%cache_id)
