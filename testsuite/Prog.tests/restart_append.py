@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """#266: a bin that could not be appended completely leaves no trace, and no checkpoint is published.
-usage: restart_append.py <ALF.out> [--h5fault <ALF with h5_fault.c>] [--mpiexec <mpiexec>] [--sets]
+usage: restart_append.py <ALF.out> [--h5fault <ALF with h5_fault.c>] [--undo <restart-undo>] [--mpiexec <mpiexec>] [--sets]
 --sets (PARALLEL_PARAMS build): two parameter sets, the fault in the second one only."""
 import argparse, os, re, shutil, sys, tempfile
 from pathlib import Path
@@ -9,7 +9,7 @@ import h5mini
 import proc_run
 
 ap = argparse.ArgumentParser()
-ap.add_argument('exe'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n'); ap.add_argument('--sets', action='store_true'); ap.add_argument('--h5fault')
+ap.add_argument('exe'); ap.add_argument('--mpiexec'); ap.add_argument('--mpiexec-flags', default='-n'); ap.add_argument('--sets', action='store_true'); ap.add_argument('--h5fault'); ap.add_argument('--undo')
 a = ap.parse_args()
 EXE = os.path.abspath(a.exe)
 NP = 2 if a.mpiexec else 1
@@ -172,7 +172,8 @@ if a.h5fault:
     for spec, k in (('H5Dwrite:Ener_scal/sign', 0), ('H5Dwrite:Green_eq/sign:2', 1), ('H5Dset_extent:Green_eq/obser:2', 1),
                     ('H5Dclose:' + last + ':4', 2), ('H5Dwrite:Ener_scal/obser:3', 2), ('H5Fclose:data.h5:12', None),
                     ('H5Fclose_after_write:Ener_scal/sign', 0), ('H5Fclose_after_write:Green_eq/sign:2', 1),
-                    ('H5Fclose_after_write:SpinZ_local/sign:3', 2)):
+                    ('H5Fclose_after_write:SpinZ_local/sign:3', 2),
+                    ('H5Fopen_after_write:Ener_scal/sign:2', 1)):
         d = TMP / ('fail_' + spec.replace('/', '-').replace(':', '_')); shutil.copytree(first, d); set_nbin(d, NBIN)
         rc, out = run(d, H5FAULT, dict(in_file, ALF_H5FAIL=spec))
         why = [] if rc not in (0, None) else [f'the run succeeded (rc={rc})']
@@ -228,6 +229,16 @@ if a.h5fault:
     rc, out = run(d)
     if rc in (0, None) or 'different numbers of bins' not in out: why.append(f'next run: rc={rc}: {out[-300:]}')
     report('setting back fails', why)
+
+# A dataset that grew more than once in one bin, and a group that did: the latest is taken back first.
+if a.undo:
+    d = TMP / 'undo_order'; d.mkdir()
+    rc, out = proc_run.run([os.path.abspath(a.undo)], d, 60)
+    got = {m: e[0] for m, e, _ in h5mini.datasets(d / 'undo.h5')} if (d / 'undo.h5').exists() else {}
+    why = [] if rc == 0 else [f'rc={rc}']
+    if 'by hand' in out: why.append('message: ' + out[-300:])
+    if sorted(got) != ['kept/obser', 'kept/sign'] or set(got.values()) != {1}: why.append(f'datasets {got}')
+    report('a dataset that grew twice', why)
 
 print(f'{failed} failed, work in {TMP}')
 if not failed:

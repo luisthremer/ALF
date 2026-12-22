@@ -549,6 +549,18 @@ def t_sets_cpu_max():
     bins = [int(o['bins']) for o in manifest(d)]
     return [] if bins[0] == bins[1] > 1 else [f'CPU_MAX: bins {bins}']
 
+def t_sets_bin_fails():
+    """A bin that one parameter set cannot append is taken back by all: they publish one set together."""
+    if not H5: return []
+    d, _ = two_seeded('pp_bin_fails')
+    h5mini.tool('freeze', d / 'Temp_1' / 'data.h5', 'Ener_scal/obser')    # this dataset can not grow any more
+    before = [h5mini.datasets(d / f'Temp_{g}' / 'data.h5') for g in (0, 1)]
+    rc, out = run(d, timeout=60)
+    bad = [] if rc not in (0, None) and 'no checkpoint is written' in out else [f'bin fails: rc={rc}: {out[-400:]}']
+    if (d / 'confout.manifest').exists(): bad.append('bin fails: a set was published')
+    bad += [f'bin fails: Temp_{g}/data.h5 changed' for g in (0, 1) if h5mini.datasets(d / f'Temp_{g}' / 'data.h5') != before[g]]
+    return bad
+
 def kill_library():
     lib = TMP / 'restart_kill.so'
     flags = ['-dynamiclib'] if sys.platform == 'darwin' else ['-shared', '-fPIC', '-ldl']
@@ -812,7 +824,7 @@ TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
-if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max)]
+if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]
 
 failures = []
 for name, test in TESTS:
