@@ -147,8 +147,9 @@
 #if defined(HDF5)
       !> True if H5Dget_space_status proves that all n elements of a dataset were written.
       !> one_piece: contiguous, compact or a single chunk; it is written as a whole or not at all, so
-      !> everything but "not allocated" is proof. HDF5 1.10.6 to 1.12.1 report a complete compressed
-      !> chunk as partly allocated (bytes compared with the raw size). With several chunks only
+      !> everything but "not allocated" is proof. HDF5 1.10.6, 1.10.7 and 1.12.1 compare stored bytes
+      !> with the raw size and report a complete compressed chunk as partly allocated; 1.10.11 and
+      !> 1.14.6 count chunks. With several chunks only
       !> "allocated" is proof: those versions cannot tell a complete compressed or edge-chunked
       !> dataset from a half-written one. ALF writes one chunk (chunk = dims).
       Pure Logical Function Restart_h5_written(status,one_piece,n)

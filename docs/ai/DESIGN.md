@@ -420,8 +420,9 @@ without fields, and a signed or byte-order conversion of seed words that fit. Ca
 values are checked by the consumer, as before. `Fields_mod` does not write v2 yet.
 
 A dataset is read only if its space status proves it was written (`Restart_h5_written`). One
-chunk or contiguous data: anything but "not allocated". HDF5 1.10.6 to 1.12.1 report a complete
-compressed chunk as "partly allocated". Several chunks: "allocated" only, so those versions
+chunk or contiguous data: anything but "not allocated". HDF5 1.10.6, 1.10.7 and 1.12.1 compare
+stored bytes with the raw size and report a complete compressed chunk as "partly allocated"
+(1.10.11 and 1.14.6 count chunks). Several chunks: "allocated" only, so those versions
 also refuse complete compressed or edge-chunked datasets of several chunks. ALF writes one
 chunk, and v2 is contiguous.
 
