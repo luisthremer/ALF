@@ -9,8 +9,10 @@ make a later start select the warm-up over a newer plain checkpoint.
 
 **Decision.** Continue the published set by default. Allow an explicit
 `Restart_import_configuration = .true.` in the same folder if all parameter sets agree,
-the source is complete and the walkers and fields are compatible. Require new seeds and
-clear every participating folder of measurements and plain inputs and outputs. Import
+the source is complete and the walkers and fields are compatible. Ask for new seeds:
+refuse seeds that would repeat the streams of an imported Philox run, and warn otherwise,
+because ALF cannot verify them. Require every participating folder to be clear of
+measurements and plain inputs and outputs. Import
 only the fields. Start new streams, counters, caches, adaptation and statistics.
 
 After validation and before measurements, set aside the recovery copies as
