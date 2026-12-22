@@ -26,10 +26,12 @@ Program restart_hdf5_driver
   Use hdf5
 #endif
   Use, intrinsic :: iso_c_binding, only: c_ptr, c_loc
-  Use Random_Wrap, only: legacy_rng_t, Get_seed_Len, RNG_FORTRAN, RNG_PHILOX
+  Use Random_Wrap, only: legacy_rng_t, Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_STATE_VERSION, &
+       & RNG_FORTRAN_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_HDF5
   Use io_adapter_mod, only: io_hdf5_open, io_conf_read_h5, io_conf_write_h5, hdf5_enabled, &
-       & Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
+       & Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, &
+       & Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
   Use io_adapter_mod, only: Restart_h5_written
 #endif
@@ -41,6 +43,11 @@ Program restart_hdf5_driver
        Integer(c_int), value, intent(in) :: bytes
        Integer(c_int) :: Limit_text_file
      End Function Limit_text_file
+     Function C_remove(path) Bind(C,name='remove')
+       Use, intrinsic :: iso_c_binding, only: c_int, c_char
+       Character(kind=c_char), intent(in) :: path(*)
+       Integer(c_int) :: C_remove
+     End Function C_remove
   End Interface
   Type(restart_target_t) :: target
   Type(restart_record_t), allocatable :: record
@@ -89,8 +96,11 @@ Program restart_hdf5_driver
      Call check_sentinel()
      Write(*,'(a)') 'REFUSED'
   Case('self')
-     ! No h5py needed: own round trip, then every checked status fails once.
-     Call own_record()
+     ! No h5py needed: an ordinary round trip of each kind, then every checked status fails once.
+     Call round_trip('v2-fortran')
+     Call round_trip('v2-philox')
+     Call round_trip('legacy')
+     Call own_record_again()
      Call Restart_write_hdf5('input',target,record,ok)
      Call require(ok,'self write')
      Call sweep_read()
@@ -586,23 +596,21 @@ Contains
        Call require(.not.ok,'ignored read status')
        Call check_sentinel()
     Enddo
-    Call require(ok .and. step>20 .and. step<10000,'read sweep did not finish')
+    Call require(.not.Restart_h5_fired(),'read sweep did not finish')
+    Call require(ok,'read sweep: the read without injected failure was refused')
+    Call require(step>20,'read sweep ended too early')
     Call Restart_h5_fail_at(0)
     read_steps = step-1
     Write(*,'(a,1x,i0)') 'READSWEEP',step-1
   End Subroutine sweep_read
 
   Subroutine sweep_write()
-    Integer :: step,u,ios,complete
+    Integer :: step,complete
     Logical :: exists,whole
     Type(restart_record_t), allocatable :: left
     complete = 0
     Do step=1,10000
-       Inquire(file='stage',exist=exists)
-       If (exists) then
-          Open(newunit=u,file='stage',status='old',iostat=ios)
-          Close(u,status='delete')
-       Endif
+       Call delete_file('stage')
        Call own_record_again()
        Call Restart_h5_fail_at(step)
        Call Restart_write_hdf5('stage',target,record,ok)
@@ -617,12 +625,137 @@ Contains
           If (allocated(left)) Deallocate(left)
        Endif
     Enddo
-    Call require(ok .and. step>20 .and. step<10000,'write sweep did not finish')
+    If (Restart_h5_fired() .or. .not.ok .or. step<=20) then
+       Write(error_unit,'(a,i0,2(a,l1))') 'restart hdf5: write sweep stopped at step ',step,' fired=', &
+            & Restart_h5_fired(),' ok=',ok
+       Call report_write('stage')
+    Endif
+    Call require(.not.Restart_h5_fired(),'write sweep did not finish')
+    Call require(ok,'write sweep: the write without injected failure was refused')
+    Call require(step>20,'write sweep ended too early')
     Call Restart_h5_fail_at(0)
     ! The writer reads its file back: each status of that read fails with a complete file on disk.
     If (read_steps>0) Call require(complete>=read_steps,'write without a checked readback')
     Write(*,'(a,1x,i0)') 'WRITESWEEP',step-1
   End Subroutine sweep_write
+
+  ! A fresh file of one kind, written and compared. The writer reads it back itself.
+  Subroutine round_trip(kind_)
+    Character(*), intent(in) :: kind_
+    Type(restart_record_t), allocatable :: back
+    Logical :: done
+    Integer :: j,n_words,ios
+
+    Call own_record_again()
+    If (kind_/='v2-philox') then
+       Deallocate(record%rng%philox)
+       record%rng%algorithm = RNG_FORTRAN
+       record%rng%state_version = RNG_STATE_VERSION
+       record%rng%stream_version = RNG_FORTRAN_VERSION
+       record%rng%word_bits = storage_size(0)
+       Call Get_seed_Len(n_words)
+       Allocate(record%rng%words(n_words),stat=ios)
+       Call require(ios==0,'allocate words')
+       record%rng%words = [(j-1,j=1,n_words)]
+       If (n_words>1) record%rng%words(2) = -17
+       Allocate(character(len(compiler_version())) :: record%rng%runtime,stat=ios)
+       Call require(ios==0,'allocate runtime')
+       record%rng%runtime(:) = compiler_version()
+    Endif
+    If (kind_=='legacy') then
+       record%format_version = 1
+       record%rng%position = 0
+       Deallocate(record%model_id,record%cache_id)
+    Endif
+    Call delete_file(kind_)
+    Call Restart_h5_fail_at(0)
+    Call Restart_write_hdf5(kind_,target,record,done)
+    If (.not.done) then
+       Write(error_unit,'(2a)') 'restart hdf5: round trip refused: ',kind_
+       Call report_write(kind_)
+       Call require(.false.,'round trip '//kind_)
+    Endif
+    Call Restart_read_hdf5(kind_,target,back,done)
+    Call require(done,'round trip read '//kind_)
+    Call require(Restart_matches(record,back),'round trip differs '//kind_)
+    Call require_closed()
+    Write(*,'(2a)') 'ROUNDTRIP ',kind_
+  End Subroutine round_trip
+
+  ! Only on failure: what the last write left behind.
+  Subroutine report_write(path)
+    Character(*), intent(in) :: path
+    Type(restart_record_t), allocatable :: back
+    Integer :: calls,real_failure
+    Logical :: exists,decodes,valid_
+
+    calls = Restart_h5_calls()
+    real_failure = Restart_h5_real_failure()
+    Inquire(file=path,exist=exists)
+    valid_ = .false.
+    If (record%format_version==2) valid_ = record%valid(target)
+    Write(error_unit,'(2(a,i0),2(a,l1))') 'restart hdf5: statuses checked=',calls, &
+         & ' first real HDF5 failure=',real_failure,' file exists=',exists,' v2 record valid=',valid_
+    If (.not.exists) return
+    Call Restart_h5_fail_at(0)
+    Call Restart_read_hdf5(path,target,back,decodes)
+    Write(error_unit,'(a,l1,2(a,i0))') 'restart hdf5: file decodes=',decodes,' read statuses=', &
+         & Restart_h5_calls(),' first real read failure=',Restart_h5_real_failure()
+    If (decodes) Write(error_unit,'(2a)') 'restart hdf5: first difference: ',trim(first_difference(record,back))
+  End Subroutine report_write
+
+  Character(32) Function first_difference(a,b)
+    Type(restart_record_t), intent(in) :: a,b
+    Integer :: op,t,j
+
+    first_difference = 'format_version or encoding'
+    If (a%format_version/=b%format_version .or. a%encoding/=b%encoding) return
+    first_difference = 'progress counts'
+    If (a%format_version==2 .and. (a%generation/=b%generation .or. a%bins/=b%bins .or. a%sweeps/=b%sweeps &
+         & .or. a%equal_count/=b%equal_count .or. a%tau_count/=b%tau_count)) return
+    first_difference = 'rng algorithm or position'
+    If (a%rng%algorithm/=b%rng%algorithm .or. (a%format_version==2 .and. a%rng%position/=b%rng%position)) return
+    If (a%rng%algorithm==RNG_FORTRAN) then
+       first_difference = 'rng words'
+       If (any(a%rng%words/=b%rng%words)) return
+    Else
+       first_difference = 'philox key'
+       If (any(a%rng%philox%key/=b%rng%philox%key)) return
+       first_difference = 'philox counter or p'
+       If (any(a%rng%philox%counter/=b%rng%philox%counter) .or. a%rng%philox%p/=b%rng%philox%p) return
+       first_difference = 'philox has_spare'
+       If (a%rng%philox%has_spare .neqv. b%rng%philox%has_spare) return
+       first_difference = 'philox spare bits'
+       If (transfer(a%rng%philox%spare,0_int64)/=transfer(b%rng%philox%spare,0_int64)) return
+    Endif
+    first_difference = 'field shape'
+    If (any(shape(a%field)/=shape(b%field))) return
+    Do t=1,size(a%field,2)
+       Do op=1,size(a%field,1)
+          Write(first_difference,'(a,i0,1x,i0)') 'field ',op,t
+          If (transfer(real(a%field(op,t)),0_int64)/=transfer(real(b%field(op,t)),0_int64)) return
+          If (transfer(aimag(a%field(op,t)),0_int64)/=transfer(aimag(b%field(op,t)),0_int64)) return
+       Enddo
+    Enddo
+    first_difference = 'cache presence or size'
+    If (allocated(a%cache) .neqv. allocated(b%cache)) return
+    If (allocated(a%cache)) then
+       If (size(a%cache)/=size(b%cache)) return
+       Do j=1,size(a%cache)
+          Write(first_difference,'(a,i0)') 'cache ',j
+          If (transfer(a%cache(j),0_int64)/=transfer(b%cache(j),0_int64)) return
+       Enddo
+    Endif
+    first_difference = 'none found'
+  End Function first_difference
+
+  Subroutine delete_file(path)
+    Character(*), intent(in) :: path
+    Logical :: exists
+    Inquire(file=path,exist=exists)
+    If (.not.exists) return
+    Call require(C_remove(path//achar(0))==0,'cannot remove '//path)
+  End Subroutine delete_file
 
   Subroutine own_record_again()
     If (allocated(record)) Deallocate(record)

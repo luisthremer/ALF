@@ -21,7 +21,7 @@ def require(condition, label):
 def run(driver, folder, *args, fails=False):
     p = subprocess.run([driver, *map(str, args)], cwd=folder, timeout=120, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
-    require((p.returncode != 0) == fails, (args, p.returncode, p.stdout[-1500:]))
+    require((p.returncode != 0) == fails, (args, p.returncode, p.stdout[-4000:]))
     return p.stdout.decode(errors='replace')
 
 
@@ -360,6 +360,7 @@ def codec_failures(driver, tmp):
     folder = tmp / 'fail'
     folder.mkdir()
     out = run(driver, folder, 'self')
+    require(rows(out, 'ROUNDTRIP') == [['v2-fortran'], ['v2-philox'], ['legacy']], out)
     require(rows(out, 'READSWEEP') and rows(out, 'WRITESWEEP'), out)
     before = (folder / 'input').read_bytes()
     run(driver, folder, 'collide')
