@@ -915,8 +915,7 @@ Fixed: `TOGGLE` starts as `.false.`, so the factorisations are rebuilt. Runs wit
 
 Builds without HDF5 write the text measurement files (`Prog/observables/observables_mod.F90`, the three
 `Open(Unit=10, File=File_pr, ..., position="append")` blocks) without any status check. On a full disk
-bins are lost, ALF ends with status 0 and publishes the checkpoint. Tracked in its own issue
-(luisthremer/ALF), to be fixed after M4.
+bins are lost, ALF ends with status 0 and publishes the checkpoint. Tracked in [#417](https://github.com/luisthremer/ALF/issues/417).
 
 ## RS2. The analysis converters ignore a failed HDF5 append (2026-12-22; class C; open)
 
@@ -928,8 +927,8 @@ normally.
 ## RS3. `Langevin_time_steps` is not written crash-safely (2026-12-22; class C; open)
 
 `Langevin_HMC_clear` writes it in place at the end of a run; a kill or a full disk can leave it short.
-A continuation then refuses it. Runs written since #373 take the step from `Langevin_step_<id>`, which
-is replaced by rename and checked.
+A continuation then refuses it. Since #373, plain checkpoints use a checked `Langevin_step_<id>` record.
+Restart sets carry the step in the checkpoint itself.
 
 ## RS4. A run killed between an append and the checkpoint counts one bin twice (2026-12-22; class C; open)
 

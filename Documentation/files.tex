@@ -38,7 +38,7 @@ Below we describe the structure of ALF's input and output files. Notice that the
 %------------------------------------------------------------
 %
 
-The package's two input files are described in Table~\ref{table:input}.
+The two inputs for a fresh run are described in Table~\ref{table:input}.
 %
 \begin{table}[h]
 	\begin{center}
@@ -54,6 +54,11 @@ The package's two input files are described in Table~\ref{table:input}.
 	\end{center}
 \end{table}
 %
+Supply one integer per line of \path{seeds} in the run root. With one walker per rank,
+world rank $r$ (starting at zero) reads line $R-r$ (starting at one), where $R$ counts
+ranks across all parameter sets. With multiple walkers per rank in a single set, walker
+$i$ reads line $R\,\texttt{N\_walkers}-i$. For a continuation, see Sec.~\ref{sec:restart}.
+
 The parameter file \path{Start/parameters} has the following form --
 using as an example the Hubbard model on a square lattice (see Sec.~\ref{sec:hubbard} for the general SU(N) Hubbard and Sec.~\ref{sec:vanilla} for a detailed walk-through on its plain vanilla version):
 %
@@ -132,10 +137,9 @@ N_Global_MALA_sweeps      = 1     ! Number of global MALA sweeps
 Delta_t_MALA_global       = 0.1d0 ! Time step for global MALA updates
 Max_Force_MALA_global     = 1.d0  ! Maximum force for global MALA updates
 
-N_walkers                 = 1     ! Independent Markov chains per process. Chain c reads
-                                  ! its seed from line C-c of seeds (C chains in all) and
-                                  ! writes confout_c; a bin averages over the chains.
-                                  ! Not with Langevin, HMC, MALA or tempering (yet)
+N_walkers                 = 1     ! Independent walkers per process, averaged in a bin.
+                                  ! Use 1 for Langevin, HMC, MALA, tempering or PP.
+Restart_import_configuration = .F. ! Start new statistics from saved fields when true.
 /
 
 &VAR_errors                !! Variables for analysis programs
@@ -224,7 +228,7 @@ The output of the measured data is organized in bins. One bin corresponds to the
    \path{X_scal_info} & Info on how to analyze the observable and optionally a description.\\
    \path{Y_eq, Y_tau, Y_local} & Results of equal-time and time-displaced measurements of correlation functions. The placeholder \path{Y} stands for \path{Green}, \path{SpinZ}, \path{SpinXY}, \path{Den}, etc. \\   
    \path{Y_eq_info, Y_tau_info, Y_local} & Additional info, like Bravais lattice and unit cell, for equal-time and time-displaced observables \\
-   \path{confout_<thread#>} & Output files (one per MPI instance) for the HS and bosonic configuration \\\bottomrule
+   \path{confout_<id>} & Plain checkpoint for one walker. Restart sets use \path{confout_<id>.g<G>} and \path{confout.manifest} (Sec.~\ref{sec:restart}). \\\bottomrule
    \end{tabular}
    \caption{Overview of the standard output files if compiled without HDF5. See Sec.~\ref{sec:obs} for the definitions of observables and correlation functions and Table~\ref{table:output_hdf5} for HDF5 output. \label{table:output}}
 \end{center}
@@ -236,7 +240,7 @@ The output of the measured data is organized in bins. One bin corresponds to the
    File               & Description \\\midrule
    \path{info}        & Same as in Tab.~\ref{table:output}\\
    \path{data.h5}     & Contains the same information as the scalar, equal-time correlation and time-displaced correlation operators as in Tab.~\ref{table:output}, but in one single HDF5 file. This file also includes all Hamiltonian parameters defined as specified in Sec. \ref{sec:hamiltonian} (see also Fig.~\ref{fig_data_h5}). Note: The parameter names in the HDF5 file are all lower case\\
-   \path{confout_<thread#>.h5} & Output files (one per MPI instance) for the HS and bosonic configuration, in HDF5 format \\
+   \path{confout_<id>.h5} & HDF5 checkpoint for one walker. Restart sets use \path{confout_<id>.g<G>.h5} and \path{confout.manifest} (Sec.~\ref{sec:restart}). \\
    \bottomrule
    \end{tabular}
    \caption{Overview of the standard output files if compiled with HDF5. See Sec.~\ref{sec:obs} for the definitions of observables and correlation functions. \label{table:output_hdf5}}
@@ -315,7 +319,7 @@ Using this structure for the bins as input, the full correlation function $S_{\a
 %   \begin{tabular}{@{} l l l @{}}\toprule
 %   Script & Description & Section\\\midrule
 %   \path{Start/analysis.sh} & Starts the error analysis. & \ref{sec:analysis}\\
-%   \path{Start/out_to_in.sh} & Copies outputted field configurations into input files for further runs. & \ref{sec:running} \\\bottomrule
+%   \path{Start/out_to_in.sh} & Moves output checkpoints to input for continuation. & \ref{sec:running} \\\bottomrule
 %   \end{tabular}
 %   \caption{Overview of the bash script files and the corresponding reference sections. 
 %      \label{table:scripts}}
