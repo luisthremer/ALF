@@ -1,0 +1,133 @@
+!  Copyright (C) 2026 The ALF project
+! 
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+! 
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+! 
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!     
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!     
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!       
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!     
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain 
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+! 
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!> @brief Folder listing, sync and digest for the restart preflight and publication (C side: alf_fs.c).
+Module fs_mod
+  Use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long, c_int64_t, c_null_char
+  Use, intrinsic :: iso_fortran_env, only: int64
+  Implicit none
+  Private
+  Public :: List_directory, Sync_path, Digest_start, Digest_add
+
+  Interface
+     Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
+       Import :: c_char, c_long
+       Character(kind=c_char), Intent(in) :: path(*)
+       Character(kind=c_char), Intent(inout) :: buf(*)
+       Integer(c_long), value :: cap
+       Integer(c_long) :: used
+     End Function alf_dir_list
+     Function alf_fsync(path) Bind(C,name='alf_fsync') Result(rc)
+       Import :: c_char, c_int
+       Character(kind=c_char), Intent(in) :: path(*)
+       Integer(c_int) :: rc
+     End Function alf_fsync
+     ! The C side works on uint64_t; int64 carries the same bits.
+     Function alf_fnv1a64(hash,data,n) Bind(C,name='alf_fnv1a64') Result(next)
+       Import :: c_char, c_long, c_int64_t
+       Integer(c_int64_t), value :: hash
+       Character(kind=c_char), Intent(in) :: data(*)
+       Integer(c_long), value :: n
+       Integer(c_int64_t) :: next
+     End Function alf_fnv1a64
+  End Interface
+
+Contains
+
+  !> @brief Entry names of a folder, hidden ones included, without "." and "..".
+  !> @details ok is false, and names empty, if the folder cannot be read completely or a name
+  !> does not fit into names.
+  Subroutine List_directory(path,names,ok)
+    Character(*), intent(in) :: path
+    Character(*), allocatable, intent(out) :: names(:)
+    Logical, intent(out) :: ok
+    Character(kind=c_char), allocatable :: buf(:)
+    Character(kind=c_char) :: none(1)
+    Integer(c_long) :: used, cap, i
+    Integer :: n, l
+
+    ok = .false.
+    cap = alf_dir_list(trim(path)//c_null_char,none,0_c_long)
+    If (cap < 0) then
+       Allocate(names(0))
+       return
+    Endif
+    Allocate(buf(max(cap,1_c_long)))
+    used = alf_dir_list(trim(path)//c_null_char,buf,cap)
+    If (used < 0 .or. used > cap) then
+       Allocate(names(0))
+       return
+    Endif
+    n = 0
+    Do i = 1, used
+       If (buf(i) == c_null_char) n = n+1
+    Enddo
+    Allocate(names(n))
+    n = 1
+    l = 0
+    If (size(names) > 0) names(1) = ''
+    Do i = 1, used
+       If (buf(i) == c_null_char) then
+          n = n+1
+          l = 0
+          If (n <= size(names)) names(n) = ''
+       Else
+          l = l+1
+          If (l > len(names)) then
+             Deallocate(names)
+             Allocate(names(0))
+             return
+          Endif
+          names(n)(l:l) = buf(i)
+       Endif
+    Enddo
+    ok = .true.
+  End Subroutine List_directory
+
+  !> @brief fsync of a file or folder.
+  Logical Function Sync_path(path)
+    Character(*), intent(in) :: path
+    Sync_path = alf_fsync(trim(path)//c_null_char) == 0
+  End Function Sync_path
+
+  !> @brief Start value of the FNV-1a 64 digest.
+  Pure Integer(int64) Function Digest_start()
+    Digest_start = ior(ishft(int(z'CBF29CE4',int64),32),int(z'84222325',int64))
+  End Function Digest_start
+
+  !> @brief Continue a digest with all characters of bytes.
+  Integer(int64) Function Digest_add(digest,bytes)
+    Integer(int64), intent(in) :: digest
+    Character(*), intent(in) :: bytes
+    Digest_add = alf_fnv1a64(digest,bytes,int(len(bytes),c_long))
+  End Function Digest_add
+
+End Module fs_mod
