@@ -90,7 +90,7 @@ Module qmc_setup_mod
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
-  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_get_log, Accel_backend_tag, Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
@@ -529,8 +529,20 @@ Module qmc_setup_mod
 
       refusal = ''
       If (Device_gpu_build()) then
-         refusal = 'Philox is not tested in GPU builds'
-      Else If (tempering_enabled .or. parallel_params_enabled) then
+         If (Accel_backend_tag()/='HOST' .and. Accel_backend_tag()/='CUDA') then
+            refusal = 'Philox is not tested with Intel or AMD GPU builds'
+         Else If (.not.Accel_get_log('gpu_disable')) then
+            ! The device path: what the B12 tests draw on the device, and the walker's own stream.
+            If (mpi_enabled) then
+               refusal = 'Philox on the device path is tested in serial builds only'
+            Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
+                 & .or. .not.get_Sequential()) then
+               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'
+            Endif
+         Endif
+      Endif
+      If (refusal/='') return
+      If (tempering_enabled .or. parallel_params_enabled) then
          refusal = 'Philox is not tested with tempering or parallel parameter sets'
       Else If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()) then
          refusal = 'Philox is not tested with Langevin, HMC or global MALA updates'

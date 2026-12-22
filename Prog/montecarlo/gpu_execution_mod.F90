@@ -83,6 +83,7 @@ Contains
     Call gpu_resident_prepare(walker,file_info,s)
     s%width=Walker_group_size()
     s%owners=get_N_walkers()
+    s%with_philox=walker%rng%uses_philox()
     If (mpi_enabled) Call Resident_error('resident execution requires a serial build')
     If (s%width<2) Call Resident_error('resident execution requires walker_group_size > 1')
     If (.not.get_Sequential()) Call Resident_error('sequential sweep required')

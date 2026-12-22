@@ -12,6 +12,7 @@ import philox_reference
 ap = argparse.ArgumentParser()
 ap.add_argument('exe'); ap.add_argument('seed_tool'); ap.add_argument('out_to_in'); ap.add_argument('--mpiexec')
 ap.add_argument('--h5tool'); ap.add_argument('--only', nargs='*'); ap.add_argument('--keep')
+ap.add_argument('--device', action='store_true', help='GPU=host build: the device path')
 a = ap.parse_args()
 EXE, SEED_TOOL, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed_tool, a.out_to_in))
 NP = 2 if a.mpiexec else 1
@@ -65,6 +66,8 @@ def ok(d):
     if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
     info = (d / 'info').read_text() if (d / 'info').exists() else ''
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
+    if 'gpu_resident = .true.' in (d / 'acceleration').read_text() and 'resident groups' not in info:
+        raise Failed(f'{d.name}: the resident path did not run')
     return out
 
 def shift(d):
@@ -93,6 +96,29 @@ def measurements(d):
         elif f.name.endswith(('_scal', '_eq', '_tau')): found[key] = f.read_bytes()
     return found
 
+NUMBER = re.compile(rb'[-+]?\d+\.\d+(?:[EeDd][-+]?\d+)?')
+
+def same_measurements(got, want):
+    """Byte for byte on the CPU. A device-path continuation differs from the uninterrupted run in the last digits
+    of the observables, with the native generator as well, so there the numbers agree to 1e-10 (walker_gate.py);
+    fields, streams and counts stay byte for byte."""
+    if not want or got.keys() != want.keys(): return False
+    if not a.device: return got == want
+    for key in want:
+        x, y = got[key], want[key]
+        if isinstance(x, list):    # datasets of data.h5: name, extents, doubles
+            if [(n, e) for n, e, _ in x] != [(n, e) for n, e, _ in y]: return False
+            pairs = [(struct.unpack('<%dd' % (len(u[2]) // 8), u[2]), struct.unpack('<%dd' % (len(v[2]) // 8), v[2]))
+                     for u, v in zip(x, y)]
+        else:
+            # list-directed output: a blank where the other has the minus sign of a rounding error
+            layout = lambda t: re.sub(rb' *#', b'#', NUMBER.sub(b'#', t))
+            if layout(x) != layout(y): return False
+            pairs = [tuple([float(n.replace(b'D', b'E')) for n in NUMBER.findall(t)] for t in (x, y))]
+        for u, v in pairs:
+            if any(abs(p - q) > 1e-10 * max(1.0, abs(p), abs(q)) for p, q in zip(u, v)): return False
+    return True
+
 def compare(got, want, name):
     bad = []
     if len(manifest(got)) != len(manifest(want)): return [f'{name}: {len(manifest(got))} owners']
@@ -100,7 +126,7 @@ def compare(got, want, name):
         if content(x) != content(y): bad.append(f'{name}: {x.name} differs from the uninterrupted run')
         counts = lambda o: [o[k] for k in ('group', 'id', 'bins', 'sweeps', 'equal', 'tau')]
         if counts(u) != counts(v): bad.append(f'{name}: counts {counts(u)}, uninterrupted {counts(v)}')
-    if measurements(got) != measurements(want) or not measurements(want): bad.append(f'{name}: measurements differ')
+    if not same_measurements(measurements(got), measurements(want)): bad.append(f'{name}: measurements differ')
     return bad
 
 def split(name, setup, second=None):
@@ -207,6 +233,16 @@ def t_import():
         if [owner[k] for k in ('bins', 'sweeps')] != ['0', '0']: bad.append(f'import: counts {owner}')
     return bad
 
+def t_queued():
+    """A draw handed out to a device window and not yet used stops the publication."""
+    d = Setup().write(TMP / 'queued', 1)
+    launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
+    rc, out = proc_run.run(launch + [SEED_TOOL, 'queued'], d, 120)
+    bad = []
+    if rc in (0, None) or 'ending decision' not in out: bad.append(f'queued: rc={rc}: {out[-300:]}')
+    if list(d.glob('confout*')): bad.append('queued: a checkpoint was written')
+    return bad
+
 def t_conflict():
     """The set keeps its generator, and a legacy checkpoint is native."""
     d = Setup().write(TMP / 'conflict', 1); ok(d); shift(d)
@@ -226,10 +262,39 @@ def t_conflict():
     if snapshot(old) != before: bad.append('legacy: files changed')
     return bad
 
-TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict)]
-TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
-TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
-TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
+# The device path of a GPU=host build (DESIGN 6.1): individual walkers draw on the host, resident groups on the device.
+def device(width, mz=True, resident=True, qmc=SEQUENTIAL, var='N_walkers = 4', **more):
+    accel = ''
+    if width > 1: accel = f'allow_experimental = .true.\ngpu_resident = .true.\nwalker_group_size = {width}\n'
+    if not resident: accel = 'gpu_disable = .true.\n' + (f'walker_group_size = {width}\n' if width > 1 else '')
+    return Setup(qmc, var=var, accel=accel, ham='' if mz else ', Mz = .false.', **more)
+
+DEVICE = {}
+for mz, tag in ((True, 'mz'), (False, 'su2')):
+    for width in (1, 2, 4):
+        DEVICE[f'{tag}_width{width}'] = (device(width, mz), None)
+    DEVICE[f'{tag}_width_2_to_4'] = (device(2, mz), device(4, mz))
+    DEVICE[f'{tag}_host_to_device'] = (device(2, mz, resident=False), device(2, mz))
+    DEVICE[f'{tag}_device_to_host'] = (device(4, mz), device(1, mz, resident=False))
+DEVICE['ltau0_width2'] = (device(2, qmc='Sequential = .true., Ltau = 0'), None)
+# The reference of a change of path is the run on the first path.
+DEVICE_REFUSED = {
+    'projector': device(2, model='Projector = .true., Theta = 0.5, '),
+    'global_tau': device(2, var='N_walkers = 4, Global_tau_moves = .true., N_Global_tau = 2'),
+    'global_moves': device(2, var='N_walkers = 4, Global_moves = .true., N_Global = 2'),
+    'continuous': device(2, continuous=True),
+}
+
+if a.device:
+    TESTS = [('queued', t_queued)]
+    TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE]
+    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', DEVICE_REFUSED[n], 'Philox')) for n in DEVICE_REFUSED]
+else:
+    TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
+    TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
+if not a.device:
+    TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
+    TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
 
 failures = []
 for name, test in TESTS:
