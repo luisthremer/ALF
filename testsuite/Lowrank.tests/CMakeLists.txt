@@ -491,3 +491,21 @@ set_tests_properties(upgrade2-dense-planted PROPERTIES PASS_REGULAR_EXPRESSION "
 if(APPLE AND LOWRANK_MPIRUN)
   set_tests_properties(upgrade2-dense upgrade2-dense-planted PROPERTIES ENVIRONMENT "FI_PROVIDER=tcp")
 endif()
+
+# B14 runs only deterministic synthetic checks in CI. The integrated science
+# sessions need several builds and an external review, so are separate.
+if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|HDF5)")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(science_dir "${CMAKE_CURRENT_SOURCE_DIR}/../walkers")
+  function(science_check name file)
+    add_test(NAME science-${name} COMMAND ${Python3_EXECUTABLE} "${science_dir}/${file}.py" ${ARGN})
+    set_tests_properties(science-${name} PROPERTIES TIMEOUT 900 LABELS "B14"
+      ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONDONTWRITEBYTECODE=1")
+  endfunction()
+  set(science_repo "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+  science_check(plan science_plan ${science_repo} --selftest)
+  science_check(v2-decode science_v2 ${science_repo} --selftest)
+  science_check(analysis-selftest science_analysis --selftest ${science_repo})
+  science_check(runner science_run selftest ${science_repo})
+  science_check(controls science_controls)
+endif()

@@ -338,6 +338,9 @@ def mixed_restore(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("repo"); ap.add_argument("exe"); ap.add_argument("work")
+    ap.add_argument("--rng", choices=("fortran", "philox"), help="B14 A1 or resident science checks")
+    ap.add_argument("--keep", action="store_true", help="retain every B14 process in work")
+    ap.add_argument("--rehearse", action="store_true", help="use B14 test seeds and reduced ring statistics")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios")
     ap.add_argument("--seed-probe", help="native seed_layout executable for --a1 or --mixed-restore")
@@ -353,6 +356,9 @@ def main():
     ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
     a = ap.parse_args()
     check_comparison()
+    if a.keep or a.rng or a.rehearse:
+        import science_suite
+        return science_suite.walker_check(a)
     if (a.resident_debug or a.resident_check or a.resident_reverse) and not a.resident:
         ap.error("resident options require --resident")
     if bool(a.resident_lattice) != (a.resident_check == "benchmark"):
