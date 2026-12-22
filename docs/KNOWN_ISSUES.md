@@ -893,14 +893,17 @@ luisthremer/ALF#311. On upstream master (the fork fixes them in the root cleanup
 
 Not a results problem. Upstream issue: to be drafted for the manager (AGENTS.md "Upstream": workers only draft the text).
 
-## PP1. PARALLEL_PARAMS: Langevin in only some parameter sets hangs or aborts at the end (2026-12-22; class C; open)
+## PP1. PARALLEL_PARAMS: Langevin in only some parameter sets hung or aborted at the end (2026-12-22; class C; fixed)
 
-`Langevin_HMC_clear` writes `Langevin_time_steps` by letting world rank 0 receive one step from every world
-rank, but only ranks of Langevin sets call it. Reproduce with a PARALLEL_PARAMS build, two parameter sets,
-`mpiexec -n 2`: `Temp_0/parameters` with `Langevin = .true.`, `Temp_1/parameters` discrete and sequential.
-The run hangs after the last bin. With Langevin in set 1 only, `Langevin_time_steps` is not written, and on 4
-ranks MPICH aborts in `MPI_Finalize` (unmatched message). All bins, checkpoints and `Langevin_step_<n>`
-records are written before. Found by the review of #373; present before it. Test: `restart_steps.py --sets`.
+With two parameter sets and `mpiexec -n 2`, Langevin in set 0 alone made world rank 0 wait for a step
+that set 1 never sent. With Langevin in set 1 alone, its send had no receiver and MPICH could abort in
+`MPI_Finalize`. Reading an old `Langevin_time_steps` could also hang. This predates #373.
+
+The ranks now agree at startup whether every set uses Langevin. Mixed runs ignore and remove the old
+world file before the first bin and skip both exchanges. A plain continuation needs a matching
+`Langevin_step_<id>` for each Langevin walker. Restart sets carry their own steps. The HDF5 bin failure
+check runs before the final exchange so that a failed set cannot strand another rank. Covered by
+`restart_steps.py --sets` and the MPI finalization probe.
 
 ## TE2. TEMPERING with `N_exchange_steps = 0` read an undefined variable (2026-12-22; class C; fixed)
 

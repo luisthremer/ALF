@@ -59,7 +59,7 @@
         Private
         
         ! Where a continuation takes its step from (#373): the walker's record, or Langevin_time_steps.
-        Logical, save :: history_wanted = .true.
+        Logical, save :: history_wanted = .true., history_output = .true.
         Real (Kind=Kind(0.d0)), allocatable, save :: selected_step
 
         Public :: Langevin_history_select, Langevin_cache_layout
@@ -134,14 +134,17 @@
       End Subroutine Langevin_cache_layout
 
 !--------------------------------------------------------------------
-!> @brief Before Langevin_HMC%make: whether Langevin_time_steps is read (collective there, so all
-!> ranks must agree) and, if given, the step of this walker's record, which takes precedence.
+!> @brief Select the world-wide history exchanges at setup and cleanup. Mixed parameter sets
+!> skip both. The step of this walker's record, if given, takes precedence over the history.
 !--------------------------------------------------------------------
-      Subroutine Langevin_history_select(read_history, step)
+      Subroutine Langevin_history_select(read_history, step, write_history)
         Logical, intent(in) :: read_history
         Real (Kind=Kind(0.d0)), intent(in), optional :: step
+        Logical, intent(in), optional :: write_history
 
         history_wanted = read_history
+        history_output = .true.
+        If (present(write_history)) history_output = write_history
         If (allocated(selected_step)) Deallocate(selected_step)
         If (present(step)) selected_step = step
       End Subroutine Langevin_history_select
@@ -1027,8 +1030,8 @@
            this%Max_Force            =  Max_Force
            this%L_Forces             = .False.
 
-           inquire (file="Langevin_time_steps",exist=lexist)
-           If (.not.history_wanted) lexist = .false.
+           lexist = .false.
+           If (history_wanted) Inquire(file="Langevin_time_steps",exist=lexist)
            if (lexist) then
               IF (IRANK == 0) THEN
                  OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
@@ -1141,18 +1144,19 @@
 
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")
-           
-           IF (IRANK .ne. 0) THEN
-              CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
-           ELSE
-              OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
-              Write(10,*) this%Delta_t_running
-              Do I = 1, Isize-1
-                 CALL comm_recv(X, I, I + 1024)
-                 Write(10,*) X
-              enddo
-              Close(10)
-           ENDIF
+           If (history_output) then
+              IF (IRANK .ne. 0) THEN
+                 CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
+              ELSE
+                 OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
+                 Write(10,*) this%Delta_t_running
+                 Do I = 1, Isize-1
+                    CALL comm_recv(X, I, I + 1024)
+                    Write(10,*) X
+                 enddo
+                 Close(10)
+              ENDIF
+           Endif
            Deallocate ( this%Forces, this%Forces_0 )
         case(Scheme_HMC) !("HMC")
            Deallocate ( this%Forces, this%Forces_0 )

@@ -311,7 +311,8 @@ Module qmc_setup_mod
       Type(field_input_t) :: source(size(walkers))
       Integer :: iw, N_w, parameter_group, first_id, n_import, Seed_in, format_version, algorithm
       Logical :: import, seeds_usable, has_record
-      Integer :: n_history
+      Integer :: n_history, n_langevin
+      Logical :: mixed_langevin
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
       ! Restart sets (#373)
@@ -450,7 +451,13 @@ Module qmc_setup_mod
                  & //'of an earlier run in this chain of imports'
          Enddo
       Endif
-      ! The Langevin step of a continuation: the record of the walker, else Langevin_time_steps (C4).
+      ! Langevin_time_steps needs one value per world rank, on both read and write (PP1).
+      ! Only parallel parameter sets can disagree about the update scheme.
+      mixed_langevin = .false.
+      If (parallel_params_enabled) then
+         Call comm_allreduce_sum_i4(merge(1,0,get_Langevin()), n_langevin, comm_world())
+         mixed_langevin = n_langevin>0 .and. n_langevin<comm_world_size()
+      Endif
       has_record = .false.
       If (problem=='' .and. get_Langevin()) then
          If (import) then
@@ -459,18 +466,25 @@ Module qmc_setup_mod
             has_record = .true.
          Else
             Call Step_record_resolve(parameter_group,first_id,Field_input_staged(source(1)),has_record,step,problem)
-            If (Field_input_staged(source(1)) .and. .not.has_record) Call Restart_check_step_history(problem)
+            If (problem=='' .and. Field_input_staged(source(1)) .and. .not.has_record) then
+               If (mixed_langevin) then
+                  Write(problem,'(3a,i0,a)') 'Missing ',Tempering_folder(parameter_group),'Langevin_step_',first_id, &
+                       & ' in mixed sets. Restore it or start new statistics with Restart_import_configuration=.true.'
+               Else
+                  Call Restart_check_step_history(problem)
+               Endif
+            Endif
          Endif
       Endif
-      ! Reading Langevin_time_steps is collective over all ranks: it is read if any walker lacks a record.
-      Call Langevin_history_select(.not.import)
-      If (.not.import .and. (get_Langevin() .or. parallel_params_enabled)) then
-         Call comm_allreduce_sum_i4(merge(1,0,get_Langevin() .and. .not.has_record), n_history, comm_world())
-         If (has_record) then
-            Call Langevin_history_select(n_history>0, step)
-         Else
-            Call Langevin_history_select(n_history>0)
-         Endif
+      ! In an all-Langevin run every rank joins the read if any walker lacks a record.
+      n_history = 0
+      If (.not.import .and. .not.mixed_langevin .and. get_Langevin()) then
+         Call comm_allreduce_sum_i4(merge(0,1,has_record), n_history, comm_world())
+      Endif
+      If (has_record) then
+         Call Langevin_history_select(n_history>0, step, write_history=.not.mixed_langevin)
+      Else
+         Call Langevin_history_select(n_history>0, write_history=.not.mixed_langevin)
       Endif
       Call Restart_refuse_unless_agreed(problem)
       ! The collective selection also waits for every rank to finish validation.
@@ -483,13 +497,6 @@ Module qmc_setup_mod
               & Write(error_unit,'(a)') ' WARNING: importing the configuration of a Philox run: the new run '&
               & //'starts new streams from seeds'
          decision%imported_format = format_version
-         ! The steps belong to the old run. Every rank may remove the file.
-         If (.not.Remove_path('Langevin_time_steps')) then
-            Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
-            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-         Endif
-         If (set) Call Set_import_receipt()
-         If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Else
          Call Field_input_origin(source,continuation,binary)
          Call Philox_check(N_op,described,refusal)
@@ -498,6 +505,18 @@ Module qmc_setup_mod
          Else
             Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
          Endif
+      Endif
+      ! Only after the start has been accepted. Remove stale history before any rank can
+      ! publish a checkpoint, even if the run is killed before cleanup.
+      If (import .or. mixed_langevin) then
+         If (.not.Remove_path('Langevin_time_steps')) then
+            Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
+            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+         Endif
+      Endif
+      If (import) then
+         If (set) Call Set_import_receipt()
+         If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Endif
       If (from_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)
       If (present(selection)) selection = decision
