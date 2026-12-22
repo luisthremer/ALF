@@ -68,7 +68,7 @@ Module qmc_setup_mod
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
   Use restart_schema_mod, only: restart_record_t, restart_target_t
-  Use restart_set_mod, only: Set_import_receipt, set_owner_t, Set_present, Set_input_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
+  Use restart_set_mod, only: set_owner_t, Set_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
   Use model_identity_mod, only: Build_model_id
   Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
@@ -302,7 +302,8 @@ Module qmc_setup_mod
     !> Group-local IDs keep the legacy configuration numbering. Resolve every
     !> input before the first model draw. For one walker per process the
     !> optional seed index stays absent: the world root distributes the seeds.
-    Subroutine Setup_walker_fields(walkers, N_op, selection)
+    Subroutine Setup_walker_fields(walkers, N_op, selection, inputs)
+      Type(set_owner_t), intent(in), optional :: inputs(:)
       Type (qmc_walker_t), intent(inout) :: walkers(:)
       Integer,             intent(in)    :: N_op
       Type(rng_selection_t), intent(out), optional :: selection
@@ -316,8 +317,8 @@ Module qmc_setup_mod
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
       ! Restart sets (#373)
-      Logical :: set, from_set, described
-      Integer :: n_set, n_owners, n_per_group, length, input_generation
+      Logical :: from_set, described
+      Integer :: length, input_generation
       Character(:), allocatable :: model_id, cache_id, file
       Type(set_owner_t) :: owner
       Type(restart_target_t) :: target
@@ -338,20 +339,18 @@ Module qmc_setup_mod
       first_id = comm_rank(Group_Comm)*N_w
       ! Preflight: every check of this rank is collected, then all ranks decide together,
       ! before anything is seeded, drawn or written.
-      Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=problem)
-      Do iw = 2, N_w
-         Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
-              & skip_agreement=.true., first=source(1), problem=fault)
-         If (problem=='') problem = fault
-      Enddo
-      If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      from_set = present(inputs)
+      problem = ''
+      If (.not.from_set) then
+        Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=problem)
+        Do iw = 2, N_w
+           Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
+                & skip_agreement=.true., first=source(1), problem=fault)
+           If (problem=='') problem = fault
+        Enddo
+        If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      Endif
       If (comm_rank(Group_Comm)==0) Call io_hdf5_check_bins(Tempering_folder(parameter_group)//'data.h5', problem)
-      n_per_group = comm_size(Group_Comm)*N_w
-      n_owners = comm_world_size()*N_w
-      set = Set_present()
-      Call comm_allreduce_sum_i4(merge(1,0,set), n_set, comm_world())
-      If (n_set/=0 .and. n_set/=comm_world_size() .and. problem=='') problem = 'not every rank sees confin.manifest'
-      set = n_set==comm_world_size()
       input_generation = 0
       ! Restart_import_configuration (#373): a new run from the stored fields. All ranks must ask for it.
       import = get_Restart_import_configuration()
@@ -359,14 +358,6 @@ Module qmc_setup_mod
       If (n_import/=0 .and. n_import/=comm_world_size() .and. problem=='') &
            & problem = 'Restart_import_configuration differs between parameter sets'
       import = n_import==comm_world_size()
-      from_set = set .and. .not.import
-      ! An import from a set reads the files its manifest names, not confin_<id>.
-      If (import .and. set) then
-         Do iw = 1, N_w
-            Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
-            If (problem=='') Call Field_input_use_file(source(iw), file, owner%suffix=='h5')
-         Enddo
-      Endif
       ! Identities of the Markov chain, before any scheme adjusts the parameters.
       ! Langevin switches HMC and global MALA off later (apply_Langevin_overrides).
       Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC() .and. .not.get_Langevin(), &
@@ -381,7 +372,7 @@ Module qmc_setup_mod
       Endif
       If (import) then
          If (problem=='') Call Restart_check_import_folder(parameter_group, &
-              & Field_input_present(source(1)), set, problem)
+              & Field_input_present(source(1)), problem)
          ! The new streams come from seeds, as for any fresh start. Collective for one walker per rank.
          Do iw = 1, N_w
             If (N_w==1) then
@@ -397,11 +388,11 @@ Module qmc_setup_mod
       philox = Rng_requests_philox() .and. .not.from_set
       Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
       If (n_philox/=0) Call Check_equal_bins(problem)
-      If (n_philox/=0) Call Set_check_manifests(problem)
+      If (n_philox/=0 .and. .not.from_set) Call Set_check_manifests(problem)
       If (from_set .and. described) then
          Do iw = 1, N_w
-            Call Set_input_file(parameter_group, first_id+iw-1, n_owners, n_per_group, owner, file, problem)
-            If (problem/='') exit
+            owner = inputs(iw)
+            file = Set_file(owner)
             target = restart_target_t()
             target%parameter_group = parameter_group
             target%walker_id = first_id+iw-1
@@ -515,7 +506,6 @@ Module qmc_setup_mod
          Endif
       Endif
       If (import) then
-         If (set) Call Set_import_receipt()
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Endif
       If (from_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)

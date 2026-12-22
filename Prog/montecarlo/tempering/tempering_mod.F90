@@ -73,7 +73,7 @@ module tempering_mod
   Implicit none
   private
   public :: Tempering_setup, Tempering_folder, Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override, &
-       &    Tempering_init_obs, Tempering_print, Tempering_due, Tempering_exchange, &
+       &    Tempering_probe, Tempering_init_obs, Tempering_print, Tempering_due, Tempering_exchange, &
        &    get_N_exchange_steps, get_N_Tempering_frequency, get_Tempering_calc_det
 
   ! VAR_TEMP of the parameters file (read with TEMPERING only)
@@ -109,7 +109,6 @@ contains
        CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     endif
 #endif
-    call check_tempering_directories()
     ! Allocates the Tempering_acceptance (Type Obser_vec) variable that monitors the exchange acceptance
     N = 1
     Filename = "Acc_Temp"
@@ -122,6 +121,13 @@ contains
     CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
 #endif
   end Subroutine Tempering_setup
+
+  !> @brief Delay writes in parameter folders until the published set passes preflight.
+  Subroutine Tempering_probe()
+#if defined(TEMPERING)
+    Call check_tempering_directories()
+#endif
+  End Subroutine Tempering_probe
 
   !> @brief Tempering lines of the info file (open on unit; only TEMPERING without PARALLEL_PARAMS).
   Subroutine Tempering_write_info(unit)

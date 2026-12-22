@@ -158,6 +158,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 - [0012 · Walker state and measurements](../adr/0012-walker-state-ownership.md)
 - [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
 - [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
+- [0015 · Continue from the published set](../adr/0015-continue-from-the-published-set.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
@@ -610,12 +611,17 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
 
 ### Checkpoint selection and publication
 
-Before any model draw, check the complete inventory. A plain continuation needs exactly
-one legacy input per walker, with canonical IDs starting at zero and one encoding per
-parameter set. Never retry a damaged or unknown version as legacy. A v2 continuation needs
-`confin.manifest` and every file it names. Reject plain inputs beside this manifest,
-numbered inputs without it, and any start with `out_to_in.pending`. An output manifest
-without input blocks a fresh start. The scripts must move the output first.
+All ranks agree on the presence of `confout.manifest` in the run root (ADR 0015).
+If present, it alone selects the input. Read the listed files directly, ignoring all plain
+inputs, even after an import. A damaged set stops the start. Never choose a higher numbered
+file or a recovery copy automatically. Without the manifest use the plain inventory, with
+exactly one legacy input per walker, canonical IDs starting at zero and one encoding per
+parameter set, or start fresh if no input is present.
+
+Before creating `RUNNING`, probing the parameter directories or setting up the model,
+`Set_preflight` checks the manifest, file digests, record headers, walker counts and RNG
+choice collectively. Starts may write `info` and `info_git`. After model setup, check the full
+records against the actual field layout, model and cache before any walker starts.
 
 `Restart_inventory` can validate a sparse in-memory target. The production manifest reader
 `Set_input_file` requires exactly one record for each pair `(g,i)` in the run, with dense IDs
@@ -624,7 +630,11 @@ without input blocks a fresh start. The scripts must move the output first.
 the manifest. Require one encoding, generation and bin count across the set, and equal sweep
 and measurement counts within each group. All ranks must agree on the start and generator
 before installing saved state. Refuse a conflicting request. Only an explicit import takes
-the fields and starts fresh streams, caches, adaptation and statistics.
+the fields and starts fresh streams, caches, adaptation and statistics. Refuse an import
+beside a published set. Copy each listed file to a separate folder as `confin_<id>[.h5]`,
+preserving the parameter subdirectories. Leave the manifest and measurements behind.
+The import reader checks v2 records under these plain names. Normal continuation from
+plain names requires legacy records.
 
 `equal_count` counts equal-time measurement calls. `tau_count` counts time-displaced passes
 regardless of the number of displacements. Both count scheduled events independently of sign
@@ -637,22 +647,33 @@ earlier segments.
 
 Publish v2 for Philox and for continuation of any v2 set. A Fortran import writes legacy
 checkpoints. Run all parameter sets publishing together with equal effective `NBin` and
-coordinate the `CPU_MAX` stop across ranks. A damaged or empty output manifest or previous
-manifest blocks a run that would publish sets.
+coordinate the `CPU_MAX` stop across ranks. A malformed manifest, including either recovery
+copy, blocks publication. The generation of a damaged copy cannot be trusted.
 
 1. For the first publication take one more than the maximum of zero, the generation being
-   continued and those in `confout.manifest` and `confout.manifest.previous`. Then increment
+   continued and those in `confout.manifest`, `.previous` and `.start`. Then increment
    by one per completed bin. Only the manifest commits a generation.
 2. After measurement output and the bin checks, stage each numbered file, replacing any
    unfinished file at the chosen name. Check creation, writes, flush, close and readback.
    Sync each file and its folder. All ranks vote before the manifest changes.
-3. World rank zero computes lengths and digests, removes files unique to the older
-   `.previous` set and copies the current manifest to `confout.manifest.previous` when present.
-   A kill during removal can leave `.previous` incomplete while the current set is intact.
-4. Publish the new `confout.manifest`. Both manifest replacements use a checked, synced
-   temporary file and same-directory rename. Sync the root directory and report status to
-   all ranks. Before the final rename the old current manifest selects the checkpoint.
-   Never combine generations or infer completion from individual files.
+3. World rank zero computes lengths and digests. Remove obsolete files while the old
+   `.previous` still names them, protecting the current and saved start generations.
+   Copy the current manifest, if present, to `confout.manifest.previous`. On the first
+   publication also stage the same bytes for `confout.manifest.start`.
+4. Publish `confout.manifest` by atomic rename and sync its directory. Until the rename,
+   the old current manifest selects the checkpoint. After it, the new one does.
+5. On the first publication from a set, retire the preceding segment's start files while
+   `.start` still names them. Protect both the newly committed generation and this segment's
+   input, which `.previous` now names. Rename the staged start copy to `.start` and sync the
+   directory. All manifest replacements use synced, checked temporary files. Report the
+   result to all ranks.
+
+A kill during pruning can leave an obsolete backup incomplete. During the first rotation,
+`.previous` holds the start of this segment until `.start` takes over. Check completeness
+and bin numbers before restoring either copy. With ALF stopped, use
+`mv confout.manifest.previous confout.manifest` for one checkpoint back or
+`mv confout.manifest.start confout.manifest` for the segment's input. Both commands leave
+all later measurement bins on disk. Restore matching measurements or move them aside.
 
 ### Restart set files, byte by byte
 
@@ -660,8 +681,7 @@ manifest blocks a run that would publish sets.
 of the [walker record version](#version-2-restart-record) (2). The manifest and step record
 are ASCII with LF after every line, no trailing blanks and no bytes after the final LF.
 
-**`confout.manifest`** lives in the run root. Its contents are unchanged when the restart
-script renames it to `confin.manifest`.
+**`confout.manifest`** lives in the run root. Both recovery copies use the same bytes.
 
 ```text
 ALF-restart-manifest 1
@@ -683,19 +703,8 @@ One `owner` line per walker of the run, fields separated by one blank, in this o
 
 The order of the `owner` lines carries no meaning. The folder is `.` for an ordinary run
 and `Temp_<group>` for tempering and parallel parameter sets. Use decimal IDs and generations
-without padding. The suffix selects the extension in both directions.
-
-| Manifest in the run root | File for each listed walker |
-|---|---|
-| `confout.manifest` or `confout.manifest.previous` | `<folder>/confout_<id>.g<generation>[.h5]` |
-| `confin.manifest` | `<folder>/confin_<id>.g<generation>[.h5]` |
-| `replaced.confin.manifest` | `<folder>/replaced.confin_<id>.g<generation>[.h5]` for files set aside. A file shared with the current input keeps the current name. |
-
-During a move, `out_to_in.pending` contains `v2` or `legacy` followed by LF, indicating
-the incoming format. The script keeps an earlier input manifest as `confin.manifest.old`
-until it sets that input aside. For an import from a set, ALF copies the input manifest
-to `confin.manifest.imported`. The scripts require a byte match with this receipt before
-replacing the set with plain output.
+without padding. For the current manifest and both backups the path is
+`<folder>/confout_<id>.g<generation>[.h5]`. The suffix selects the extension.
 
 **Digest.** Use 64-bit FNV-1a over all file bytes. Start with `h = CBF29CE484222325`. For each
 byte `b`, `h = ((h xor b) * 00000100000001B3) mod 2^64`. Example: the four bytes `41 4C 46 0A`

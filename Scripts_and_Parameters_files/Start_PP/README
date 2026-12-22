@@ -10,7 +10,7 @@ Files
   parameters          example template (lattice-size scan with linked N_Phi and Beta, U scan)
   prepare_sim.py      the generator (needs f90nml: pip install f90nml; pyALF installs it too)
   seeds               one integer seed per MPI rank (needs at least as many lines as ranks)
-  out_to_in_temper.sh moves the checkpoints in Temp_*/ and any manifest in the run root
+  out_to_in_temper.sh moves plain checkpoints in Temp_*/
 
 Usage
   python3 prepare_sim.py [-t TEMPLATE] [-o OUTDIR] [--no-links]
@@ -41,13 +41,11 @@ Worked example: U scan of the Hubbard model, 4 values of U, 2 independent walker
   python3 prepare_sim.py
   #   -> 4 parameter sets written to ./Temp_<i>; mpi_per_parameter_set = 2: run with mpiexec -n 8
   mpiexec -n 8 $ALF_DIR/Prog/ALF.out
-Rank r writes to Temp_<r / mpi_per_parameter_set>/. Before continuing, copy the current
-Start_PP/out_to_in_temper.sh into every existing run root. From there run bash ./out_to_in_temper.sh
-and check that it succeeds before launching ALF. Old scripts can leave a restart set untouched.
-Keep confout.manifest and all files it names together. The script moves them to confin.manifest
-and the corresponding confin_* names. If out_to_in.pending remains, rerun the script.
-ALF refuses a fresh start with confout.manifest but no input. Skipping the move when older input
-exists can repeat bins. Restart sets require the same effective NBin for all parameter sets.
+Rank r writes to Temp_<r / mpi_per_parameter_set>/. If confout.manifest is present, run ALF
+again from this root to continue all parameter sets together. Keep the manifest, its .start and
+.previous copies and their numbered files in place. Use a new folder for a fresh simulation.
+Restart sets require the same effective NBin for all parameter sets. With plain checkpoints
+run bash ./out_to_in_temper.sh from the root before continuing.
 The example template as shipped scans L = 4, 6, 8 (with N_Phi = L^2/2 and Beta = L linked to L1) times
 7 values of U: 21 sets.
 
@@ -61,7 +59,7 @@ On Helma (NHR@FAU), CPU nodes
   Build:   . ./configure.sh HELMA PP NO-INTERACTIVE && make -j8     (ifx, Intel MPI, MKL)
   Job:     copy ../JobfileHelma.sh into the run directory and set the ##...## fields with
            ##Nnodes## * ##NtaskPnode## = (number of Temp_<i>) * mpi_per_parameter_set. The job file runs
-           out_to_in_temper.sh if it is in the run directory (PP uses Temp_<i>/confout_*).
+           out_to_in_temper.sh for plain checkpoints and skips it for published sets.
   Restart: the job stops if the script fails or is missing when there is output to move.
            NBin counts bins for this invocation. ALF appends the measurements.
   python3 on the login node: pip install --user f90nml (or use the pyALF environment).

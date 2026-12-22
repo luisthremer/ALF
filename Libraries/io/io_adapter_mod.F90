@@ -62,13 +62,19 @@
       public :: io_hdf5_bin_keep, io_hdf5_bin_undo
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
-      public :: Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
-      public :: Restart_h5_calls, Restart_h5_real_failure
+      public :: Restart_header_hdf5, Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5
+      public :: Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
       public :: Restart_h5_written
 #endif
 
       Interface
+         !> @brief Read owner, progress and generator before model setup.
+         Module Subroutine Restart_header_hdf5(path,record,ok)
+           Character(*), intent(in) :: path
+           Type(restart_record_t), intent(out) :: record
+           Logical, intent(out) :: ok
+         End Subroutine Restart_header_hdf5
          Module Subroutine Restart_read_hdf5(path,target,record,ok)
            Character(*), intent(in) :: path
            Type(restart_target_t), intent(in) :: target

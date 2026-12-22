@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#373: whole ALF.out runs with rng = "philox".
 usage: restart_philox.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
-A split run (2 bins, out_to_in.sh, 2 bins) must end in the same set as 4 bins at once: fields, key, counter,
+A split run (2 bins, restart, 2 bins) must end in the same set as 4 bins at once: fields, key, counter,
 spare Gaussian, position, caches and counts; and write the same measurements."""
 import argparse, math, os, re, shutil, struct, subprocess as sp, sys, tempfile
 from pathlib import Path
@@ -116,13 +116,13 @@ def shift(d):
     p = sp.run(['bash', OUT_TO_IN], cwd=d, capture_output=True, text=True, timeout=60)
     if p.returncode: raise Failed(f'{d.name}: out_to_in rc={p.returncode}: {p.stdout}{p.stderr}'[-700:])
 
-def manifest(d):
-    lines = (d / 'confout.manifest').read_text().splitlines()
+def manifest(d, name='confout.manifest'):
+    lines = (d / name).read_text().splitlines()
     if lines[0] != 'ALF-restart-manifest 1' or lines[-1] != 'end': raise Failed(f'{d.name}: manifest is not complete')
     return [dict(zip('tag group id g folder suffix length digest bins sweeps equal tau'.split(), l.split())) for l in lines[1:-1]]
 
-def named(d):
-    return [d / o['folder'] / f"confout_{o['id']}.g{o['g']}{'.h5' if o['suffix'] == 'h5' else ''}" for o in manifest(d)]
+def named(d, name='confout.manifest'):
+    return [d / o['folder'] / f"confout_{o['id']}.g{o['g']}{'.h5' if o['suffix'] == 'h5' else ''}" for o in manifest(d, name)]
 
 def content(path):
     """Everything in a record but the generation: fields, stream state and position, cache, counts."""
@@ -175,7 +175,6 @@ def split(name, setup, second=None, half=2):
     """2 half bins at once against half + half; second: the setup of the second half, if it differs."""
     whole = setup.write(TMP / f'{name}_whole', 2 * half); ok(whole)
     part = setup.write(TMP / f'{name}_split', half); ok(part)
-    shift(part)
     if second is not None: second.write(part, half)
     ok(part)
     if 'input=v2' not in (part / FOLDERS[-1] / 'info').read_text(): return [f'{name}: the second half did not read a set']
@@ -202,39 +201,41 @@ def t_before_setup():
         for folder in FOLDERS: (d / folder / '.alf_dir_probe').write_text('kept')
     else:
         (d / 'Coulomb_Rep').unlink()
-    before = snapshot(d)
-    rc, out = run(d)
-    if rc in (0, None) or 'confout.manifest' not in out: return [f'before setup: rc={rc}: {out[-500:]}']
-    return [] if snapshot(d) == before else ['setup wrote files before refusing the published set']
+    bad = []
+    for case in ('damaged', 'missing', 'changed', 'owners', 'conflict'):
+        copy = TMP / f'before_{case}'
+        shutil.copytree(d, copy)
+        path = named(copy)[-1]
+        if case == 'missing': path.unlink()
+        if case == 'changed': path.write_bytes(path.read_bytes() + b'x')
+        if case in ('damaged', 'owners'):
+            m = copy / 'confout.manifest'
+            lines = m.read_text().splitlines()
+            m.write_text('' if case == 'damaged' else '\n'.join(lines[:-1] + lines[-2:]) + '\n')
+        if case == 'conflict':
+            for acc in copy.rglob('acceleration'): acc.write_text('&ACCEL\nrng = "fortran"\n/\n')
+        before = snapshot(copy)
+        rc, out = run(copy)
+        if rc in (0, None) or 'confout.manifest' not in out: bad.append(f'{case} before setup: rc={rc}: {out[-500:]}')
+        if snapshot(copy) != before: bad.append(f'{case}: setup wrote files before refusing the published set')
+    return bad
 
 def t_old_script():
-    """A legacy script succeeds but moves nothing. Follow ALF's advice from the run root."""
+    """Both scripts leave the set untouched. Explicit and default RNG choices continue it."""
     d = Setup().write(TMP / 'old_script', 1); ok(d)
+    before = snapshot(d)
     p = sp.run(['bash', '-c', OLD_OUT_TO_IN_TEMPER if a.sets else OLD_OUT_TO_IN],
                cwd=d, capture_output=True, text=True, timeout=60)
-    if p.returncode or list(d.rglob('confin*')): return [f'old script: rc={p.returncode} {p.stderr[-300:]}']
-    script = {None: 'Start/out_to_in.sh', 'tempering': 'Start_Tempering/out_to_in_temper.sh',
-              'parallel_params': 'Start_PP/out_to_in_temper.sh'}[a.sets]
-    command = f'bash "$ALF_DIR/Scripts_and_Parameters_files/{script}"'
-    bad = []
-    for mode, rng, switch in [('original', 'philox', '.false.'), ('default', 'auto', '.false.'), ('import', 'auto', '.true.')]:
-        setup = Setup(var=f'Restart_import_configuration = {switch}')
+    if p.returncode or snapshot(d) != before: return [f'old script: rc={p.returncode} {p.stderr[-300:]}']
+    before = snapshot(d)
+    shift(d)
+    if snapshot(d) != before: return ['script changed a restart set']
+    for rng in ('philox', 'auto'):
+        setup = Setup()
         setup.rng = f'rng = "{rng}"\n'
         setup.write(d, 1)
-        before = snapshot(d)
-        rc, out = run(d)
-        if (rc in (0, None) or command not in out.splitlines()
-                or any(t not in out for t in ('confout.manifest', 'rng="auto"', 'Restart_import_configuration=.false.'))):
-            bad.append(f'{mode}: rc={rc} or missing recovery instructions: {out[-600:]}')
-        if snapshot(d) != before: return bad + [f'{mode}: refusal changed files or left RUNNING']
-    if bad: return bad
-    env = dict(os.environ, ALF_DIR=str(Path(OUT_TO_IN).resolve().parents[2]))
-    p = sp.run(['bash', '-ec', command], cwd=d, env=env, capture_output=True, text=True, timeout=60)
-    if p.returncode: return [f'{command}: rc={p.returncode} {p.stderr[-300:]}']
-    setup.var = 'Restart_import_configuration = .false.'
-    setup.write(d, 1)
-    ok(d)
-    whole = Setup().write(TMP / 'old_script_whole', 2); ok(whole)
+        ok(d)
+    whole = Setup().write(TMP / 'old_script_whole', 3); ok(whole)
     return compare(d, whole, 'old script')
 
 def refused(name, setup, word):
@@ -323,7 +324,8 @@ def imported(d, source, name, seeds):
     edit = (d / 'parameters').read_text().replace('NBin = 1', 'NBin = 1, Restart_import_configuration = .true.')
     (d / 'parameters').write_text(edit)
     (d / 'seeds').write_text(''.join(f'{s}\n' for s in seeds))
-    for f in source.glob('confin*'): shutil.copy(f, d / f.name)
+    for f, owner in zip(named(source), manifest(source)):
+        shutil.copy(f, d / (f"confin_{owner['id']}" + ('.h5' if owner['suffix'] == 'h5' else '')))
 
 def refused_import(d, name):
     before = snapshot(d)
@@ -350,12 +352,80 @@ def t_import():
     d = TMP / 'import_new'; imported(d, source, 'new', [s + 1 for s in SEEDS])
     rc, out = run(d, exe=SEED_TOOL)
     if rc != 0: raise Failed(f'import: rc={rc}: ' + out[-600:])
+    # A published set supersedes the plain input of this import, even if a script runs.
+    continued = TMP / 'import_continue'
+    shutil.copytree(d, continued)
+    for rng in ('philox', 'auto', 'fortran'):
+        (continued / 'acceleration').write_text(f'&ACCEL\nrng = "{rng}"\n/\n')
+        before = snapshot(continued)
+        rc, out = run(continued)
+        if (rc in (0, None) or 'Restart_import_configuration=.false.' not in out or 'new folder' not in out
+                or snapshot(continued) != before): bad.append(f'import again {rng}: rc={rc} {out[-400:]}')
+    clean = TMP / 'import_clean'
+    shutil.copytree(d, clean)
+    for f in clean.glob('confin_*'): f.unlink()
+    for part in (clean, continued):
+        setup = WALKERS(2)
+        setup.rng = 'rng = "auto"\n'
+        setup.write(part, 1)
+        (part / 'seeds').unlink()
+        if part == continued: shift(part)
+        ok(part)
+    bad += compare(continued, clean, 'after import')
     if a.h5tool: return bad
     if [read_field(f) for f in named(d)] != fields: bad.append('import: other fields than the source')
     for path, owner in zip(named(d), manifest(d)):
         lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
         if lines['rng/position'] != '0': bad.append(f'import: {path.name} at position {lines["rng/position"]}')
         if [owner[k] for k in ('bins', 'sweeps')] != ['0', '0']: bad.append(f'import: counts {owner}')
+    return bad
+
+def t_plain_import():
+    """Import actual plain Fortran output into Philox. Restart with the old inputs still present."""
+    setup = Setup()
+    setup.rng = ''
+    source = setup.write(TMP / 'plain_source', 1)
+    rc, out = run(source)
+    if rc != 0 or 'effective=fortran' not in (source / 'info').read_text() or (source / 'confout.manifest').exists():
+        return [f'plain source: rc={rc}: {out[-500:]}']
+    shift(source)
+    parts = []
+    for name, bins in (('part', 1), ('whole', 2)):
+        d = Setup(var='Restart_import_configuration = .true.').write(TMP / f'plain_{name}', bins)
+        for f in source.glob('confin_*'): shutil.copy(f, d)
+        (d / 'seeds').write_text(''.join(f'{s + 1}\n' for s in SEEDS))
+        ok(d)
+        parts.append(d)
+    d, whole = parts
+    before = snapshot(d)
+    rc, out = run(d)
+    if rc in (0, None) or 'Restart_import_configuration=.false.' not in out or 'new folder' not in out or snapshot(d) != before:
+        return [f'plain import repeated: rc={rc}: {out[-500:]}']
+    setup.write(d, 1)
+    (d / 'seeds').unlink()
+    shift(d); ok(d)
+    return compare(d, whole, 'plain import')
+
+def t_redistribute():
+    """Four streams keep their identities when the walker count per rank changes."""
+    source = WALKERS(2).write(TMP / 'redistribute', 1)
+    ok(source)
+    whole = WALKERS(2).write(TMP / 'redistribute_whole', 2)
+    ok(whole)
+    want = [content(f) for f in named(whole)]
+    bad = []
+    for ranks in (1, 3, 4):
+        d = TMP / f'ranks_{ranks}'
+        shutil.copytree(source, d)
+        WALKERS(4 // ranks).write(d, 1)
+        (d / 'seeds').unlink()
+        if ranks == 3:
+            before = snapshot(d)
+            rc, out = run(d, ranks=ranks)
+            if rc in (0, None) or 'exactly the walkers' not in out or snapshot(d) != before: bad.append('accepted three walkers')
+        else:
+            ok(d, ranks=ranks)
+            if [content(f) for f in named(d)] != want: bad.append(f'redistribution to {ranks} ranks changed walker state')
     return bad
 
 def t_queued():
@@ -437,11 +507,10 @@ def t_spare():
     for n in ('langevin', 'hmc'):
         name = f'spare_{n}'
         bad += split(name, Setup(CONTINUOUS[n], continuous=True, odd=True), half=1)
-        if a.h5tool: continue
-        # the set after the first half, kept as confin by the second
-        records = [p.read_text() for p in (TMP / f'{name}_split').glob('confin_*.g*')]
-        left += sum('rng/has_spare 1' in r for r in records)
-    if not a.h5tool and not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
+        for path in named(TMP / f'{name}_split', 'confout.manifest.start'):
+            if a.h5tool: left += h5mini.values(path, 'rng/has_spare')[1][0]
+            else: left += 'rng/has_spare 1' in path.read_text()
+    if not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
     return bad
 
 def stream_state(path):
@@ -522,7 +591,8 @@ elif a.device:
 else:
     TESTS = [('fresh_blocks', t_fresh_blocks), ('import', t_import), ('conflict', t_conflict), ('queued', t_queued)]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *SECOND[n])) for n in SECOND]
-    TESTS.append(('spare', t_spare))
+    TESTS += [('spare', t_spare), ('plain_import', t_plain_import)]
+    if a.mpiexec: TESTS.append(('redistribute', t_redistribute))
 if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_before_setup)]
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]

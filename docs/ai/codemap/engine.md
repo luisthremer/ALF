@@ -18,9 +18,11 @@ USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, Group_Comm), Fields_mod 
 Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
 
 ### init/qmc_init_mod.F90 — start and end of a run (ALF#9)
-- `QMC_init(walkers, NBin_eff)`: MPI_INIT, RUNNING lock (`Claim_run_directory`), tempering checks, group
-  communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
-  §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
+- `QMC_init(walkers, NBin_eff)` starts MPI, checks the lock and selects the restart input.
+  With a published set it defers `Claim_run_directory` and `Tempering_probe` until after
+  `Set_up_groups`, parameter and acceleration input, and `Set_preflight`. Plain runs claim the
+  folder before group setup. Both paths initialise shared memory before model setup.
+  Module state includes `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
 - `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Lowrank_finalize, Clear_Ham_state,
   shared memory, Control_Print, Write_info_end, RUNNING removed, MPI_FINALIZE.
 
@@ -314,6 +316,7 @@ USEs: Hamiltonian_main, UDV_State_mod, Control, Hop_mod, Operator_mod, wrapur/wr
 ```
 main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_init since ALF#9, line numbers are from before)
 ├─ read_and_broadcast_QMC_var_and_ham_name            main:281  (QMC_runtime_var:917; reads VAR_QMC, VAR_HAM_NAME)
+├─ Setup_accel → [published set] Set_preflight → Claim_run_directory → Tempering_probe
 ├─ qmc_setup_mod:Setup_model(N_op)                    main:284  → ham%Ham_set, Setup_flavor_map, Hop_mod_init
 ├─ apply_CPU_MAX_policy                               main:287
 ├─ qmc_setup_mod:Setup_walker_fields                    → Setup_fields, Fields_in
@@ -538,7 +541,9 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   fresh start or restart is checked before distribution.
 - `Setup_walker_fields` checks the inventory and stages the input for every local walker before
   `Setup_fields` installs anything. Plain files go through `Validate_field_input` and `Stage_field_input`.
-  For a restart set, `Set_read_record` checks each manifest entry and reads its fields, cache and stream.
+  With `confout.manifest`, `QMC_init` calls `Set_preflight` before claiming the directory, probing
+  parameter folders or setting up the model. `Set_read_record` then checks the layout and reads fields,
+  cache and stream directly from the published generation. Plain inputs are ignored (ADR 0015).
   At bin end `Fields_out` writes plain checkpoints or `Set_publish_walkers` publishes the complete
   [restart set](../DESIGN.md#version-2-restart-record). Philox runs always write sets.
 - For Fortran, `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields

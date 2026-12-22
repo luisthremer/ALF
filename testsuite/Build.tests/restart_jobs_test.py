@@ -30,9 +30,11 @@ class RestartJobs(unittest.TestCase):
         cases = [(PLAIN, None, 0, True), (PLAIN, "confout_0", 0, True),
                  (TEMPER, "Temp_0/confout_1.h5", 0, True),
                  (None, None, 0, True), (None, "confin_0", 0, True),
-                 (None, "confout_0", 0, False), (None, "confout.manifest", 0, False),
-                 (None, "Temp_0/confout_2.g1.h5", 0, False),
-                 (None, "out_to_in.pending", 0, False), (None, "confout.log", 0, True),
+                 (None, "confout_0", 0, False), (None, "confout.manifest", 0, True),
+                 (None, "Temp_0/confout_2.g1.h5", 0, True),
+                 (None, "confout.manifest", 7, True, PLAIN, TEMPER),
+                 (None, "dangling", 7, True, PLAIN),
+                 (None, "confout_1.g5", 0, True), (None, "confout.log", 0, True),
                  (None, "confout_0.h5.tmp.123", 0, True),
                  (PLAIN, "confout_0", 7, False), (TEMPER, None, 8, False),
                  (TEMPER, "Temp_0/confout_0", 0, True, PLAIN),
@@ -51,7 +53,10 @@ mpiexec() { echo launch >> trace; }
                             tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
                         (root / "job.sh").write_text(job)
-                        if output:
+                        if output == "dangling":
+                            (root / "confout.manifest").symlink_to("missing")
+                            (root / "confout_0").touch()
+                        elif output:
                             path = root / output
                             path.parent.mkdir(exist_ok=True)
                             path.touch()
@@ -139,7 +144,11 @@ mpiexec() { echo launch >> trace; }
                 (root / name / "Temp_0").mkdir(parents=True)
                 (root / name / "job.sh").write_text("DIR_R Name_R\n")
                 for script in scripts: (root / name / script).write_text(f"echo {script} >> ../trace\n")
-                if output: (root / name / output).touch()
+                if output == "dangling":
+                    (root / name / "confout.manifest").symlink_to("missing")
+                    (root / name / "confout_0").touch()
+                elif output:
+                    (root / name / output).touch()
             return prepare
 
         def no_parameters(root):
@@ -148,6 +157,10 @@ mpiexec() { echo launch >> trace; }
 
         self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER])), (0, [TEMPER, "submit Lx1"]))
         self.assertEqual(self.sims(entry, folder([PLAIN], "Temp_0/confout_0")), (1, []))
+        for name_of_output in ("confout.manifest", "Temp_0/confout_0.g2.h5", "confout_0.g2"):
+            self.assertEqual(self.sims(entry, folder([], name_of_output)), (0, ["submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN, TEMPER], "confout.manifest")), (0, ["submit Lx1"]))
+        self.assertEqual(self.sims(entry, folder([PLAIN], "dangling")), (0, ["submit Lx1"]))
         self.assertEqual(self.sims(entry, no_parameters), (1, []))
 
 
