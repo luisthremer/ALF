@@ -215,10 +215,22 @@ def t_generation():
         for which in ('confout.manifest', 'confout.manifest.previous'):
             d = segment(f'damaged_{what}_{which}', 'sequential_seeded', 1); ok(d)
             (d / which).write_text(content_)
-            before = sorted((f.name, f.read_bytes()) for f in d.glob('conf*'))
+            # Refused at the start: no bin reaches the measurement files either.
+            before = snapshot(d)
             rc, out = run(d)
             if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{what} {which}: rc={rc} {out[-300:]}')
-            if sorted((f.name, f.read_bytes()) for f in d.glob('conf*')) != before: bad.append(f'{what} {which}: files changed')
+            if snapshot(d) != before: bad.append(f'{what} {which}: files changed')
+    # A new Philox run publishes sets too. A run that writes plain checkpoints never reads these files.
+    for name, generator in (('damaged_philox', True), ('damaged_legacy', False)):
+        d = folder(name, 'sequential')
+        if generator: philox(d)
+        (d / 'confout.manifest').write_text('')
+        before = snapshot(d)
+        rc, out = run(d)
+        if generator:
+            if rc in (0, None) or 'damaged or empty' not in out: bad.append(f'{name}: rc={rc} {out[-300:]}')
+            if snapshot(d) != before: bad.append(f'{name}: files changed')
+        elif rc != 0 or (d / 'confout.manifest').read_text() != '': bad.append(f'{name}: rc={rc} {out[-300:]}')
     return bad
 
 def t_full_library():
@@ -239,6 +251,40 @@ def t_full_library():
                 if p.returncode or not size: bad.append(f'probe {way}: rc={p.returncode}, {size} bytes without a fault')
             elif 'ALF_FULL fired' not in p.stderr: bad.append(f'probe {way}: the fault did not fire')
             elif p.returncode != 1 or size: bad.append(f'probe {way}: rc={p.returncode}, {size} bytes on a full disk')
+        for fault, want in (('ALF_SHORT', b'01234'), ('ALF_GARBLE', b'0123456780')):
+            env = dict(os.environ, LD_PRELOAD=kill_library(), **{fault: f'probe_{way}'})
+            p = sp.run([str(probe), way, str(target)], env=env, capture_output=True, text=True, timeout=60)
+            if f'{fault} fired' not in p.stderr: bad.append(f'probe {way} {fault}: the fault did not fire')
+            elif p.returncode or target.read_bytes() != want:
+                bad.append(f'probe {way} {fault}: rc={p.returncode}, {target.read_bytes()!r}')
+    return bad
+
+def t_damaged_write():
+    """A file that is written in part, or wrongly, without any call failing: it is read back, nothing is published."""
+    if sys.platform == 'darwin': return []
+    bad = []
+    for fault in ('ALF_SHORT', 'ALF_GARBLE'):
+        for name in ('set', 'manifest', 'previous', 'step'):
+            # A changed byte of an HDF5 file need not be one that holds anything.
+            if H5 and name == 'set' and fault == 'ALF_GARBLE': continue
+            tag = f'{fault[4:].lower()}_{name}'
+            if name == 'step':
+                d = folder(tag, 'langevin')
+                target, published, word = 'Langevin_step_0.tmp', None, 'cannot write'
+            else:
+                d = segment(tag, 'sequential_seeded', 2)
+                one = segment(f'{tag}_one', 'sequential_seeded', 1); ok(one)
+                for f in one.glob('confout*'): shutil.copy(f, d / f.name)
+                g = int(manifest(d)[0]['g']) + 1
+                target = {'set': f'.g{g}{H5}', 'manifest': 'confout.manifest.tmp',
+                          'previous': 'confout.manifest.previous.tmp'}[name]
+                published, word = (d / 'confout.manifest').read_bytes(), 'ERROR: restart set'
+            rc, out = run(d, env={'LD_PRELOAD': kill_library(), fault: target})
+            if f'{fault} fired' not in out: bad.append(f'{tag}: the fault did not fire')
+            if rc in (0, None) or word not in out: bad.append(f'{tag}: rc={rc}: {out[-400:]}')
+            if published is not None:
+                if (d / 'confout.manifest').read_bytes() != published: bad.append(f'{tag}: confout.manifest changed')
+                bad += all_named(d, tag)
     return bad
 
 def t_full_disk():
@@ -344,6 +390,14 @@ def count(field, value):
         (d / 'confin.manifest').write_text('\n'.join(lines) + '\n')
     return change
 
+def suffix_of(field, extra):
+    """Append to a field of the last owner line of confin.manifest."""
+    def change(d):
+        lines = (d / 'confin.manifest').read_text().splitlines()
+        words = lines[-2].split(); words[field] += extra; lines[-2] = ' '.join(words)
+        (d / 'confin.manifest').write_text('\n'.join(lines) + '\n')
+    return change
+
 def t_counter_checks():
     """Counters no schedule can give are refused before anything is read further."""
     BINS, SWEEPS, EQUAL, TAU = 8, 9, 10, 11
@@ -356,11 +410,13 @@ def t_counter_checks():
     bad += refused('bins_over_sweeps', both(count(BINS, 2), count(SWEEPS, 1)), 'impossible counters')
     bad += refused('negative', count(EQUAL, -1), 'impossible counters')
     # bins is lowered too, so that only the rule named here is broken.
-    bad += refused('no_sweeps', both(count(BINS, 0), count(SWEEPS, 0), count(EQUAL, 4)), 'impossible counters')
+    bad += refused('no_sweeps', both(count(BINS, 0), count(SWEEPS, 0), count(EQUAL, 4), count(TAU, 0)), 'impossible counters')
     bad += refused('tau_over', both(count(BINS, 2), count(SWEEPS, 2), count(TAU, 5)), 'impossible counters')
     bad += refused('digest_tail', lambda d: (d / 'confin.manifest').write_text(
         re.sub(r'( [0-9A-F]{16})', r'\1ZZ', (d / 'confin.manifest').read_text())), 'damaged or incomplete')
     bad += refused('folder_form', count(4, './.'), 'does not describe one complete set')
+    # A list-directed read takes "6,9" for 6: only digits are accepted.
+    bad += refused('not_digits', suffix_of(SWEEPS, ',9'), 'damaged or incomplete')
     return bad
 
 # Every place that measures: (parameters after NSweep, VAR_Model_Generic addition)
@@ -621,6 +677,7 @@ def t_script_and_alf():
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
+          ('damaged_write', t_damaged_write),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('miscount', t_miscount), ('kills', t_kills),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 

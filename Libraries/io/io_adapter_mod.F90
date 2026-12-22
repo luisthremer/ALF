@@ -154,10 +154,10 @@
 
 #if defined(HDF5)
       !> What the current bin of all observables changed in the data files, in this order, so that it can be taken
-      !> back: a dataset and its number of bins before, or (bins = -1) a group created for this bin.
+      !> back: a dataset and its number of bins before, or (old_bins = -1) a group created for this bin.
       Type appended_t
-         Character (len=64) :: file, path
-         Integer(HSIZE_T) :: bins
+         Character (len=64) :: in_file, object_path
+         Integer(HSIZE_T) :: old_bins
       End Type appended_t
       Type(appended_t), allocatable, save :: journal(:)
       Integer, save :: n_journal = 0
@@ -245,13 +245,13 @@
         Integer :: rank, hdferr, closeerr
 
         Set_back = .false.
-        CALL h5fopen_f (trim(entry%file), H5F_ACC_RDWR_F, file_id, hdferr)
+        CALL h5fopen_f (trim(entry%in_file), H5F_ACC_RDWR_F, file_id, hdferr)
         If (hdferr /= 0) return
-        If (entry%bins < 0) then
-           CALL h5ldelete_f(file_id, trim(entry%path), hdferr)
+        If (entry%old_bins < 0) then
+           CALL h5ldelete_f(file_id, trim(entry%object_path), hdferr)
            Set_back = hdferr == 0
         Else
-           CALL h5dopen_f(file_id, trim(entry%path), dset_id, hdferr)
+           CALL h5dopen_f(file_id, trim(entry%object_path), dset_id, hdferr)
            If (hdferr == 0) then
               CALL h5dget_space_f(dset_id, space, hdferr)
               If (hdferr == 0) CALL h5sget_simple_extent_ndims_f(space, rank, hdferr)
@@ -260,8 +260,8 @@
                  CALL h5sget_simple_extent_dims_f(space, dims, maxdims, hdferr)
                  Set_back = hdferr >= 0
                  ! A dataset that did not grow is left alone.
-                 If (Set_back .and. dims(rank) /= entry%bins) then
-                    dims(rank) = entry%bins
+                 If (Set_back .and. dims(rank) /= entry%old_bins) then
+                    dims(rank) = entry%old_bins
                     CALL h5dset_extent_f(dset_id, dims, hdferr)
                     Set_back = hdferr == 0
                  Endif
@@ -292,12 +292,12 @@
 
         Do i = n_journal, 1, -1
            If (Set_back(journal(i))) cycle
-           If (journal(i)%bins < 0) then
-              write(error_unit,'(5A)') 'ERROR: ', trim(journal(i)%file), ': remove the group ', trim(journal(i)%path), &
+           If (journal(i)%old_bins < 0) then
+              write(error_unit,'(5A)') 'ERROR: ', trim(journal(i)%in_file), ': remove the group ', trim(journal(i)%object_path), &
                    & ' by hand; it could not be removed.'
            Else
-              write(error_unit,'(5A,I0,A)') 'ERROR: ', trim(journal(i)%file), ': cut ', trim(journal(i)%path), ' to ', &
-                   & journal(i)%bins, ' bins by hand; it could not be set back.'
+              write(error_unit,'(5A,I0,A)') 'ERROR: ', trim(journal(i)%in_file), ': cut ', trim(journal(i)%object_path), ' to ', &
+                   & journal(i)%old_bins, ' bins by hand; it could not be set back.'
            Endif
         Enddo
         n_journal = 0

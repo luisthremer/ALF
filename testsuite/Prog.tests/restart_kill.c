@@ -10,6 +10,8 @@
      remove       before remove of a path ending so
    Linux only: ALF_FULL = <end of the path>, such a file is on a full disk, however the runtime writes it: write,
    pwrite and writev fail; fwrite, fputc and fputs report success and lose the data, and fflush and fclose fail;
+   Linux only: ALF_SHORT / ALF_GARBLE = <end of the path>, after the close of a written file it holds only its first
+   half / one digit is another one, so that it still reads (the last of the line rng/words, else of the file), and no call reports it, however the runtime writes;
    ALF_TRACE = <file>, one line per fsync, rename and remove. */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -22,6 +24,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio_ext.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #endif
 
@@ -113,6 +116,63 @@ static int full(int fd)
 
 static int full_stream(FILE *f) { return f && __fwritable(f) && full(fileno(f)); }
 
+/* What damage the written file behind fd is to get at its close: 0 none, 's' cut, 'g' one byte changed. */
+static int damage_of(int fd, char *path, size_t size)
+{
+    static const char *const env[2] = { "ALF_SHORT", "ALF_GARBLE" };
+    int i, mode;
+    size_t m, l;
+
+    if (fd <= 2 || (!getenv(env[0]) && !getenv(env[1]))) return 0;
+    mode = fcntl(fd, F_GETFL);
+    if (mode < 0 || (mode & O_ACCMODE) == O_RDONLY || !path_of(fd, path, size)) return 0;
+    l = strlen(path);
+    for (i = 0; i < 2; i++) {
+        const char *want = getenv(env[i]);
+        if (want && l >= (m = strlen(want)) && !strcmp(path + l - m, want)) return i ? 'g' : 's';
+    }
+    return 0;
+}
+
+static int real_close(int fd)
+{
+    REAL(close);
+    return real(fd);
+}
+
+static void damage(const char *path, int how)
+{
+    static char all[1 << 16];
+    struct stat now;
+    const char *line, *stop;
+    ssize_t n;
+    int fd = open(path, O_RDWR);
+
+    if (fd < 0) return;
+    if (!fstat(fd, &now) && now.st_size > 1) {
+        if (how == 's' && !ftruncate(fd, now.st_size / 2)) fprintf(stderr, "ALF_SHORT fired: %s\n", path);
+        if (how == 'g' && (n = pread(fd, all, sizeof all - 1, 0)) > 0) {
+            all[n] = 0;
+            line = strstr(all, "\nrng/words ");
+            stop = line ? line + 1 + strcspn(line + 1, "\n") : all + n;
+            while (stop > all && (stop[-1] < '0' || stop[-1] > '9')) stop--;
+            if (stop > all) {
+                char digit = (char)('0' + (stop[-1] - '0' + 1) % 10);
+                if (pwrite(fd, &digit, 1, stop - 1 - all) == 1) fprintf(stderr, "ALF_GARBLE fired: %s\n", path);
+            }
+        }
+    }
+    real_close(fd);
+}
+
+int close(int fd)
+{
+    char path[4096];
+    int how = damage_of(fd, path, sizeof path), rc = real_close(fd);
+    if (how) damage(path, how);
+    return rc;
+}
+
 ssize_t write(int fd, const void *data, size_t n)
 {
     REAL(write);
@@ -166,7 +226,14 @@ int fflush(FILE *f)
 int fclose(FILE *f)
 {
     REAL(fclose);
-    if (!full_stream(f)) return real(f);
+    char path[4096];
+    int how, rc;
+    if (!full_stream(f)) {
+        how = f && __fwritable(f) ? damage_of(fileno(f), path, sizeof path) : 0;
+        rc = real(f);
+        if (how) damage(path, how);
+        return rc;
+    }
     __fpurge(f);
     real(f);
     errno = ENOSPC;
