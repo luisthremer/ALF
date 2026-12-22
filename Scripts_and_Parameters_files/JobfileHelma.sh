@@ -63,5 +63,5 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
  # under `Libraries/Modules/` (the library stays there); use its absolute path here, e.g.:
  # export LD_PRELOAD=/absolute/path/to/ALF/Libraries/Modules/libfakeintel.so
 
-bash ./out_to_in.sh
+bash ./out_to_in.sh || exit 1
 mpiexec -n $SLURM_NTASKS ##EXECUTABLE##

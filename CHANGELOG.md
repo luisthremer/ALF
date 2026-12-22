@@ -14,6 +14,11 @@ with the reason: sequential and global-tau MALA, fields of type 4, a Hamiltonian
 itself; in GPU builds continuous fields and updates, also with `gpu_disable`; on the device path also MPI, the
 projector and global moves. `auto` stays the Fortran generator everywhere.
 
+`auto` does not select Philox on any backend; the step from "Fortran everywhere" to a measured choice is
+therefore only partly done. The restart files are described byte by byte in `docs/ai/DESIGN.md`. They do
+not name the run they belong to. `info` and `info_git` are written by every start and are a log of
+attempts, refused ones included.
+
 A configuration-only import into Philox needs a changed `seeds` file. ALF compares only with the run it
 imports from: seeds used anywhere earlier in a chain of imports must not come back, and two imports of one
 source with the same new seeds are the same run, bit for bit.
@@ -22,9 +27,16 @@ source with the same new seeds are the same run, bit for bit.
 
 If a bin could not be appended to `data.h5` the run used to end successfully and to write the next
 checkpoint, so that observables and configuration no longer matched. It now stops with
-`a bin could not be appended to data.h5; no checkpoint is written`. The previous checkpoint is kept;
-`data.h5` may hold a part of the failed bin, so check the number of bins of every observable before
-continuing in the same folder.
+`a bin could not be appended to data.h5; no checkpoint is written`. The previous checkpoint is kept and
+the failed bin is taken back: every dataset of the bin is set back to its old number of bins on all
+ranks. If setting back fails too, the message names file, dataset and the number of bins to cut to. A
+start refuses a `data.h5` with unequal numbers of bins within one observable and names them. Datasets
+must store 8 byte floating point numbers. With `PARALLEL_PARAMS` and legacy checkpoints the failed
+parameter set stops at once and the others finish their bins before the run ends with an error.
+
+Limits, as before and in text and HDF5 alike: a run killed between the append and the checkpoint can
+hold one bin twice after the rerun; HDF5 does not guarantee that a file survives a really full disk,
+only reported failures are handled; an HDF5 build with `-DOBS_LEGACY` does not take text bins back.
 
 ### 2026-12-22 Restart names are checked before a run starts (#373)
 

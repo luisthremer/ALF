@@ -485,5 +485,65 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
   every rank. Keep the previous complete generation recoverable. A failure before replacement
   leaves it selected. After an uncertain replacement report failure and reconcile the committed
   manifest before resuming. Never combine generations or infer completion from individual
-  renames. Refuse publication where these guarantees are unavailable. These requirements for
-  B9–B11 do not enable new files in the current production path.
+  renames. Refuse publication where these guarantees are unavailable.
+
+### Restart set files, byte by byte
+
+Written by `Prog/init/restart_set_mod.F90` and `Prog/init/langevin_step_mod.F90`. All text is ASCII,
+lines end with LF, there are no trailing blanks, and nothing follows the last line. The payload files
+are described under "Text staging" and "HDF5 staging".
+
+**`confout.manifest`** (run root; the replaced one is `confout.manifest.previous`; `out_to_in.sh`
+renames it to `confin.manifest`):
+
+```text
+ALF-restart-manifest 1
+owner <group> <id> <generation> <folder> <suffix> <bytes> <digest> <bins> <sweeps> <equal> <tau>
+end
+```
+
+One `owner` line per walker of the run, fields separated by one blank, in this order:
+
+| Field | Form |
+|---|---|
+| `group`, `id` | parameter group and logical walker ID, decimal without leading zeros |
+| `generation` | publication number, decimal, at least 1; the same on every line |
+| `folder` | `.`, or the parameter set's folder such as `Temp_0` (no blank, no slash at the end) |
+| `suffix` | `-` for a text file, `h5` for HDF5 |
+| `bytes` | size of the file in bytes, decimal |
+| `digest` | 16 hexadecimal digits, upper case, zero-padded |
+| `bins`, `sweeps`, `equal`, `tau` | the walker's completed bins, sweeps, equal-time and time-displaced measurement counts, decimal |
+
+The order of the `owner` lines carries no meaning. The named file is `<folder>/confout_<id>.g<generation>`,
+with `.h5` appended for suffix `h5`; after `out_to_in.sh` it is `confin_<id>.g<generation>[.h5]`.
+
+**Digest**: FNV-1a, 64 bit, over all bytes of the file. Start with `h = CBF29CE484222325`; for each
+byte `b`, `h = ((h xor b) * 00000100000001B3) mod 2^64`. Example: the four bytes `41 4C 46 0A`
+(`ALF` and LF) give, after each byte, `AF63FC4C860222EC`, `09085607B5A0D5E0`, `F9FFD519A04B0912`,
+`18C0328B5F8073C8`. A manifest naming such a file (not a valid checkpoint, only an example for the
+digest) reads:
+
+```text
+ALF-restart-manifest 1
+owner 0 0 1 . - 4 18C0328B5F8073C8 1 1 1 0
+end
+```
+
+The manifest holds no identity of the run: files of two runs with the same owners and generations are
+told apart only by size and digest.
+
+**`Langevin_step_<id>`** (in the walker's folder; Langevin runs only; 127 bytes):
+
+```text
+ALF-Langevin-step 1
+start <digest> <step>
+checkpoint <digest> <step>
+end
+```
+
+`<digest>` has 16 characters: the digest, as above, of the `confin` file the run started from
+(`start`) or of the last checkpoint (`checkpoint`); `none` followed by 12 blanks if there is no such
+file. `<step>` is the adaptive step that belongs to it in 25 characters, Fortran format `es25.17e3`
+(one blank, `d.ddddddddddddddddd`, `E`, sign, three digits; for example ` 1.00000000000000006E-001`).
+A continuation takes the step of the `checkpoint` line if its digest is that of `confin`, else of the
+`start` line, else refuses.
