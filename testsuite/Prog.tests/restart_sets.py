@@ -703,6 +703,9 @@ def t_ways_out():
     it has set aside."""
     if not (TMP / 'walkers2_set').exists(): t_owners()
     base = TMP / 'ways'; shutil.copytree(TMP / 'walkers2_set', base)
+    # The script prints its own invocation ($0). Copy it into the run folder and use its absolute path.
+    script = Path(OUT_TO_IN).name
+    shutil.copy(OUT_TO_IN, base / script)
     shift(base)
     for f in base.iterdir():
         if f.name.endswith(('_scal', '_eq', '_tau')) or f.name in ('data.h5', 'info'): f.unlink()
@@ -713,17 +716,23 @@ def t_ways_out():
         if not cmds: bad.append(f'{name}: no commands below "{word}": {out[-600:]}'); return False
         p = sp.run(['bash', '-e', '-c', '\n'.join(cmds)], cwd=d, capture_output=True, text=True, timeout=60)
         if p.returncode: bad.append(f'{name}: {cmds} rc={p.returncode} {p.stderr[-300:]}'); return False
+        if name == 'plain':
+            for f in plain:
+                if (d / f.name.replace('confout', 'confin')).read_bytes() != f.read_bytes():
+                    bad.append(f'{name}: the plain checkpoint {f.name} did not become the input')
+        elif (d / 'confin.manifest').read_bytes() != (base / 'confin.manifest').read_bytes():
+            bad.append(f'{name}: the restart set did not stay the input')
         rc, said = run(d)
         if rc != 0: bad.append(f'{name}: ALF.out after {cmds}: rc={rc} {said[-400:]}'); return False
         return True
 
     for way, word in (('set', 'continue from the set'), ('plain', 'continue from them')):
-        d = TMP / f'way_{way}'; shutil.copytree(base, d)
+        d = TMP / f'way out {way}'; shutil.copytree(base, d)
         for f in plain: shutil.copy(f, d / f.name.replace('confin', 'confout'))
         # A file a user moved away before must survive.
         for f in plain: (d / ('unused.' + f.name.replace('confin', 'confout'))).write_text('kept')
         (d / 'unused.confin.manifest').write_text('kept')
-        rc, out = try_shift(d)
+        rc, out = try_shift(d, (d / script).resolve())
         if rc == 0: bad.append(f'{way}: the script did not refuse'); continue
         if follow(d, way, out, word):
             kept = [f.read_bytes() for f in d.glob('unused.*') if f.read_bytes() == b'kept']
@@ -731,13 +740,13 @@ def t_ways_out():
 
     # Back to a set that was set aside: after plain output replaced it, and after a newer set did.
     for way in ('after_plain', 'after_set'):
-        d = TMP / f'back_{way}'; shutil.copytree(base, d)
+        d = TMP / f'back to {way}'; shutil.copytree(base, d)
         old = (d / 'confin.manifest').read_bytes()
         if way == 'after_plain':
             switch_import(d, True); ok(d); switch_import(d, False)
         else:
             ok(d)
-        rc, out = try_shift(d)
+        rc, out = try_shift(d, (d / script).resolve())
         if rc: bad.append(f'{way}: out_to_in rc={rc} {out[-300:]}'); continue
         if 'next replacement removes it' not in out: bad.append(f'{way}: not told that the next replacement removes it')
         cmds = commands(out, 'go back')
@@ -763,8 +772,8 @@ def t_import():
     if list(d.glob('confout.manifest')) and manifest(d)[0]['bins'] != '1': bad.append('import: published a set')
     return bad
 
-def try_shift(d):
-    p = sp.run(['bash', OUT_TO_IN], cwd=d, capture_output=True, text=True, timeout=60)
+def try_shift(d, script=OUT_TO_IN):
+    p = sp.run(['bash', script], cwd=d, capture_output=True, text=True, timeout=60)
     return p.returncode, p.stdout + p.stderr
 
 def switch_import(d, on):

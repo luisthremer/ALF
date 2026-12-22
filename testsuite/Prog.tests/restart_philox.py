@@ -3,7 +3,7 @@
 usage: restart_philox.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
 A split run (2 bins, out_to_in.sh, 2 bins) must end in the same set as 4 bins at once: fields, key, counter,
 spare Gaussian, position, caches and counts; and write the same measurements."""
-import argparse, os, re, shutil, struct, subprocess as sp, sys, tempfile
+import argparse, math, os, re, shutil, struct, subprocess as sp, sys, tempfile
 from pathlib import Path
 import h5mini
 import proc_run
@@ -19,9 +19,10 @@ a = ap.parse_args()
 EXE, SEED_TOOL, OUT_TO_IN = (os.path.abspath(p) for p in (a.exe, a.seed_tool, a.out_to_in))
 NP = 2 if a.mpiexec else 1
 FOLDERS = ['.']
+RANKS_PER_SET = 2 if a.sets == 'parallel_params' else 1
 if a.sets:
     FOLDERS = ['Temp_0', 'Temp_1']
-    NP = 2 if a.sets == 'tempering' else 4    # ranks per parameter set: 1 and 2
+    NP = len(FOLDERS) * RANKS_PER_SET
 TMP = Path(a.keep or tempfile.mkdtemp(prefix='restart_philox_')); TMP.mkdir(exist_ok=True)
 os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', VECLIB_MAXIMUM_THREADS='1')
 if a.h5tool: os.environ['ALF_H5TOOL'] = a.h5tool
@@ -40,9 +41,10 @@ class Setup:
         self.exchange = exchange    # N_exchange_steps (tempering)
         self.odd = odd              # 27 sites and 9 time slices: an odd number of fields, so a Gaussian is left over
 
-    def write(self, d, bins):
+    def write(self, d, bins, couplings=(4.0, 4.5), hopping=1.0, sweeps=4):
         d.mkdir(exist_ok=True)
         lines = self.rng + self.accel
+        if self.odd: sweeps = 3    # 3 x 243 Gaussians in a bin
         text = f"""&VAR_ham_name
 ham_name = 'Hubbard'
 /
@@ -53,22 +55,22 @@ Lattice_type = 'N_leg_ladder', Model = 'Hubbard', L1 = 4, L2 = 1
 {self.model}Checkerboard = .false., Symm = .true., Dtau = 0.1, Beta = 1.0
 /
 &VAR_Hubbard
-ham_T = 1.0, ham_U = 4.0, Mz = .true., Continuous = {'.true.' if self.continuous else '.false.'}{self.ham}
+ham_T = {hopping}, ham_U = 4.0, Mz = .true., Continuous = {'.true.' if self.continuous else '.false.'}{self.ham}
 /
 &VAR_QMC
-Accel_file = 'acceleration', Nwrap = 5, NSweep = 4, NBin = {bins}, {self.qmc}
+Accel_file = 'acceleration', Nwrap = 5, NSweep = {sweeps}, NBin = {bins}, {self.qmc}
 {self.var}
 /
 """
-        if self.odd: text = text.replace('NSweep = 4', 'NSweep = 3')    # 3 x 243 Gaussians in a bin
         if self.odd: text = text.replace("'N_leg_ladder', Model = 'Hubbard', L1 = 4, L2 = 1", "'Kagome', Model = 'Hubbard', L1 = 3, L2 = 3").replace(
             'Beta = 1.0', 'Beta = 0.9')
-        for i, folder in enumerate(FOLDERS):
+        folders = [f'Temp_{i}' for i in range(len(couplings))] if a.sets else FOLDERS
+        for i, folder in enumerate(folders):
             (d / folder).mkdir(exist_ok=True)
             if a.sets:    # the sets differ in U, so that an exchange is a real decision
-                text_i = text.replace('ham_U = 4.0', f'ham_U = {4.0 + 0.5 * i}') + (
+                text_i = text.replace('ham_U = 4.0', f'ham_U = {couplings[i]}') + (
                     f'&VAR_TEMP\nN_exchange_steps = {self.exchange}, N_Tempering_frequency = 1, '
-                    f'mpi_per_parameter_set = {NP // 2}\n/\n')
+                    f'mpi_per_parameter_set = {RANKS_PER_SET}\n/\n')
             else: text_i = text
             (d / folder / 'parameters').write_text(text_i)
             (d / folder / 'acceleration').write_text(f'&ACCEL\n{lines}/\n')
@@ -97,12 +99,12 @@ class Model(Setup):
         (d / 'seeds').write_text(''.join(f'{s}\n' for s in SEEDS))
         return d
 
-def run(d, timeout=120, exe=EXE):
-    launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
+def run(d, timeout=120, exe=EXE, ranks=NP):
+    launch = a.mpiexec.split() + ['-n', str(ranks)] if a.mpiexec else []
     return proc_run.run(launch + [exe], d, timeout)
 
-def ok(d):
-    rc, out = run(d)
+def ok(d, ranks=NP):
+    rc, out = run(d, ranks=ranks)
     if rc != 0: raise Failed(f'{d.name}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-8:])[-700:])
     info = (d / FOLDERS[-1] / 'info').read_text() if (d / FOLDERS[-1] / 'info').exists() else ''
     if 'effective=philox' not in info: raise Failed(f'{d.name}: info does not say effective=philox')
@@ -248,6 +250,7 @@ def refused(name, setup, word):
 
 def read_field(path):
     """The field values of a set record, in the order of the file: time slice by time slice."""
+    if path.suffix == '.h5': return h5mini.values(path, 'configuration')[1][::2]
     lines = path.read_text().splitlines()
     n = {w[0]: int(w[1]) for w in (l.split() for l in lines) if w and w[0] in ('n_op', 'n_time')}
     start = lines.index('configuration') + 1
@@ -402,6 +405,8 @@ DEVICE['ltau0_width2'] = (device(2, qmc='Sequential = .true., Ltau = 0'), None)
 # The reference of a change of path is the run on the first path.
 PLAIN, UPDATES = 'plain sequential sweeps', 'continuous fields or updates in GPU builds'
 DEVICE_REFUSED = {
+    'propose_s0': (Setup(var='Propose_S0 = .true.'), PLAIN),
+    'non_sequential': (Setup('Sequential = .false., Ltau = 0'), PLAIN),
     'projector': (device(2, model='Projector = .true., Theta = 0.5, '), PLAIN),
     'global_tau': (device(2, var='N_walkers = 4, Global_tau_moves = .true., N_Global_tau = 2'), PLAIN),
     'global_moves': (device(2, var='N_walkers = 4, Global_moves = .true., N_Global = 2'), PLAIN),
@@ -409,6 +414,22 @@ DEVICE_REFUSED = {
     'hmc': (Setup(HMC + ', Ltau = 1', continuous=True), UPDATES),
     'host_langevin': (Setup(LANGEVIN + ', Ltau = 1', continuous=True, accel='gpu_disable = .true.\n'), UPDATES),
 }
+
+def t_individual(scheme):
+    """Individual walkers keep their host streams in all three storage builds."""
+    name = f'individual_{scheme}'
+    accel = f'Sequential_scheme = "{scheme}"\nN_delay = 2\n'
+    bad = split(name, Setup(accel=accel))
+    whole = TMP / f'{name}_whole'
+    for d, starts in ((whole, 1), (TMP / f'{name}_split', 2)):
+        info = (d / 'info').read_text()
+        if info.count(f'GPU {scheme} update:') != starts or info.count('GPU update path: ACTIVE') != starts:
+            bad.append(f'{d.name}: expected {starts} starts of the {scheme} device variant')
+    host = Setup(accel=accel + 'gpu_disable = .true.\n').write(TMP / f'{name}_host', 4)
+    ok(host)
+    if 'GPU path (gpu_state): INACTIVE' not in (host / 'info').read_text():
+        bad.append(f'{name}: host variant did not run')
+    return bad + compare(whole, host, f'{name} against host')
 
 def t_spare():
     """A Gaussian spare left at the checkpoint is used by the continuation, not lost or drawn again."""
@@ -423,22 +444,78 @@ def t_spare():
     if not a.h5tool and not left: bad.append('spare: no checkpoint held a spare, the test tests nothing')
     return bad
 
+def stream_state(path):
+    """The owner key, raw cursor and scalar draw count of one published stream."""
+    if path.suffix == '.h5':
+        def values(name): return tuple(h5mini.values(path, 'rng/' + name)[1])
+    else:
+        lines = dict(l.split(' ', 1) for l in path.read_text().splitlines() if l.startswith('rng/'))
+        def values(name): return tuple(map(int, lines['rng/' + name].split()))
+    return values('key'), values('counter'), values('p')[0], values('position')[0]
+
+def t_exchange_draws():
+    """Four sets distinguish both neighbours. An empty local range leaves only exchange draws after setup."""
+    couplings = (1, 2, 4, 8)
+    # ALF honours the range only with Global_tau_moves enabled. Keep measurements, with zero local or global moves.
+    setup = Setup('Sequential = .true., Ltau = 0, Global_tau_moves = .true., N_Global_tau = 0',
+                  var='Nt_sequential_start = 2, Nt_sequential_end = 1', exchange=1)
+    d = setup.write(TMP / 'exchange_draws', 1, couplings=couplings, hopping=0.0, sweeps=1)
+
+    # At zero hopping the two spin determinants factor by site. All initial fields are +/-1,
+    # so the HS prefactors cancel and (1 + exp(x)) (1 + exp(-x)) = 2 + 2 cosh(x).
+    def weight(group, fields):
+        scale = math.sqrt(0.1 * couplings[group] * (3 - math.sqrt(6)))
+        return math.prod(2 + 2 * math.cosh(scale * sum(fields[i::4])) for i in range(4))
+
+    def reference(group, count):
+        key, start = philox_reference.fresh(SEEDS[3 - group], group, 0)
+        words, counter, p = philox_reference.take_words(key, start, 0, 2 * count)
+        return [philox_reference.uniform(x, y) for x, y in zip(words[::2], words[1::2])], (key, counter, p, count)
+
+    # Four sites x ten slices. Only the configurations move, each stream stays with its group.
+    fields = [[-1 if u > 0.5 else 1 for u in reference(g, 40)[0]] for g in range(4)]
+    bad = []
+    for step in range(1, 5):
+        if step > 1: shift(d)
+        ok(d, ranks=4)
+        # Rank 0 chooses the direction, the odd member of each pair tests acceptance.
+        draws, expected = zip(*(reference(g, 40 if g == 2 else 40 + step) for g in range(4)))
+        direction = -1 if draws[0][-1] > 0.5 else 1
+        for i in (0, 2):
+            j = (i + direction) % 4
+            ratio = (weight(i, fields[j]) * weight(j, fields[i])) / (weight(i, fields[i]) * weight(j, fields[j]))
+            if ratio > draws[j][-1]:
+                fields[i], fields[j] = fields[j], fields[i]
+        records = {int(o['group']): path for o, path in zip(manifest(d), named(d))}
+        if set(records) != set(range(4)): return [f'exchange {step}: groups {sorted(records)}']
+        for g, path in records.items():
+            state = stream_state(path)
+            if state != expected[g]:
+                bad.append(f'exchange {step}, group {g}: stream {state}, expected {expected[g]}')
+            if read_field(path) != fields[g]:
+                bad.append(f'exchange {step}, group {g}: wrong fields after partner and acceptance draws')
+    return bad
+
 def t_exchange():
     """Exchange steps draw from the walkers' streams and survive a split run."""
     bad = split('exchange', Setup(exchange=6))
     plain = Setup().write(TMP / 'no_exchange', 4); ok(plain)
-    positions = lambda d: [l for f in named(d) for l in f.read_text().splitlines() if l.startswith('rng/position')]
-    if not a.h5tool and positions(plain) == positions(TMP / 'exchange_whole'):
-        bad.append('exchange: no stream drew for an exchange')
+    # One rank per set, one partner and one acceptance draw on different ranks per exchange.
+    def positions(d): return [stream_state(f)[-1] for f in named(d)]
+    extra = [x - y for x, y in zip(positions(TMP / 'exchange_whole'), positions(plain))]
+    if extra != [4 * 4 * 6] * 2: bad.append(f'exchange: extra draws {extra}, expected 96 on each rank')
     return bad
 
 if a.sets:
     TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n]))
              for n in ('sequential', 'sequential_ltau0', 'su2', 'langevin', 'hmc', 'mala')]
-    if a.sets == 'tempering': TESTS.append(('exchange', t_exchange))
+    if a.sets == 'tempering': TESTS += [('exchange', t_exchange), ('exchange_draws', t_exchange_draws)]
     TESTS.append(('refused_sequential_mala', lambda: refused('refused_sequential_mala', *REFUSED['sequential_mala'])))
+elif a.device and a.mpiexec:
+    TESTS = [('refused_mpi', lambda: refused('refused_mpi', Setup(), 'Philox on the device path is tested in serial builds only'))]
 elif a.device:
     TESTS = [('queued', t_queued)]
+    TESTS += [(f'individual_{s}', lambda s=s: t_individual(s)) for s in ('delayed', 'submatrix')]
     TESTS += [(f'split_{n}', lambda n=n: split(n, *DEVICE[n])) for n in DEVICE
               if not (a.no_groups and any(s is not None and 'gpu_resident' in s.accel for s in DEVICE[n]))]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *DEVICE_REFUSED[n])) for n in DEVICE_REFUSED]
