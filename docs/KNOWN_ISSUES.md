@@ -940,5 +940,9 @@ Restart sets carry the step in the checkpoint itself.
 Kill, power loss, `SIGXFSZ` or an `MPI_Abort` for another reason between writing the measurements of a
 bin and publishing the checkpoint: the rerun from the kept checkpoint appends that bin again. Older than
 #373, text and HDF5. Continuing directly from `confout.manifest` does not undo an append.
-After a kill check the last bin. Restoring `.previous` or `.start` also leaves later bins in place.
+After a kill check the last bin. Restoring `.previous`, `.start` or `.import` leaves later bins in place.
+A set import refuses existing measurements, including a `data.h5` created before the first bin.
+While `.import` exists, `confout.import.partial` blocks a plain continuation after an interrupted
+checkpoint write. Moving just some walkers over older inputs can otherwise mix bins. This guard
+does not roll back measurements or make ordinary plain checkpoints atomic.
 Restore matching measurement files or move them aside before restarting.

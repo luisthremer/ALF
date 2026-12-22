@@ -543,7 +543,9 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   `Setup_fields` installs anything. Plain files go through `Validate_field_input` and `Stage_field_input`.
   With `confout.manifest`, `QMC_init` calls `Set_preflight` before claiming the directory, probing
   parameter folders or setting up the model. `Set_read_record` then checks the layout and reads fields,
-  cache and stream directly from the published generation. Plain inputs are ignored (ADR 0015).
+  cache and stream directly from the published generation. For an explicit import, `Stage_field_import`
+  takes only fields and `Set_accept` retires the source to `confout.manifest.import` before
+  measurements. Plain checkpoints must be absent for this import (ADR 0015).
   At bin end `Fields_out` writes plain checkpoints or `Set_publish_walkers` publishes the complete
   [restart set](../DESIGN.md#version-2-restart-record). Philox runs always write sets.
 - For Fortran, `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields

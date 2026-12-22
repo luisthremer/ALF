@@ -264,6 +264,7 @@
            return
         Endif
         source%saved%f = record%field
+        source%FILE_info = Tempering_folder(parameter_group)//'info'
         source%imported = .true.
         source%format_version = record%format_version
         source%algorithm = record%rng%algorithm

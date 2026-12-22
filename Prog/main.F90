@@ -118,7 +118,7 @@ Program Main
   Use Control, only: Control_init, make_truncation
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use langevin_step_mod, only: Step_record_begin, Step_record_checkpoint
-  Use restart_set_mod, only: Set_writes_v2, Set_publish_walkers
+  Use restart_set_mod, only: Set_writes_v2, Set_publish_walkers, Set_plain_checkpoint
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
@@ -209,6 +209,7 @@ Program Main
      Call Check_bin_written(bin_lost)
      If (bin_lost) exit
 
+     Call Set_plain_checkpoint(Group_Comm, writing=.true.)
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
         Call Walker_assert_ready(walkers(iw))
@@ -223,6 +224,8 @@ Program Main
      Else If (get_Langevin()) then
         Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
      Endif
+
+     Call Set_plain_checkpoint(Group_Comm, writing=.false.)
 
      ! CPU_MAX: stop before a bin that would not finish in time
      call system_clock(count_bin_end)

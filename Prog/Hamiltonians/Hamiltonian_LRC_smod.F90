@@ -119,6 +119,7 @@
     submodule (Hamiltonian_main) ham_LRC_smod
 
       Use program_variant_mod, only: Tempering_folder
+      Use QMC_runtime_var, only: get_Restart_import_configuration
 
       Use Operator_mod
       Use WaveFunction_mod
@@ -299,7 +300,8 @@
                 enddo
              endif
              close(unit_info)
-             Call LRC_Print(Latt, Latt_unit, list, invlist)
+             ! An import can still fail field or seed validation. Defer this output until Alloc_obs.
+             If (.not.get_Restart_import_configuration()) Call LRC_Print(Latt, Latt_unit, list, invlist)
           Endif
 
 ! #ifdef MPI
@@ -516,6 +518,8 @@
           Character (len=64) ::  Filename
           Character (len=:), allocatable ::  Channel
 
+
+          If (get_Restart_import_configuration() .and. is_root(Group_Comm)) Call LRC_Print(Latt, Latt_unit, list, invlist)
 
           ! Scalar observables
           Allocate ( Obs_scal(4) )

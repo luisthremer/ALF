@@ -318,7 +318,7 @@ Module qmc_setup_mod
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
       ! Restart sets (#373)
-      Logical :: from_set, described
+      Logical :: from_set, resume_set, described
       Integer :: length, input_generation, old_nwrap, walker_nwrap, group_nwrap, info_unit
       Character(:), allocatable :: model_id, cache_id, file
       Type(set_owner_t) :: owner
@@ -359,6 +359,7 @@ Module qmc_setup_mod
       If (n_import/=0 .and. n_import/=comm_world_size() .and. problem=='') &
            & problem = 'Restart_import_configuration differs between parameter sets'
       import = n_import==comm_world_size()
+      resume_set = from_set .and. .not.import
       ! Identities of the Markov chain, before any scheme adjusts the parameters.
       ! Langevin switches HMC and global MALA off later (apply_Langevin_overrides).
       Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC() .and. .not.get_Langevin(), &
@@ -368,11 +369,11 @@ Module qmc_setup_mod
          Call Set_identity(length, model_id, cache_id)
       Else
          Call Set_identity(length, cache=cache_id)
-         If (from_set .and. problem=='') problem = 'cannot continue from a restart set: this Hamiltonian does ' &
+         If (resume_set .and. problem=='') problem = 'cannot continue from a restart set: this Hamiltonian does ' &
               & //'not describe itself'
       Endif
       If (import) then
-         If (problem=='') Call Restart_check_import_folder(parameter_group, &
+         If (.not.from_set .and. problem=='') Call Restart_check_import_folder(parameter_group, &
               & Field_input_present(source(1)), problem)
          ! The new streams come from seeds, as for any fresh start. Collective for one walker per rank.
          Do iw = 1, N_w
@@ -385,13 +386,13 @@ Module qmc_setup_mod
             seed_of(iw) = Seed_in
          Enddo
       Endif
-      ! Runs from a restart set and Philox runs publish sets.
-      philox = Rng_requests_philox() .and. .not.from_set
-      Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
+      ! Only continuations of a set and Philox runs publish sets.
+      philox = Rng_requests_philox() .and. .not.resume_set
+      Call comm_allreduce_sum_i4(merge(1,0,resume_set .or. philox),n_philox,comm_world())
       If (n_philox/=0) Call Check_equal_bins(problem)
       If (n_philox/=0 .and. .not.from_set) Call Set_check_manifests(problem)
       old_nwrap = get_Nwrap()
-      If (from_set .and. described) then
+      If (resume_set .and. described) then
          Do iw = 1, N_w
             owner = inputs(iw)
             file = Set_file(owner)
@@ -437,6 +438,7 @@ Module qmc_setup_mod
       Else If (problem=='') then
          Do iw = 1, N_w
             If (import) then
+               If (from_set) Call Field_input_use_file(source(iw),Set_file(inputs(iw)),inputs(iw)%suffix=='h5')
                Call Stage_field_import(source(iw),N_op,Ltrot,parameter_group,first_id+iw-1,fault)
             Else
                Call Stage_field_input(source(iw),N_op,Ltrot,fault)
@@ -523,7 +525,7 @@ Module qmc_setup_mod
       Endif
       ! Only after the start has been accepted. Remove stale history before any rank can
       ! publish a checkpoint, even if the run is killed before cleanup.
-      If (import .or. mixed_langevin) then
+      If ((import .or. mixed_langevin) .and. .not.(from_set .and. import)) then
          If (.not.Remove_path('Langevin_time_steps')) then
             Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
             Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -532,7 +534,7 @@ Module qmc_setup_mod
       If (import) then
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Endif
-      If (from_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)
+      If (resume_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)
       If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
@@ -545,8 +547,8 @@ Module qmc_setup_mod
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
-         ! A set also holds the position of the stream.
-         If (from_set) then
+         ! A continuation restores the position of the stream.
+         If (resume_set) then
             Call walkers(iw)%rng%install(stored(iw), parameter_group, walkers(iw)%logical_id, ok)
             If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
          Endif
