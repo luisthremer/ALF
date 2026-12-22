@@ -1,0 +1,99 @@
+{
+  "xpu-smi discovery -d 0 -j": {
+    "device_name": "Intel(R) Data Center GPU Max 1550",
+    "device_id": 0,
+    "driver_version": "I915_23.10.83_PSB_231129.91",
+    "memory_physical_size_byte": "137438953472",
+    "uuid": "00000000-0000-003a-0000-002f0bd58086",
+    "number_of_tiles": "2",
+    "pci_bdf_address": "0000:3a:00.0"
+  },
+  "xpu-smi ps -d 0 -j": {
+    "device_util_by_proc_list": [
+      {
+        "device_id": 0,
+        "mem_size": 5767,
+        "process_id": 142509,
+        "process_name": "xpu-smi",
+        "shared_mem_size": 0
+      }
+    ]
+  },
+  "xpu-smi stats -d 0 -j": {
+    "device_id": 0,
+    "device_level": [
+      {
+        "metrics_type": "XPUM_STATS_POWER",
+        "value": 217.85
+      }
+    ],
+    "tile_level": [
+      {
+        "data_list": [
+          {
+            "metrics_type": "XPUM_STATS_POWER",
+            "value": 53.57
+          },
+          {
+            "metrics_type": "XPUM_STATS_GPU_FREQUENCY",
+            "value": 1300
+          },
+          {
+            "metrics_type": "XPUM_STATS_MEMORY_USED",
+            "value": 202.1484375
+          },
+          {
+            "metrics_type": "XPUM_STATS_MEMORY_UTILIZATION",
+            "value": 0.3
+          },
+          {
+            "metrics_type": "XPUM_STATS_GPU_UTILIZATION",
+            "value": 0.0
+          },
+          {
+            "metrics_type": "XPUM_STATS_ENGINE_GROUP_COMPUTE_ALL_UTILIZATION",
+            "value": 0.0
+          },
+          {
+            "metrics_type": "XPUM_STATS_ENGINE_GROUP_COPY_ALL_UTILIZATION",
+            "value": 0.0
+          }
+        ],
+        "tile_id": 0
+      },
+      {
+        "data_list": [
+          {
+            "metrics_type": "XPUM_STATS_POWER",
+            "value": 43.41
+          },
+          {
+            "metrics_type": "XPUM_STATS_GPU_FREQUENCY",
+            "value": 1300
+          },
+          {
+            "metrics_type": "XPUM_STATS_MEMORY_USED",
+            "value": 192.2734375
+          },
+          {
+            "metrics_type": "XPUM_STATS_MEMORY_UTILIZATION",
+            "value": 0.29
+          },
+          {
+            "metrics_type": "XPUM_STATS_GPU_UTILIZATION",
+            "value": 0.0
+          },
+          {
+            "metrics_type": "XPUM_STATS_ENGINE_GROUP_COMPUTE_ALL_UTILIZATION",
+            "value": 0.0
+          },
+          {
+            "metrics_type": "XPUM_STATS_ENGINE_GROUP_COPY_ALL_UTILIZATION",
+            "value": 0.0
+          }
+        ],
+        "tile_id": 1
+      }
+    ]
+  }
+}

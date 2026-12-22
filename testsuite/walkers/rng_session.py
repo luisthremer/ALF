@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import m4_machine as machine
 import rng_bench as k
 import rng_guard as guard
 import rng_monitor as monitor
@@ -37,6 +38,14 @@ SOURCES = ("testsuite/Prog.tests/philox_reference.py",
            "testsuite/Lowrank.tests/compare_schemes.py", "testsuite/Lowrank.tests/scenarios.py",
            "Scripts_and_Parameters_files/Start/parameters", "Scripts_and_Parameters_files/Start/seeds")
 STAGES = ("correctness", "calibrate", "run", "repeat", "profile")
+BATCH_FIELDS = ("host", "allocation", "gpu", "lscpu")
+# PLAN rows whose value comes only from nsys or from the per-process memory of nvidia-smi (section 9, 2026-12-22).
+NO_TOOL = {"A3": "100 ms memory sample of own PIDs (the resident budget from info stays)",
+           "A4": "launches and synchronisations from nsys (the info transfer table stays)",
+           "M11": "nsys kernel durations", "M22": "memory peak, launch and synchronisation counts",
+           "M24": "separate trace runs (no profiler exists, so none is in a timed argv)",
+           "M25": "kernel proof from the untimed trace", "V7": "nsys kernel and copy tables",
+           "R": "traces for the reviewer"}
 RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
 ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")
 
@@ -66,18 +75,26 @@ def capture(*cmd):
 
 def identity(real):
     tools = [*HERE.glob("rng_*"), *(HERE / name for name in (
+        "m4_machine.py", "m4_dispatch.py", "science_plan.py",
         "resident_science.py", "resident_benchmark.py", "resident_gate.py", "walker_reference.py", "walker_gate.py",
         "restart_inventory.py", "seed_layout.F90"))]
     result = dict(tools={p.name: k.sha(p) for p in tools if p.is_file()},
                   sources={s: k.sha(REPO / s) for s in SOURCES},
                   host=platform.node(), uname=platform.platform(), lscpu=[x for x in capture("lscpu").splitlines() if "MHz" not in x and "BogoMIPS" not in x],
-                  compiler=capture("nvfortran" if real else "gfortran", "--version"),
+                  compiler=capture(machine.BUILD[machine.query()][2] if real else "gfortran", "--version"),
                   ctest=capture("ctest", "--version"), python=platform.python_version(), ranks=1,
                   **{n: k.sha(p) for n, p in executable_paths().items()})
     if real:
-        result.update(gpu=capture("nvidia-smi", "--query-gpu=name,uuid,driver_version,memory.total",
-                                  "--format=csv,noheader"), nsys=capture("nsys", "--version"))
-        require("RTX 4060" in result["gpu"] and "\n" not in result["gpu"], "expected the single RTX 4060")
+        m = machine.current()
+        if machine.query(m) == "xpu-smi":
+            gpu = "{}, {}, {}, {} MiB".format(*machine.xpu_card())
+            nsys = machine.ABSENT + ": nsys is an NVIDIA tool"
+        else:
+            gpu = capture("nvidia-smi", *machine.selector(), "--query-gpu=name,uuid,driver_version,memory.total",
+                          "--format=csv,noheader")
+            nsys = capture("nsys", "--version")
+        result.update(machine=m, allocation=machine.allocation(m), gpu=gpu, nsys=nsys)
+        k.check_gpu(result, result)
         require(not any(x in os.environ for x in ("LD_PRELOAD", "NVCOMPILER_ACC_NOTIFY", "NVCOMPILER_ACC_TIME",
                                                   "ALF_TEST_ACCEL", "ALF_TEST_DEBUG")), "profiling or test override")
         result["build"] = read(REPO.parent / "build.json")
@@ -93,8 +110,10 @@ def declare(root, a):
     require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
     real = not a.rehearsal
     if real:
-        require(root == Path.home() / "alf-gpu-check/gate" / ("b15-" + a.commit) / "evidence"
-                and REPO == root.parent / "work", "wrong real declaration directory")
+        require(REPO == root.parent / "work" and
+                root == machine.folder(machine.current()) / "gate" / ("b15-" + a.commit) / "evidence",
+                "wrong real declaration directory")
+        machine.bind(machine.current())
     require(not root.exists(), "existing declaration directory")
     env = dict(ENV, OMP_TARGET_OFFLOAD="MANDATORY" if real else "DISABLED")
     os.environ.update(env)
@@ -103,8 +122,10 @@ def declare(root, a):
                     directory=str(root), cpu=a.cpu, **identity(real))
     if real:
         build = declared["build"]
-        require(build["commit"] == a.commit and build["flags"] == a.flags and
-                len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and "-DALF_LA_CUDA" in a.flags,
+        require(build["compiler"] == declared["compiler"] and build["machine"] == declared["machine"] and
+                build["allocation"] == declared["allocation"] and
+                build["commit"] == a.commit and build["flags"] == a.flags and
+                len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and machine.BUILD[machine.query()][3] in a.flags,
                 "unpinned B11/B13 build, missing CUDA or DEBUG")
         require(a.cpu is not None and a.cpu in os.sched_getaffinity(0) and len(os.sched_getaffinity(0)) > 1,
                 "reserve a measurement core and a separate monitor core")
@@ -130,7 +151,7 @@ def declare(root, a):
 
 
 def lock_dir(root, declared):
-    return Path.home() / "alf-gpu-check" if declared["data"] else root
+    return machine.folder(declared["machine"]) if declared["data"] else root
 
 
 def listing(root, digest):
@@ -148,8 +169,18 @@ def listing(root, digest):
                 [(g, r) for _, g, r in k.production_order(cell["side"], cell["name"])], "missing arm or width")
     for name, value in d["schedules"].items():
         require(k.sha(root / "schedules" / name) == value, f"changed schedule {name}")
+    if d["data"]:
+        require(d["machine"] == machine.current(), "wrong machine declaration")
+        machine.bind(d["machine"])
     os.environ.update(d["env"])
-    for key, actual in identity(d["data"]).items():
+    live = identity(d["data"])
+    if d["data"]:
+        k.check_gpu(d, d)
+        k.check_gpu(d, live)
+        if d["machine"]["access"] == "batch":
+            # Keep the preparation node in the declaration and record this job's hardware separately.
+            d["_live"] = {key: live.pop(key) for key in BATCH_FIELDS}
+    for key, actual in live.items():
         require(d[key] == actual, "wrong " + key)
     return d
 
@@ -196,10 +227,10 @@ class Watch:
             cores = os.sched_getaffinity(0) - {self.d["cpu"]}
             cmd = ["taskset", "-c", ",".join(map(str, sorted(cores)))] + cmd
         self.graphics = None
-        if self.d["data"]:
+        if self.d["data"] and machine.query(self.d["machine"]) != "xpu-smi":  # xpu-smi has no pmon
             # Persistent pmon. It must not extend the period of the compute and CPU samples.
             with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
-                self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", "-d", "1", "-o", "DT"],
+                self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", *machine.selector(), "-d", "1", "-o", "DT"],
                                                  stdout=out, stderr=err, preexec_fn=watch_parent)
         self.cmd, self.watch_parent = cmd, watch_parent
         self.start_sampler()
@@ -281,6 +312,12 @@ class Watch:
         why = k.busy(self.samples, start, end)
         if why and why != "gap in the monitor log":
             raise Busy(why)
+
+
+def card_watched(watch):
+    """Positive control on an xpu-smi machine: the watched board listed a process of this stage while it ran."""
+    watch.update(time.time_ns())
+    machine.seen(any(s.get("own_gpu_pids") for s in watch.samples), "correctness")
 
 
 def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
@@ -373,7 +410,8 @@ def calibration_record(d, digest, dest):
                 all(r["rc"] == 0 and r["binary"] == d["exe"] for r in rows), "invalid calibration runs")
         inputs[cell["side"]] = {r["route"]: r["process_s"] for r in rows}
     require(set(inputs) == ({12, 16} if d["data"] else {4}), "wrong calibration sizes")
-    return dict(data=False, declared=digest, commit=d["commit"], gpu=d.get("gpu"), exe=d["exe"],
+    gpu = read(dest / "session.json")["gpu"] if d["data"] else None
+    return dict(data=False, declared=digest, commit=d["commit"], gpu=gpu, exe=d["exe"],
                 binary=d["binary"], seconds=guard.budgets(inputs))
 
 
@@ -438,11 +476,19 @@ def measure(d, a, dest, watch, selected, attempt):
             watch.after(start, end)
 
 
-def session_record(d, digest, stage):
+def session_record(d, digest, stage, source=None):
     keys = ("commit", "binary", "exe", "probe", "demand", "tools", "sources", "flags", "data",
             "require_offload", "env", "host", "uname", "lscpu", "compiler", "ctest", "python", "ranks", "cpu")
-    return dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
-                declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
+    record = dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
+                  declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
+    if d["data"]:
+        record.update(machine=d["machine"], allocation=d["allocation"])
+        if d["machine"]["access"] == "batch":
+            where = source if source is not None else d.get("_live", d)
+            record.update({key: where.get(key) for key in BATCH_FIELDS})
+            require(record["lscpu"], "missing CPU inventory")
+        k.check_gpu(d, record)
+    return record
 
 
 def seal_path(root, d, digest, stage):
@@ -466,7 +512,7 @@ def validate_session(root, d, digest, stage):
     marker = lock_dir(root, d) / f"b15-{digest}-{stage}"
     require(read(marker) == str(dest) and dest.resolve() == dest, "wrong or missing attempt marker")
     row = read(dest / "session.json")
-    for key, value in session_record(d, digest, stage).items():
+    for key, value in session_record(d, digest, stage, row).items():
         require(row.get(key) == value, f"{stage}: wrong {key}")
     require(row["check"] == ("pending" if stage == "correctness" else "passed") and
             (dest / "finished.json").is_file(), "no passed check or unfinished session")
@@ -489,9 +535,9 @@ def validate_session(root, d, digest, stage):
 
 def verify_gate(root, d, digest, a):
     dest = root / "correctness"
-    validate_session(root, d, digest, "correctness")
+    row = validate_session(root, d, digest, "correctness")
     proof = read(dest / "passed.json")
-    require(proof == dict(session_record(d, digest, "correctness"), check="passed",
+    require(proof == dict(session_record(d, digest, "correctness", row), check="passed",
                           end=read(dest / "finished.json")["end"], evidence=check_control(d, a, dest)),
             "wrong correctness record, binary, commit or offload")
 
@@ -506,6 +552,8 @@ def incomplete_repeat(root, d, digest):
 
 
 def session(root, d, digest, a, stage):
+    if stage == "profile" and d["data"]:
+        machine.profile_tool(d["machine"])  # before the lock and the attempt marker
     folder = lock_dir(root, d)
     dest = root / stage
     inherited = os.environ.get("B15_LOCK_FD") if d["data"] else None
@@ -514,6 +562,8 @@ def session(root, d, digest, a, stage):
         require(os.path.samefile(lock.fileno(), lock_path), "wrong machine lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if d["data"]:
+            cores = os.sched_getaffinity(0)
+            require(d["cpu"] in cores and len(cores) > 1, "need the declared CPU and a separate monitor core")
             # Do not consume an attempt when the machine is already in use.
             monitor.require_idle(k.CPU_LIMIT)
         earlier = list(STAGES[:STAGES.index(stage)])
@@ -552,6 +602,8 @@ def session(root, d, digest, a, stage):
                 begin = time.time_ns()
                 if stage == "correctness":
                     control(d, a, dest, watch)
+                    if d["data"] and machine.query(d["machine"]) == "xpu-smi":
+                        card_watched(watch)  # before passed.json: the first B15 stage on the card
                 elif stage == "calibrate":
                     calibration(d, a, dest, watch)
                     write(dest / "limits.json", calibration_record(d, digest, dest))
@@ -862,20 +914,23 @@ def assess(root, d, digest, a):
     selected = verify_inventory(root, d, digest, a)
     windows = attempts(root, d, selected, a)
     incomplete = missing_profile(root, a.pins)
+    # A machine without nsys has no profile stage. Its rows say so. Section 5 still withholds what needs them.
+    absent = d["data"] and machine.query(d["machine"]) == "xpu-smi"
+    lost = machine.NOT_TESTED if absent else "missing"
     # Kernel and production share attempt markers but use different row schemas.
     report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if "repeat" in windows else None, windows)
     for i, cell in enumerate(d["cells"]):
         entry = report["cells"][cell["id"]]
         try:
             if incomplete and cell["target"] == "device":
-                raise FileNotFoundError("missing profile completion")
+                raise FileNotFoundError(lost if absent else "missing profile completion")
             entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
         except prod.ERRORS as exc:
             entry["reasons"].append(f"profile: {exc}")
             for key in ("rates", "speed_P_over_F", "verdict", "F", "P"):
                 entry.pop(key, None)
             if isinstance(exc, FileNotFoundError):
-                entry.update(status="missing", profile=dict(status="missing"))
+                entry.update(status="missing", profile=dict(status=lost))
             else:
                 entry["status"] = "invalid"
         if d["data"] and entry["status"] != "valid":
@@ -916,14 +971,14 @@ def assess(root, d, digest, a):
             if cid in selected and "repeat" not in windows:
                 raise FileNotFoundError("incomplete repeat")
             if incomplete:
-                raise FileNotFoundError("missing profile completion")
+                raise FileNotFoundError(lost if absent else "missing profile completion")
             profile, profile_errors = profile_production(d, a, root / "profile", cell,
                                                           root / final_attempt["stage"], None)
         except prod.ERRORS as exc:
             profile_errors = {r: [f"profile: {exc}"] for r in bad}
         for kind in ("trace", "memory"):
             for spec in production_specs(cell, kind, {}):
-                profile.setdefault(kind + "/" + spec["key"], dict(status="missing", data=False))
+                profile.setdefault(kind + "/" + spec["key"], dict(status=lost, data=False))
         for route in bad:
             bad[route].extend(profile_errors[route])
         valid = [r for r in bad if not bad[r] and not final_attempt["load"] and d["data"]]
@@ -935,8 +990,8 @@ def assess(root, d, digest, a):
             if final_attempt["load"]:
                 reasons.append(final_attempt["load"])
                 status = "missing"
-            if any(row.get("status") == "missing" and key.endswith("-"+route) for key, row in profile.items()):
-                reasons.append("missing profile")
+            if any(row.get("status") == lost and key.endswith("-"+route) for key, row in profile.items()):
+                reasons.append("profile " + lost if absent else "missing profile")
                 status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
             if route == "1":
@@ -947,6 +1002,10 @@ def assess(root, d, digest, a):
                 entry["unranked_seconds"] = [prod.unranked(t.get("records", []), route) for t in history]
             if status == "valid":
                 entry.update(prod.summary(final_attempt["records"], route, valid))
+    cards = {}
+    if d["data"]:
+        cards["prepare"] = d["allocation"]
+        cards["analyze"] = d.get("_live", d)["allocation"]
     telemetry = {}
     digests = dict(a.pins)
     if selected and "repeat" not in windows:
@@ -954,9 +1013,11 @@ def assess(root, d, digest, a):
         digests["repeat"] = None
     for stage in ("correctness", "calibrate", *windows, "profile"):
         if stage == "profile" and incomplete:
-            telemetry[stage] = dict(status="missing profile completion")
+            telemetry[stage] = dict(status=lost if absent else "missing profile completion")
             digests[stage] = None
             continue
+        if d["data"]:
+            cards[stage] = read(root / stage / "session.json")["allocation"]
         samples = k.monitor_samples(root / stage)
         if len(samples) < 2 and stage in ("run", "repeat", "profile"):
             telemetry[stage] = dict(samples=len(samples), status="missing coverage")
@@ -968,11 +1029,14 @@ def assess(root, d, digest, a):
         telemetry[stage] = dict(samples=len(samples), max_period_s=max(periods), max_query_s=max(costs),
                                 median_query_s=prod.median(costs), median_period_s=prod.median(periods))
         if d["data"]:
-            telemetry[stage]["graphics_pids_advisory"] = graphics_clients(root / stage / "monitor.pmon")
+            telemetry[stage]["graphics_pids_advisory"] = machine.ABSENT + ": xpu-smi has no pmon" if absent \
+                else graphics_clients(root / stage / "monitor.pmon")
     for table in (report, full):
         table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
-                     stage_digests=digests,
+                     stage_digests=digests, stage_cards=cards,
                      coverage_assumption="independent repetitions, paired ranges include every observation")
+        if absent:
+            table["plan_rows"] = {row: dict(status=lost, value=what) for row, what in NO_TOOL.items()}
     return report, full
 
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
-# B15 receiver, launched by rng_send.sh inside the archive's parent directory.
+# B15 receiver, launched by rng_send.sh inside the checkout's parent directory.
 set -eo pipefail
 umask 077
 guard="$PWD/work/testsuite/walkers/rng_guard.py"
@@ -9,13 +9,12 @@ if [[ $1 != --guarded ]]; then
     exec setsid --wait python3 -B "$guard" "$@"
 fi
 shift
-[[ ${B15_LOCK_FD:-} =~ ^[0-9]+$ && /proc/self/fd/$B15_LOCK_FD -ef "$HOME/alf-gpu-check/gpu.lock" ]] || exit 4
+[[ ${B15_LOCK_FD:-} =~ ^[0-9]+$ && /proc/self/fd/$B15_LOCK_FD -ef "$M4_ROOT/gpu.lock" ]] || exit 4
 flock -n "$B15_LOCK_FD" || exit 4
 check_idle() {
     timeout 30 python3 -B "$guard" --idle || exit 4
 }
-source "$HOME/alf-gpu-check/env/nvhpc.sh"
-export ALF_GPU_CC=cc89 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 base=$PWD
 script="$base/work/testsuite/walkers/rng_bench.py"
 case "$1" in
@@ -25,7 +24,24 @@ case "$1" in
         (
             cd work
             check_idle
-            CUDA_VISIBLE_DEVICES="" source configure.sh PGI noMPI NO-INTERACTIVE GPU=nvidia >../configure.log 2>../configure.err
+            [[ $(timeout 10 git rev-parse HEAD) == "$2" && "$3" =~ ^[0-9a-f]{40}$ && "$3" != "$4" ]]
+            timeout 10 git merge-base --is-ancestor b363700de40537e462b007bcbec7f0fb1cc6b798 "$3^2"
+            for merge in "$3" "$4"; do timeout 10 git merge-base --is-ancestor "$merge" "$2"; done
+            tracked=$(timeout 30 git status --porcelain --untracked-files=no)
+            others=$(timeout 30 git ls-files --others)
+            if [[ -n $tracked || -n $others ]]; then
+                printf 'B15 prepare refused dirty checkout %s\nTracked changes:\n%s\nUntracked (including ignored):\n%s\n' \
+                    "$PWD" "$tracked" "$others" >&2
+                exit 4
+            fi
+            timeout 120 git archive --format=tar.gz "$2" Analysis Libraries Prog Scripts_and_Parameters_files config \
+                configure.sh Makefile testsuite tools LICENSE LICENSES >../source.tgz
+            check_idle
+            # The declared machine names its build: PGI GPU=nvidia nvfortran, or SuperMUCNG2 GPU=intel ifx.
+            read -r conf gpu fc < <(timeout 10 python3 -B testsuite/walkers/m4_machine.py --build)
+            [[ -n $fc ]]
+            CUDA_VISIBLE_DEVICES="" source configure.sh "$conf" noMPI NO-INTERACTIVE "$gpu" >../configure.log 2>../configure.err
+            [[ $fc != nvfortran ]] || export ALF_FC=nvfortran
             check_idle
             CUDA_VISIBLE_DEVICES="" timeout 20m make -j"$jobs" all >../make.log 2>../make.err
             check_idle
@@ -33,11 +49,13 @@ case "$1" in
             check_idle
             CUDA_VISIBLE_DEVICES="" timeout 10m cmake --build testsuite/check -j"$jobs" --target 91-rng-bench rng-demand resident-seed-layout \
                 >../targets.log 2>../targets.err
-            timeout 30 python3 - "$2" "$3" "$4" <<'PY'
-import hashlib, json, os, sys
+            timeout 30 python3 - "$2" "$3" "$4" "$fc" <<'PY'
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
 src = Path("../source.tgz")
-record = dict(commit=sys.argv[1], merged=sys.argv[2:], flags=os.environ["ALF_FLAGS_PROG"],
+record = dict(commit=sys.argv[1], merged=sys.argv[2:4], flags=os.environ["ALF_FLAGS_PROG"],
+              compiler=subprocess.check_output([sys.argv[4], "--version"], text=True, timeout=15).strip(),
+              machine=json.loads(os.environ["M4_MACHINE"]), allocation=json.loads(os.environ["M4_ALLOCATION"]),
               archive=hashlib.sha256(src.read_bytes()).hexdigest())
 path = Path("../build.json")
 if path.exists():
@@ -49,7 +67,10 @@ else:
 PY
         )
         flags=$(timeout 5 python3 -c 'import json;print(json.load(open("build.json"))["flags"])')
-        cpu=$(timeout 5 python3 -c 'import os;print(max(os.sched_getaffinity(0)))')
+        # Slurm can bind a three-core build more widely than a two-core measurement.
+        cpu=$(timeout 5 python3 -c 'import json, os
+pick = min if json.loads(os.environ["M4_MACHINE"])["access"] == "batch" else max
+print(pick(os.sched_getaffinity(0)))')
         check_idle
         timeout 600 python3 -B "$script" declare evidence --commit "$2" --flags="$flags" --cpu "$cpu" \
             >declare.log 2>declare.err
@@ -63,7 +84,7 @@ PY
         # A killed pack leaves only a private staging directory. Never replace a published archive.
         staging=$(timeout 10 mktemp -d pack.XXXXXXXX)
         timeout 60 mkdir "$staging/package"
-        timeout 60 cp "$HOME"/alf-gpu-check/b15-"$2"-* "$staging/package/"
+        timeout 60 cp "$M4_ROOT"/b15-"$2"-* "$staging/package/"
         find evidence -type f -print0 | xargs -0 sha256sum >"$staging/inventory.sha"
         (cd "$staging" && find package -type f -print0 | xargs -0 sha256sum >>inventory.sha)
         tar czf "$staging/package.tgz" source.tgz build.json *.log *.err limits.jsonl evidence \

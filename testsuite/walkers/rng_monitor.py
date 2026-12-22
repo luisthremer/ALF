@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+import m4_machine
+
 SMI = "nvidia-smi"
 PROC = "/proc"
 PERIOD = 1.0
@@ -49,7 +51,7 @@ def reading(session):
 
 def smi(*args):
     try:
-        done = subprocess.run([SMI, *args], capture_output=True, text=True, timeout=10)
+        done = subprocess.run([SMI, *m4_machine.selector(), *args], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -70,18 +72,34 @@ def require_idle(limit):
 
 
 def foreign_gpu(session):
-    text = smi("--query-compute-apps=pid", "--format=csv,noheader")
-    if text is None:
-        return None
-    try:
-        pids = [int(x) for x in text.split()]
-    except ValueError:
-        return None
+    if m4_machine.query() == "xpu-smi":
+        pids = m4_machine.xpu_pids()
+        if pids is None:
+            return None
+    else:
+        text = smi("--query-compute-apps=pid", "--format=csv,noheader")
+        if text is None:
+            return None
+        try:
+            pids = [int(x) for x in text.split()]
+        except ValueError:
+            return None
     table = processes()
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
 
+def card_pids(session):
+    """(foreign, own) PIDs on the board of an xpu-smi machine from one call, (None, None) if unreadable.
+    Own are the descendants of the stage process, which is the parent of this sampler."""
+    listed = m4_machine.xpu_pids()
+    if listed is None:
+        return None, None
+    table = processes()
+    return [p for p in listed if table.get(p, (None,))[0] != session], m4_machine.own(listed, os.getppid())
+
+
 def main(out, session, rehearsal):
+    xpu = not rehearsal and m4_machine.query() == "xpu-smi"
     hz = os.sysconf("SC_CLK_TCK")
     old, then, n = None, None, 0
     previous = {}
@@ -99,12 +117,17 @@ def main(out, session, rehearsal):
             previous = table
             old, then = ticks, now
             ns = time.time_ns()
-            pids = [] if rehearsal else foreign_gpu(session)
+            if xpu:
+                pids, mine = card_pids(session)
+            else:
+                pids = [] if rehearsal else foreign_gpu(session)
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
                           cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
+            if xpu:
+                sample["own_gpu_pids"] = mine  # positive control of the correctness stage
             if n % 10 == 0 and not rehearsal:
-                sample["gpu"] = smi("--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used",
-                                    "--format=csv,noheader")
+                sample["gpu"] = m4_machine.xpu_stats() if m4_machine.query() == "xpu-smi" else smi(
+                    "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used", "--format=csv,noheader")
             sample["cost_s"] = time.monotonic() - start
             print(json.dumps(sample), file=log, flush=True)
             n += 1
