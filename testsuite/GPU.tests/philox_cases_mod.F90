@@ -190,19 +190,21 @@ Contains
   end subroutine handoff
 
   ! An install starts a new ticket generation, a copied handle keeps it: a decision prepared on a copy
-  ! of b must not be the next one of a copy of a. Not probeable once neither has two words left.
-  subroutine apart(a,b,moved)
+  ! of b must not be the next one of a copy of a. verdict: 1 new generation, 0 shared, 2 not probeable
+  ! (no two words left); the checker knows from the reference which one is due.
+  subroutine apart(a,b,verdict)
     Type(legacy_rng_t), intent(in) :: a,b
-    Integer, intent(inout) :: moved
+    Integer, intent(out) :: verdict
     Type(legacy_rng_t) :: x,y
     Type(legacy_draw_t) :: tx,ty
     Logical :: okx,oky
+    verdict=2
     x=a
     y=b
     Call x%prepare(tx,okx)
     Call y%prepare(ty,oky)
     If (.not.(okx.and.oky)) return
-    If (x%next(ty)) moved=0
+    verdict=merge(0,1,x%next(ty))
   end subroutine apart
 
   function view(k,h,id,group) result(lane)
@@ -459,9 +461,9 @@ Contains
     returned=hex(x)
   end subroutine drain
 
-  subroutine h_record(tag,head,gcos,saved,ndev,words,du,nh,hu,odd,drawn,refused,returned,moved,h,j)
+  subroutine h_record(tag,head,gcos,saved,ndev,words,du,nh,hu,odd,drawn,refused,returned,moved1,moved2,h,j)
     Character(*), intent(in) :: tag,head,gcos,saved,drawn,returned
-    Integer, intent(in) :: ndev,nh,refused,moved,h,j
+    Integer, intent(in) :: ndev,nh,refused,moved1,moved2,h,j
     Integer(int64), intent(in) :: words(8),odd
     Character(16), intent(in) :: du(4),hu(4)
     Type(rng_state_t) :: state
@@ -473,8 +475,8 @@ Contains
     c=state%philox%counter
     p=state%philox%p
     position=state%position
-    Write(output_unit,'(2a,2(1x,a),9(1x,i0),4(1x,a),1x,i0,4(1x,a),1x,i0,1x,a,7(1x,i0),1x,a,1x,i0)') tag,head, &
-         & gcos,saved,ndev,words,(du(k),k=1,4),nh,(hu(k),k=1,4),odd,drawn,refused,c,p,position,returned,moved
+    Write(output_unit,'(2a,2(1x,a),9(1x,i0),4(1x,a),1x,i0,4(1x,a),1x,i0,1x,a,7(1x,i0),1x,a,2(1x,i0))') tag,head, &
+         & gcos,saved,ndev,words,(du(k),k=1,4),nh,(hu(k),k=1,4),odd,drawn,refused,c,p,position,returned,moved1,moved2
   end subroutine h_record
 
   ! Control h1: the first owner is one word too far after the exchange. (h2 is applied by handoff.)
@@ -495,7 +497,7 @@ Contains
     Character(3) :: leg
     Character(16) :: gcos(4),saved(4),du(4,4),hu(4,4),drawn(4),returned(4)
     Integer(int64) :: key(2),counter(4),c0,c1,raw(8,4),odd(4)
-    Integer :: w,p,spare,j,m,demand(4),lo,slot,left(4),nh(4),refused(4),moved(4),final,pass
+    Integer :: w,p,spare,j,m,demand(4),lo,slot,left(4),nh(4),refused(4),moved1(4),moved2(4),final,pass
     Type(field_view_t) :: lanes(4)
     Type(rng_state_t) :: state
     Logical :: ok
@@ -512,7 +514,8 @@ Contains
        odd=-1
        nh=0
        refused=0
-       moved=1
+       moved1=-1
+       moved2=-1
        raw=0
        Do j=1,4
           counter=[c0,c1,int(j-1,int64),int(chain_group,int64)]
@@ -533,7 +536,7 @@ Contains
                & 'exchange cursor')
           If (state%philox%has_spare) saved(j)=hex(state%philox%spare)
           Call handoff(stream(j,1),stream(j,2),chain_group,j-1,fault=='h2'.and.j==1)
-          Call apart(stream(j,1),stream(j,2),moved(j))
+          Call apart(stream(j,1),stream(j,2),moved1(j))
           If (j==1) Call disturb(fault)
           lanes(j)=view(j,2,j-1,chain_group)
           left(j)=words_left(2,j)
@@ -555,13 +558,13 @@ Contains
                 du(m,j)=hex(stream(j,2)%uniform())
              Enddo
              Call handoff(stream(j,2),stream(j,3),chain_group,j-1)
-             Call apart(stream(j,2),stream(j,3),moved(j))
+             Call apart(stream(j,2),stream(j,3),moved2(j))
              nh(j)=words_left(3,j)/2
              Call drain(3,j,nh(j),words_left(3,j),hu(:,j),odd(j),drawn(j),refused(j),returned(j))
           Endif
           Write(head,'(2(1x,i0),1x,a,1x,i0)') number,width,leg,j-1
           Call h_record('PC H',trim(head),gcos(j),saved(j),demand(j),raw(:,j),du(:,j),nh(j),hu(:,j),odd(j), &
-               & drawn(j),refused(j),returned(j),moved(j),final,j)
+               & drawn(j),refused(j),returned(j),moved1(j),moved2(j),final,j)
        Enddo
     Enddo
   end subroutine h_line
@@ -578,7 +581,7 @@ Contains
     Logical :: ok
     zero=repeat('0',16)
     untried=hex(-1.d0)
-    moved=1
+    moved=-1
     Do j=1,4
        Call fresh(stream(j,1),chain_seed,chain_group,j-1)
        gcos(j)=hex(stream(j,1)%gaussian())
@@ -617,7 +620,7 @@ Contains
           If (stage==1) saved=first(j)
           Write(head,'(3(1x,i0))') stage,width,j-1
           Call h_record('PC X',trim(head),gcos(j),saved,demand(j),raw(:,j),du,0,hu,-1_int64,zero,0,untried, &
-               & moved(j),2,j)
+               & moved(j),-1,2,j)
           Call handoff(stream(j,2),stream(j,1),chain_group,j-1)
        Enddo
     Enddo
@@ -625,6 +628,7 @@ Contains
     du=zero
     Do j=1,4
        Call handoff(stream(j,1),stream(j,2),chain_group,j-1)
+       Call apart(stream(j,1),stream(j,2),moved(j))
        Call stream(j,2)%snapshot(state,ok)
        Call require(ok,'tail state')
        saved=hex(state%philox%spare)
@@ -636,7 +640,7 @@ Contains
        m=left/2
        Call drain(2,j,m,left,hu,odd,drawn,refused,returned)
        Write(head,'(3(1x,i0))') 4,0,j-1
-       Call h_record('PC X',trim(head),gcos(j),saved,0,raw(:,j),du,m,hu,odd,drawn,refused,returned,moved(j),2,j)
+       Call h_record('PC X',trim(head),gcos(j),saved,0,raw(:,j),du,m,hu,odd,drawn,refused,returned,moved(j),-1,2,j)
     Enddo
   end subroutine chain
 
@@ -692,18 +696,17 @@ Contains
     If (fault=='open-window') x=stream(j,h)%uniform()
   end subroutine retire
 
-  logical function same(j,a,b)
-    Integer, intent(in) :: j,a,b
-    Type(rng_state_t) :: x,y
+  ! Key, counter, position in the block, event position and spare flag of one owner.
+  function stream_record(j) result(v)
+    Integer, intent(in) :: j
+    Integer(int64) :: v(9)
+    Type(rng_state_t) :: state
     Logical :: ok
-    Call stream(j,a)%snapshot(x,ok)
+    Call stream(j,1)%snapshot(state,ok)
     Call require(ok,'state after refusal')
-    Call stream(j,b)%snapshot(y,ok)
-    Call require(ok,'reference state')
-    same=all(x%philox%counter==y%philox%counter) .and. all(x%philox%key==y%philox%key) .and. &
-         & x%philox%p==y%philox%p .and. x%position==y%position .and. (x%philox%has_spare.eqv.y%philox%has_spare) &
-         & .and. transfer(x%philox%spare,0_int64)==transfer(y%philox%spare,0_int64)
-  end function same
+    v=[state%philox%key,state%philox%counter,int(state%philox%p,int64),state%position, &
+         & merge(1_int64,0_int64,state%philox%has_spare)]
+  end function stream_record
 
   subroutine r_line(line,number,width)
     Character(*), intent(in) :: line
@@ -711,9 +714,9 @@ Contains
     Character(4) :: tag
     Character(16) :: fault
     Type(field_view_t) :: lanes(4),bad(4),swapped
-    Type(legacy_draw_t) :: ticket,mirror
-    Integer(int64) :: raw(8,4),before,delta
-    Integer :: w,j,lo,first,demand(4),ids(4),k,equal(4),asked
+    Type(legacy_draw_t) :: ticket
+    Integer(int64) :: raw(8,4),before,delta,held(9,4)
+    Integer :: w,j,lo,first,demand(4),ids(4),k,asked
     Logical :: ok,refused,control
     Read(line,*) tag,w,fault
     If (w/=width) return
@@ -722,11 +725,9 @@ Contains
     Do j=1,4
        ids(j)=j-1
        Call fresh(stream(j,1),chain_seed,chain_group,j-1)
-       Call fresh(stream(j,3),chain_seed,chain_group,j-1)
        lanes(j)=view(j,1,j-1,chain_group)
     Enddo
     Call spoil(4,1,fault,ticket)
-    Call spoil(4,3,fault,mirror)
     demand=1
     bad=lanes
     Select Case (fault)
@@ -757,10 +758,8 @@ Contains
     asked=count(any(philox_request_d/=-7,1))
     delta=Sync_bytes(SYNC_RUN,'')-before
     Call retire(4,1,fault,ticket)
-    Call retire(4,3,fault,mirror)
-    equal=0
     Do k=1,4
-       equal(k)=merge(1,0,same(k,1,3))
+       held(:,k)=stream_record(k)
     Enddo
     ! The same call without the fault generates and transfers.
     Call fresh(stream(4,1),chain_seed,chain_group,3)
@@ -772,8 +771,7 @@ Contains
        If (control) Call require(stream(k,1)%uniform()>0.d0,'control draw')
     Enddo
     Call Dev_resident_end(owner(lo:4)%range)
-    Write(output_unit,'(a,10(1x,i0))') 'PC R',number,width,merge(1,0,refused),equal,delta,merge(1,0,control), &
-         & asked
+    Write(output_unit,'(a,42(1x,i0))') 'PC R',number,width,merge(1,0,refused),delta,merge(1,0,control),asked,held
   end subroutine r_line
 
   ! Supplement: nothing held by a stream crosses an export, and a window is staged only by its own cursor.
@@ -787,7 +785,7 @@ Contains
     Type(rng_state_t) :: state,idle(4)
     Integer(int64) :: raw(8,4),window(8,4),again(8),word(1),c(4),position
     Real(Kind=Kind(0.d0)) :: x
-    Integer :: w,j,lo,slot,demand(4),held(2),p
+    Integer :: w,j,lo,slot,demand(4),held(2),p,moved
     Logical :: ok
     Read(line,*) tag,w,kind_of
     If (w/=width) return
@@ -848,13 +846,14 @@ Contains
           u(2)=hex(stream(j,1)%uniform())
        Endif
        Call handoff(stream(j,1),stream(j,2),chain_group,j-1)
+       Call apart(stream(j,1),stream(j,2),moved)
        u(3)=hex(stream(j,2)%uniform())
        Call stream(j,2)%snapshot(state,ok)
        Call require(ok,'after the export')
        c=state%philox%counter
        p=state%philox%p
        position=state%position
-       Write(output_unit,'(a,5(1x,i0),3(1x,a),6(1x,i0))') 'PC Q',number,width,j-1,held,u,c,p,position
+       Write(output_unit,'(a,5(1x,i0),3(1x,a),7(1x,i0))') 'PC Q',number,width,j-1,held,u,c,p,position,moved
     Enddo
   end subroutine q_line
 

@@ -17,11 +17,13 @@ Driver: philox_cases_mod.F90 (85-resident, mode `cases <manifest> <section> <wid
   PC W <w> <i> <ok> <on_host> w1..w8 u1..u4
   PC S <i> <w> <owner> w1..w8 u1..u4 c0 c1 c2 c3 p position
   PC H <i> <w> <leg> <owner> gcos saved ndev w1..w8 du1..du4 nh hu1..hu4 odd drawn refused c0 c1 c2 c3 p position
-      returned moved        (returned: value of the refused uniform, -1 if none was tried; moved: new generation)
+      returned moved1 moved2   (returned: value of the refused uniform, -1 if none was tried; moved1, moved2: first and
+      second exchange gave a new ticket generation (1), 2 if the cursor cannot prepare one, -1 if no exchange)
   PC X <stage> <w> <owner> (same fields as H from gcos on)
-  PC R <i> <w> <refused> <equal1..equal4> <bytes> <control_ok> <asked>   (asked: request columns the refused
+  PC R <i> <w> <refused> <bytes> <control_ok> <asked> then per owner k0 k1 c0 c1 c2 c3 p position has_spare
+      (the state after the refused call, judged here against the reference; asked: request columns the refused
       call filled; 0 for width 1, wrong-group and swapped-owners at width 2, where no lane precedes the refusal)
-  PC Q <i> <w> <owner> <held1> <held2> u1 u2 u3 c0 c1 c2 c3 p position   (<i>: line of philox_supplement.py)
+  PC Q <i> <w> <owner> <held1> <held2> u1 u2 u3 c0 c1 c2 c3 p position moved   (<i>: line of philox_supplement.py)
 """
 import argparse
 import contextlib
@@ -157,6 +159,14 @@ class Owner:
         self.position += n
         return self.words(2 * n)
 
+    def probe(self):
+        """1 if a ticket can be prepared at this cursor, else 2."""
+        try:
+            ref.take_words(self.key, self.c, self.p, 2)
+        except (ValueError, OverflowError):
+            return 2
+        return 1
+
     def gaussian(self):
         if self.spare is not None:
             value, self.spare = self.spare, None
@@ -176,6 +186,22 @@ def asked(fault, w):
     return w - 1
 
 
+def refused_states(fault):
+    """The four owners after a refused call: fresh, the last one as the fault of the case left it."""
+    out = []
+    for j in IDS:
+        o = Owner(*ref.fresh(SEED, GROUP, j))
+        if j == IDS[-1]:
+            if fault == "exhausted":
+                o.c, o.p = (*ref.LAST[:2], j, GROUP), 3
+            elif fault == "event-overflow":
+                o.position = 2**63 - 1
+            elif fault in ("pending-ticket", "open-window"):     # one uniform, already consumed
+                o.uniforms(1)
+        out += [*o.key, *o.c, o.p, o.position, 0]
+    return out
+
+
 def expected_q(w):
     out = {}
     for i, row in enumerate(supplement.text().splitlines()):
@@ -193,7 +219,7 @@ def expected_q(w):
                 o.uniforms(2)
                 us = [bits(0.5), bits(0.25)]
             us += uniforms(o.uniforms(1))
-            out["Q", i, w, j] = [1, 1, *us, *o.c, o.p, o.position]
+            out["Q", i, w, j] = [1, 1, *us, *o.c, o.p, o.position, 1]
     return out
 
 
@@ -201,8 +227,10 @@ def tail(o, ndev, by_host, gcos, saved):
     """Fields gcos..position of an H or X record. Gaussians are Decimal (tolerance), the rest exact."""
     nh, hu, odd = 0, [], -1
     n = left(o.c, o.p)
+    first = o.probe()
     raw = o.uniforms(ndev)
     du = uniforms(raw)
+    second = o.probe() if by_host else -1
     if by_host:
         n = left(o.c, o.p)
         nh = n // 2
@@ -220,7 +248,7 @@ def tail(o, ndev, by_host, gcos, saved):
         except (ValueError, OverflowError):
             refused = 1
     return [gcos, saved, ndev, *pad(raw, 8, 0), *pad(du, 4, ZERO), nh, *pad(hu, 4, ZERO), odd, drawn,
-            refused, *o.c, o.p, o.position, returned, 1]
+            refused, *o.c, o.p, o.position, returned, first, second]
 
 
 def expected_h(data, w):
@@ -261,15 +289,17 @@ def chain():
         for stage, w, n in ((1, 1, 1), (2, 2, 2), (3, 4, 3)):
             if stage == 2:
                 o.words(1)
+            moved = o.probe()
             raw = o.uniforms(n)
             out["X", stage, w, j] = [gcos, saved, n, *pad(raw, 8, 0), *pad(uniforms(raw), 4, ZERO), 0,
-                                     *[ZERO] * 4, -1, ZERO, 0, *o.c, o.p, o.position, bits(-1.0), 1]
+                                     *[ZERO] * 4, -1, ZERO, 0, *o.c, o.p, o.position, bits(-1.0), moved, -1]
         m = left(o.c, o.p)
+        moved = o.probe()
         hu = uniforms(o.uniforms(m // 2))
         odd = o.words(1)[0] if m % 2 else -1
         drawn = o.gaussian()
         out["X", 4, 0, j] = [gcos, saved, 0, *[0] * 8, *[ZERO] * 4, m // 2, *pad(hu, 4, ZERO), odd, drawn, 0,
-                             *o.c, o.p, o.position, bits(-1.0), 1]
+                             *o.c, o.p, o.position, bits(-1.0), moved, -1]
     return out
 
 
@@ -278,7 +308,7 @@ def expected(section, w):
     if section == "X":
         return chain()
     if section == "R":
-        return {("R", i, w): [1, 1, 1, 1, 1, 0, 1, asked(row[2], w)]
+        return {("R", i, w): [1, 0, 1, asked(row[2], w), *refused_states(row[2])]
                 for i, row in enumerate(data) if row[0] == "R" and int(row[1]) == w}
     if section == "Q":
         return expected_q(w)
@@ -300,8 +330,11 @@ def parse(text):
         key = (f[0], *(x if x.isalpha() or x in ("h2d", "d2h") else int(x) for x in f[1:n]))
         if key in out:
             raise AssertionError(f"duplicate record {key}")
-        out[key] = [x.lower() if len(x) == 16 and all(c in "0123456789abcdefABCDEF" for c in x) else int(x)
-                    for x in f[n:]]
+        try:
+            out[key] = [x.lower() if len(x) == 16 and all(c in "0123456789abcdefABCDEF" for c in x) else int(x)
+                        for x in f[n:]]
+        except ValueError:
+            raise AssertionError(f"broken record {key}: {line!r}") from None
     return out
 
 
@@ -427,19 +460,23 @@ def drive(command, section, width, fault="none", device=False):
         cases = Path(tmp) / "manifest.txt"
         cases.write_text(supplement.text() if section == "Q" else manifest.text())
         run = subprocess.run([*command, "cases", str(cases), section, str(width), fault, bits(SPARE)], cwd=tmp,
-                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600, check=False)
-    out = run.stdout
-    print("\n".join(line for line in out.splitlines() if not line.startswith("PC "))[-3000:])
-    on_host = 0 if device or "initial device=F" in out else 1
+                             text=True, capture_output=True, timeout=600, check=False)
+    # The streams stay apart: a status message on stderr must not land inside a record. Records come from stdout
+    # only; the error texts count on either stream.
+    out, err = run.stdout, run.stderr
+    both = out + "\n" + err
+    print("\n".join(line for line in out.splitlines() if not line.startswith("PC "))[-3000:], flush=True)
+    print(err[-3000:], file=sys.stderr, flush=True)
+    on_host = 0 if device or "initial device=F" in both else 1
     if section == "T":
         # A refusal ends the run; a signal or an unrelated failure does not count.
-        if not 0 < run.returncode < 126 or REFUSAL not in out or "philox cases failed" in out \
-                or "Program received signal" in out:
+        if not 0 < run.returncode < 126 or REFUSAL not in both or "philox cases failed" in both \
+                or "Program received signal" in both:
             raise AssertionError(f"missing refusal of the {fault} group: rc={run.returncode}")
         print(f"PASS refusal {fault} width {width}")
         return out
     if run.returncode or f"philox cases done {section} width {width}" not in out:
-        raise AssertionError(f"driver {section} width {width} failed: rc={run.returncode} {out[-1500:]}")
+        raise AssertionError(f"driver {section} width {width} failed: rc={run.returncode} {both[-1500:]}")
     if fault == "none":
         print(f"PASS {section} width {width}: {check(out, section, width, on_host)} records")
     else:
@@ -577,9 +614,21 @@ def selftest_records(rejects):
     key = ("X", 2, 2, 0)
     wrong = {**x, key: [f"{int(y, 16) ^ 1:016x}" if i == SAVED else y for i, y in enumerate(x[key])]}
     rejects("spare changed across widths", lambda: check(render(wrong), "X", 0, 0), "spare-bits")
-    silent = {k: [*v[:-1], 0] for k, v in expected("R", 4).items()}
+    silent = {k: [*v[:3], 0, *v[4:]] for k, v in expected("R", 4).items()}
     rejects("refused call never made", lambda: check(render(silent), "R", 4, 0))
-    return 7
+    # An owner that advanced is found in every lane; a probe that never ran is not a new generation.
+    r = expected("R", 2)
+    for owner in IDS:
+        moved = {k: list(v) for k, v in r.items()}
+        moved[next(iter(moved))][4 + 9 * owner + 7] += 1
+        rejects(f"owner {owner} advanced", lambda: check(render(moved), "R", 2, 0))
+    for section, field in (("H", -2), ("H", -1), ("Q", -1)):
+        records = expected(section, 2)
+        key = next(k for k, v in records.items() if v[field] == 1)
+        unprobed = {k: [bits(float(x)) if not isinstance(x, (int, str)) else x for x in v] for k, v in records.items()}
+        unprobed[key][field] = 2
+        rejects(f"{section} exchange not probed", lambda: check(render(unprobed), section, 2, 0))
+    return 14
 
 
 def selftest_drive(rejects):
@@ -597,11 +646,30 @@ def selftest_drive(rejects):
 
         run(good, 0)
         run(REFUSAL + "\n", 1, "T", "exhausted")
+        # A status message between two writes of one record: on stderr it must not reach the record, on stdout it
+        # leaves a broken record that must fail.
+        middle = good.index("\n") // 2
+        message = "Resident group mapping width=1\n"
+        for stream in (2, 1):
+            f = Path(tmp) / "split.py"
+            f.write_text(f"import os\nos.write(1, {good[:middle].encode()!r})\nos.write({stream}, "
+                         f"{message.encode()!r})\nos.write(1, {good[middle:].encode()!r})\n")
+            split = [sys.executable, "-B", str(f)]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                if stream == 2:
+                    drive(split, "R", 1)
+                else:
+                    rejects("message inside a record on stdout", lambda: drive(split, "R", 1))
+        # The error texts count on either stream.
+        f = Path(tmp) / "err.py"
+        f.write_text(f"import sys\nsys.stderr.write({REFUSAL + chr(10)!r})\nsys.exit(1)\n")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            drive([sys.executable, "-B", str(f)], "T", 1, "exhausted")
         rejects("exit code", lambda: run(good, 1), "failed")
         rejects("no completion line", lambda: run(render(expected("R", 1)), 0), "failed")
         rejects("refusal with exit 0", lambda: run(REFUSAL + "\n", 0, "T", "exhausted"), "missing refusal")
         rejects("refusal then signal", lambda: run(REFUSAL + "\n", 134, "T", "exhausted"), "missing refusal")
-    return 4
+    return 5
 
 
 def selftest_host(rejects):
