@@ -141,6 +141,7 @@
         procedure, nopass :: Obser
         procedure, nopass :: ObserT
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_Kondo
 
       !#PARAMETERS START# VAR_lattice

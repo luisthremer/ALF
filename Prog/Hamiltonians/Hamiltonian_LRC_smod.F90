@@ -147,6 +147,7 @@
         procedure, nopass :: Ham_Langevin_HMC_S0
         procedure, nopass :: Ham_Langevin_HMC_S0_single
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_LRC
 
       !#PARAMETERS START# VAR_lattice

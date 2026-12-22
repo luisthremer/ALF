@@ -77,6 +77,8 @@ contains
     call Accel_declare_limit('device_required', 'no OpenMP offload device found')
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
+    ! public runs with rng = "philox" (#373): tested on GPU=host; the device code on nvidia (#374)
+    call Accel_declare_limit('philox', 'Philox is not tested with this GPU backend: only GPU=host and GPU=nvidia')
     call Accel_declare_limit('walkers', &
          & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
     ! environment variables of this backend that moved to the acceleration file (stop the run, debug_config_mod)

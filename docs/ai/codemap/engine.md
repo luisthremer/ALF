@@ -18,9 +18,11 @@ USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, Group_Comm), Fields_mod 
 Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
 
 ### init/qmc_init_mod.F90 — start and end of a run (ALF#9)
-- `QMC_init(walkers, NBin_eff)`: MPI_INIT, RUNNING lock (`Claim_run_directory`), tempering checks, group
-  communicators, shared memory, entanglement replicas, info file names (`Set_up_groups`), then the set-up calls of
-  §2 in order up to `Write_info_parameters`. Module state: `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
+- `QMC_init(walkers, NBin_eff)` starts MPI, checks the lock and selects the restart input.
+  With a published set it defers `Claim_run_directory` and `Tempering_probe` until after
+  `Set_up_groups`, parameter and acceleration input, and `Set_preflight`. Plain runs claim the
+  folder before group setup. Both paths initialise shared memory before model setup.
+  Module state includes `file_info` (protected), `file_git_info`, `chunk_size_gb`, `igroup`.
 - `QMC_finalize(walkers, NBin_eff)`: Device_finalize (device_path_mod), Walker_dealloc, Lowrank_finalize, Clear_Ham_state,
   shared memory, Control_Print, Write_info_end, RUNNING removed, MPI_FINALIZE.
 
@@ -314,6 +316,7 @@ USEs: Hamiltonian_main, UDV_State_mod, Control, Hop_mod, Operator_mod, wrapur/wr
 ```
 main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_init since ALF#9, line numbers are from before)
 ├─ read_and_broadcast_QMC_var_and_ham_name            main:281  (QMC_runtime_var:917; reads VAR_QMC, VAR_HAM_NAME)
+├─ Setup_accel → [published set] Set_preflight → Claim_run_directory → Tempering_probe
 ├─ qmc_setup_mod:Setup_model(N_op)                    main:284  → ham%Ham_set, Setup_flavor_map, Hop_mod_init
 ├─ apply_CPU_MAX_policy                               main:287
 ├─ qmc_setup_mod:Setup_walker_fields                    → Setup_fields, Fields_in
@@ -336,7 +339,7 @@ main (main.F90; the set-up lines below up to Write_info_parameters are in QMC_in
    │  ├─ [MALA]        qmc_driver:MALA_update          main:358 → Metropolis_Langevin%update (case MALA, ham%Global_MALA_move)
    │  └─ [sequential]  qmc_sweep:Sweep_up; Sweep_down  main:361–365
    ├─ ham%Pr_obs; [TEMPERING] Global_Tempering_Pr     main:368–371
-   ├─ Fields_out(walker%sigma, Group_Comm, logical_id, parameter_group)   (writes confout)
+   ├─ [Set_writes_v2()] Set_publish_walkers(walkers, NBC) or [plain] Fields_out per walker
    └─ make_truncation (CPU_MAX)                        main:378
 teardown: Device_retire for additional walkers, Device_finalize for the first, Walker_dealloc, Clear_Ham_state, Control_Print, Write_info_end   main:387–406
 ```
@@ -536,16 +539,20 @@ GR ← B_T(ntau)^{-1} GR B_T(ntau)                         (slot Propagate_slice
   With one walker per process, `Setup_fields` omits both optional seed indices. The legacy distribution
   uses world size and world rank even when the file suffix is group-local. World-wide agreement on a
   fresh start or restart is checked before distribution.
-- `Validate_field_input` resolves filenames, ambiguity, restart mode and collective agreement without
-  installing fields or touching the generator. It runs for every local walker before `Setup_fields`.
-  File contents still load at the usual point after seeding and the model's initialisation hook.
-  At bin end `Fields_out` writes each walker's configuration and current stream in the original order.
-- `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields use the same
-  seed line again. A fresh zero expands from 8752143. Both readers stage the saved vector and install it
-  with `restore` after field validation, even if its first word is zero. Installation captures the
-  runtime's own PUT/GET representation without a draw so even an immediate export matches legacy GET.
-  Use the same Fortran runtime for continuation. Only the state words are persistent. The scalar
-  draw position starts at zero on seeding or restoration. One caller owns a stream at a time. A named
+- `Setup_walker_fields` checks the inventory and stages the input for every local walker before
+  `Setup_fields` installs anything. Plain files go through `Validate_field_input` and `Stage_field_input`.
+  With `confout.manifest`, `QMC_init` calls `Set_preflight` before claiming the directory, probing
+  parameter folders or setting up the model. `Set_read_record` then checks the layout and reads fields,
+  cache and stream directly from the published generation. Plain inputs are ignored (ADR 0015).
+  At bin end `Fields_out` writes plain checkpoints or `Set_publish_walkers` publishes the complete
+  [restart set](../DESIGN.md#version-2-restart-record). Philox runs always write sets.
+- For Fortran, `legacy_rng_t` owns the complete intrinsic state. After model initialisation, fresh fields
+  use the same seed line again. A fresh zero expands from 8752143. Both legacy readers stage the
+  saved vector and install it with `restore` after field validation, even if its first word is zero.
+  Installation captures the runtime's own PUT/GET representation without a draw so even an immediate
+  export matches legacy GET. Use the same Fortran runtime for continuation. Plain checkpoints
+  persist only the state words. On a fresh start or restore from a plain checkpoint, the scalar
+  draw position starts at zero. One caller owns a stream at a time. A named
   critical section encloses the intrinsic PUT, draw and GET. Box–Muller draws both uniforms in that section.
 - A scalar acceptance consumes one uniform at the decision. Group and vertex-block code can prepare it
   earlier, after the proposal gate. Each `legacy_draw_t` identifies the parameter group, logical ID,

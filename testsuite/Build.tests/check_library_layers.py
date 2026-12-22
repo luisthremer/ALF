@@ -7,7 +7,8 @@ lattice, linalg and itself). Rules:
      of Libraries/parallel/ or Prog/ (listed exceptions below);
   2. nothing in Libraries/common/ uses a module defined in Libraries/linalg/ or Libraries/accelerate/;
   3. vendor sources (.cu, .c, .cpp, .h) sit only under Libraries/accelerate/backends/<technology>/ (Libraries/HDF5/ is
-     skipped: it holds the local HDF5 installation of configure.sh, third-party build output, not ALF source);
+     skipped: it holds the local HDF5 installation of configure.sh, third-party build output, not ALF source). One named
+     exception: Libraries/io/alf_fs.c, plain POSIX with no vendor code (folder listing and fsync of fs_mod, #373);
   4. Libraries/linalg/ has no GPU preprocessor switch (ALF_GPU, ALF_LA_*): the device variants of la_* are installed at
      run time by the accelerate layer (ticket #19), so linalg and Analysis build and link without a GPU SDK.
 Usage: check_library_layers.py [repo-root]. Prints the violations and exits 1 if there is one.
@@ -26,6 +27,8 @@ ANALYSIS_ALLOW = {"check_omp_num_threads_mod", "predefined_lattices"}
 USE = re.compile(r"^\s*use\b[\s,]*(?:,\s*(?:non_)?intrinsic\s*)?(?:::)?\s*(\w+)", re.I)
 MODULE = re.compile(r"^\s*module\s+(\w+)\s*$", re.I)
 VENDOR_EXT = (".cu", ".c", ".cpp", ".h")
+# Not vendor code: the POSIX side of Libraries/io/fs_mod.F90. Exact paths only.
+POSIX_SOURCES = {"Libraries/io/alf_fs.c"}
 GPU_SWITCH = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\b(ALF_GPU|ALF_LA_\w+)\b")
 
 
@@ -84,7 +87,7 @@ def violations(root, allow=ALLOW):
         if rel_d.startswith("Libraries/accelerate/backends/") or (rel_d + "/").startswith("Libraries/HDF5/"):
             continue
         for n in sorted(names):
-            if n.lower().endswith(VENDOR_EXT):
+            if n.lower().endswith(VENDOR_EXT) and os.path.join(rel_d, n) not in POSIX_SOURCES:
                 out.append("%s: vendor source outside Libraries/accelerate/backends/<technology>/"
                            % os.path.join(rel_d, n))
     return out

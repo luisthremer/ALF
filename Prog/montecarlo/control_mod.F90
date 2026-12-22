@@ -886,7 +886,7 @@ module Control
       end Subroutine Control_Print
 
 
-      subroutine make_truncation(prog_truncation,cpu_max,count_bin_start,count_bin_end, group_comm)
+      subroutine make_truncation(prog_truncation,cpu_max,count_bin_start,count_bin_end, group_comm, world)
       !!!!!!! Written by M. Bercx, edited by J. Schwab
       ! This subroutine checks if the conditions for a controlled termination of the program are met.
       ! The subroutine contains a hard-coded threshold (in unit of bins):
@@ -898,6 +898,7 @@ module Control
       real(kind=kind(0.d0)), intent(in)    :: cpu_max
       integer(kind=kind(0.d0)), intent(in) :: count_bin_start, count_bin_end
       integer, intent(in)                  :: group_comm
+      logical, intent(in)                  :: world  !< decide over all ranks, also with PARALLEL_PARAMS
       real(kind=kind(0.d0))                :: count_alloc_end
       real(kind=kind(0.d0))                :: time_bin_duration,time_remain,bins_remain,threshold
       integer                              :: comm
@@ -915,7 +916,7 @@ module Control
 
       ! Average over the ranks (the group with PARALLEL_PARAMS, all ranks otherwise),
       ! so that all ranks take the same decision. No-op without MPI.
-      if (parallel_params_enabled) then
+      if (parallel_params_enabled .and. .not.world) then
          comm = group_comm
       else
          comm = comm_world()

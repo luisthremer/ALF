@@ -34,6 +34,9 @@ module set_random
    use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND
    use Fields_mod, only: Chain_seed
    implicit none
+   private
+   public :: Set_Random_number_Generator, Read_scratch_seed
+
    contains
 
 
@@ -47,7 +50,7 @@ module set_random
 !
 !--------------------------------------------------------------------
 
-     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+     Subroutine Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains,algorithm)
 
        
         Use Random_Wrap, only: legacy_rng_t
@@ -60,6 +63,7 @@ module set_random
         Character (LEN=64), Intent(IN) :: File_seeds
         Integer,  Intent(out) :: SEED_IN
         Integer,  Intent(in), Optional :: chain, n_chains   ! several walkers per process: see Chain_seed
+        Integer,  Intent(in), Optional :: algorithm         ! generator of the stream, native if absent
         Integer :: IERR, I, ISIZE, IRANK
         Type(legacy_rng_t), intent(inout) :: rng
         Integer, intent(in) :: igroup, id
@@ -69,7 +73,7 @@ module set_random
 
        If (present(chain)) then
           SEED_IN = Chain_seed(File_seeds, chain, n_chains)
-          Call rng%fresh(SEED_IN,igroup,id)
+          Call rng%fresh(SEED_IN,igroup,id,algorithm)
           return
        endif
        ! Rank 0 reads one seed per rank and sends it (without MPI: one rank, no sends)
@@ -88,8 +92,61 @@ module set_random
        ELSE
           CALL comm_recv(SEED_IN, 0, IRANK + 1024)
        ENDIF
-       Call rng%fresh(SEED_IN,igroup,id)
+       Call rng%fresh(SEED_IN,igroup,id,algorithm)
 
      end Subroutine Set_Random_number_Generator
+
+!--------------------------------------------------------------------
+!> @brief The seed a fresh start would use, for the model hook of a continuation (#373).
+!> @details Same file, same line per rank or chain and same distribution as
+!> Set_Random_number_Generator, but a missing or unreadable file is not an error: a
+!> continuation takes its stream from the checkpoint. Then usable is false and SEED_IN 0.
+!> Collective over all ranks unless chain is present.
+!--------------------------------------------------------------------
+     Subroutine Read_scratch_seed(File_seeds,Seed_in,usable,chain,n_chains)
+        Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
+
+        Implicit none
+
+        Character (LEN=*), Intent(in) :: File_seeds
+        Integer,  Intent(out) :: SEED_IN
+        Logical,  Intent(out) :: usable
+        Integer,  Intent(in), Optional :: chain, n_chains
+        Integer :: unit, ios, i, flag, ISIZE, IRANK, lines
+        Integer, allocatable :: seeds(:)
+
+        ISIZE = comm_world_size()
+        IRANK = comm_world_rank()
+        lines = ISIZE
+        If (present(chain)) lines = n_chains - chain
+        flag = 0
+        SEED_IN = 0
+        If (present(chain) .or. IRANK == 0) then
+           Allocate(seeds(lines))
+           Open(newunit=unit,file=File_seeds,status='OLD',action='READ',iostat=ios)
+           If (ios == 0) then
+              Do i = 1, lines
+                 Read(unit,*,iostat=ios) seeds(i)
+                 If (ios /= 0) exit
+              Enddo
+              If (ios == 0) flag = 1
+              Close(unit)
+           Endif
+           If (flag == 0) seeds = 0
+        Endif
+        If (present(chain)) then
+           SEED_IN = seeds(lines)
+        Else If (IRANK == 0) then
+           Do i = 1, ISIZE-1
+              Call comm_send(seeds(ISIZE-i), i, i+1024)
+              Call comm_send(flag, i, i+2048)
+           Enddo
+           SEED_IN = seeds(ISIZE)
+        Else
+           Call comm_recv(SEED_IN, 0, IRANK+1024)
+           Call comm_recv(flag, 0, IRANK+2048)
+        Endif
+        usable = flag == 1
+     end Subroutine Read_scratch_seed
 
 end module

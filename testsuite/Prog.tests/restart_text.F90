@@ -37,7 +37,7 @@ Program restart_text_driver
        & ieee_underflow, ieee_inexact, ieee_get_halting_mode, ieee_get_flag, ieee_set_flag
   Use Random_Wrap, only: legacy_rng_t, RNG_FORTRAN, RNG_PHILOX
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_TEXT
-  Use restart_text_mod, only: Restart_read_text, Restart_write_text, Legacy_read_text
+  Use restart_text_mod, only: Restart_read_text, Restart_write_text, Legacy_read_text, Restart_import_text
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Interface
@@ -73,7 +73,7 @@ Contains
     Logical :: saved(size(ieee_all)),trap,abrupt,gradual,previous
     Type(restart_record_t) :: legacy
     Character(16) :: problem
-    Integer :: ios
+    Integer :: ios, labels
 
     Allocate(before(k),after(k),words(k),stat=ios)
     Call require(ios==0,'allocate words')
@@ -142,7 +142,11 @@ Contains
     Call ieee_get_halting_mode(ieee_underflow,trap)
     If (mode=='decimals' .and. .not.trap) Call ieee_set_flag(ieee_underflow,.true.)
     Call ieee_get_flag(checked,flags)
-    Call Restart_read_text('input',target,record,ok)
+    If (mode=='import' .or. mode=='rejectimport') then
+       Call Restart_import_text('input',target,record,ok)
+    Else
+       Call Restart_read_text('input',target,record,ok)
+    Endif
     If (abrupt) then
        Call ieee_get_underflow_mode(gradual)
        Call require(.not.gradual,'read changed underflow mode')
@@ -166,6 +170,17 @@ Contains
        return
     Endif
     Call require(ok,'refused valid input')
+    If (mode=='import') then
+       ! An import carries the field and the walker, never a cache.
+       Call require(.not.allocated(record%cache) .and. .not.allocated(record%cache_id),'imported a cache')
+       Call require(record%rng%logical_id==0 .and. record%rng%parameter_group==0,'owner')
+       Call require(all(shape(record%field)==[3,4]),'field shape')
+       ! A legacy record has no identity; len of an unallocated string is not defined, so no merge.
+       labels = 0
+       If (allocated(record%model_id)) labels = len(record%model_id)
+       Write(*,'(a,i0,a,i0)') 'IMPORTED ',record%format_version,' ',labels
+       return
+    Endif
     If (record%format_version==2) Call check_v2()
     Call require(record%encoding==RESTART_TEXT,'encoding')
     Call require(record%rng%logical_id==0 .and. record%rng%parameter_group==0,'owner')

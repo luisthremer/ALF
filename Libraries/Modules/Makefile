@@ -15,6 +15,8 @@ SRCS = accel_config_mod.F90 \
 	resident_layout_mod.F90 \
 	device_memory_mod.F90 \
 	files_mod.F90 \
+	fs_mod.F90 \
+	identity_text_mod.F90 \
 	io_adapter_mod.F90 \
 	io_adapter_restart_smod.F90 \
 	iso8601_datetime_mod.F90 \
@@ -105,8 +107,11 @@ lib: $(LIB) libfakeintel.so $(BLKLIB)
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
 -include $(DEPSFILE)
 
-$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
-	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ)
+$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ) alf_fs.o
+	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) $(NVOBJS) $(HXOBJ) alf_fs.o
+# POSIX directory listing, fsync and digest of the restart preflight (fs_mod)
+alf_fs.o: alf_fs.c
+	$(CC) -O2 -c $< -o $@
 
 alf_vxb_none.o: alf_vxb_none.c
 	$(CC) -O2 -c $< -o $@
@@ -178,7 +183,7 @@ $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) *.smod $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o
+	rm -f $(OBJS) $(MODS) *.smod $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o libalfsb.so alf_vxb_cuda.o alf_vxb_host.o alf_vxb_none.o alf_vxb_hostexec.o alf_fs.o
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

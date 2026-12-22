@@ -44,6 +44,7 @@ runs:
       env:
         ARGS: ${{ inputs.args }}
         OMPI_MCA_mpi_cuda_support: '0'
+        I_MPI_FABRICS: shm    # Intel MPI on one machine: no network start-up, which failed now and then (KNOWN_ISSUES CT5)
       run: |
         . ./configure.sh $ARGS
         echo $ALF_FC
@@ -73,6 +74,7 @@ runs:
       shell: bash
       env:
         ARGS: ${{ inputs.args }}
+        I_MPI_FABRICS: shm    # Intel MPI on one machine: no network start-up, which failed now and then (KNOWN_ISSUES CT5)
       run: |
         . ./configure.sh $ARGS
         mkdir -p "$ALF_DIR/testsuite/tests"

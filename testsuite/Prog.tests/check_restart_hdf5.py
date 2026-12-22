@@ -181,6 +181,17 @@ def negative(driver, tmp):
         before = (folder / 'input').read_bytes()
         require(run(driver, folder, 'reject').strip().endswith('REFUSED'), name)
         require((folder / 'input').read_bytes() == before and not (folder / 'stage').exists(), name)
+        # A configuration-only import (#373) accepts another model or cache identity and nothing else.
+        foreign = name in ('stale-model', 'stale-cache-id', 'high-byte')
+        out = run(driver, folder, 'import' if foreign else 'rejectimport').strip()
+        require(out.endswith('IMPORTED' if foreign else 'REFUSED'), 'import ' + name)
+    for name, record in (('longer-model', dict(example(0), model_id=b'a model with a longer name')),
+                         ('other-cache', dict(example(0), cache_length=3, restart_cache=[1.0, 2.0, 3.0]))):
+        folder = tmp / name
+        folder.mkdir()
+        hdf_record(record, folder / 'input')
+        require(run(driver, folder, 'reject').strip().endswith('REFUSED'), name)
+        require(run(driver, folder, 'import').strip().endswith('IMPORTED'), 'import ' + name)
 
 
 def legacy(driver, tmp):
@@ -275,7 +286,7 @@ def publication(driver, tmp):
 MALFORMED = ('field-2d', 'field-f32', 'key-short', 'scalar-as-vector', 'owner-i32', 'key-bigendian',
              'version-3', 'version-i32', 'marker-gone', 'no-rng', 'no-field', 'stale-model', 'stale-cache-id',
              'cache-nan', 'huge-n_op', 'huge-field', 'huge-cache', 'unwritten', 'soft-link', 'alias',
-             'external-link', 'extra-member', 'extra-attr', 'external-store')
+             'external-link', 'extra-member', 'extra-attr', 'external-store', 'virtual-data')
 
 
 LEGACY_GOOD = ('legacy-le', 'legacy-be', 'legacy-chunks')
@@ -350,7 +361,8 @@ def verify_raw(driver, tmp):
                 dtype = '|u1' if isinstance(value, bytes) else \
                     '<f8' if name in ('configuration', 'restart_cache', 'rng/spare') else '<i8'
                 expected = np.frombuffer(value, dtype='u1') if isinstance(value, bytes) else np.array(value, dtype=dtype)
-                if d.id.get_create_plist().get_external_count():
+                if d.id.get_create_plist().get_external_count() \
+                        or d.id.get_create_plist().get_layout() == h5py.h5d.VIRTUAL:
                     found.add(name)
                     continue
                 if d.dtype.str != dtype or d.shape != expected.shape or (
@@ -369,7 +381,7 @@ def verify_raw(driver, tmp):
                 'huge-n_op': {'n_op'}, 'huge-field': {'configuration'}, 'huge-cache': {'restart_cache'},
                 'unwritten': {'restart_cache'}, 'soft-link': {'walker_id'}, 'alias': {'walker_id', 'parameter_group'},
                 'external-link': {'walker_id'}, 'extra-member': {'unknown'}, 'extra-attr': {'@extra'},
-                'external-store': {'restart_cache'},
+                'external-store': {'restart_cache'}, 'virtual-data': {'restart_cache'},
                 'distinct': {'walker_id', 'parameter_group', 'rng/key', 'rng/counter', 'rng/p'}}
     require(set(expected) == {'base', 'distinct', *MALFORMED}, 'case list')
     for name, difference in expected.items():
@@ -404,7 +416,8 @@ def self_steps(driver, tmp):
     env = dict(os.environ, NVCOMPILER_TERM='trace')
     failed, output = [], {}
 
-    def step(name, *args):
+    def step(name, *args, expect=None):
+        """expect: the tag of the success line a step that exits 0 must have written."""
         label = '-'.join([name, *map(str, args)]) if name == 'fail' else name
         folder = tmp / ('step-' + label)
         folder.mkdir()
@@ -424,19 +437,22 @@ def self_steps(driver, tmp):
             print(err.decode(errors='replace'))
             print(f'--- end of {label}')
             locate(driver, err.decode(errors='replace'))
+        elif expect and not rows(output[label], expect):
+            failed.append((label, f'exit 0 without {expect}'))
         sys.stdout.flush()
         return output[label]
 
     step('write1')
-    step('refill')
-    step('write2')
-    step('hooks')
-    step('fail', 1)
-    step('fail', 4)
+    step('refill', expect='REFILLED')
+    step('write2', expect='WROTE2')
+    step('hooks', expect='HOOKS')
+    step('fail', 1, expect='INJECTED')
+    step('fail', 4, expect='INJECTED')
     step('delete-idiom')
     step('fresh-record')
     for kind in ('v2-fortran', 'v2-philox', 'legacy'):
-        require(rows(step('round-' + kind), 'ROUNDTRIP') in ([[kind]], []), kind)
+        out = step('round-' + kind, expect='ROUNDTRIP')
+        require(rows(out, 'ROUNDTRIP') in ([[kind]], []), kind)
     read = rows(step('sweep-read'), 'READSWEEP')
     step('sweep-write', read[0][0] if read else 0)
     require(not failed, ('failed steps', failed))

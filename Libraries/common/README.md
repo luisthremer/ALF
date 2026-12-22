@@ -10,3 +10,4 @@ Code every other library folder may use. Uses nothing from `linalg/` or `acceler
 - `natural_constants_mod.F90`: physical and mathematical constants.
 - `walker_report_mod.F90`: per-walker control statistics, replay and trace events.
 - `field_state_mod.F90`: Auxiliary field storage and operations shared by models and slots.
+- `identity_text_mod.F90`: canonical key and value lines of the model identity (#373).

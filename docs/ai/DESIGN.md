@@ -158,6 +158,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 - [0012 · Walker state and measurements](../adr/0012-walker-state-ownership.md)
 - [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
 - [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
+- [0015 · Continue from the published set](../adr/0015-continue-from-the-published-set.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
@@ -174,12 +175,21 @@ before placement. Carry both with the walker. Reject missing or duplicate owners
 requested inventory, even for different seeds. Check bounds before narrowing. A new job with the
 same tuple deliberately reproduces the stream. Independent jobs must reserve distinct tuples.
 
-For a fresh Philox stream take the **value** of the owner's seed line, a signed integer in
-`[-2^31, 2^31-1]`. Zero is literal. In a dense set with N walkers, line `N-logical_id` (one-based)
-has the order used by `Chain_seed`. Resolve this association before partitioning. A standalone
-comparison can rename a file to `confin_0` or copy the chosen seed to line one. It must keep the
-original group, logical ID and seed value or complete saved state. Rank, world size, thread, lane,
-group width, launch order and file position never enter the Philox mapping.
+For a fresh Philox stream take the **value** of the seed line, a signed integer in
+`[-2^31, 2^31-1]`. Zero is literal. In the run root, `seeds` has one integer per line. Lines
+start at 1, groups and logical IDs at 0. Let `R` be the total number of MPI ranks (1 in serial),
+`m` the ranks per parameter set and `w = N_walkers` the walkers per rank. Walker `j` of rank
+`r` within group `g` has ID `i = r*w + j`.
+
+- With one walker per rank, `Set_Random_number_Generator` distributes seeds in descending
+  **world** rank order. Read line `R - (g*m + i)`. With two sets on one rank each, group 0
+  takes line 2 and group 1 takes line 1. Tempering and parallel parameter sets require `w = 1`.
+- With several walkers per rank, there is one group (`g = 0`, `m = R`). `Chain_seed` reads
+  line `m*w - i`. Two ranks with two walkers each take lines 4, 3 and 2, 1 respectively.
+
+For an import use the same mapping with new seeds. Continuation restores the saved stream.
+Once the seed is assigned, only the value, group and ID enter the mapping. Moving a walker
+between ranks or lanes preserves its pair. Renaming a file cannot change a v2 record's pair.
 
 All tuples below are in array order, starting at index zero, independent of byte order. Each word
 is an unsigned integer in `[0, 2^32-1]`. Use nonnegative signed 64-bit storage on the host. For a
@@ -292,12 +302,24 @@ and the first pair of block 1. Save C = (1,0,0,0), p = 2, the sine result and it
 After restore a uniform consumes the last pair of block 1. The next Gaussian returns that saved
 sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
 
-### State boundary and rollout
+**Checkpoint invariants.** The key is `(K0,0)` and the counter is
+`(C0,C1,walker_id,parameter_group)`, with every word in `[0,2^32-1]`. Require ten rounds,
+`p` in 0 through 3, or `p = 4` only with `C0 = C1 = FFFFFFFF` (hex). The spare is finite and
+has the positive-zero bit pattern when the flag is 0. `rng/position` is a separate signed
+64-bit count, initially zero. A uniform increments it by one, a new Gaussian pair by two,
+and consuming the spare by zero. Raw word probes advance only the cursor.
 
-- B1 supplies independent input/output vectors and negative controls. B2 keeps the explicit
-  `Random_Wrap` interface in `common` with no dependency on acceleration. Callers hold one live
-  handle per owner. Only export or replace it when all prepared decisions are retired. In-memory
-  state version 1 includes algorithm, stream version, owner, scalar position and the complete
+For a fresh stream consuming only whole two-word uniforms, before exhaustion,
+`C0 + 2^32*C1 = floor(position/2)` and `p = 2*(position mod 2)`. This describes ordinary run
+output. A reader checks that `position` is nonnegative, with no parity or equality check
+against the cursor. Restore both as recorded. The next word depends on `K,C,p` alone.
+
+### State boundary and generator selection
+
+- Keep the explicit `Random_Wrap` interface in `common` with no dependency on acceleration.
+  Callers hold one live handle per owner. Only export or replace it when all prepared decisions
+  are retired. In-memory state version 1 includes algorithm, stream version, owner, scalar
+  position and the complete
   algorithm payload. Invalidate old tickets on install. Validate a staged record against the
   expected owner before replacing anything. Reject unknown versions, algorithms, lengths, ranges,
   nonfinite spares, inconsistent key layout, counter prefix or cursor and incompatible runtimes.
@@ -313,16 +335,23 @@ sine without moving C = (2,0,0,0), p = 0. The uniform count is four.
 - The acceleration setting `rng` accepts `auto`, `fortran` and `philox`. Fresh `auto` uses Fortran on
   every backend. Continuation uses the saved generator and complete state. Fail on conflict or
   incompatible inventories before advancing any owner. A generator request never implies an import.
-  Keep public execution on representable legacy Fortran checkpoints until B11. Refuse public Philox,
-  v2 and configuration-only import in the meantime. Preserve all capability refusals.
-- B8 must bind this payload to validated fields, caches and identity, with separate file format,
+  For Philox, `Philox_check` checks the field types, model description, update scheme and
+  backend. CPU builds support types 1 to 3, sequential and global moves, Langevin, HMC,
+  global MALA, tempering and parallel parameter sets. Sequential and global-tau MALA are
+  refused. The device path in serial `GPU=host` and `GPU=nvidia` builds allows discrete
+  fields and plain sequential sweeps at finite temperature. See
+  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. Whole runs with
+  Philox on a real GPU have yet to be tested.
+  An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
+  must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
+- Bind this payload to validated fields, caches and identity, with separate file format,
   algorithm, state version and Fortran runtime metadata. Legacy files cannot prove the originating
-  runtime or a remapped identity. B11 must agree on the entire inventory before installation.
-  B12 must map one state per owner, preserve partially used blocks and spare bits, and complete
+  runtime or a remapped identity. All ranks must agree on the entire inventory before installation.
+  Map one state per owner, preserve partially used blocks and spare bits, and complete
   pending decisions and transfers before export. Neither placement nor vectorisation may reorder
   requests within an owner. Changing this stream definition requires a new stream version.
 
-### Version 2 restart record (B8, internal)
+### Version 2 restart record
 
 Both readers stage a `restart_record_t` from `restart_schema_mod`. Obtain the expected
 `restart_target_t` independently from model setup and the requested owner mapping. Never fill
@@ -330,31 +359,34 @@ it from file metadata. The target describes one owner, vertex types in operator 
 extent, model identity and the required cache identity and length. Model identity must cover
 the model, parameters, operator order, field protocols and update settings affecting continuation.
 Cache identity includes its layout version and dependencies. Compare the complete canonical bytes
-including their length. Equal array sizes alone prove neither identity. B11 must refuse exact
+including their length. Equal array sizes alone prove neither identity. ALF refuses exact
 continuation for a model without sufficient metadata or a check for its required cache.
 
 Use the following order in text and the same names at the HDF5 root or in its `rng` group.
-The first text line is exactly `#ALF_RESTART 2`. The HDF5 root has a scalar integer attribute
-`restart_version` equal to 2. All other HDF5 entries below are datasets. The reader records its
+The first text line is exactly `#ALF_RESTART 2`. The HDF5 root has a scalar `H5T_STD_I64LE` attribute
+`restart_version` equal to 2. Each name below denotes a separate dataset. A slash denotes
+membership in the sole group `rng` and is a literal character of the text label. The reader records its
 encoding in memory (1 text, 2 HDF5). Only the header sets the format version.
 
 | Entries in order | Contents |
 |---|---|
 | `walker_id parameter_group` | Persistent pair, stored once in `rng%logical_id` and `rng%parameter_group`. |
 | `generation bins sweeps equal_count tau_count` | Positive publication generation, completed bins, completed sweeps and cumulative equal-time and time-displaced measurement counts. Counts are nonnegative per owner at a complete bin boundary. |
-| `n_op n_time cache_length model_id` | Field dimensions, cache element count and exact model identity bytes. Zero operators are allowed. |
+| `n_op n_time cache_length model_id` | Field dimensions (`n_op >= 0`, `n_time = Ltrot > 0`, each below `2^31-1`), cache element count and exact model identity bytes. |
 | `cache_id` | Exact cache identity bytes. Omit both this entry and `restart_cache` for zero length. |
 | `rng/algorithm rng/state_version rng/stream_version rng/position` | Algorithm 1 Fortran or 2 Philox, independent state and stream versions (both currently 1), nonnegative scalar uniform count. |
 | For Philox only, `rng/rounds rng/key rng/counter rng/p rng/has_spare rng/spare` | Ten rounds, two and four unsigned 32-bit values in array order, current block cursor as defined above, flag 0 or 1, exact finite binary64 spare including its sign. Require positive zero when absent. Reconstruct unused words from the key and current block. |
-| For Fortran only, `rng/runtime rng/word_bits rng/word_count rng/words` | Exact compiler identity bytes, native word width, length from `Get_seed_Len` and that many signed native words. Retain leading zero. The same compiler identity cannot prove an unchanged runtime library. |
+| For Fortran only, `rng/runtime rng/word_bits rng/word_count rng/words` | Bytes of `compiler_version()`, `storage_size(0)` in bits, length from `Get_seed_Len` and that many signed native words. Retain leading zero. The same compiler identity cannot prove an unchanged runtime library. |
 | `configuration` | Binary64 real and imaginary pairs, varying operator first, then time. HDF5 shape in C order is `[n_time,n_op,2]`, in Fortran `[2,n_op,n_time]`. Discrete components are exact, even in text. Type 4 has an independent finite imaginary component. |
 | `restart_cache` | Finite binary64 vector in the model's declared order, if required. Validate its semantics against the staged fields separately. |
 
 Use signed 64-bit integers on disk for all integer values including flags and unsigned
 Philox words. HDF5 types are `H5T_STD_I64LE`, `H5T_IEEE_F64LE` and `H5T_STD_U8LE` for byte
-strings. Use scalar dataspaces for scalars and rank-one vectors for arrays and strings,
-without padding or terminators. Check stored types, ranks and extents before conversion.
-Text uses one ASCII line per entry, name then space-separated values. Emit decimal integers
+strings. Use scalar dataspaces for scalars and rank-one vectors for keys, counters, native
+words, caches and byte strings. Only `configuration` has rank three. Strings have no padding
+or terminator. Check stored types, ranks and extents before conversion.
+Text uses one ASCII line per name, including a final LF. Separate the label and values
+with single spaces, with no leading or trailing whitespace. Emit decimal integers
 without leading plus or redundant zeroes, byte strings as uppercase hex pairs and each binary64
 as 16 uppercase hex digits of its bit pattern, most significant digit first. The names
 `configuration` and `restart_cache` each stand alone followed by one pair or one value per line,
@@ -367,17 +399,163 @@ Use `Restart_extents` on external dimensions before narrowing. Bound both byte t
 intermediate work buffers, counts and loop indices for the selected API. Guard multiplication,
 addition, allocation status and every read and close. A codec error invalidates the whole stage.
 
-For the paired fixture, take group and ID zero, generation 7, three bins, nine sweeps,
+For the first walker of the synthetic codec fixture, take group and ID zero, generation 7,
+`model_id` = `fixture-A`, `cache_id` = `L4-A`, cache values (1.25, −0.5), three bins, nine sweeps,
 18 equal-time and nine time-displaced measurements, vertex types (1,4,2) and four times.
-The first time slice is (1,0), (2,−0.5), (−1,0), the second (−1,0), (−2,0.25), (1,0).
+The four time slices, operator 1 to 3 in each, are (1,0), (2,−0.5), (−1,0), then (−1,0), (−2,0.25),
+(1,0), then (1,0), (−1,−0.75), (1,0), then (−1,0), (1,0.375), (−1,0).
 With zero key and counter, p = 2, position one and no spare the next raw words are
 `BC57AC4C 9B00DBD8`. The next uniform has bits `3FE78AF58993601B` and leaves
 C = (1,0,0,0), p = 0. See `testsuite/Prog.tests/restart_schema.F90` for the full logical case.
 
-### Text staging (B9, internal)
+#### Configuration values
+
+The model supplies the vertex type of each operator, constant over time. The record carries
+no per-operator type array. Both components must be finite. For v2 and for field imports,
+discrete values are exact and either sign of zero counts as zero.
+
+| Type | Real part | Imaginary part | Legacy text row |
+|---|---|---|---|
+| 1 | ±1 | 0 | integer |
+| 2 | ±1 or ±2 | 0 | integer |
+| 3 | any finite real | 0 | real |
+| 4 | ±1 or ±2 | any finite real | `(real,real)` |
+
+For `n_op = 0` the v2 text label `configuration` still appears, with no rows. The v2 HDF5
+dataset still exists with shape `[n_time,0,2]`. Legacy writers omit the field rows or dataset.
+
+#### Model and cache identities
+
+Treat each identity as a byte string. For continuation compare the entire string including
+its length with the one built at setup. The following describes the production writer.
+`model_id` is ASCII with one LF after **every** line. Order and repeated keys matter.
+
+1. `ALF-model/1`, then `ham=<Hamiltonian name>`.
+2. The model's parameters, in the order generated by `Prog/parse_ham_mod.py`, use lower-case
+   keys `p:<namelist>.<parameter>`. A typed line is `key=tag:value`. Tag `i` means decimal
+   integer, `l` means `T` or `F`, `r` means 16 uppercase hex digits of binary64 bits, and `s`
+   means two uppercase hex digits per character after trimming trailing spaces. Arrays give
+   one line per element, appending `(1)`, `(2)`, ... to the key. Examples include
+   `p:var_lattice.l1=i:4` and `p:var_model_generic.dtau=r:3FB999999999999A`.
+3. Typed `dims(1)` through `dims(7)` give `Ndim, N_SUN, N_FL, Ltrot, size(Op_V,1),
+   size(Op_T,1), Thtrot`. Then come `projector`, `symm`, one `calc_fl` per flavour,
+   `q:` update settings in `Add_update_settings` order, and for tempering or parallel parameter sets the `t:`
+   settings `parallel_params`, `n_exchange_steps`, `n_tempering_frequency`, `tempering_calc_det`
+   and `mpi_per_parameter_set`.
+4. `ops=<16 uppercase hex digits>` is the FNV-1a 64 digest defined below. Its input consists
+   of native bytes of signed int64 integers and complex binary64 values (real then imaginary).
+   Visit all `Op_T` then all `Op_V`, flavour outermost, operator innermost. For each, feed
+   `N`, then for `Op_V` only `type` and `Flip_protocol`. For each column `j` feed `P(j)` and
+   the column `O(:,j)` in row order over the first `N` entries. Then feed `g`, `alpha` and,
+   for `Op_V` if allocated, the entries of `g_t`. For a projector append the paired left
+   and right trial wave function entries, flavour, column, then row, left before right.
+
+For `Add_update_settings` in `Prog/init/model_identity_mod.F90`, read the table top to bottom,
+including only rows whose conditions hold. Prefix each key with `q:`. For example, the
+two limits on the sequential sweep are `q:nt_sequential(1)` and `q:nt_sequential(2)`.
+
+| Condition | Keys in order |
+|---|---|
+| Always | `nwrap`, `sequential`, `global_moves`, `langevin`, `hmc`, `global_mala_moves` |
+| Global moves | `n_global` |
+| Sequential | `propose_s0`, `nt_sequential(1)`, `nt_sequential(2)`, `global_tau_moves` |
+| Sequential with global tau moves | `n_global_tau` |
+| Sequential | `sequential_mala` |
+| Sequential with sequential MALA | `max_force_mala_sequential`, `delta_t_mala_sequential` |
+| Sequential | `global_tau_mala_moves` |
+| Sequential with global tau MALA | `n_global_tau_mala`, `max_force_mala_global_tau`, `delta_t_mala_global_tau` |
+| Type 3 or 4 present and either sequential or global moves | `amplitude` |
+| Langevin or HMC | `delta_t_langevin_hmc` |
+| Langevin | `max_force` |
+| HMC | `n_hmc_sweeps` |
+| HMC or global MALA | `leapfrog_steps` |
+| Global MALA | `n_global_mala_sweeps`, `max_force_mala_global`, `delta_t_mala_global` |
+| Langevin, HMC or any MALA scheme | `ltau` |
+
+`cache_id` is ASCII on one line **without** an LF. The following is an actual example.
+
+```text
+ALF-cache/1 main=hmc mala=T nop=4 nt=10 ndim=4 nfl=2 step=F
+```
+
+Use exactly this order and one blank between words. `main` is `langevin` or `hmc`, `mala` is
+`T` for HMC with global MALA and `F` otherwise. The four decimal integers are `n_op`, `n_time`,
+`Ndim` and `N_FL`, respectively. Only Langevin sets `step=T`.
+
+#### Layout of `restart_cache`
+
+The vector holds binary64 values. Without Langevin or HMC, including global MALA alone,
+`cache_length = 0` and both cache entries are absent. For other runs define the following blocks.
+
+* A force block of length `F = 1 + 2*n_op*n_time` starts with a validity flag. A valid block
+  starts with `1 + Ltau`, then all real parts of `Forces`, then all imaginary parts. Within
+  each part, vary operator first, then time.
+* A determinant block of length `D = Ndim*N_FL + 2*N_FL` contains `Det_vec_old(Ndim,N_FL)`
+  in Fortran order (first index fastest), then all real parts of `Phase_Det_old(N_FL)`,
+  then all imaginary parts. There is no second flag.
+
+A zero flag means the writer fills that whole force block and its associated determinant
+block, if any, with zeroes. This includes both pairs in the mixed HMC and global MALA case.
+The adaptive step is separate from the flag. The order and lengths below follow
+`Langevin_HMC_cache_pack` and `Set_publish_walkers`.
+
+| Run | Contents in order | v2 length |
+|---|---|---|
+| Langevin | force block, adaptive step | `F + 1` |
+| HMC | force block, determinant block | `F + D` |
+| HMC with global MALA | HMC pair followed by the MALA pair | `2*(F + D)` |
+
+For the example above, `F = 81`, `D = 12` and the vector has 186 values. Legacy caches have
+the same layout except that the Langevin step is stored separately.
+
+### Legacy (version 1) checkpoints
+
+There is no header or manifest. Each walker has a `confout_<id>` or `confout_<id>.h5` file,
+renamed to `confin_<id>` or `confin_<id>.h5` for continuation. The file supplies no model,
+walker ID, version, runtime, stream position or progress counters. Determine dimensions,
+vertex types and the number `K` of native Fortran seed words independently. Use
+`random_seed(size=K)` from the matching runtime (8 words in the GNU 14.2 samples).
+
+**Text.** Lines end in LF. On input CRLF and a final line without a newline are also accepted.
+Treat tabs as spaces, skip blank lines and trim surrounding spaces. A seed line must be shorter
+than `max(256,32*K)` characters and all other lines shorter than 256, before trimming.
+An integer is one or more decimal digits with optional leading sign, in default-integer range.
+A real matches the following expression and must convert to finite binary64. Preserve signed zero.
+
+```text
+[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([EeDd][+-]?[0-9]+|[+-][0-9]+)?
+```
+
+1. Read exactly `K` integers over one or more lines, separated by whitespace or commas.
+   A token `r*v` repeats integer `v` a positive, unsigned decimal number `r` of times.
+   Reject empty comma items, trailing commas and extra values on the last seed line.
+2. Read exactly `n_time*n_op` field rows, time outermost and operator innermost, using the
+   table above. A type 4 pair has parentheses and one comma, with optional spaces around
+   each real. There is no label before the first field.
+3. Optionally read the literal line `#restart_cache`, a nonnegative integer count on its own
+   line and exactly that many real rows, one value each. The writer uses `ES25.17E3`.
+   No other nonblank line may follow.
+
+The plain continuation reader also recognises optionally signed `NaN`, `Inf` and `Infinity`
+in cache rows (case insensitive, subject to runtime conversion). A nonfinite or wrong-sized
+cache cannot be reused. The staged legacy reader requires a finite cache of length zero or
+the expected length when present. An import discards a finite cache of any supported length.
+For ordinary legacy continuation `Fields_test` retains its existing `1e-8` checks on magnitudes
+and imaginary parts for types 1 and 2, and on the real magnitude for type 4.
+
+**HDF5.** The root holds only the following datasets, with no attributes, subgroups, aliases,
+soft links or external links. Shapes use C order.
+
+| Name | Writer | Additional input accepted |
+|---|---|---|
+| `seed` | `[K]` signed native integers | Either byte order, signed or unsigned integer storage up to 8 bytes if every word fits the signed native range. |
+| `configuration` | `[n_time,n_op,2]` binary64, real then imaginary, omitted for zero operators | A real `[n_time,n_op]` dataset supplies imaginary zero. A matching empty dataset is allowed for zero operators. |
+| `restart_cache` | Optional rank-one binary64 vector | Same order as the text cache, with the length given by the extent. |
+
+### Text staging
 
 `restart_text_mod` exposes `Restart_read_text(path,target,record,ok)` and
-`Restart_write_text(path,target,record,ok)`. Supply a B8 target from setup. Both text and HDF5
+`Restart_write_text(path,target,record,ok)`. Supply a `restart_target_t` from setup. Both text and HDF5
 readers take an allocatable scalar `restart_record_t` as the destination. Check allocation of
 a private record and transfer the whole scalar with `move_alloc` only after consuming the file,
 validating it and closing successfully. A failed read leaves an unallocated destination
@@ -392,10 +570,10 @@ flush and close. A false result invalidates the candidate even if a partial file
 The caller owns cleanup, durability and publication. Only legacy input permits a final line
 without a newline. A new stage requires all line endings. Legacy text omits the imaginary
 zero for field types 1–3. Readback checks all stored bits, including the signs of other zeros.
-`Fields_mod` still uses only the legacy text interface. Its new sibling file passes these
-checks before either rename, including replacement of a stale temporary name.
+For plain output, `Fields_mod` writes and checks a new sibling file before replacing a stale
+temporary name or the destination. For a restart set, `restart_set_mod` stages the numbered file.
 
-### HDF5 staging (B10, internal)
+### HDF5 staging
 
 `io_adapter_mod` exposes `Restart_read_hdf5(path,target,record,ok)` and
 `Restart_write_hdf5(path,target,record,ok)` with the same destination and caller duties as the
@@ -410,20 +588,18 @@ members, types and extents of the layout above, datasets stored in the file itse
 soft, external or second hard link. Stored extents are compared with the target before they
 size an allocation.
 
-The production writer of `confout_*.h5` writes the same datasets as before through the same
-staging: a new `<file>.tmp.<clock>` name, readback, then rename over `<file>.tmp` and `<file>`.
-A failed create, write, close, readback or rename stops the run and keeps the previous
-checkpoint. The production reader assigns nothing unless the whole legacy file was read and
-closed, and refuses attributes, extra members, links, unwritten data and fields or cache that
-are not binary64. It still accepts real rank-two configurations, an omitted configuration
-without fields, and a signed or byte-order conversion of seed words that fit. Cache length and
-values are checked by the consumer, as before. `Fields_mod` does not write v2 yet.
+For legacy HDF5, write the datasets listed in [Legacy checkpoints](#legacy-version-1-checkpoints)
+under a new `<file>.tmp.<clock>` name, check the readback and rename over `<file>.tmp` and
+then `<file>`. A failed create, write, close, readback or rename stops the run and keeps the
+previous checkpoint. For v2, `restart_set_mod` uses the same generation and manifest protocol
+as for text.
 
-A dataset is read only if its space status proves it was written (`Restart_h5_written`). One
-chunk or contiguous data: anything but "not allocated". HDF5 1.10.6 to 1.12.1 report a complete
-compressed chunk as "partly allocated". Several chunks: "allocated" only, so those versions
-also refuse complete compressed or edge-chunked datasets of several chunks. ALF writes one
-chunk, and v2 is contiguous.
+A nonempty dataset is read only if its space status proves it was written (`Restart_h5_written`). One
+chunk or contiguous data: anything but "not allocated". HDF5 1.10.6, 1.10.7 and 1.12.1 compare
+stored bytes with the raw size and report a complete compressed chunk as "partly allocated"
+(1.10.11 and 1.14.6 count chunks). Several chunks: "allocated" only, so those versions
+also refuse complete compressed or edge-chunked datasets of several chunks. ALF writes legacy configuration data in one
+chunk. Version 2 uses contiguous datasets.
 
 If a real write fails at flush, HDF5 1.14.6 cannot close the file and keeps it open. The caller
 gets `ok=.false.`; the production writer then stops the run. Other versions are not tested.
@@ -435,38 +611,144 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
 
 ### Checkpoint selection and publication
 
-- Accept implicit v1 only after validating the complete legacy grammar, including the optional
-  cache, with no v2 markers. Never retry a damaged or unknown version as legacy. A dense legacy inventory
-  requires file zero. For v2 require exactly the requested owners, which can be sparse and
-  need not include ID zero. Keep writing legacy Fortran for the original mapping
-  when it represents the required state. Continue v2 as v2, including Fortran. Always write v2
-  for Philox or when legacy cannot express the identity or required metadata.
-- Before any model draw, file replacement or live installation, enumerate the complete requested
-  inventory, including orphan, extra and conflicting names. Resolve each record to its expected
-  owner. Validate in increasing (group, ID) order independent of placement. `Restart_inventory`
-  checks a complete in-memory v2 set. For distributed staging, validate locally with `%valid`,
-  then check the same global uniqueness, coverage, format, encoding, generator, generation
-  and bin agreement on compact metadata through `comm_mod`. Require identical sweeps and both
-  measurement counts within each parameter group. Count scheduled measurement events, regardless
-  of sign or acceptance. Distinct groups can have different schedules. B11 must check each
-  group's absolute counts against its schedule and committed bin provenance, even for one owner.
-  Every rank participates in the same ordered status reductions even on local error.
-  Agree on each stage before dependent collectives. For v2 verify every record against the
-  committed manifest, including its length, content digest and progress. Reserve resources
-  and prepare every stream handle before a final all-rank success vote. On refusal discard the whole stage. Commit only
-  prepared state, with no further allocation or parsing. B11 owns this orchestration.
-- For continuation, only reconstruct caches established to be reproducible from the verified
-  state. Otherwise require the exact valid payload. An explicit configuration import validates
-  compatible fields and source structure, discards RNG, cache, adaptation, replay and measurement
-  history, then starts fresh with separate provenance. A failed continuation never implies import.
-- Publish v2 only at a completed bin with measurements flushed, pending updates applied, all
-  decisions retired and device transfers finished. Under exclusive run ownership stage new files
-  under unique generation names on the destination filesystem. Check create, write, flush, close,
-  readback and durability for every owner. Agree across ranks before publishing one complete
-  manifest by atomic same-directory replacement. Bind each owner, generation, length, content
-  digest and progress to that manifest. Sync its directory, then report publication status to
-  every rank. Keep the previous complete generation recoverable. A failure before replacement
-  leaves it selected. After an uncertain replacement report failure and reconcile the committed
-  manifest before resuming. Never combine generations or infer completion from individual
-  renames. Refuse publication where these guarantees are unavailable. These requirements for
-  B9–B11 do not enable new files in the current production path.
+All ranks agree on the presence of `confout.manifest` in the run root (ADR 0015).
+If present, it alone selects the input. Read the listed files directly, ignoring all plain
+inputs, even after an import. A damaged set stops the start. Never choose a higher numbered
+file or a recovery copy automatically. Without the manifest use the plain inventory, with
+exactly one legacy input per walker, canonical IDs starting at zero and one encoding per
+parameter set, or start fresh if no input is present. Refuse to start if only a recovery copy
+(`.previous` or `.start`) is there: the state of that run was removed, not finished.
+
+Before creating `RUNNING`, probing the parameter directories or setting up the model,
+`Set_preflight` checks the manifest, file digests, record headers, walker counts and RNG
+choice collectively. Starts may write `info` and `info_git`. After model setup, check the full
+records against the actual field layout, model and cache before any walker starts.
+
+`Restart_inventory` can validate a sparse in-memory target. The production manifest reader
+`Set_input_file` requires exactly one record for each pair `(g,i)` in the run, with dense IDs
+`0 .. m*w-1` per group. It verifies the folder, length and digest. For continuation,
+`Set_read_record` also compares the record's generation and all four progress counters with
+the manifest. Require one encoding, generation and bin count across the set, and equal sweep
+and measurement counts within each group. All ranks must agree on the start and generator
+before installing saved state. Refuse a conflicting request. Only an explicit import takes
+the fields and starts fresh streams, caches, adaptation and statistics. Refuse an import
+beside a published set. Copy each listed file to a separate folder as `confin_<id>[.h5]`,
+preserving the parameter subdirectories. Leave the manifest and measurements behind.
+The import reader checks v2 records under these plain names. Normal continuation from
+plain names requires legacy records.
+
+`equal_count` counts equal-time measurement calls. `tau_count` counts time-displaced passes
+regardless of the number of displacements. Both count scheduled events independently of sign
+or acceptance. At publication, `Check_counters` requires the four counters to equal the
+values restored at startup plus the increments computed independently by `Sweep_schedule`
+and the number of completed bins and sweeps. A difference stops publication. At startup
+require nonnegative counts, `bins <= sweeps`, zero measurement counts for zero sweeps and
+`tau_count <= 2*sweeps`. The current `NSweep` and measurement interval need not describe
+earlier segments.
+
+Publish v2 for Philox and for continuation of any v2 set. A Fortran import writes legacy
+checkpoints. Run all parameter sets publishing together with equal effective `NBin` and
+coordinate the `CPU_MAX` stop across ranks. A malformed manifest, including either recovery
+copy, blocks publication. The generation of a damaged copy cannot be trusted.
+
+1. For the first publication take one more than the maximum of zero, the generation being
+   continued and those in `confout.manifest`, `.previous` and `.start`. Then increment
+   by one per completed bin. Only the manifest commits a generation.
+2. After measurement output and the bin checks, stage each numbered file, replacing any
+   unfinished file at the chosen name. Check creation, writes, flush, close and readback.
+   Sync each file and its folder. All ranks vote before the manifest changes.
+3. World rank zero computes lengths and digests. Remove obsolete files while the old
+   `.previous` still names them, protecting the current and saved start generations.
+   Copy the current manifest, if present, to `confout.manifest.previous`. On the first
+   publication also stage the same bytes for `confout.manifest.start`.
+4. Publish `confout.manifest` by atomic rename and sync its directory. Until the rename,
+   the old current manifest selects the checkpoint. After it, the new one does.
+5. On the first publication from a set, retire the preceding segment's start files while
+   `.start` still names them. Protect both the newly committed generation and this segment's
+   input, which `.previous` now names. Rename the staged start copy to `.start` and sync the
+   directory. All manifest replacements use synced, checked temporary files. Report the
+   result to all ranks.
+
+A kill during pruning can leave an obsolete backup incomplete. During the first rotation,
+`.previous` holds the start of this segment until `.start` takes over. Check completeness
+and bin numbers before restoring either copy. With ALF stopped, use
+`mv confout.manifest.previous confout.manifest` for one checkpoint back or
+`mv confout.manifest.start confout.manifest` for the segment's input. Both commands leave
+all later measurement bins on disk. Restore matching measurements or move them aside.
+
+### Restart set files, byte by byte
+
+`Prog/init/restart_set_mod.F90` writes the manifest. Its version number (1) is independent
+of the [walker record version](#version-2-restart-record) (2). The manifest and step record
+are ASCII with LF after every line, no trailing blanks and no bytes after the final LF.
+
+**`confout.manifest`** lives in the run root. Both recovery copies use the same bytes.
+
+```text
+ALF-restart-manifest 1
+owner <group> <id> <generation> <folder> <suffix> <bytes> <digest> <bins> <sweeps> <equal> <tau>
+end
+```
+
+One `owner` line per walker of the run, fields separated by one blank, in this order:
+
+| Field | Form |
+|---|---|
+| `group`, `id` | parameter group and logical walker ID, decimal without leading zeros |
+| `generation` | publication number, decimal, at least 1; the same on every line |
+| `folder` | `.`, or the parameter set's folder such as `Temp_0` (no blank, no slash at the end) |
+| `suffix` | `-` for a text file, `h5` for HDF5 |
+| `bytes` | size of the file in bytes, decimal |
+| `digest` | 16 hexadecimal digits, upper case, zero-padded |
+| `bins`, `sweeps`, `equal`, `tau` | the walker's completed bins, sweeps, equal-time and time-displaced measurement counts, decimal |
+
+The order of the `owner` lines carries no meaning. The folder is `.` for an ordinary run
+and `Temp_<group>` for tempering and parallel parameter sets. Use decimal IDs and generations
+without padding. For the current manifest and both backups the path is
+`<folder>/confout_<id>.g<generation>[.h5]`. The suffix selects the extension.
+
+**Digest.** Use 64-bit FNV-1a over all file bytes. Start with `h = CBF29CE484222325`. For each
+byte `b`, `h = ((h xor b) * 00000100000001B3) mod 2^64`. Example: the four bytes `41 4C 46 0A`
+(`ALF` and LF) give, after each byte, `AF63FC4C860222EC`, `09085607B5A0D5E0`, `F9FFD519A04B0912`,
+`18C0328B5F8073C8`. A manifest naming such a file (not a valid checkpoint, only an example for the
+digest) reads:
+
+```text
+ALF-restart-manifest 1
+owner 0 0 1 . - 4 18C0328B5F8073C8 1 1 1 0
+end
+```
+
+The manifest holds no identity of the run: files of two runs with the same owners and generations are
+told apart only by size and digest.
+
+#### Legacy Langevin step record
+
+`Prog/init/langevin_step_mod.F90` writes `Langevin_step_<id>` in the walker's folder
+(127 bytes). A Langevin run publishing restart sets writes no such record. Its adaptive
+step is the last value of `restart_cache`.
+
+```text
+ALF-Langevin-step 1
+start <digest> <step>
+checkpoint <digest> <step>
+end
+```
+
+`<digest>` occupies 16 characters. Use the same digest over the full bytes of
+`confin_<id>[.h5]` for `start` and of `confout_<id>[.h5]` for `checkpoint`. A missing
+entry uses `none` followed by 12 blanks. The following separator is one additional blank.
+`<step>` takes 25 characters in Fortran `es25.17e3` format (one blank, one digit, point,
+17 digits, `E`, sign and three digits, for example ` 1.00000000000000006E-001`). A step
+associated with a digest must be finite and positive.
+
+Before the first bin, write the starting input and its step, retaining the previous
+checkpoint entry if valid. An import skips this write and carries over neither entry.
+After each plain output rename, replace the step record through a checked temporary file
+and rename. A failed sync alone is nonfatal for this legacy record. A kill between the
+two renames can leave the new output without a matching step.
+
+On continuation compare the actual input digest with `checkpoint` first, then `start`.
+Refuse a damaged record or a match with neither entry. The original input can still
+match `start` until the script overwrites it. Only a missing record permits use of
+`Langevin_time_steps`, with one finite positive step per world rank in ascending rank order.

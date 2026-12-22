@@ -37,7 +37,7 @@
 Submodule (io_adapter_mod) io_adapter_restart_smod
   Use, intrinsic :: iso_fortran_env, only: int8, int64, compiler_version
   Use Random_Wrap, only: Get_seed_Len, RNG_FORTRAN, RNG_PHILOX, RNG_STATE_VERSION, RNG_FORTRAN_VERSION
-  Use restart_schema_mod, only: Restart_extents, Restart_legacy_valid, Restart_matches, RESTART_VERSION, RESTART_HDF5
+  Use restart_schema_mod, only: Restart_extents, Restart_legacy_valid, Restart_legacy_importable, Restart_matches, RESTART_VERSION, RESTART_HDF5
   Implicit none
 
   ! Test hook and accounting, see the interfaces in io_adapter_mod.
@@ -95,10 +95,49 @@ Contains
     Endif
   End Subroutine h5_status
 
+  !> @brief Check the header without allocating fields. The full decoder checks the layout later.
+  Module Subroutine Restart_header_hdf5(path,record,ok)
+    Character(*), intent(in) :: path
+    Type(restart_record_t), intent(out) :: record
+    Logical, intent(out) :: ok
+#if defined(HDF5)
+    Type(h5_session_t) :: s
+    Integer(HID_T) :: file
+
+    Call Open_file(s,path,.false.,file)
+    If (s%ok) then
+       Call Read_header(s,file,record)
+       record%rng%algorithm = Small(s,file,'rng/algorithm')
+    Endif
+    Call Close_all(s)
+    ok = s%ok
+#else
+    ok = .false.
+#endif
+  End Subroutine Restart_header_hdf5
+
   Module Subroutine Restart_read_hdf5(path,target,record,ok)
     Character(*), intent(in) :: path
     Type(restart_target_t), intent(in) :: target
     Type(restart_record_t), allocatable, intent(inout) :: record
+    Logical, intent(out) :: ok
+    Call Read_record(path,target,record,.false.,ok)
+  End Subroutine Restart_read_hdf5
+
+  !> Configuration-only import: see Restart_import_text.
+  Module Subroutine Restart_import_hdf5(path,target,record,ok)
+    Character(*), intent(in) :: path
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), allocatable, intent(inout) :: record
+    Logical, intent(out) :: ok
+    Call Read_record(path,target,record,.true.,ok)
+  End Subroutine Restart_import_hdf5
+
+  Subroutine Read_record(path,target,record,import,ok)
+    Character(*), intent(in) :: path
+    Type(restart_target_t), intent(in) :: target
+    Type(restart_record_t), allocatable, intent(inout) :: record
+    Logical, intent(in) :: import
     Logical, intent(out) :: ok
 #if defined(HDF5)
     Type(restart_record_t), allocatable :: staged
@@ -136,7 +175,7 @@ Contains
     problem = ''
     If (s%ok) then
        If (attribute) then
-          Call Read_v2(s,file,target,staged)
+          Call Read_v2(s,file,target,import,staged)
        Else
           Call Get_seed_Len(k)
           Call Read_legacy(s,file,k,size(target%vertex_type),target%ntime,words,staged%field,staged%cache,problem)
@@ -145,7 +184,13 @@ Contains
     Call Close_all(s)
     If (.not.s%ok .or. problem /= '') return
     If (attribute) then
-       If (.not.staged%valid(target)) return
+       If (import) then
+          If (.not.staged%importable(target)) return
+          If (allocated(staged%cache)) Deallocate(staged%cache)
+          If (allocated(staged%cache_id)) Deallocate(staged%cache_id)
+       Else
+          If (.not.staged%valid(target)) return
+       Endif
     Else
        ! Legacy metadata is inferred from the run, never proof of its source.
        staged%format_version = 1
@@ -162,13 +207,17 @@ Contains
          If (ios /= 0) return
          r%runtime(:) = compiler_version()
        End associate
-       If (.not.Restart_legacy_valid(staged,target)) return
+       If (import) then
+          If (.not.Restart_legacy_importable(staged,target)) return
+       Else
+          If (.not.Restart_legacy_valid(staged,target)) return
+       Endif
     Endif
     ! Move the whole record: deferred lengths and nested allocations go with it.
     Call move_alloc(staged,record)
     ok = .true.
 #endif
-  End Subroutine Restart_read_hdf5
+  End Subroutine Read_record
 
   Module Subroutine Restart_write_hdf5(path,target,record,ok)
     Character(*), intent(in) :: path
@@ -736,10 +785,27 @@ Contains
     Call Release(s)
   End Subroutine Read_bytes
 
-  Subroutine Read_v2(s,file,target,record)
+  Subroutine Read_header(s,file,record)
+    Type(h5_session_t), intent(inout) :: s
+    Integer(HID_T), intent(in) :: file
+    Type(restart_record_t), intent(inout) :: record
+    record%rng%logical_id = Small(s,file,'walker_id')
+    record%rng%parameter_group = Small(s,file,'parameter_group')
+    record%generation = Number(s,file,'generation')
+    record%bins = Number(s,file,'bins')
+    record%sweeps = Number(s,file,'sweeps')
+    record%equal_count = Number(s,file,'equal_count')
+    record%tau_count = Number(s,file,'tau_count')
+  End Subroutine Read_header
+
+  Subroutine Read_v2(s,file,target,import,record)
     Type(h5_session_t), intent(inout) :: s
     Integer(HID_T), intent(in) :: file
     Type(restart_target_t), intent(in) :: target
+    Logical, intent(in) :: import
+    Type(restart_target_t) :: relaxed
+    Integer :: length
+    Integer(int64) :: count
     Type(restart_record_t), intent(inout) :: record
     Character(name_len), parameter :: common(13) = [Character(name_len) :: 'walker_id', 'parameter_group', &
          & 'generation', 'bins', 'sweeps', 'equal_count', 'tau_count', 'n_op', 'n_time', 'cache_length', &
@@ -750,6 +816,7 @@ Contains
     Integer(HID_T) :: attr, stored, space, group, dset
     Integer(HSIZE_T) :: dims(3), scalar(0)
     Integer(int64) :: n_op, n_time, cache_length
+    Logical :: with_cache
     Integer(int64), target :: version
     Integer(int64), allocatable :: words(:)
     Integer(int64) :: key(2), counter(4)
@@ -790,7 +857,10 @@ Contains
 
     ! Exact members of the root, then of the rng group.
     root = common
-    If (target%cache_length > 0) root = [Character(name_len) :: root, 'cache_id', 'restart_cache']
+    ! An import takes the members the file has: its cache is checked and dropped.
+    with_cache = target%cache_length > 0
+    If (import) with_cache = Has_link(s,file,'restart_cache')
+    If (with_cache) root = [Character(name_len) :: root, 'cache_id', 'restart_cache']
     If (Link_count(s,file) /= size(root)) s%ok = .false.
     Do i = 1, size(root)
        If (.not.Has_link(s,file,root(i))) s%ok = .false.
@@ -819,20 +889,17 @@ Contains
     all = [Character(name_len) :: '.', root, rng]
     Call Own_objects(s,file,all)
 
-    record%rng%logical_id = Small(s,file,'walker_id')
-    record%rng%parameter_group = Small(s,file,'parameter_group')
-    record%generation = Number(s,file,'generation')
-    record%bins = Number(s,file,'bins')
-    record%sweeps = Number(s,file,'sweeps')
-    record%equal_count = Number(s,file,'equal_count')
-    record%tau_count = Number(s,file,'tau_count')
+    Call Read_header(s,file,record)
 
     ! Stored extents against the target before they size anything.
     n_op = Number(s,file,'n_op')
     n_time = Number(s,file,'n_time')
     cache_length = Number(s,file,'cache_length')
     If (.not.s%ok) return
-    If (.not.Restart_extents(target,n_op,n_time,cache_length)) then
+    ! An import drops the cache, so the file may hold any length.
+    relaxed = target
+    If (import) relaxed%cache_length = cache_length
+    If (.not.Restart_extents(relaxed,n_op,n_time,cache_length)) then
        s%ok = .false.
        return
     Endif
@@ -848,9 +915,19 @@ Contains
     Call Release(s)
     If (.not.s%ok) return
     record%field(:,:) = cmplx(pairs(1,:,:),pairs(2,:,:),kind(0.d0))
-    Call Read_bytes(s,file,'model_id',Expected_length(s,target%model_id),record%model_id)
+    If (import) then
+       length = Stored_length(s,file,'model_id')
+    Else
+       length = Expected_length(s,target%model_id)
+    Endif
+    Call Read_bytes(s,file,'model_id',length,record%model_id)
     If (cache_length > 0) then
-       Call Read_bytes(s,file,'cache_id',Expected_length(s,target%cache_id),record%cache_id)
+       If (import) then
+          length = Stored_length(s,file,'cache_id')
+       Else
+          length = Expected_length(s,target%cache_id)
+       Endif
+       Call Read_bytes(s,file,'cache_id',length,record%cache_id)
        Call Open_exact(s,file,'restart_cache',H5T_IEEE_F64LE,[int(cache_length,HSIZE_T)],dset)
        If (.not.s%ok) return
        Allocate(cache(cache_length),stat=ios)
@@ -890,10 +967,19 @@ Contains
          If (s%ok) p%spare = spare
        End associate
     Else
-       Call Read_bytes(s,file,'rng/runtime',len(compiler_version()),record%rng%runtime)
+       length = len(compiler_version())
+       If (import) length = Stored_length(s,file,'rng/runtime')
+       Call Read_bytes(s,file,'rng/runtime',length,record%rng%runtime)
        record%rng%word_bits = Small(s,file,'rng/word_bits')
        Call Get_seed_Len(k)
-       If (Number(s,file,'rng/word_count') /= k) s%ok = .false.
+       count = Number(s,file,'rng/word_count')
+       If (import) then
+          k = 0
+          If (count >= 1 .and. count <= 1024) k = int(count)
+          If (k == 0) s%ok = .false.
+       Else If (count /= k) then
+          s%ok = .false.
+       Endif
        If (.not.s%ok) return
        Allocate(words(k),record%rng%words(k),stat=ios)
        If (ios /= 0) then
@@ -906,6 +992,35 @@ Contains
        If (s%ok) record%rng%words(:) = int(words)
     Endif
   End Subroutine Read_v2
+
+  ! Length of a stored byte string, for an import. Open_exact checks type and layout afterwards.
+  Integer Function Stored_length(s,file,name)
+    Type(h5_session_t), intent(inout) :: s
+    Integer(HID_T), intent(in) :: file
+    Character(*), intent(in) :: name
+    Integer(HID_T) :: dset, space
+    Integer(HSIZE_T) :: dims(3)
+    Integer :: rank, err
+
+    Stored_length = 0
+    If (.not.s%ok) return
+    Call h5dopen_f(file,name,dset,err)
+    Call Push(s,dset,id_dset,err)
+    If (.not.s%ok) return
+    Call h5dget_space_f(dset,space,err)
+    Call Push(s,space,id_space,err)
+    Call Extents(s,space,rank,dims)
+    Call Release(s)
+    Call Release(s)
+    If (.not.s%ok) return
+    If (rank /= 1) then
+       s%ok = .false.
+    Else If (dims(1) < 1 .or. dims(1) > 2_HSIZE_T**24) then
+       s%ok = .false.
+    Else
+       Stored_length = int(dims(1))
+    Endif
+  End Function Stored_length
 
   Integer Function Expected_length(s,text)
     Type(h5_session_t), intent(inout) :: s

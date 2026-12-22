@@ -36,11 +36,12 @@ Module rng_selection_mod
   Use, intrinsic :: iso_fortran_env, only: error_unit
   Use Random_Wrap, only: RNG_FORTRAN, RNG_PHILOX, RNG_FORTRAN_VERSION, RNG_PHILOX_VERSION, RNG_STATE_VERSION
   Use accel_config_mod, only: Accel_declare_text, Accel_get_text, ACCEL_STABLE
-  Use comm_mod, only: comm_world, comm_world_size, comm_bcast, comm_allreduce_sum_i4
+  Use comm_mod, only: comm_world, comm_world_size, comm_world_rank, comm_barrier, comm_bcast, comm_allreduce_sum_i4
+  Use fs_mod, only: Remove_path
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Private
-  Public :: Rng_declare_settings, Rng_startup, Rng_write_info
+  Public :: Rng_declare_settings, Rng_requests_philox, Rng_startup, Rng_write_info
   Public :: rng_inventory_t, rng_support_t, rng_selection_t, Rng_select, Rng_agree, RNG_START, RNG_RESUME
 
   Integer, parameter :: RNG_START=1, RNG_RESUME=2
@@ -54,6 +55,7 @@ Module rng_selection_mod
 
   Type rng_support_t
      Logical :: fortran=.true., philox=.false., versioned=.false.
+     Character(128) :: philox_reason=''   ! why this configuration does not run with Philox
   End Type rng_support_t
 
   Type rng_selection_t
@@ -61,6 +63,7 @@ Module rng_selection_mod
      Integer :: algorithm=0, stream_version=0, state_version=0, mode=0, format_version=0
      Character(7) :: requested=''
      Character(128) :: reason=''
+     Integer :: imported_format=0   ! 0, or the format of the files of a configuration-only import
   End Type rng_selection_t
 
 Contains
@@ -122,7 +125,7 @@ Contains
        effective = inventory%algorithm
        reason = 'stored generator'
     Case default
-       choice%reason = 'unsupported RNG run intent, configuration-only import is unavailable'
+       choice%reason = 'unsupported RNG run intent'
        return
     End select
 
@@ -141,8 +144,8 @@ Contains
           return
        Endif
        If (wanted/=0 .and. wanted/=effective) then
-          choice%reason = 'rng conflicts with the saved RNG. Use auto or the stored generator. '// &
-               & 'Configuration-only import is unavailable'
+          choice%reason = 'rng conflicts with the saved RNG. Use auto or that generator, '// &
+               & 'or set Restart_import_configuration=.true.'
           return
        Endif
     Endif
@@ -154,6 +157,7 @@ Contains
     If ((effective==RNG_FORTRAN .and. .not.support%fortran) .or. &
          & (effective==RNG_PHILOX .and. .not.support%philox)) then
        choice%reason = 'the selected RNG is unsupported for this execution'
+       If (effective==RNG_PHILOX .and. support%philox_reason/='') choice%reason = support%philox_reason
        return
     Endif
     choice%requested = request
@@ -184,14 +188,24 @@ Contains
     Endif
   End Subroutine Rng_agree
 
-  !> @brief Bind public startup to complete legacy checkpoints until versioned I/O is available.
-  !> @details Call only after validating all local records. The public capabilities are fixed,
-  !> including in experimental and device builds.
-  Subroutine Rng_startup(continuation,binary,choice)
+  !> @brief Whether the acceleration file asks for Philox.
+  Logical Function Rng_requests_philox()
+    Rng_requests_philox = Accel_get_text('rng')=='philox'
+  End Function Rng_requests_philox
+
+  !> @brief The generator of a public run.
+  !> @details Call only after validating all local records. A continuation from legacy files is Fortran.
+  !> stored: the generator of a restart set. philox_refusal: empty if this build and configuration run
+  !> with Philox, else the reason they do not.
+  Subroutine Rng_startup(continuation,binary,choice,stored,philox_refusal)
     Logical, intent(in) :: continuation,binary
     Type(rng_selection_t), intent(out) :: choice
+    Integer, intent(in), optional :: stored
+    Character(*), intent(in), optional :: philox_refusal
     Type(rng_inventory_t) :: inventory
+    Type(rng_support_t) :: support
     Integer :: mode
+    Logical :: removed
 
     If (continuation) then
        mode = RNG_RESUME
@@ -200,11 +214,26 @@ Contains
        mode = RNG_START
        inventory = rng_inventory_t(0,0,0,0,.true.)
     Endif
-    Call Rng_select(Accel_get_text('rng'),inventory,mode,rng_support_t(),choice)
+    If (continuation .and. present(stored)) then
+       inventory = rng_inventory_t(2,stored,merge(RNG_FORTRAN_VERSION,RNG_PHILOX_VERSION,stored==RNG_FORTRAN), &
+            & RNG_STATE_VERSION,.true.)
+       support%versioned = .true.
+    Endif
+    If (present(philox_refusal)) then
+       ! Philox runs write restart sets, which carry the stream.
+       support%versioned = .true.
+       support%philox = philox_refusal==''
+       support%philox_reason = philox_refusal
+    Endif
+    Call Rng_select(Accel_get_text('rng'),inventory,mode,support,choice)
     Call Rng_agree(choice)
     If (.not.choice%allowed) then
        Write(error_unit,'(a)') 'ERROR: '//trim(choice%reason)
        Flush(error_unit)
+       ! As the refusals of the restart inventory: nothing was run, so the corrected run must not find RUNNING.
+       ! Every rank takes this branch (Rng_agree).
+       If (comm_world_rank()==0) removed = Remove_path('RUNNING')
+       Call comm_barrier(comm_world())
        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Endif
     choice%input_hdf5 = binary
@@ -225,6 +254,10 @@ Contains
     If (choice%mode==RNG_RESUME) then
        action = 'continue'
        source = trim(merge('legacy','v2    ',choice%format_version==1))//merge('-hdf5','-text',choice%input_hdf5)
+    Endif
+    If (choice%imported_format>0) then
+       action = 'import'
+       source = trim(merge('legacy','v2    ',choice%imported_format==1))//merge('-hdf5','-text',choice%input_hdf5)
     Endif
     Write(unit,'(a,i0,a,i0)') ' RNG requested='//trim(choice%requested)//' effective='//trim(effective)// &
          & ' stream=',choice%stream_version,' state=',choice%state_version

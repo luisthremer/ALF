@@ -58,6 +58,11 @@
 
         Private
         
+        ! Where a continuation takes its step from (#373): the walker's record, or Langevin_time_steps.
+        Logical, save :: history_wanted = .true., history_output = .true.
+        Real (Kind=Kind(0.d0)), allocatable, save :: selected_step
+
+        Public :: Langevin_history_select, Langevin_cache_layout
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
              &         Langevin_HMC_cache_pack, Langevin_declare_settings, &
              &         Forces_pass_host, Forces_reset_host
@@ -101,6 +106,48 @@
 
            
       Contains
+
+!--------------------------------------------------------------------
+!> @brief Length and identity of the restart cache of a version 2 checkpoint (#373), known from the
+!> parameters before the Langevin objects exist. It is Langevin_HMC_cache_pack's layout and, for
+!> Langevin, the adaptive step as the last value.
+!--------------------------------------------------------------------
+      Subroutine Langevin_cache_layout(n_op, ntime, ndim, n_fl, langevin, hmc, mala, length, id)
+        Integer, intent(in) :: n_op, ntime, ndim, n_fl
+        Logical, intent(in) :: langevin, hmc, mala
+        Integer, intent(out) :: length
+        Character(:), allocatable, intent(out) :: id
+        Character(128) :: text
+        Integer :: forces, determinant
+
+        length = 0
+        If (.not.(langevin .or. hmc)) return
+        forces = 1+2*n_op*ntime
+        determinant = ndim*n_fl+2*n_fl
+        length = forces
+        If (hmc .and. .not. langevin) length = length+determinant
+        If (mala) length = length+forces+determinant
+        If (langevin) length = length+1
+        Write(text,'(3a,l1,4(a,i0),a,l1)') 'ALF-cache/1 main=', trim(merge('langevin','hmc     ',langevin)), &
+             & ' mala=', mala, ' nop=', n_op, ' nt=', ntime, ' ndim=', ndim, ' nfl=', n_fl, ' step=', langevin
+        id = trim(text)
+      End Subroutine Langevin_cache_layout
+
+!--------------------------------------------------------------------
+!> @brief Select the world-wide history exchanges at setup and cleanup. Mixed parameter sets
+!> skip both. The step of this walker's record, if given, takes precedence over the history.
+!--------------------------------------------------------------------
+      Subroutine Langevin_history_select(read_history, step, write_history)
+        Logical, intent(in) :: read_history
+        Real (Kind=Kind(0.d0)), intent(in), optional :: step
+        Logical, intent(in), optional :: write_history
+
+        history_wanted = read_history
+        history_output = .true.
+        If (present(write_history)) history_output = write_history
+        If (allocated(selected_step)) Deallocate(selected_step)
+        If (present(step)) selected_step = step
+      End Subroutine Langevin_history_select
 
 !--------------------------------------------------------------------
 !> @author 
@@ -983,7 +1030,8 @@
            this%Max_Force            =  Max_Force
            this%L_Forces             = .False.
 
-           inquire (file="Langevin_time_steps",exist=lexist)
+           lexist = .false.
+           If (history_wanted) Inquire(file="Langevin_time_steps",exist=lexist)
            if (lexist) then
               IF (IRANK == 0) THEN
                  OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='OLD',ACTION='READ',IOSTAT=IERR)
@@ -1004,6 +1052,7 @@
            else
               this%Delta_t_running      =  Delta_t_Langevin_HMC
            endif
+           If (allocated(selected_step)) this%Delta_t_running = selected_step
         elseif (HMC) then
            !  Check that all  fields are of type 3
            !  Check: Shouldn't have to be all type 3 --should be able to update discrete sequentially
@@ -1095,18 +1144,19 @@
 
         select case (this%scheme) !(trim(this%Update_scheme))
         case(Scheme_Langevin) !("Langevin")
-           
-           IF (IRANK .ne. 0) THEN
-              CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
-           ELSE
-              OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
-              Write(10,*) this%Delta_t_running
-              Do I = 1, Isize-1
-                 CALL comm_recv(X, I, I + 1024)
-                 Write(10,*) X
-              enddo
-              Close(10)
-           ENDIF
+           If (history_output) then
+              IF (IRANK .ne. 0) THEN
+                 CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
+              ELSE
+                 OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
+                 Write(10,*) this%Delta_t_running
+                 Do I = 1, Isize-1
+                    CALL comm_recv(X, I, I + 1024)
+                    Write(10,*) X
+                 enddo
+                 Close(10)
+              ENDIF
+           Endif
            Deallocate ( this%Forces, this%Forces_0 )
         case(Scheme_HMC) !("HMC")
            Deallocate ( this%Forces, this%Forces_0 )

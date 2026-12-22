@@ -207,6 +207,7 @@
         procedure, nopass :: GRT_reconstruction => GRT_reconstruction_base
         procedure, nopass :: Apply_B_HMC => Apply_B_HMC_base
         procedure, nopass :: write_parameters_hdf5 => write_parameters_hdf5_base
+        procedure, nopass :: model_identity => model_identity_base
       end type ham_base
       
       class(ham_base), allocatable :: ham
@@ -1332,6 +1333,16 @@
            write(output_unit,*)
            
          end subroutine write_parameters_hdf5_base
+
+         !> @brief Text identifying all inputs of the model, for restart records. A Hamiltonian binds
+         !> the generated model_identity of its parameter file; without that ok is .false.
+         subroutine model_identity_base(text, ok)
+           Implicit none
+           Character (len=:), allocatable, intent(out) :: text
+           Logical, intent(out) :: ok
+           text = ''
+           ok = .false.
+         end subroutine model_identity_base
 
 
     !--------------------------------------------------------------------

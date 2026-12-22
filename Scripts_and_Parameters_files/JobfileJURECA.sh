@@ -34,5 +34,21 @@ export I_MPI_PIN_CELL=core
 export I_MPI_PIN_DOMAIN=auto:cache3
 export I_MPI_PIN_ORDER=scatter
 
-./out_to_in.sh >/dev/null 2>&1
+# Published sets continue directly. Only plain checkpoints need a script.
+if [ ! -e confout.manifest ] && [ ! -L confout.manifest ]; then
+  if [ -f out_to_in_temper.sh ]; then
+    bash ./out_to_in_temper.sh || exit 1
+  else
+    for f in Temp_*/confout_[0-9]* confout_[0-9]*; do
+      [ -e "$f" ] || continue
+      echo "${f##*/}" | grep -Eq '^confout_[0-9]+(\.h5)?$' || continue
+      case "$f" in
+        confout_*) [ ! -f out_to_in.sh ] || break ;;
+      esac
+      echo "job: $f needs the matching out_to_in script (Temp_*: out_to_in_temper.sh) in this directory" >&2
+      exit 1
+    done
+    if [ -f out_to_in.sh ]; then bash ./out_to_in.sh || exit 1; fi
+  fi
+fi
 srun ##EXECUTABLE##

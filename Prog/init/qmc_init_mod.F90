@@ -50,7 +50,7 @@ module qmc_init_mod
   Use QMC_runtime_var, only: get_global_mala_moves, get_global_tau_mala_moves, get_ltau, get_mpi_per_parameter_set, &
        &                     get_n_global_tau, get_n_global_tau_mala, get_nbin, get_nwrap, get_sequential_mala, &
        &                     read_and_broadcast_qmc_var_and_ham_name, set_mpi_per_parameter_set, &
-       &                     apply_CPU_MAX_policy, get_N_walkers, get_Unstable_threshold
+       &                     apply_CPU_MAX_policy, get_N_walkers, get_Restart_import_configuration, get_Unstable_threshold
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm, &
        & Setup_observable_owners, Clear_observable_owners
   Use Control, only: Control_init, Control_Print, Control_set_threshold, Control_summary
@@ -58,21 +58,26 @@ module qmc_init_mod
   Use replay_mod, only: Replay_init, Replay_finish
   Use Trace_updates_mod, only: Trace_init, Trace_finish
   Use accel_config_mod, only: Accel_get_real
-  Use tempering_mod, only: Tempering_setup, Tempering_folder
+  Use tempering_mod, only: Tempering_setup, Tempering_folder, Tempering_probe
   Use lowrank_update_mod, only: Lowrank_finalize
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed, io_hdf5_bin_keep, io_hdf5_bin_undo
+  Use program_variant_mod, only: parallel_params_enabled
+  Use Langevin_HMC_mod, only: Langevin_history_select
+  Use fs_mod, only: Remove_path
+  Use restart_set_mod, only: Set_writes_v2, Set_present, Set_preflight, set_owner_t
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
   Use device_path_mod, only: Device_finalize_walkers
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
-       &              comm_abort, mpi_enabled
+       &              comm_abort, mpi_enabled, comm_rank, comm_barrier, comm_allreduce_sum_i4
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
 
   Implicit none
   private
-  public :: QMC_init, QMC_finalize, file_info
+  public :: QMC_init, QMC_finalize, Check_bin_written, file_info
 
   Character (len=64), protected :: file_info    ! info file of this parameter set (also read by Device_setup)
   Character (len=64) :: file_git_info
@@ -89,15 +94,24 @@ contains
     Integer, intent(out) :: NBin_eff
     Integer :: N_op, iw
     Type(rng_selection_t) :: selection
+    Type(set_owner_t), allocatable :: inputs(:)
+    Logical :: published
 
     chunk_size_gb = 0.d0
     Call Start_parallel()
-    Call Claim_run_directory()
-    Call Set_up_groups()
+    Call Check_run_directory()
+    published = Set_present()
+    If (.not.published) Call Claim_run_directory()
+    Call Set_up_groups(published)
 
     Call Write_info_start(file_info, file_git_info)
     Call read_and_broadcast_QMC_var_and_ham_name(Group_Comm)
     Call Setup_accel()
+    If (published) then
+       Call Set_preflight(igroup,get_N_walkers(),comm_size(Group_Comm),get_Restart_import_configuration(),inputs)
+       Call Claim_run_directory()
+       Call Tempering_probe()
+    Endif
     Call Init_shared_memory()
     NBin_eff = get_NBin()
 
@@ -106,7 +120,7 @@ contains
     Call apply_CPU_MAX_policy()
 
     allocate(walkers(get_N_walkers()))
-    Call Setup_walker_fields(walkers, N_op, selection)
+    Call Setup_walker_fields(walkers, N_op, selection, inputs)
     Call Open_data_file()
 
     Call Control_set_threshold(get_Unstable_threshold())
@@ -127,43 +141,128 @@ contains
 
   end Subroutine QMC_init
 
-  !> @brief Clean-up after the last bin: frees all state, closes the info file, removes RUNNING, ends MPI.
-  Subroutine QMC_finalize(walkers, NBin_eff)
+  !> @brief Finish each complete parameter set. Remove RUNNING and end MPI only on success.
+  !> @param bin_lost This parameter set had to undo its last bin (#266).
+  Subroutine QMC_finalize(walkers, NBin_eff, bin_lost)
     Type (qmc_walker_t), allocatable, intent(inout) :: walkers(:)
     Integer, intent(in) :: NBin_eff
-    Integer :: iw
+    Logical, intent(in), optional :: bin_lost
+    Integer :: iw, n_lost
+    Logical :: lost
     Character(len=64) :: scheme
     Type(control_stats_t) :: totals
 
-    scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
-    Call Device_finalize_walkers(walkers)
-    Call Replay_finish(walkers%report)
-    Call Trace_finish(walkers%report)
-    Call Control_summary(walkers%report,totals)
-    Call Lowrank_finalize(walkers%updates%pending%counts)
-    Call Clear_observable_owners(walkers%obs)
-    Do iw = 1, size(walkers)
-       Call walkers(iw)%Langevin_HMC%clean()
-       Call walkers(iw)%Metropolis_Langevin%clean()
-       Call Walker_dealloc(walkers(iw))
-    Enddo
-    deallocate(walkers)
-    Call Clear_Ham_state()
-    if (mpi_enabled) call deallocate_all_shared_memory
-    Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
-         &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
-    Call Write_info_end(file_info, NBin_eff, totals)
+    lost = .false.
+    If (present(bin_lost)) lost = bin_lost
+    If (.not.lost) then
+       scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
+       Call Device_finalize_walkers(walkers)
+       Call Replay_finish(walkers%report)
+       Call Trace_finish(walkers%report)
+       Call Control_summary(walkers%report,totals)
+       Call Lowrank_finalize(walkers%updates%pending%counts)
+       Call Clear_observable_owners(walkers%obs)
+       ! Only Group_Comm participates. A short set can report while other sets are still running.
+       If (parallel_params_enabled) Call Finish_info()
+    Endif
+
+    ! All sets, including a failed one, meet here before clean can exchange Langevin steps.
+    ! This vote also keeps RUNNING until every set has closed its files. Only world rank zero
+    ! can still write Langevin_time_steps, and it closes that file before releasing RUNNING.
+    n_lost = 0
+    If (parallel_params_enabled) Call comm_allreduce_sum_i4(merge(1,0,lost), n_lost, comm_world())
+    If (.not.lost) then
+       If (n_lost>0) Call Langevin_history_select(.false., write_history=.false.)
+       Do iw = 1, size(walkers)
+          Call walkers(iw)%Langevin_HMC%clean()
+          Call walkers(iw)%Metropolis_Langevin%clean()
+          Call Walker_dealloc(walkers(iw))
+       Enddo
+       deallocate(walkers)
+       Call Clear_Ham_state()
+       if (mpi_enabled) call deallocate_all_shared_memory
+       If (.not.parallel_params_enabled) Call Finish_info()
+    Endif
+    If (n_lost>0) Call Stop_if_a_bin_was_lost(lost)
     Call Release_run_directory()
     Call comm_finalize()
+
+  Contains
+    Subroutine Finish_info()
+      Call Control_Print(totals,Group_Comm, scheme, get_Global_MALA_moves(), &
+           &              get_Sequential_MALA(), get_Global_tau_MALA_moves())
+      Call Write_info_end(file_info, NBin_eff, totals)
+    End Subroutine Finish_info
   end Subroutine QMC_finalize
+
+  !> @brief No checkpoint may count a bin that data.h5 does not hold (#266). Collective: if any rank that publishes
+  !> together with this one could not append, all of them set their data files back to the bins before this one and
+  !> the run stops. Under PARALLEL_PARAMS without restart sets every parameter set publishes on its own: its ranks
+  !> only return lost = .true., so that the other sets are not killed between an append and their checkpoint.
+  !> @param lost  .true.: publish nothing, run no further bin and pass the loss to QMC_finalize.
+  Subroutine Check_bin_written(lost)
+    Logical, intent(out) :: lost
+    Integer :: n, failed, comm
+    Logical :: all_together
+
+    lost = .false.
+    If (.not.hdf5_enabled) return
+    all_together = .not.parallel_params_enabled .or. Set_writes_v2()
+    comm = comm_world()
+    If (.not.all_together) comm = Group_Comm
+    n = merge(1,0,io_hdf5_bin_failed())
+    Call comm_allreduce_sum_i4(n, failed, comm)
+    If (failed==0) then
+       Call io_hdf5_bin_keep()
+       return
+    Endif
+    Call io_hdf5_bin_undo()
+    Call comm_barrier(comm)
+    If (comm_rank(comm)==0) Write(error_unit,'(a)') 'ERROR: a bin could not be appended to data.h5; no checkpoint '// &
+         & 'is written. The previous checkpoint is kept and data.h5 is set back to the bins before this one.'
+    Flush(error_unit)
+    Call comm_barrier(comm)
+    If (all_together) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    lost = .true.
+  end Subroutine Check_bin_written
+
+  !> @brief After a failed world vote, leave RUNNING and stop together once healthy sets have finished.
+  !> No single step history describes the checkpoints of both the failed and the completed sets.
+  Subroutine Stop_if_a_bin_was_lost(lost)
+    Logical, intent(in) :: lost
+
+    If (is_root(comm_world())) then
+       If (.not.Remove_path('Langevin_time_steps')) Write(error_unit,'(a)') &
+            & 'ERROR: cannot remove stale Langevin_time_steps. Remove it before restarting.'
+    Endif
+    If (.not.lost .and. is_root(Group_Comm)) Write(error_unit,'(a)') 'ERROR: another parameter set could not append '// &
+         & 'a bin to its data.h5 (see above); the bins of this set are complete.'
+    Flush(error_unit)
+    Call comm_barrier(comm_world())
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  end Subroutine Stop_if_a_bin_was_lost
 
   !> @brief MPI_INIT (no-op without MPI).
   Subroutine Start_parallel()
     Call comm_init()
   end Subroutine Start_parallel
 
-  !> @brief Prints the licence and creates the file RUNNING; stops if it exists (another or a crashed run).
+  !> @brief Claim the run folder after checking the lock and any published set.
   Subroutine Claim_run_directory()
+    Integer :: ios
+
+    If (.not.is_root(comm_world())) return
+    open (unit=5, file='RUNNING', status='new', action='write', iostat=ios)
+    If (ios/=0) then
+       Write(error_unit,*) 'ERROR: cannot create RUNNING. Check for another run in this directory.'
+       Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    Endif
+    write (5,*) "ALF is running"
+    close (5)
+  End Subroutine Claim_run_directory
+
+  !> @brief Print the licence and stop if RUNNING exists (another or a crashed run).
+  Subroutine Check_run_directory()
     Logical :: run_file_exists
     If (.not. is_root(comm_world())) return
     write (*,*) "ALF Copyright (C) 2016 - " // ALF_YEAR // " The ALF project contributors"
@@ -181,10 +280,8 @@ contains
        write (error_unit,*) "       (run the analysis)"
        write (error_unit,*) "    2) the configuration files are not corrupted"
        write (error_unit,*) "       (e.g., h5dump confout_*.h5 or check number of lines in confout_*)"
-       write (error_unit,*) "    3) If either data or configuration file are currupted (rare event), either"
-       write (error_unit,*) "       * [PREFERED] remove them and start fresh (safe)"
-       write (error_unit,*) "       * repair them (if you know what you are doing)"
-       write (error_unit,*) "         (difficult or impossible; ensure data and configuration files synced)"
+       write (error_unit,*) "    3) check the measurement bins against the checkpoint before resuming"
+       write (error_unit,*) "       Keep confout.manifest and its files together. Use a new folder for a fresh run."
        write (error_unit,*) "    4) remove the file RUNNING manually before resubmition"
        write (error_unit,*) "Afterwards, you may rerun the simulation."
        if (mpi_enabled) then
@@ -192,12 +289,8 @@ contains
        else
           CALL Terminate_on_error(ERROR_RUNNING_FILE_FOUND,__FILE__,__LINE__)
        endif
-    else
-       open (unit=5, file='RUNNING', status='replace', action='write')
-       write (5,*) "ALF is running"
-       close (5)
     end if
-  end Subroutine Claim_run_directory
+  end Subroutine Check_run_directory
 
   !> @brief Deletes RUNNING: the run finished normally.
   Subroutine Release_run_directory()
@@ -208,13 +301,15 @@ contains
   end Subroutine Release_run_directory
 
   !> @brief Tempering checks, parameter-set communicators, shared memory, entanglement replicas, info file names.
-  Subroutine Set_up_groups()
+  Subroutine Set_up_groups(published)
+    Logical, intent(in) :: published
     Integer :: Isize, Irank, Isize_g, color, key, comm_sub
     ISIZE = comm_world_size()
     IRANK = comm_world_rank()
     igroup = 0
 
     Call Tempering_setup(Isize)
+    If (.not.published) Call Tempering_probe()
 
     ! Parameter-set communicators and shared memory exist only with MPI (without it Group_Comm stays unset)
     if (mpi_enabled) then

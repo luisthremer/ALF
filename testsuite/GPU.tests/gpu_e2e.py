@@ -373,7 +373,10 @@ def run(exe, d, env_extra, mpiexec):
 
 
 def files(d):
-    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel", "accel_base", "debug") and not os.path.isdir(os.path.join(d, f))]
+    # Langevin_step_<n> holds digests of the checkpoints, which differ with their last bits; the steps themselves are
+    # compared through Langevin_time_steps.
+    return [f for f in sorted(os.listdir(d)) if f not in ("info", "info_git", "stdout", "accel", "accel_base", "debug")
+            and not f.startswith("Langevin_step_") and not os.path.isdir(os.path.join(d, f))]
 
 
 def numdiff(fa, fb):

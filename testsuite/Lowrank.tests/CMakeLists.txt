@@ -4,9 +4,6 @@
 # Lowrank_update_mod kernels against an exactly recomputed Green function, so it links every Prog object
 # except main.o (Prog/*.o) plus the Hamiltonian submodules.
 add_executable(36-lowrank-unit 36-lowrank-unit.F90)
-file(GLOB LOWRANK_UNIT_PROG_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o)
-list(FILTER LOWRANK_UNIT_PROG_OBJS EXCLUDE REGEX ".*/main\\.o$")
-file(GLOB LOWRANK_UNIT_HAM_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
 target_link_libraries(36-lowrank-unit ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
 foreach(iflag ${FLAG_LIST})
   target_compile_options(36-lowrank-unit PRIVATE ${iflag})
@@ -42,6 +39,17 @@ target_include_directories(walkers-streams PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 add_test(NAME walkers-streams COMMAND walkers-streams)
 set_tests_properties(walkers-streams PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=4" TIMEOUT 60)
+
+# #373: measurement events are counted per walker at the measurement slot.
+add_executable(walkers-progress ../walkers/progress_count.F90)
+target_link_libraries(walkers-progress ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+target_compile_options(walkers-progress PRIVATE ${FLAG_LIST})
+target_include_directories(walkers-progress PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+if(NOT LOWRANK_MPIRUN)
+  add_test(NAME walkers-progress COMMAND walkers-progress)
+  set_tests_properties(walkers-progress PROPERTIES TIMEOUT 60)
+endif()
 
 # In-memory continuation of a walker's stream, independent of file I/O.
 add_executable(walkers-rng-state ../walkers/rng_state.F90)
@@ -236,6 +244,123 @@ if(Python3_FOUND)
                      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:continuous-bins>
                      ${CMAKE_CURRENT_BINARY_DIR}/continuous_runs)
     set_tests_properties(walkers-continuous PROPERTIES TIMEOUT 900 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
+  # #373: the model identity changes with every model and update input, and only with those.
+  if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU|TEMPERING)")
+    add_executable(model-identity ${a3_dir}/model_identity.F90)
+    target_compile_options(model-identity PRIVATE ${FLAG_LIST})
+    target_include_directories(model-identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(model-identity ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    add_test(NAME model-identity COMMAND ${Python3_EXECUTABLE} ${a3_dir}/model_identity.py $<TARGET_FILE:model-identity>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs)
+    set_tests_properties(model-identity PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
+  # #373: the same parameters identify differently in a TEMPERING and a PARALLEL_PARAMS build.
+  if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    add_executable(model-identity ${a3_dir}/model_identity.F90)
+    target_compile_options(model-identity PRIVATE ${FLAG_LIST})
+    target_include_directories(model-identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(model-identity ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    set(identity_kind F)
+    if(LOWRANK_BUILD STREQUAL "parallel_params")
+      set(identity_kind T)
+    endif()
+    add_test(NAME model-identity COMMAND ${Python3_EXECUTABLE} ${a3_dir}/model_identity.py $<TARGET_FILE:model-identity>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs
+             --parallel-params ${identity_kind} ${LOWRANK_MPIRUN})
+    set_tests_properties(model-identity PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
+  # #373: the tests that kill a run leave no process of it behind.
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$")
+    add_test(NAME restart-proc-run COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/proc_run_test.py)
+    set_tests_properties(restart-proc-run PROPERTIES TIMEOUT 120)
+  endif()
+  # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" OR LOWRANK_BUILD STREQUAL "serial" OR
+     (LOWRANK_BUILD STREQUAL "mpi" AND "${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET"))
+    add_executable(restart-seed ${a3_dir}/restart_seed.F90)
+    target_compile_options(restart-seed PRIVATE ${FLAG_LIST})
+    target_include_directories(restart-seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(restart-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  endif()
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    set(sets_launcher "")
+    set(sets_script Start/out_to_in.sh)
+    set(sets_cases "")
+    if(LOWRANK_BUILD STREQUAL "parallel_params")
+      set(sets_script Start_PP/out_to_in_temper.sh)
+      set(sets_cases --sets)
+    endif()
+    if(NOT LOWRANK_BUILD STREQUAL "serial")
+      string(REPLACE ";" " " sets_mpirun "${LOWRANK_MPIRUN}")
+      set(sets_launcher --mpiexec "${sets_mpirun}")
+    endif()
+    set(sets_h5tool "")
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      set(sets_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
+    endif()
+    add_test(NAME restart-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_sets.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/${sets_script} ${sets_launcher} ${sets_h5tool}
+             ${sets_cases})
+    set_tests_properties(restart-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart sets" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+    if(NOT LOWRANK_BUILD STREQUAL "parallel_params")
+      add_test(NAME restart-philox COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+               ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+               ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${sets_launcher} ${sets_h5tool})
+      set_tests_properties(restart-philox PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+    endif()
+  endif()
+  # #373: Philox with parameter sets, with exchange steps in the TEMPERING build.
+  if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    string(REPLACE ";" " " philox_mpirun "${LOWRANK_MPIRUN}")
+    set(philox_h5tool "")
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      set(philox_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
+    endif()
+    add_test(NAME restart-philox-sets COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start_Tempering/out_to_in_temper.sh
+             --mpiexec "${philox_mpirun}" --sets ${LOWRANK_BUILD} ${philox_h5tool})
+    set_tests_properties(restart-philox-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+  # #373: serial device splits, or the preflight refusal on two ranks with GPU=host.
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND TARGET restart-seed)
+    set(device_launcher "")
+    if(LOWRANK_BUILD STREQUAL "mpi")
+      string(REPLACE ";" " " device_mpirun "${LOWRANK_MPIRUN}")
+      set(device_launcher --mpiexec "${device_mpirun}")
+    endif()
+    set(device_h5tool "")
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      set(device_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
+    endif()
+    set(device_groups "")
+    if("${FLAG_LIST}" MATCHES "-D(STABLOG|STAB3)")
+      set(device_groups --no-groups)     # grouped stabilisation needs the default storage
+    endif()
+    add_test(NAME restart-philox-device COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool} ${device_groups})
+    set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
+  # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
+  if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")
+    add_executable(hook-stream ${a3_dir}/hook_stream.F90)
+    target_compile_options(hook-stream PRIVATE ${FLAG_LIST})
+    target_include_directories(hook-stream PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(hook-stream ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    add_test(NAME restart-hook-stream COMMAND ${Python3_EXECUTABLE} ${a3_dir}/hook_stream.py $<TARGET_FILE:hook-stream>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/hook_stream_runs ${LOWRANK_MPIRUN})
+    set_tests_properties(restart-hook-stream PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
   # T12: 4 walkers in one process = 4 separate runs, chain by chain (confout byte-identical, also after a restart);
   # in GPU builds this checks the device state per walker (gpu_walker_store / gpu_walker_load). Serial builds only, not

@@ -35,11 +35,11 @@ ACTIVITY = {
 BINS = 3
 
 
-def run(exe, folder, text, seeds, previous):
+def run(exe, folder, text, seeds, previous, record="confin"):
     prepare(folder, [text], seeds, 1, "serial")
     if previous:
         for path in previous.glob("confout_*"):
-            shutil.copyfile(path, folder / path.name.replace("confout", "confin"))
+            shutil.copyfile(path, folder / path.name.replace("confout", record))
         if (previous / "steps.out").exists():
             shutil.copyfile(previous / "steps.out", folder / "steps.in")
         steps = previous / "Langevin_time_steps"
@@ -105,7 +105,7 @@ def check_case(start, exe, driver, folder, options, ltau, reference_exe):
             prepare(refused, [with_walkers(text, C)], seed, 1, "serial")
             assert execute(exe, refused, None, 1) != 0
             assert "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA" in (refused / "stdout").read_text()
-        d = run(driver, base / "split", text, seed, prev.get("split"))
+        d = run(driver, base / "split", text, seed, prev.get("split"), record="held")
         prev["split"] = d
         if options.get("HMC") and options.get("Global_MALA_moves") and not options.get("Sequential"):
             # HMC and the three MALA decisions each measure 10 equal-time slices.

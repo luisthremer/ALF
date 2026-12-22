@@ -45,7 +45,8 @@ Module qmc_setup_mod
 
   Use Hamiltonian_main, only: ham, Alloc_Ham, Validate_Ham_Variables, Setup_flavor_map, &
        &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, WF_L, WF_R, &
-       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm
+       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, Ndim
+  Use QMC_runtime_var, only: get_Restart_import_configuration
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
        &                     check_compatibility_reconstruct_greens_function, &
        &                     check_langevin_schemes_and_variables, check_MALA_variables, &
@@ -54,7 +55,7 @@ Module qmc_setup_mod
        &                     check_update_schemes_compatibility, get_Amplitude, get_CPU_MAX, &
        &                     get_Delta_t_Langevin_HMC, get_Delta_t_MALA_global, &
        &                     get_Delta_t_MALA_global_tau, get_Delta_t_MALA_sequential, &
-       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, &
+       &                     get_Global_MALA_moves, get_Global_moves, get_Global_tau_MALA_moves, get_Sequential_MALA, &
        &                     get_Global_tau_moves, get_ham_name, get_HMC, get_Langevin, &
        &                     get_Leapfrog_Steps, get_LOBS_EN, get_LOBS_ST, get_Ltau, get_Max_Force, &
        &                     get_MAX_Force_MALA_global, get_Max_Force_MALA_global_tau, &
@@ -66,16 +67,30 @@ Module qmc_setup_mod
        &                     set_default_global_tau_sampling, &
        &                     set_default_values_measuring_interval, set_N_Global_tau, &
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
+  Use restart_schema_mod, only: restart_record_t, restart_target_t
+  Use restart_set_mod, only: set_owner_t, Set_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
+  Use model_identity_mod, only: Build_model_id
+  Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
   Use field_state_mod, only: Fields_define_layout
-  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin
-  Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
+  Use Fields_mod, only: Fields_in, Fields_init, field_input_t, Validate_field_input, Stage_field_input, Field_input_origin, &
+       & Field_input_staged
+  Use Fields_mod, only: Stage_field_import, Field_input_imported, Field_input_source, Field_input_take_import, &
+       & Field_input_use_file, Field_input_stage_record, &
+       & Field_input_present, Field_input_same_stream
+  Use restart_preflight_mod, only: Restart_check_inventory, Restart_check_step_history, &
+       & Restart_refuse_unless_agreed, Restart_check_import_folder
+  Use fs_mod, only: Digest_start, Digest_add, Remove_path
+  Use Random_Wrap, only: RNG_PHILOX
+  Use Langevin_HMC_mod, only: Langevin_history_select, Langevin_cache_layout
+  Use langevin_step_mod, only: Step_record_resolve, Step_record_import
+  Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_requests_philox, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
-  Use accel_config_mod, only: Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_get_log, Accel_limit, Accel_check, Accel_get_str, Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_declare, Stab_pick
@@ -85,17 +100,19 @@ Module qmc_setup_mod
   Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
-  Use set_random, only: Set_Random_number_Generator
+  Use set_random, only: Set_Random_number_Generator, Read_scratch_seed
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use device_path_mod, only: Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
+  Use Random_wrap, only: RNG_PHILOX
+  Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
   private
@@ -221,7 +238,7 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input)
+    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input, algorithm)
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: legacy_rng_t
       Type(Fields), intent(inout) :: nsigma
@@ -229,9 +246,11 @@ Module qmc_setup_mod
       Integer, intent(in) :: N_op
       Integer, intent(in), optional :: chain, n_chains
       Type(field_input_t), intent(inout), optional, target :: input
+      Integer, intent(in), optional :: algorithm   ! generator of the walker, native if absent
       Type(field_input_t), target :: local_input
       Type(field_input_t), pointer :: source
       Integer :: id, igroup, Seed_in
+      Logical :: continuation, seeds_usable
       Character (len=64) :: file_seeds
       Complex (Kind=Kind(0.d0)), allocatable, dimension(:,:) :: Initial_field
 
@@ -246,16 +265,32 @@ Module qmc_setup_mod
       endif
       Call nsigma%make(N_op, Ltrot, shared=.true.)
 
+      continuation = Field_input_staged(source)
+      seeds_usable = .true.
       File_seeds="seeds"
-      Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains)
+      If (continuation) then
+         ! A continuation needs no seeds. The model hook below may draw: it gets the stream of a
+         ! fresh start from seeds (or a fixed one), which the saved state replaces; its initial field
+         ! is not used.
+         Call Read_scratch_seed(File_seeds,Seed_in,seeds_usable,chain,n_chains)
+         Call rng%fresh(Seed_in,igroup,id,algorithm)
+      else
+         Call Set_Random_number_Generator(File_seeds,Seed_in,rng,igroup,id,chain,n_chains,algorithm)
+      endif
       !Write(6,*) Seed_in
 
       Call ham%Hamiltonian_set_nsigma(nsigma, rng, Initial_field)
+      ! An import is a fresh start whose initial field is the stored one.
+      If (Field_input_imported(source)) Call Field_input_take_import(source, Initial_field)
+      If (.not.seeds_usable) then
+         If (rng%position()>0) Write(error_unit,'(a,i0,a,i0)') ' WARNING: the model drew in Hamiltonian_set_nsigma, ' &
+              & //'but seeds is missing or unreadable: it got a fixed stream (parameter group ', igroup, ', walker ', id
+      Endif
       if (allocated(Initial_field)) then
-         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
          deallocate(Initial_field)
       else
-         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source)
+         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
       endif
     end Subroutine Setup_fields
 
@@ -267,14 +302,33 @@ Module qmc_setup_mod
     !> Group-local IDs keep the legacy configuration numbering. Resolve every
     !> input before the first model draw. For one walker per process the
     !> optional seed index stays absent: the world root distributes the seeds.
-    Subroutine Setup_walker_fields(walkers, N_op, selection)
+    Subroutine Setup_walker_fields(walkers, N_op, selection, inputs)
+      Type(set_owner_t), intent(in), optional :: inputs(:)
       Type (qmc_walker_t), intent(inout) :: walkers(:)
       Integer,             intent(in)    :: N_op
       Type(rng_selection_t), intent(out), optional :: selection
       Type(rng_selection_t) :: decision
       Logical :: continuation, binary
       Type(field_input_t) :: source(size(walkers))
-      Integer :: iw, N_w, parameter_group, first_id
+      Integer :: iw, N_w, parameter_group, first_id, n_import, Seed_in, format_version, algorithm
+      Logical :: import, seeds_usable, has_record
+      Integer :: n_history, n_langevin
+      Logical :: mixed_langevin
+      Real(Kind=Kind(0.d0)) :: step
+      Character(256) :: fault, problem
+      ! Restart sets (#373)
+      Logical :: from_set, described
+      Integer :: length, input_generation
+      Character(:), allocatable :: model_id, cache_id, file
+      Type(set_owner_t) :: owner
+      Type(restart_target_t) :: target
+      Type(restart_record_t), allocatable :: record
+      Type(rng_state_t) :: stored(size(walkers))
+      Logical :: ok
+      Real(Kind=Kind(0.d0)), allocatable :: cache(:)
+      Integer :: seed_of(size(walkers)), n_philox, i
+      Logical :: philox
+      Character(128) :: refusal
 
       N_w = size(walkers)
       If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
@@ -283,30 +337,300 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
-      Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false.)
-      Do iw = 2, N_w
-         Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
-              & skip_agreement=.true., first=source(1))
-      Enddo
-      Do iw = 1, N_w
-         Call Stage_field_input(source(iw),N_op,Ltrot)
-      Enddo
+      ! Preflight: every check of this rank is collected, then all ranks decide together,
+      ! before anything is seeded, drawn or written.
+      from_set = present(inputs)
+      problem = ''
+      If (.not.from_set) then
+        Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=problem)
+        Do iw = 2, N_w
+           Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
+                & skip_agreement=.true., first=source(1), problem=fault)
+           If (problem=='') problem = fault
+        Enddo
+        If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      Endif
+      If (comm_rank(Group_Comm)==0) Call io_hdf5_check_bins(Tempering_folder(parameter_group)//'data.h5', problem)
+      input_generation = 0
+      ! Restart_import_configuration (#373): a new run from the stored fields. All ranks must ask for it.
+      import = get_Restart_import_configuration()
+      Call comm_allreduce_sum_i4(merge(1,0,import), n_import, comm_world())
+      If (n_import/=0 .and. n_import/=comm_world_size() .and. problem=='') &
+           & problem = 'Restart_import_configuration differs between parameter sets'
+      import = n_import==comm_world_size()
+      ! Identities of the Markov chain, before any scheme adjusts the parameters.
+      ! Langevin switches HMC and global MALA off later (apply_Langevin_overrides).
+      Call Langevin_cache_layout(N_op, Ltrot, Ndim, N_FL, get_Langevin(), get_HMC() .and. .not.get_Langevin(), &
+           & get_Global_MALA_moves() .and. .not.get_Langevin(), length, cache_id)
+      Call Build_model_id(model_id, described)
+      If (described) then
+         Call Set_identity(length, model_id, cache_id)
+      Else
+         Call Set_identity(length, cache=cache_id)
+         If (from_set .and. problem=='') problem = 'cannot continue from a restart set: this Hamiltonian does ' &
+              & //'not describe itself'
+      Endif
+      If (import) then
+         If (problem=='') Call Restart_check_import_folder(parameter_group, &
+              & Field_input_present(source(1)), problem)
+         ! The new streams come from seeds, as for any fresh start. Collective for one walker per rank.
+         Do iw = 1, N_w
+            If (N_w==1) then
+               Call Read_scratch_seed('seeds',Seed_in,seeds_usable)
+            Else
+               Call Read_scratch_seed('seeds',Seed_in,seeds_usable,first_id+iw-1,comm_size(Group_Comm)*N_w)
+            Endif
+            If (problem=='' .and. .not.seeds_usable) problem = 'a configuration import needs a readable seeds file'
+            seed_of(iw) = Seed_in
+         Enddo
+      Endif
+      ! Runs from a restart set and Philox runs publish sets.
+      philox = Rng_requests_philox() .and. .not.from_set
+      Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
+      If (n_philox/=0) Call Check_equal_bins(problem)
+      If (n_philox/=0 .and. .not.from_set) Call Set_check_manifests(problem)
+      If (from_set .and. described) then
+         Do iw = 1, N_w
+            owner = inputs(iw)
+            file = Set_file(owner)
+            target = restart_target_t()
+            target%parameter_group = parameter_group
+            target%walker_id = first_id+iw-1
+            target%ntime = Ltrot
+            target%vertex_type = Op_V(:,1)%type
+            target%model_id = model_id
+            target%cache_length = length
+            If (allocated(cache_id)) target%cache_id = cache_id
+            Call Set_read_record(owner, file, target, record, problem)
+            If (problem/='') exit
+            cache = [Real(Kind=Kind(0.d0)) ::]
+            If (length>0) cache = record%cache
+            ! The adaptive step is the last value of a Langevin cache and not part of the force cache.
+            If (get_Langevin()) then
+               If (iw==1) step = cache(length)
+               cache = cache(1:length-1)
+            Endif
+            stored(iw) = record%rng
+            If (.not.allocated(record%rng%words)) then
+               ! Rng_startup refuses it; no field is taken over.
+               Call Field_input_stage_record(source(iw), record%field, cache, [Integer ::])
+            Else
+               Call Field_input_stage_record(source(iw), record%field, cache, record%rng%words)
+            Endif
+            Call Field_input_use_file(source(iw), file, owner%suffix=='h5')
+            walkers(iw)%report%bins = record%bins
+            walkers(iw)%report%sweeps = record%sweeps
+            walkers(iw)%report%equal_count = record%equal_count
+            walkers(iw)%report%tau_count = record%tau_count
+            input_generation = owner%generation
+         Enddo
+      Else If (problem=='') then
+         Do iw = 1, N_w
+            If (import) then
+               Call Stage_field_import(source(iw),N_op,Ltrot,parameter_group,first_id+iw-1,fault)
+            Else
+               Call Stage_field_input(source(iw),N_op,Ltrot,fault)
+            Endif
+            If (problem=='') problem = fault
+         Enddo
+      Endif
+      If (import) Call Check_import_sources(source, problem)
+      If (import .and. philox .and. problem=='') then
+         Do iw = 1, N_w
+            If (Field_input_same_stream(source(iw), seed_of(iw))) problem = 'a configuration import would '&
+                 & //'repeat the random numbers of the imported run: change the seeds file, and use no seeds '&
+                 & //'of an earlier run in this chain of imports'
+         Enddo
+      Endif
+      ! Langevin_time_steps needs one value per world rank, on both read and write (PP1).
+      ! Only parallel parameter sets can disagree about the update scheme.
+      mixed_langevin = .false.
+      If (parallel_params_enabled) then
+         Call comm_allreduce_sum_i4(merge(1,0,get_Langevin()), n_langevin, comm_world())
+         mixed_langevin = n_langevin>0 .and. n_langevin<comm_world_size()
+      Endif
+      has_record = .false.
+      If (problem=='' .and. get_Langevin()) then
+         If (import) then
+            Call Step_record_import(parameter_group,first_id)
+         Else If (from_set) then
+            has_record = .true.
+         Else
+            Call Step_record_resolve(parameter_group,first_id,Field_input_staged(source(1)),has_record,step,problem)
+            If (problem=='' .and. Field_input_staged(source(1)) .and. .not.has_record) then
+               If (mixed_langevin) then
+                  Write(problem,'(3a,i0,a)') 'Missing ',Tempering_folder(parameter_group),'Langevin_step_',first_id, &
+                       & ' in mixed sets. Restore it or start new statistics with Restart_import_configuration=.true.'
+               Else
+                  Call Restart_check_step_history(problem)
+               Endif
+            Endif
+         Endif
+      Endif
+      ! In an all-Langevin run every rank joins the read if any walker lacks a record.
+      n_history = 0
+      If (.not.import .and. .not.mixed_langevin .and. get_Langevin()) then
+         Call comm_allreduce_sum_i4(merge(0,1,has_record), n_history, comm_world())
+      Endif
+      If (has_record) then
+         Call Langevin_history_select(n_history>0, step, write_history=.not.mixed_langevin)
+      Else
+         Call Langevin_history_select(n_history>0, write_history=.not.mixed_langevin)
+      Endif
+      Call Restart_refuse_unless_agreed(problem)
       ! The collective selection also waits for every rank to finish validation.
-      Call Field_input_origin(source,continuation,binary)
-      Call Rng_startup(continuation,binary,decision)
+      If (import) then
+         continuation = .false.
+         Call Field_input_source(source(1),format_version,algorithm,binary)
+         Call Philox_check(N_op,described,refusal)
+         Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
+         If (algorithm==RNG_PHILOX .and. decision%algorithm==RNG_PHILOX .and. comm_world_rank()==0) &
+              & Write(error_unit,'(a)') ' WARNING: importing the configuration of a Philox run: the new run '&
+              & //'starts new streams from seeds'
+         decision%imported_format = format_version
+      Else
+         Call Field_input_origin(source,continuation,binary)
+         Call Philox_check(N_op,described,refusal)
+         If (from_set) then
+            Call Rng_startup(continuation,binary,decision,stored(1)%algorithm,philox_refusal=refusal)
+         Else
+            Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
+         Endif
+      Endif
+      ! Only after the start has been accepted. Remove stale history before any rank can
+      ! publish a checkpoint, even if the run is killed before cleanup.
+      If (import .or. mixed_langevin) then
+         If (.not.Remove_path('Langevin_time_steps')) then
+            Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
+            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+         Endif
+      Endif
+      If (import) then
+         If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
+      Endif
+      If (from_set .or. decision%algorithm==RNG_PHILOX) Call Set_start(input_generation, walkers)
       If (present(selection)) selection = decision
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
          If (N_w == 1) then
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw), algorithm=decision%algorithm)
          else
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, source(iw))
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, &
+                 & source(iw), algorithm=decision%algorithm)
             ! Several walkers cannot resume a continuous-update cache (L4).
             If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
          endif
+         ! A set also holds the position of the stream.
+         If (from_set) then
+            Call walkers(iw)%rng%install(stored(iw), parameter_group, walkers(iw)%logical_id, ok)
+            If (.not.ok) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+         Endif
       Enddo
     end Subroutine Setup_walker_fields
+
+
+    !> @brief Why this build and configuration do not run with Philox; empty if they do.
+    !> @details Only what a whole-run test covers is opened (testsuite/Prog.tests/restart_philox.py).
+    Subroutine Philox_check(N_op, described, refusal)
+      Integer, intent(in) :: N_op
+      Logical, intent(in) :: described
+      Character(*), intent(out) :: refusal
+      Integer :: i
+      Logical :: continuous
+
+      refusal = ''
+      continuous = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
+      Do i = 1, N_op
+         If (Op_V(i,1)%type==3) continuous = .true.
+         If (refusal=='' .and. Op_V(i,1)%type/=1 .and. Op_V(i,1)%type/=2 .and. Op_V(i,1)%type/=3) &
+              & refusal = 'Philox is not tested with fields of type 4'
+      Enddo
+      If (refusal=='' .and. (get_Sequential_MALA() .or. get_Global_tau_MALA_moves())) &
+           & refusal = 'Philox is not tested with sequential or global-tau MALA moves'
+      If (refusal=='' .and. Device_gpu_build()) then
+         If (Accel_limit('philox', refusal)) then
+            return                          ! the backend's own reason
+         Else If (continuous) then
+            refusal = 'Philox is not tested with continuous fields or updates in GPU builds'
+         Else If (.not.Accel_get_log('gpu_disable')) then
+            ! The device path: what the B12 tests draw on the device, and the walker's own stream.
+            If (mpi_enabled) then
+               refusal = 'Philox on the device path is tested in serial builds only'
+            Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
+                 & .or. .not.get_Sequential()) then
+               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'
+            Endif
+         Endif
+      Endif
+      If (refusal=='' .and. .not.described) &
+           & refusal = 'Philox needs a Hamiltonian that describes itself: its runs write restart sets'
+    End Subroutine Philox_check
+
+    !> @brief A set is published by all parameter sets together: they need the same number of bins. Collective.
+    Subroutine Check_equal_bins(problem)
+      Character(*), intent(inout) :: problem
+      Integer :: bins(1)
+
+      bins = get_NBin()
+      Call comm_bcast(bins,comm_world())
+      If (problem=='' .and. bins(1)/=get_NBin()) &
+           & problem = 'NBin differs between parameter sets, which a run from a restart set does not support'
+    End Subroutine Check_equal_bins
+
+    !> @brief All records of an import must be of one format, generator and encoding, on all ranks.
+    !> @details Collective.
+    Subroutine Check_import_sources(source, problem)
+      Type(field_input_t), intent(in) :: source(:)
+      Character(*), intent(inout) :: problem
+      Integer :: iw, code, first, reference(1), format_version, algorithm
+      Logical :: binary
+
+      code = 0
+      first = 0
+      Do iw = 1, size(source)
+         If (problem/='') exit
+         Call Field_input_source(source(iw),format_version,algorithm,binary)
+         code = 100*format_version+10*algorithm+merge(1,0,binary)
+         If (iw==1) first = code
+         If (code/=first) problem = 'mixed formats or generators in the files to import'
+      Enddo
+      If (problem/='') first = 0
+      reference = first
+      Call comm_bcast(reference,comm_world())
+      If (problem=='' .and. reference(1)>0 .and. first/=reference(1)) &
+           & problem = 'mixed formats or generators in the files to import'
+    End Subroutine Check_import_sources
+
+    !> @brief Record in the info file where the fields of an import came from.
+    Subroutine Write_import_info(parameter_group, source, decision)
+      Integer, intent(in) :: parameter_group
+      Type(field_input_t), intent(in) :: source
+      Type(rng_selection_t), intent(in) :: decision
+      Character(:), allocatable :: model_id
+      Character(16) :: digest
+      Integer :: unit, format_version, algorithm
+      Logical :: binary
+
+      Call Field_input_source(source,format_version,algorithm,binary,model_id)
+      Open(newunit=unit, file=Tempering_folder(parameter_group)//'info', status='unknown', position='append')
+      Write(unit,'(a)') ' Configuration import: a new run from stored fields (Restart_import_configuration)'
+      Write(unit,'(a)') ' Import source: format='//trim(merge('legacy','v2    ',format_version==1)) &
+           & //' encoding='//trim(merge('hdf5','text',binary)) &
+           & //' generator='//trim(merge('philox ','fortran',algorithm==RNG_PHILOX))
+      If (allocated(model_id)) then
+         Write(digest,'(z16.16)') Digest_add(Digest_start(),model_id)
+         Write(unit,'(a)') ' Import source identity: model digest '//digest//' (not compared)'
+      Else
+         Write(unit,'(a)') ' Import source identity: cannot be verified'
+      Endif
+      Write(unit,'(a)') ' Import new generator: ' &
+           & //trim(merge('philox ','fortran',decision%algorithm==RNG_PHILOX))//', new streams from seeds'
+      Write(unit,'(a)') ' Import discards: RNG state, restart cache and forces, Langevin step sizes, counters'
+      Close(unit)
+      If (comm_world_rank()==0) Write(error_unit,'(a)') ' WARNING: configuration import: ALF cannot verify that the' &
+           & //' seeds differ from those that produced the source files. Use new seeds for independent statistics.'
+    End Subroutine Write_import_info
 
 
     !--------------------------------------------------------------------

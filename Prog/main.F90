@@ -117,12 +117,14 @@ Program Main
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
+  Use langevin_step_mod, only: Step_record_begin, Step_record_checkpoint
+  Use restart_set_mod, only: Set_writes_v2, Set_publish_walkers
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
        &                    Walker_group_last
-  Use qmc_init_mod, only: QMC_init, QMC_finalize
+  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
 
@@ -131,7 +133,7 @@ Program Main
   ! N_walkers independent Markov chains per process (one by default), advanced in walker groups
   Type (qmc_walker_t), allocatable :: walkers(:)
   Integer :: NBC, NSW, iw, ig, NBin_eff
-  Logical :: prog_truncation
+  Logical :: prog_truncation, bin_lost
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
   ! Parameters, model, fields, observables, update schemes
@@ -150,6 +152,12 @@ Program Main
   ! Acceptance and precision statistics start with the first bin
   Call Control_init(Group_Comm,walkers%report)
 
+  ! Each Langevin walker keeps the step of its input and of its last checkpoint beside them (#373).
+  ! Continuous updates run with one walker per process.
+  ! A restart set carries the step itself.
+  If (get_Langevin() .and. .not.Set_writes_v2()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
+
+  bin_lost = .false.
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
      call system_clock(count_bin_start)
@@ -187,11 +195,19 @@ Program Main
         ENDDO
      ENDDO
 
+     ! Progress of every walker (#373): a bin is complete here
+     Do iw = 1, size(walkers)
+        walkers(iw)%report%bins = walkers(iw)%report%bins+1
+        walkers(iw)%report%sweeps = walkers(iw)%report%sweeps+get_NSweep()
+     Enddo
+
      ! End of bin: normalise and write the bin averages
      Call Device_obs_flush()
      Call Flush_diagnostics(walkers)
      Call ham%Pr_obs(get_Ltau())
      Call Tempering_print()
+     Call Check_bin_written(bin_lost)
+     If (bin_lost) exit
 
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
@@ -199,14 +215,21 @@ Program Main
         If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
              &   walkers(iw)%Metropolis_Langevin, walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
-        Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
+        If (.not.Set_writes_v2()) Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, &
+             & walkers(iw)%parameter_group)
      Enddo
+     If (Set_writes_v2()) then
+        Call Set_publish_walkers(walkers, NBC)
+     Else If (get_Langevin()) then
+        Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
+     Endif
 
      ! CPU_MAX: stop before a bin that would not finish in time
      call system_clock(count_bin_end)
      prog_truncation = .false.
      if (abs(get_CPU_MAX()) > Eps_small) then
-        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm)
+        ! Parameter sets that publish one restart set have to stop together.
+        Call make_truncation(prog_truncation, get_CPU_MAX(), count_bin_start, count_bin_end, Group_Comm, Set_writes_v2())
      endif
      If (prog_truncation) then
         NBin_eff = NBC
@@ -214,7 +237,7 @@ Program Main
      Endif
   ENDDO
 
-  ! Free everything, close the info file, remove RUNNING
-  Call QMC_finalize(walkers, NBin_eff)
+  ! Finish each complete set before reporting a lost bin to the whole run.
+  Call QMC_finalize(walkers, NBin_eff, bin_lost)
 
 end Program Main

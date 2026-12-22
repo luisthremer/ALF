@@ -69,6 +69,7 @@ Module QMC_runtime_var
 
         !  Abort threshold of the precision check of the Green function (max |G_wrapped - G_new|, control_mod); > 0
         Real  (Kind=Kind(0.d0)) :: Unstable_threshold
+        Logical :: Restart_import_configuration
 
         Logical :: settings_locked = .false.
 
@@ -94,7 +95,7 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Accel_file, Debug_file, N_walkers, Unstable_threshold
+              &               Accel_file, Debug_file, N_walkers, Unstable_threshold, Restart_import_configuration
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -145,6 +146,7 @@ Module QMC_runtime_var
     public :: get_mpi_per_parameter_set, set_mpi_per_parameter_set
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
+    public :: get_Restart_import_configuration
     public :: get_Accel_file, get_Debug_file, get_Unstable_threshold
     public :: get_N_walkers,          set_N_walkers
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
@@ -238,6 +240,7 @@ Module QMC_runtime_var
             Debug_file = ""
             N_walkers = 1
             Unstable_threshold = 10.d0
+            Restart_import_configuration = .false.
 
         end subroutine set_QMC_runtime_default_var
 
@@ -896,6 +899,10 @@ Module QMC_runtime_var
             val = Accel_file
         end function get_Accel_file
 
+        logical function get_Restart_import_configuration() result(val)
+            val = Restart_import_configuration
+        end function get_Restart_import_configuration
+
         real(kind=kind(0.d0)) function get_Unstable_threshold() result(val)
             val = Unstable_threshold
         end function get_Unstable_threshold
@@ -1054,6 +1061,7 @@ Module QMC_runtime_var
             call comm_bcast(Debug_file, MPI_COMM_i)
             call comm_bcast(N_walkers, MPI_COMM_i)
             call comm_bcast(Unstable_threshold, MPI_COMM_i)
+            call comm_bcast(Restart_import_configuration, MPI_COMM_i)
             call comm_bcast(N_Global_MALA_sweeps, MPI_COMM_i)
             call comm_bcast(N_Global_tau_MALA, MPI_COMM_i)
             call comm_bcast(Global_tau_MALA_moves, MPI_COMM_i)

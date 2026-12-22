@@ -211,6 +211,20 @@ def create_read_write_par(filename, parameters, ham_name):
          call io_params_close()
 
       end Subroutine write_parameters_hdf5
+
+
+      Subroutine model_identity(text, ok)
+         Use identity_text_mod, only: Identity_add
+         Implicit none
+
+         Character (len=:), allocatable, intent(out) :: text
+         Logical, intent(out) :: ok
+
+         text = 'ham=##HAM_NAME##'//new_line('a')
+         ##IDENTITY##
+         ok = .true.
+
+      end Subroutine model_identity
 """
 
     f = open(filename, 'w', encoding='UTF-8')
@@ -283,6 +297,12 @@ def create_read_write_par(filename, parameters, ham_name):
             for nlist_name, nlist in parameters.items():
                 for par_name, par in nlist.items():
                     f.write(fstring.format(INDENT*' ', par_name.split('(')[0]))
+        elif '##IDENTITY##' in line:
+            for nlist_name, nlist in parameters.items():
+                for par_name in nlist:
+                    name = par_name.split('(')[0]
+                    f.write('{}call Identity_add(text, "p:{}.{}", &\n{}     & {})\n'.format(
+                        INDENT*' ', nlist_name.lower(), name.lower(), INDENT*' ', name))
         elif '##TEST_ATTRS##' in line:
             for nlist_name, nlist in parameters.items():
                 f.write('{}call io_params_namelist("{}")\n'.format(INDENT*' ', nlist_name.lower()))

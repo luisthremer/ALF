@@ -71,7 +71,7 @@ Contains
     Use comm_mod, only: comm_world_rank, comm_world_size
     Use debug_config_mod, only: Debug_get
     Use config_text_mod, only: CFG_VLEN
-    Type(walker_report_t), intent(out) :: reports(:)
+    Type(walker_report_t), intent(inout) :: reports(:)
     Integer, intent(in) :: groups(:), ids(:)
     Character(len=CFG_VLEN) :: value
     Character(len=64) :: suffix, rank
@@ -81,6 +81,11 @@ Contains
     If (allocated(files)) Call Replay_error('files still active')
     If (size(reports)==0 .or. size(reports)/=size(ids) .or. size(ids)/=size(groups)) Call Replay_error('invalid owners')
     If (any(groups/=groups(1)) .or. groups(1)<0 .or. minval(ids)<0) Call Replay_error('invalid identity')
+    ! Fresh cursors; the progress of a continued run (#373) stays.
+    Do i = 1, size(reports)
+       reports(i) = walker_report_t(bins=reports(i)%bins, sweeps=reports(i)%sweeps, &
+            & equal_count=reports(i)%equal_count, tau_count=reports(i)%tau_count)
+    Enddo
     reports%parameter_group = groups
     reports%logical_id = ids
     replay_mode = 0

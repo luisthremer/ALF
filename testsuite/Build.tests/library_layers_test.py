@@ -42,6 +42,13 @@ class LibraryLayers(unittest.TestCase):
         write(self.root, "Libraries/HDF5_extra/x.cu", "/* vendor source */\n")
         self.assertEqual(len(chk.violations(self.root)), 1)
 
+    def test_only_the_named_posix_source_may_sit_in_io(self):
+        write(self.root, "Libraries/io/alf_fs.c", "/* POSIX calls, no vendor */\n")
+        self.assertEqual(chk.violations(self.root), [])
+        write(self.root, "Libraries/io/other.c", "/* anything else */\n")
+        write(self.root, "Libraries/linalg/alf_fs.c", "/* same name, other folder */\n")
+        self.assertEqual(len(chk.violations(self.root)), 2)
+
     def test_header_elsewhere_in_libraries_fails(self):
         write(self.root, "Libraries/linalg/vendor.h", "/* header */\n")
         self.assertEqual(len(chk.violations(self.root)), 1)

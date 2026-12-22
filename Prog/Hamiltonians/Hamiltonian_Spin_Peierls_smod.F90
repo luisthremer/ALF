@@ -150,6 +150,7 @@
         procedure, nopass :: Hamiltonian_set_nsigma
         ! procedure, nopass :: ##PROCEDURE_NAME##  ! Some other procedure defined in ham_base
         procedure, nopass :: write_parameters_hdf5
+        procedure, nopass :: model_identity
       end type ham_Spin_Peierls
 
       !#PARAMETERS START# VAR_lattice

@@ -434,6 +434,17 @@ else()
       "slot-local-update-device test passed: delayed ${dir}" ${dir})
     slot_local_device_test(slot-local-device-submatrix-${dir} "ALF_TEST_ACCEL=Sequential_scheme=submatrix,N_delay=4"
       "slot-local-update-device test passed: submatrix ${dir}" ${dir})
+    # Natural decisions in both directions, including LOG and STAB3 (no resident group needed).
+    if("${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET" AND NOT "${FLAG_LIST}" MATCHES "-DMPI")
+      foreach(scheme standard delayed submatrix)
+        set(local_settings "ALF_TEST_ACCEL=Sequential_scheme=${scheme}")
+        if(NOT scheme STREQUAL "standard")
+          string(APPEND local_settings ",N_delay=4")
+        endif()
+        slot_local_device_test(slot-local-device-${scheme}-philox-${dir} "${local_settings}"
+          "slot-local-update-device test passed: ${scheme} philox-${dir}" philox-${dir})
+      endforeach()
+    endif()
     if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
       # SYCL unfused block path (sycl_blkfuse=0): the host must wait for the async D2H copy of G0(B,B) (issue #224)
       slot_local_device_test(slot-local-device-submatrix-blkfuse0-${dir}

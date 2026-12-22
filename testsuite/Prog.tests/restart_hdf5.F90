@@ -30,7 +30,7 @@ Program restart_hdf5_driver
        & RNG_FORTRAN_VERSION
   Use restart_schema_mod, only: restart_record_t, restart_target_t, Restart_matches, RESTART_HDF5
   Use io_adapter_mod, only: io_hdf5_open, io_conf_read_h5, io_conf_write_h5, hdf5_enabled, &
-       & Restart_read_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, &
+       & Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, &
        & Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
   Use io_adapter_mod, only: Restart_h5_written
@@ -104,6 +104,17 @@ Program restart_hdf5_driver
         Call require(ok,'write refused')
         Call show_draws()
      Endif
+  Case('import')
+     Call Restart_import_hdf5('input',target,record,ok)
+     Call require(ok .and. allocated(record),'refused an importable record')
+     Call require(.not.allocated(record%cache) .and. .not.allocated(record%cache_id),'imported a cache')
+     Write(*,'(a)') 'IMPORTED'
+  Case('rejectimport')
+     Call sentinel()
+     Call Restart_import_hdf5('input',target,record,ok)
+     Call require(.not.ok,'accepted invalid input')
+     Call check_sentinel()
+     Write(*,'(a)') 'REFUSED'
   Case('reject','legacy-reject','reject-empty')
      Call sentinel()
      Call Restart_read_hdf5('input',target,record,ok)
@@ -142,6 +153,7 @@ Program restart_hdf5_driver
      Call Restart_write_hdf5('w2',target,record,ok)
      Call mark('write 2 returned')
      Call require_write('w2')
+     Write(*,'(a)') 'WROTE2'
   Case('hooks')
      Call mark('fail_at 0')
      Call Restart_h5_fail_at(0)
@@ -371,6 +383,10 @@ Contains
     Case('external-store')
        Call drop(file,'restart_cache')
        Call external_doubles(file,'restart_cache',c)
+    Case('virtual-data')
+       ! The right values, but mapped from a dataset of another file.
+       Call drop(file,'restart_cache')
+       Call virtual_doubles(file,'restart_cache',c)
     Case('empty-record','empty-length')
        ! No fields and no cache. 'length' lies about the cache: nothing but the extent check reads it.
        Call drop(file,'n_op')
@@ -555,6 +571,25 @@ Contains
     Call h5sclose_f(space,err)
   End Subroutine external_doubles
 
+  ! Binary64 mapped from the same dataset of other.h5.
+  Subroutine virtual_doubles(loc,name,values)
+    Integer(hid_t), intent(in) :: loc
+    Character(*), intent(in) :: name
+    Real(Kind=Kind(0.d0)), intent(in) :: values(:)
+    Integer(hid_t) :: other, space, plist, dset
+    Integer :: err
+    Call h5fcreate_f('other.h5',H5F_ACC_TRUNC_F,other,err); Call made(err)
+    Call doubles(other,name,values)
+    Call h5fclose_f(other,err); Call made(err)
+    Call h5screate_simple_f(1,[int(size(values),hsize_t)],space,err); Call made(err)
+    Call h5pcreate_f(H5P_DATASET_CREATE_F,plist,err); Call made(err)
+    Call h5pset_virtual_f(plist,space,'other.h5','/'//name,space,err); Call made(err)
+    Call h5dcreate_f(loc,name,H5T_IEEE_F64LE,space,dset,err,plist); Call made(err)
+    Call h5dclose_f(dset,err); Call made(err)
+    Call h5pclose_f(plist,err)
+    Call h5sclose_f(space,err)
+  End Subroutine virtual_doubles
+
   ! The values HDF5 reports, so libraries that are not here can be asked about.
   Subroutine space_status()
     Integer(hsize_t), parameter :: n = 96, none = 0
@@ -611,6 +646,7 @@ Contains
     Endif
   End Subroutine make_target
 
+  ! The paired fixture of docs/ai/DESIGN.md, built here so no HDF5 reader is needed.
   Subroutine payload(field,values)
     Complex(Kind=Kind(0.d0)), intent(out) :: field(3,4)
     Real(Kind=Kind(0.d0)), allocatable, intent(out) :: values(:)
@@ -621,7 +657,7 @@ Contains
     values = [1.25d0,-0.5d0]
   End Subroutine payload
 
-  ! The paired fixture of docs/ai/DESIGN.md, built here so no HDF5 reader is needed.
+  ! Trace line of a step run with detail, to locate a crash.
   Subroutine mark(text)
     Character(*), intent(in) :: text
     If (.not.detail) return

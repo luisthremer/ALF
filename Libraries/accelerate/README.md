@@ -89,15 +89,15 @@ owner-major order. A forward or reverse pass locks a complete group before writi
 A change of width at restart rebuilds the mapping from the logical IDs.
 
 The Fortran stream belongs to the walker. Two real entries per owner remain reserved.
-For in-memory Philox tests, `with_philox` adds 160 bytes per active lane. The first wrap
+For Philox, `with_philox` adds 160 bytes per active lane. The first wrap
 of each plain resident vertex stages two uniforms for type 1 or three for type 2.
 One synchronous target generates the group's raw words and midpoint uniforms from
 the exact owner cursors. Each lane uploads 64 bytes and downloads 32 bytes per vertex.
 The raw verification probe downloads another 64 bytes per lane. The host still owns
 the cursor, field proposal, integer choice, Gaussian conversion, tickets and replay.
 No window crosses a vertex in this variant. A window or unretired decision prevents
-snapshot, restore and reuse. This internal path does not enable public Philox runs
-or change the resident operator restrictions.
+snapshot, restore and reuse. The resident operator restrictions still apply. See the [generator settings](config/README.md)
+for restart requirements. Whole runs with Philox on a real GPU have yet to be tested.
 
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array

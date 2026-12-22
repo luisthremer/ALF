@@ -129,6 +129,13 @@ target_include_directories(restart-text-driver PRIVATE "${CMAKE_CURRENT_SOURCE_D
 add_test(NAME restart-text COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/check_restart_text.py
          $<TARGET_FILE:restart-text-driver>)
 set_tests_properties(restart-text PROPERTIES TIMEOUT 180)
+# Directory listing, sync and digest of the restart preflight (#373).
+add_executable(restart-dirlist restart_dirlist.F90)
+target_link_libraries(restart-dirlist ${LIB_LIST})
+target_compile_options(restart-dirlist PRIVATE ${FLAG_LIST})
+target_include_directories(restart-dirlist PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME restart-dirlist COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_BINARY_DIR}
+         sh -c "rm -rf dl && $<TARGET_FILE:restart-dirlist>")
 # HDF5 codec and publication of #372; without HDF5 only the explicit refusal is checked.
 add_executable(restart-hdf5-driver restart_hdf5.F90 text_file_limit.c)
 target_link_libraries(restart-hdf5-driver ${LIB_LIST})
@@ -1121,6 +1128,112 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)")
   set_tests_properties(55-wf-overlap 55-wf-overlap-control PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 endif()
 
+# #373: the restart preflight refuses a wrong inventory on every rank, changes nothing and accepts a
+# continuation without seeds. Serial and MPI builds run the Hubbard cases, TEMPERING builds the Temp_<n> ones.
+if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS)")
+  find_program(PYTHON_EXECUTABLE_373 NAMES python3)
+  set(args_373 "")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    find_program(MPIEXEC_373 NAMES mpiexec mpirun)
+    set(flags_373 "-n")
+    execute_process(COMMAND ${MPIEXEC_373} --version OUTPUT_VARIABLE mpi_version_373 ERROR_QUIET)
+    if("${mpi_version_373}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373 "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373 --mpiexec ${MPIEXEC_373} "--mpiexec-flags=${flags_373}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DTEMPERING")
+    list(APPEND args_373 --tempering ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start_Tempering)
+  endif()
+  if(PYTHON_EXECUTABLE_373 AND (MPIEXEC_373 OR NOT "${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING)"))
+    add_test(NAME restart-preflight COMMAND ${PYTHON_EXECUTABLE_373} ${CMAKE_CURRENT_SOURCE_DIR}/restart_preflight.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${args_373})
+    set_tests_properties(restart-preflight PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart preflight" TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+endif()
+
+# The HDF5 cases of the restart tests read and edit files with this tool instead of h5py (#373).
+set(RESTART_H5TOOL "")
+if("${FLAG_LIST}" MATCHES "-DHDF5")
+  add_executable(restart-h5tool restart_h5tool.F90)
+  target_link_libraries(restart-h5tool ${LIB_LIST})
+  target_compile_options(restart-h5tool PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+  set(RESTART_H5TOOL "ALF_H5TOOL=${CMAKE_CURRENT_BINARY_DIR}/restart-h5tool")
+endif()
+
+# #373: the Langevin step record and every state an interrupted run can leave. PARALLEL_PARAMS builds run the
+# cases with Langevin in one, the other or both parameter sets on 2 and 4 ranks.
+if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
+   ("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS" OR NOT "${FLAG_LIST}" MATCHES "-DTEMPERING"))
+  find_program(PYTHON_EXECUTABLE_373S NAMES python3)
+  set(args_373s "")
+  if("${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)")
+    find_program(MPIEXEC_373S NAMES mpiexec mpirun)
+    set(flags_373s "-n")
+    execute_process(COMMAND ${MPIEXEC_373S} --version OUTPUT_VARIABLE mpi_version_373s ERROR_QUIET)
+    if("${mpi_version_373s}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373s "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373s --mpiexec ${MPIEXEC_373S} "--mpiexec-flags=${flags_373s}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+    list(APPEND args_373s --sets)
+    if("${FLAG_LIST}" MATCHES "-DHDF5")
+      list(APPEND args_373s --hdf5)
+    endif()
+  endif()
+  if(PYTHON_EXECUTABLE_373S AND (MPIEXEC_373S OR NOT "${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)"))
+    add_test(NAME restart-steps COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${args_373s})
+    set(step_tests restart-steps)
+    if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+      # Link the same program objects with a Fortran MPI profiling wrapper. No preload or C ABI assumptions.
+      set(step_main "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.o")
+      if(NOT EXISTS "${step_main}" OR NOT LOWRANK_UNIT_PROG_OBJS OR NOT LOWRANK_UNIT_HAM_OBJS)
+        message(FATAL_ERROR "alf-steps-probe needs Prog/main.o and the program and Hamiltonian objects. "
+                            "Run make all in the ALF root before configuring the testsuite.")
+      endif()
+      add_executable(alf-steps-probe restart_steps_probe.F90)
+      target_compile_options(alf-steps-probe PRIVATE ${FLAG_LIST})
+      target_link_libraries(alf-steps-probe ${step_main} ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+      add_test(NAME restart-steps-probe COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
+        $<TARGET_FILE:alf-steps-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh
+        ${args_373s} --probe --only sets-2-0 sets-2-1 sets-4-0 sets-4-1 sets-4-01)
+      list(APPEND step_tests restart-steps-probe)
+    endif()
+    set_tests_properties(${step_tests} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart steps" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
+  endif()
+endif()
+
+# #373: Restart_import_configuration starts a new run from stored fields: same bytes as a fresh run from that
+# configuration and those seeds, refusals that change nothing, and the workflows that need it.
+if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS|TEMPERING)")
+  find_program(PYTHON_EXECUTABLE_373I NAMES python3)
+  set(args_373i "")
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    find_program(MPIEXEC_373I NAMES mpiexec mpirun)
+    set(flags_373i "-n")
+    execute_process(COMMAND ${MPIEXEC_373I} --version OUTPUT_VARIABLE mpi_version_373i ERROR_QUIET)
+    if("${mpi_version_373i}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373i "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373i --mpiexec ${MPIEXEC_373I} "--mpiexec-flags=${flags_373i}")
+  endif()
+  if(PYTHON_EXECUTABLE_373I AND (MPIEXEC_373I OR NOT "${FLAG_LIST}" MATCHES "-DMPI"))
+    add_executable(restart-fresh-words ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/fresh_words.F90)
+    target_compile_options(restart-fresh-words PRIVATE ${FLAG_LIST})
+    target_include_directories(restart-fresh-words PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_link_libraries(restart-fresh-words ${LIB_LIST})
+    add_test(NAME restart-import COMMAND ${PYTHON_EXECUTABLE_373I} ${CMAKE_CURRENT_SOURCE_DIR}/restart_import.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-fresh-words> ${args_373i})
+    set_tests_properties(restart-import PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart import" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
+  endif()
+endif()
+
 # #176: restart of a TEMPERING / PARALLEL_PARAMS run with confin_0 in some parameter-set folders only (a newly added Temp_<n>/) stops with a
 # message instead of hanging in comm_recv (two MPI processes = two parameter sets; the script has the controls and the hang limit).
 if("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
@@ -1140,4 +1253,59 @@ if("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     set_tests_properties(restart-mixed-folders PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart with confin_0" TIMEOUT 600
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
+endif()
+
+# #266: a failed HDF5 append stops the run before a checkpoint is published.
+if("${FLAG_LIST}" MATCHES "-DHDF5" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+  find_program(PYTHON_EXECUTABLE_266 NAMES python3)
+  set(args_266 "")
+  if("${FLAG_LIST}" MATCHES "-D(MPI|TEMPERING|PARALLEL_PARAMS)")
+    find_program(MPIEXEC_266 NAMES mpiexec mpirun)
+    set(flags_266 "-n")
+    execute_process(COMMAND ${MPIEXEC_266} --version OUTPUT_VARIABLE mpi_version_266 ERROR_QUIET)
+    if("${mpi_version_266}" MATCHES "Open MPI|OpenRTE")
+      set(flags_266 "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_266 --mpiexec ${MPIEXEC_266} "--mpiexec-flags=${flags_266}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+    list(APPEND args_266 --sets)
+  endif()
+  add_executable(restart-undo restart_undo.F90)
+  target_compile_options(restart-undo PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+  target_include_directories(restart-undo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+  target_link_libraries(restart-undo ${LIB_LIST})
+  list(APPEND args_266 --undo $<TARGET_FILE:restart-undo>)
+  # A second ALF whose H5Fopen, H5Dset_extent, H5Dwrite, H5Dclose and H5Fclose can be made to fail (GNU ld: --wrap).
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(CheckLanguage)
+    check_language(C)
+  endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER)
+    enable_language(C)
+    file(GLOB h5fault_objs ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
+    list(FILTER h5fault_objs EXCLUDE REGEX ".*/main\\.o$")
+    add_executable(alf-h5fault ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.F90 h5_fault.c)
+    target_compile_options(alf-h5fault PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+    target_include_directories(alf-h5fault PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(alf-h5fault ${h5fault_objs} ${LIB_LIST})
+    target_link_options(alf-h5fault PRIVATE -Wl,--wrap=H5Fopen,--wrap=H5Dset_extent,--wrap=H5Dwrite,--wrap=H5Dclose,--wrap=H5Fclose)
+    list(APPEND args_266 --h5fault $<TARGET_FILE:alf-h5fault>)
+  endif()
+  if(PYTHON_EXECUTABLE_266 AND NOT ("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS"))
+    add_test(NAME restart-append COMMAND ${PYTHON_EXECUTABLE_266} ${CMAKE_CURRENT_SOURCE_DIR}/restart_append.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${args_266})
+    set_tests_properties(restart-append PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart append" SKIP_RETURN_CODE 77 TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0;${RESTART_H5TOOL}")
+  endif()
+endif()
+
+# #373: out_to_in moves only plain checkpoints. Trap even the first attempted move of a set.
+find_program(PYTHON_EXECUTABLE_373O NAMES python3)
+find_program(BASH_EXECUTABLE_373O NAMES bash)
+if(PYTHON_EXECUTABLE_373O AND BASH_EXECUTABLE_373O)
+  add_test(NAME restart-scripts COMMAND ${PYTHON_EXECUTABLE_373O} -B ${CMAKE_CURRENT_SOURCE_DIR}/restart_scripts.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files)
+  set_tests_properties(restart-scripts PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart scripts" TIMEOUT 600)
 endif()
