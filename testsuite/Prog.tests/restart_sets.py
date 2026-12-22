@@ -3,8 +3,9 @@
 usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
 Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
 then on ALF.out and out_to_in.sh work alone. Fields, generator words and caches must be equal bit for bit, the
-measurement files byte for byte (HDF5: dataset for dataset)."""
-import argparse, os, shutil, signal, subprocess as sp, sys, tempfile
+measurement files byte for byte (HDF5: dataset for dataset).
+Kills: restart_kill.c, compiled here and preloaded, stops ALF.out at each step of a publication."""
+import argparse, os, re, shutil, signal, subprocess as sp, sys, tempfile
 from pathlib import Path
 import h5mini
 
@@ -54,10 +55,11 @@ def folder(name, kind, extra=''):
     (d / 'seeds').write_text(SEEDS)
     return d
 
-def run(d, exe=EXE, np=NP, timeout=90):
+def run(d, exe=EXE, np=NP, timeout=90, env=None):
     """(return code or None for a timeout, output). The whole process group is stopped on a timeout."""
     launch = a.mpiexec.split() + ['-n', str(np)] if a.mpiexec else []
-    p = sp.Popen(launch + [exe], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
+    p = sp.Popen(launch + [exe], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True,
+                 env=dict(os.environ, **env) if env else None)
     try:
         out, _ = p.communicate(timeout=timeout)
         return p.returncode, out.decode(errors='replace')
@@ -275,6 +277,100 @@ def t_miscount():
     if list(d.glob('confout*')): bad.append(f"miscount: written: {[f.name for f in d.glob('confout*')]}")
     return bad
 
+def kill_library():
+    lib = TMP / 'restart_kill.so'
+    flags = ['-dynamiclib'] if sys.platform == 'darwin' else ['-shared', '-fPIC', '-ldl']
+    source = str(Path(__file__).resolve().parent / 'restart_kill.c')
+    if not lib.exists():
+        cc = sp.run([os.environ.get('CC', 'cc'), source, '-o', str(lib)] + flags, capture_output=True, text=True, timeout=120)
+        if cc.returncode: raise Failed(f'restart_kill.c does not compile: {cc.stderr[-500:]}')
+    return str(lib)
+
+def killed(d, point):
+    """ALF.out in d, killed at point; its user removes RUNNING afterwards."""
+    preload = 'DYLD_INSERT_LIBRARIES' if sys.platform == 'darwin' else 'LD_PRELOAD'
+    rc, out = run(d, env={preload: kill_library(), 'ALF_KILL': point})
+    if rc in (0, None) or 'ALF_KILL fired' not in out:
+        raise Failed(f'{d.name}: not killed at {point}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-6:])[-500:])
+    (d / 'RUNNING').unlink(missing_ok=True)
+
+def segment(name, source, bins):
+    """A folder with the set of source as input and bins bins to run."""
+    d = TMP / name
+    if source is not None: shutil.copytree(TMP / source, d)
+    shift(d)
+    nbin(d, bins)
+    return d
+
+def nbin(d, bins):
+    text = (d / 'parameters').read_text()
+    (d / 'parameters').write_text(re.sub(r'NBin = \d+', f'NBin = {bins}', text))
+
+def reference(kind, bins):
+    """The set after bins uninterrupted bins from the seeded set."""
+    d = TMP / f'ref_{kind}_{bins}'
+    if not d.exists():
+        d = segment(d.name, f'{kind}_seeded', bins); ok(d)
+    return d
+
+def same_state(d, want, name):
+    bad = []
+    for x, y, u, v in zip(named(d, 'confout.manifest'), named(want, 'confout.manifest'), manifest(d), manifest(want)):
+        if content(x) != content(y): bad.append(f'{name}: {x.name} differs from the uninterrupted run')
+        counts = lambda o: [o[k] for k in ('bins', 'sweeps', 'equal', 'tau')]
+        if counts(u) != counts(v): bad.append(f'{name}: counts {counts(u)}, uninterrupted {counts(v)}')
+    return bad
+
+# The rows of the publication table: (kill point in a run of three bins, bins of the set that survives)
+H5 = '.h5' if a.h5tool else ''
+KILLS = {
+    'writing': (f'sync:.g4{H5}:1', 2),           # in 1: a file of the new set is not yet synced
+    'written': ('rename:confout.manifest.previous.tmp:2', 2),   # between 1 and 3
+    'unrenamed': ('rename:confout.manifest.tmp:3', 2),          # in 3 before the rename
+    'unsynced': ('renamed:confout.manifest.tmp:3', 3),          # renamed, folder not synced
+    # the root removes .g2 once before writing and later the NP files only the older manifest names
+    'deleting': (f'remove:.g2{H5}:{NP + 1}', 2),
+    'first': ('rename:confout.manifest.tmp:1', 0),              # first publication: no manifest yet
+}
+
+def t_kills():
+    """Every row of the table: the next run takes a complete set and continues it as the uninterrupted run does."""
+    bad = []
+    for name, (point, bins) in KILLS.items():
+        d = segment(f'kill_{name}', 'sequential_seeded', 3)
+        try:
+            killed(d, point)
+            published = (d / 'confout.manifest').exists()
+            if published != (bins > 0): bad.append(f'{name}: confout.manifest exists: {published}')
+            if name == 'writing':
+                for f in d.glob(f'confout_*.g4{H5}'): f.write_bytes(f.read_bytes()[:f.stat().st_size // 2])
+            shift(d); nbin(d, 1); ok(d)
+            bad += same_state(d, reference('sequential', bins + 1), name)
+        except Failed as e:
+            bad.append(f'{name}: {e}')
+    return bad
+
+def t_kill_chain(kind):
+    """Four segments with the real script, one killed before its first checkpoint, one while publishing."""
+    d = segment(f'long_{kind}', f'{kind}_seeded', 3)
+    ok(d)
+    files = lambda: sorted(f.name for f in d.glob('conf*'))
+    shift(d); ok(d); shift(d)
+    settled = len(files())
+    killed(d, 'sync::1')          # before the first checkpoint is complete
+    shift(d)
+    killed(d, 'rename:confout.manifest.tmp:3')
+    bad = []
+    shift(d); ok(d)
+    shift(d); ok(d)
+    got = manifest(d)
+    # 3 + 3, none, 2 of the third publication that did not happen, 3 + 3 bins
+    if any(o['bins'] != '14' for o in got): bad.append(f'long {kind}: bins {[o["bins"] for o in got]}')
+    bad += same_state(d, reference(kind, 14), f'long_{kind}')
+    shift(d)
+    if len(files()) > settled: bad.append(f'long {kind}: files pile up: {settled} -> {files()}')
+    return bad
+
 def t_import():
     """A configuration import takes its fields from a set and writes legacy checkpoints."""
     d = TMP / 'import'; shutil.copytree(TMP / 'sequential_set', d)
@@ -291,7 +387,8 @@ def t_import():
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS]
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
-          ('miscount', t_miscount), ('schedules', t_schedules), ('import', t_import)]
+          ('miscount', t_miscount), ('kills', t_kills),
+          ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import)]
 
 failures = []
 for name, test in TESTS:

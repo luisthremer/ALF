@@ -545,7 +545,7 @@ Contains
     Enddo
   End Subroutine Gather
 
-  !> @brief World rank 0: publish the manifest and remove what only the replaced previous one named.
+  !> @brief World rank 0: remove what only the older manifest names, then publish the new one.
   Subroutine Commit(owners, failed)
     Type(set_owner_t), intent(inout) :: owners(:)
     Integer, intent(inout) :: failed
@@ -560,6 +560,21 @@ Contains
     Enddo
     Call Read_manifest(previous,dropped,have_dropped)
     Call Read_manifest(current,kept,have_kept)
+    ! First drop what only the older manifest names, while it still names it: a kill never leaves a file that
+    ! no manifest names, except the unfinished ones of this generation, which the next run replaces.
+    If (have_dropped .and. have_kept) then
+       Do i = 1, size(dropped)
+          ok = .false.
+          Do j = 1, size(kept)
+             ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',kept(j))
+          Enddo
+          Do j = 1, size(owners)
+             ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',owners(j))
+          Enddo
+          ! A file that is already gone, or cannot be removed, does not harm the set to publish.
+          If (.not.ok) ok = Remove_path(Set_file('confout',dropped(i)))
+       Enddo
+    Endif
     If (have_kept) then
        Call Copy_file(current,previous//'.tmp',ok)
        If (ok) ok = Sync_path(previous//'.tmp')
@@ -582,18 +597,6 @@ Contains
     If (.not.Rename_path(current//'.tmp',current)) return
     If (.not.Sync_path('.')) return
     failed = 0
-    If (.not.(have_dropped .and. have_kept)) return
-    Do i = 1, size(dropped)
-       ok = .false.
-       Do j = 1, size(kept)
-          ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',kept(j))
-       Enddo
-       Do j = 1, size(owners)
-          ok = ok .or. Set_file('confout',dropped(i))==Set_file('confout',owners(j))
-       Enddo
-       ! A file that is already gone, or cannot be removed, does not harm the published set.
-       If (.not.ok) ok = Remove_path(Set_file('confout',dropped(i)))
-    Enddo
   End Subroutine Commit
 
   Function Text_of(value) result(text)
