@@ -88,7 +88,18 @@ def foreign_gpu(session):
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
 
+def card_pids(session):
+    """(foreign, own) PIDs on the board of an xpu-smi machine from one call, (None, None) if unreadable.
+    Own are the descendants of the stage process, which is the parent of this sampler."""
+    listed = m4_machine.xpu_pids()
+    if listed is None:
+        return None, None
+    table = processes()
+    return [p for p in listed if table.get(p, (None,))[0] != session], m4_machine.own(listed, os.getppid())
+
+
 def main(out, session, rehearsal):
+    xpu = not rehearsal and m4_machine.query() == "xpu-smi"
     hz = os.sysconf("SC_CLK_TCK")
     old, then, n = None, None, 0
     previous = {}
@@ -106,9 +117,14 @@ def main(out, session, rehearsal):
             previous = table
             old, then = ticks, now
             ns = time.time_ns()
-            pids = [] if rehearsal else foreign_gpu(session)
+            if xpu:
+                pids, mine = card_pids(session)
+            else:
+                pids = [] if rehearsal else foreign_gpu(session)
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
                           cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
+            if xpu:
+                sample["own_gpu_pids"] = mine  # positive control of the correctness stage
             if n % 10 == 0 and not rehearsal:
                 sample["gpu"] = m4_machine.xpu_stats() if m4_machine.query() == "xpu-smi" else smi(
                     "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used", "--format=csv,noheader")

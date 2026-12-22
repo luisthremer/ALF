@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -222,6 +223,15 @@ def rtx(ended=None, expected=None):
         if ended is None:
             raise Infrastructure(f"busy GPU {card}")
         time.sleep(0.1)
+
+
+def watch_board(done, found):
+    """Positive control of the trial on an xpu-smi machine: poll the watched board until it lists a process of this
+    command. The guard itself looks only between the launches."""
+    while not done.wait(1.0):
+        if machine.xpu_own(os.getpid()):
+            found.append(True)
+            return
 
 
 def device_lock(resources, m):
@@ -537,6 +547,10 @@ def acquire_phase(args, resources):
             raise Infrastructure(f"S{step} timeout")
         return seconds
 
+    done, own, watcher = threading.Event(), [], None
+    if trial and machine.query() == "xpu-smi":
+        watcher = threading.Thread(target=watch_board, args=(done, own), daemon=True)
+        watcher.start()
     for key, row in rows.items():
         if args.rehearse and args.phase == "controls":
             continue
@@ -554,6 +568,10 @@ def acquire_phase(args, resources):
                 failed.append(key)
     if trial:
         guard()
+        if watcher:
+            done.set()
+            watcher.join(30)
+            machine.seen(own, "trial")  # the first B14 stage on the card
         count = sum(1 for _ in directory.rglob("launch.json"))
         elapsed = time.monotonic() - (deadline - LIMITS[5])
         print(f"NOT-DATA S5 {elapsed:.3f}s {count} launches", flush=True)

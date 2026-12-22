@@ -17,7 +17,11 @@ B14 = {"build": 30, "declare-device": 15, "trial": 20, "device": 180}
 MINUTES = dict(rng_guard.MINUTES, **B14, probe=5)
 B13 = "ddd7fa9a187dd9daa2e1aa6260f4c8764d7d886a"
 SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh",
+         # The modules of the SuperMUCNG2 case of configure.sh: a job's default MKL is another release than the build's.
+         # "|| true": under set -e an unload of a module that is not loaded must not end the job.
          "supermuc-ng2": "module load slurm_setup cmake/3.30.0 git/2.47.0\n"
+                         "module load intel/2025.3.0 intel-mpi/2021.15.0\nmodule unload intel-mkl || true\n"
+                         "module load intel-mkl/2025.3.0\n"
                          "export PATH=/lrz/sys/spack/release/sles15.5/24.5.0/views/python/3.10.12-extended/bin:$PATH\n"
                          "export ALF_INTEL_AOT=pvc ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0 ZES_ENABLE_SYSMAN=1 "
                          "OMP_TARGET_OFFLOAD=MANDATORY\nunset ONEAPI_DEVICE_SELECTOR OMP_DEFAULT_DEVICE"}
@@ -28,7 +32,7 @@ def commit():
                                    timeout=10, text=True).strip()
 
 
-def stage_command(a, sha, fc="nvfortran"):
+def stage_command(a, sha, fc="nvfortran", module=None):
     stage, pins = a.stage, a.pins
     if stage not in B14:
         if stage == "prepare":
@@ -39,7 +43,8 @@ def stage_command(a, sha, fc="nvfortran"):
             require(set(rng_guard.pins(pins[1:])) <= {"correctness", "calibrate", "run", "repeat", "profile"},
                     "unknown stage pin")
         return shlex.join(["bash", "work/testsuite/walkers/rng_rtx.sh", stage, *pins])
-    require(a.hdf5 and Path(a.hdf5).is_absolute(), "need absolute installed HDF5 root")
+    require(not a.hdf5 if module else a.hdf5 and Path(a.hdf5).is_absolute(),
+            "this machine takes HDF5 from its module, not from --hdf5" if module else "need absolute installed HDF5 root")
     if stage == "build":
         require(not pins, "build takes no pins")
         builder = "python3 -B dev/testsuite/walkers/science_build.py"
@@ -95,6 +100,12 @@ def script(a, m, sha):
     package, tree = ("b14", "dev") if stage in B14 else ("b15", "work")
     folder = machine.folder(m) if intel else "$HOME/" + machine.folder(m).name
     setup = a.setup or SETUP.get(m["host"])
+    module = machine.hdf5(m)
+    if module and stage in B14:
+        # configure.sh links this module into dh. The job stops if it set no library folder. Its tools go into the
+        # PATH for the check of the build and for the readers.
+        setup += (f'\nmodule load {module}\n: "${{HDF5_LIBDIR:?the HDF5 module set no HDF5_LIBDIR}}"\n'
+                  'export PATH="$(dirname "$HDF5_LIBDIR")/bin:$PATH"')
     lines += ["set -eo pipefail", "umask 077", f'cd "{folder}/gate/{package}-{sha}"']
     tool = f"python3 -B {tree}/testsuite/walkers/m4_machine.py"
     check = "timeout 10 " + tool
@@ -110,9 +121,10 @@ def script(a, m, sha):
         lines += ['bindir=$(mktemp -d "$PWD/compiler.XXXXXXXX")',
                   r'''printf '%s\n' '#!/bin/sh' 'exec nvfortran "$@"' >"$bindir/pgfortran"''',
                   'chmod 700 "$bindir/pgfortran"', 'export PATH="$bindir:$PATH"']
-    cmd = stage_command(a, sha, machine.BUILD[machine.query(m)][2])
+    cmd = stage_command(a, sha, machine.BUILD[machine.query(m)][2], module)
     if stage in B14:
-        lines += ["export ALF_HDF5_DIR=" + shlex.quote(a.hdf5), 'export TMPDIR="$PWD/tmp"', 'mkdir -p "$TMPDIR"',
+        lines += [*([] if module else ["export ALF_HDF5_DIR=" + shlex.quote(a.hdf5)]),
+                  'export TMPDIR="$PWD/tmp"', 'mkdir -p "$TMPDIR"',
                   f"exec timeout {seconds} bash -ec " + shlex.quote(cmd)]
     else:
         lines += ["exec " + cmd]

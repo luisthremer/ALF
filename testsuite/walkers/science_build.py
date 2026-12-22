@@ -5,6 +5,8 @@ import contextlib
 import json
 import os
 import platform
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,6 +32,55 @@ def inventory(base):
     return {str(p): runner.sha(p) for p in sorted(paths)}
 
 
+COMPILER = "testsuite/check/compiler-version.txt"  # written by the shell that built, on an xpu-smi machine
+
+
+def build_compiler(base, m):
+    """The compiler of the build. On Phase 2 configure.sh loads the tool chain inside the build shell, so that shell
+    records its compiler and this shell must have the same one loaded."""
+    compiler = machine.compiler()
+    if machine.query(m) == "xpu-smi":
+        record = base / COMPILER
+        require(record.is_file() and record.read_text().strip() == compiler,
+                "this shell has another compiler than the build shell, or the build left no record")
+    return compiler
+
+
+def module_hdf5(fc):
+    """HDF5 of a machine whose set-up loads it as a module: the library that configure.sh links (HDF5_LIBDIR), its two
+    tools, its version, and the compiler it was built with, which must be the one of this build."""
+    lib = os.environ.get("HDF5_LIBDIR", "")
+    require(lib and Path(lib).is_dir(),
+            "dh build refused: the set-up loaded no HDF5 module (HDF5_LIBDIR) and this machine takes no --hdf5")
+    tools = {name: shutil.which(name) for name in ("h5fc", "h5dump")}
+    for name, path in tools.items():
+        require(path, f"dh build refused: the loaded HDF5 module has no {name} in the PATH")
+    text = ""
+    try:
+        done = subprocess.run([tools["h5fc"], "-showconfig"], capture_output=True, text=True, timeout=30)
+        text = done.stdout if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        pass
+    settings = Path(lib) / "libhdf5.settings"  # what -showconfig prints, next to the library itself
+    if "Fortran Compiler:" not in text and settings.is_file():
+        text = settings.read_text()
+    version = re.search(r"HDF5 Version:[ \t]*(\S+)", text)
+    compiler = re.search(r"Fortran Compiler:[ \t]*(\S*)", text)
+    require(version and compiler,
+            "dh build refused: no readable HDF5 configuration (h5fc -showconfig, libhdf5.settings)")
+    require(fc in Path(compiler.group(1)).name,
+            f"dh build refused: the HDF5 module names another Fortran compiler than {fc}: {compiler.group(1) or 'none'}")
+    return dict(lib=lib, **tools, version=version.group(1), compiler=compiler.group(1))
+
+
+def build_tools(base, m):
+    """Compiler of a device build and, for the HDF5 build of a module machine, the HDF5 it links."""
+    record = dict(compiler=build_compiler(base, m))
+    if base.name == "dh" and machine.hdf5(m):
+        record["hdf5"] = module_hdf5(machine.BUILD[machine.query(m)][2])
+    return record
+
+
 def receipt(base, commit, rtx, allocation=None):
     require(not rtx or base.name in ("dev", "dh"), "unexpected device build")
     git = runner.real_git(base)
@@ -47,7 +98,7 @@ def receipt(base, commit, rtx, allocation=None):
         if m["access"] == "batch":
             host = allocation["node"]
         require(allocation["node"] == host, "wrong build host")
-        device = dict(compiler=machine.compiler(), machine=m, allocation=allocation)
+        device = dict(**build_tools(base, m), machine=m, allocation=allocation)
     return dict(commit=commit, host=host, rtx=rtx, files=inventory(base), **device)
 
 
@@ -81,16 +132,21 @@ def build(args):
         options += ["DEBUG", gpu]
     if args.name in ("h5", "mh", "dh"):
         options.append("HDF5")
-        tool = base / "testsuite/compiler-version"
-        subprocess.run([fc, "-o", tool, "config/get_compiler_version.F90"], cwd=base, timeout=40, check=True)
-        version = subprocess.check_output([tool], timeout=10, text=True).rstrip("\n")
-        h5 = Path(os.environ["ALF_HDF5_DIR"]) / version.translate(str.maketrans(" ,()", "____"))
-        require(all(os.access(h5 / "bin" / name, os.X_OK) for name in ("h5fc", "h5dump")), "need installed HDF5")
+        if args.rtx and machine.hdf5():
+            module_hdf5(fc)  # refuse before the build, not after it
+        else:
+            tool = base / "testsuite/compiler-version"
+            subprocess.run([fc, "-o", tool, "config/get_compiler_version.F90"], cwd=base, timeout=40, check=True)
+            version = subprocess.check_output([tool], timeout=10, text=True).rstrip("\n")
+            h5 = Path(os.environ["ALF_HDF5_DIR"]) / version.translate(str.maketrans(" ,()", "____"))
+            require(all(os.access(h5 / "bin" / name, os.X_OK) for name in ("h5fc", "h5dump")), "need installed HDF5")
     flags = "-DALF_MALA_TESTS=ON -DALF_EXACT_TESTS=ON" if args.name == "cpu" else ""
     # A missing HDF5 installation must never trigger the configure download.
     compiler = 'export ALF_FC=nvfortran && ' if fc == "nvfortran" else ''
     steps = ('source configure.sh "$@" <<<n && ' + compiler + 'make -j2 all && '
              f'cmake -S testsuite -B testsuite/check {flags} && cmake --build testsuite/check -j2')
+    if args.rtx and machine.query() == "xpu-smi":
+        steps += f' && {fc} --version >{COMPILER}'
     subprocess.run(["bash", "-c", steps, "_", *options], cwd=base, check=True, timeout=1800)
     with target.open("x") as stream:
         json.dump(receipt(base, args.commit, args.rtx), stream, sort_keys=True, indent=2)

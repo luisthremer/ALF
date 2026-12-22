@@ -314,6 +314,12 @@ class Watch:
             raise Busy(why)
 
 
+def card_watched(watch):
+    """Positive control on an xpu-smi machine: the watched board listed a process of this stage while it ran."""
+    watch.update(time.time_ns())
+    machine.seen(any(s.get("own_gpu_pids") for s in watch.samples), "correctness")
+
+
 def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
     real = watch.d["data"]
     cmd = rng_profile.command(argv, kind, real, watch.d["cpu"])
@@ -596,6 +602,8 @@ def session(root, d, digest, a, stage):
                 begin = time.time_ns()
                 if stage == "correctness":
                     control(d, a, dest, watch)
+                    if d["data"] and machine.query(d["machine"]) == "xpu-smi":
+                        card_watched(watch)  # before passed.json: the first B15 stage on the card
                 elif stage == "calibrate":
                     calibration(d, a, dest, watch)
                     write(dest / "limits.json", calibration_record(d, digest, dest))

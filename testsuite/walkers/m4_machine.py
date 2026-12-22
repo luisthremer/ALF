@@ -16,11 +16,12 @@ CARDS = {"nividia": ("a30",), "maksim": ("rtx 4060",),
          "julia2": ("l40", "l40s", "h100"), "helma": ("h100",), "supermuc-ng2": ("max 1550",)}
 # The declaration names the card query tool of these machines ("query"). Without the key it is nvidia-smi.
 QUERY = {"supermuc-ng2": "xpu-smi"}
-MAX = "Intel(R) Data Center GPU Max 1550"  # two tiles; a job uses tile 0 of board 0
+MAX = "Intel(R) Data Center GPU Max 1550"  # a node has four boards with two tiles each; a job uses FLAT tile 0
 # configure machine, GPU option, compiler, flag of the linear algebra backend
 BUILD = {"nvidia-smi": ("PGI", "GPU=nvidia", "nvfortran", "-DALF_LA_CUDA"),
          "xpu-smi": ("SuperMUCNG2", "GPU=intel", "ifx", "-DALF_LA_ONEMKL")}
 WORK = {"supermuc-ng2": "/hppfs/work/pn93la/di38zuw"}  # never the home on this cluster
+HDF5 = {"supermuc-ng2": "hdf5/1.14.5-intel25"}  # configure.sh links this module there; elsewhere --hdf5 names a folder
 ABSENT = "not available on this machine"
 NOT_TESTED = "not tested (no tool on this machine)"
 CC = {"a30": "cc80", "rtx 4060": "cc89", "l40": "cc89", "l40s": "cc89", "h100": "cc90"}
@@ -35,6 +36,13 @@ def query(m=None):
     if m is None:
         m = json.loads(os.environ.get("M4_MACHINE", "{}"))
     return m.get("query", "nvidia-smi")
+
+
+def hdf5(m=None):
+    """The HDF5 module of the declared machine, None where HDF5 is an installed folder."""
+    if m is None:
+        m = json.loads(os.environ.get("M4_MACHINE", "{}"))
+    return HDF5.get(m.get("host"))
 
 
 def model(m):
@@ -105,8 +113,9 @@ def check(m, place):
     model(m)
     intel = query(m) == "xpu-smi"
     require(isinstance(place, dict)
-            and set(place) == {"node", "partition", "card", "uuid", "driver"} | ({"tile"} if intel else set())
+            and set(place) == {"node", "partition", "card", "uuid", "driver"} | ({"tile", "board"} if intel else set())
             and all(isinstance(s, str) and s.strip() for s in place.values())
+            and (not intel or place["tile"].isdigit() and place["board"] == str(int(place["tile"]) // 2))
             and (XUUID if intel else UUID).fullmatch(place["uuid"]) and place["card"] == m["card"] and place["driver"] == m["driver"]
             and (m["access"] == "batch" or place["uuid"] == m["uuid"]), "wrong declared GPU or missing allocation")
     return ", ".join(place[k] for k in ("card", "uuid", "driver"))
@@ -118,7 +127,7 @@ def allocation(m):
     place = dict(node=platform.node(), partition=os.environ["SLURM_JOB_PARTITION"] if m["access"] == "batch" else "ssh",
                  card=m["card"], uuid=os.environ["M4_GPU_UUID" if intel else "CUDA_VISIBLE_DEVICES"], driver=m["driver"])
     if intel:
-        place["tile"] = os.environ["ZE_AFFINITY_MASK"]
+        place.update(tile=os.environ["ZE_AFFINITY_MASK"], board=board())
     check(m, place)
     return place
 
@@ -129,18 +138,23 @@ def inventory(index):
                                     "--format=csv,noheader"], timeout=15, text=True).strip()
 
 
+def board():
+    """xpu-smi device id of the job's tile. FLAT ordinal n ran on board n // 2 in job 580727; seen() checks it per package."""
+    return str(int(os.environ["ZE_AFFINITY_MASK"]) // 2)
+
+
 def xpu(what, timeout=10):
-    """JSON of one xpu-smi call for board 0. None for a missing tool, a non-zero return, a timeout or no JSON."""
+    """JSON of one xpu-smi call for the job's board. None for a missing tool, a non-zero return, a timeout or no JSON."""
     try:
-        done = subprocess.run(["xpu-smi", what, "-d", "0", "-j"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        done = subprocess.run(["xpu-smi", what, "-d", board(), "-j"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               text=True, timeout=timeout)
         return json.loads(done.stdout) if done.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError):
         return None
 
 
 def xpu_card(timeout=10):
-    """Name, UUID, driver and memory in MiB of board 0."""
+    """Name, UUID, driver and memory in MiB of the job's board."""
     d = xpu("discovery", timeout)
     try:
         name, uuid, driver = d["device_name"], d["uuid"], d["driver_version"]
@@ -153,18 +167,55 @@ def xpu_card(timeout=10):
 
 
 def xpu_pids(timeout=10):
-    """PIDs holding memory on board 0, None if unreadable. The query tool lists itself: it is not a compute process."""
+    """PIDs holding memory on the job's board, None if unreadable. The query tool always lists itself: it is not a
+    compute process, and an answer without its row is not a working process list."""
     d = xpu("ps", timeout)
     try:
         rows = [(p["process_id"], p["process_name"]) for p in d["device_util_by_proc_list"]]
-        require(all(type(pid) is int and isinstance(name, str) for pid, name in rows), "")
+        require(all(type(pid) is int and isinstance(name, str) for pid, name in rows)
+                and any(name == "xpu-smi" for _, name in rows), "")
     except (TypeError, KeyError, ValueError):
         return None
     return [pid for pid, name in rows if name != "xpu-smi"]
 
 
+def parent(pid):
+    """Parent PID from /proc, 0 for a process that is gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return int(f.read().rpartition(")")[2].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def own(pids, ancestor):
+    """The PIDs that descend from `ancestor`. A run's ALF is a child of what was launched, never the launcher itself."""
+    found = []
+    for pid in pids:
+        p = pid
+        for _ in range(64):
+            p = parent(p)
+            if p == ancestor:
+                found.append(pid)
+            if p == ancestor or p <= 1:
+                break
+    return found
+
+
+def xpu_own(ancestor, timeout=10):
+    """Processes of `ancestor` in the process list of the job's board. None if unreadable."""
+    pids = xpu_pids(timeout)
+    return None if pids is None else own(pids, ancestor)
+
+
+def seen(found, stage):
+    """Positive control of the first device stage of a package: the watched board listed a process of this stage."""
+    require(found, f"{stage} refused: no own ALF process was seen on board {board()} of xpu-smi (tile "
+                   f"{os.environ['ZE_AFFINITY_MASK']}): the guard does not watch the card that the run uses")
+
+
 def xpu_stats(timeout=10):
-    """One sample of board 0, each value under its own name and unit. None if unreadable or a tile is missing."""
+    """One sample of the job's board, each value under its own name and unit. None if unreadable or a tile is missing."""
     names = dict(XPUM_STATS_GPU_UTILIZATION="utilization_percent", XPUM_STATS_GPU_FREQUENCY="frequency_MHz",
                  XPUM_STATS_POWER="power_W", XPUM_STATS_MEMORY_USED="memory_MiB")
     d = xpu("stats", timeout)
