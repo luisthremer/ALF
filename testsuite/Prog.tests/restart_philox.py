@@ -101,7 +101,7 @@ class Model(Setup):
 
 def run(d, timeout=120, exe=EXE, ranks=NP):
     launch = a.mpiexec.split() + ['-n', str(ranks)] if a.mpiexec else []
-    return proc_run.run(launch + [exe], d, timeout)
+    return proc_run.run([exe], d, timeout, launcher=launch)
 
 def ok(d, ranks=NP):
     rc, out = run(d, ranks=ranks)
@@ -432,7 +432,7 @@ def t_queued():
     """A draw handed out to a device window and not yet used stops the publication."""
     d = Setup().write(TMP / 'queued', 1)
     launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
-    rc, out = proc_run.run(launch + [SEED_TOOL, 'queued'], d, 120)
+    rc, out = proc_run.run([SEED_TOOL, 'queued'], d, 120, launcher=launch)
     bad = []
     if rc in (0, None) or 'ending decision' not in out: bad.append(f'queued: rc={rc}: {out[-300:]}')
     if list(d.glob('confout*')): bad.append('queued: a checkpoint was written')
@@ -575,6 +575,85 @@ def t_exchange():
     if extra != [4 * 4 * 6] * 2: bad.append(f'exchange: extra draws {extra}, expected 96 on each rank')
     return bad
 
+def t_nwrap(name):
+    """Continue the same set twice. Theta/Dtau=5 puts the two Tau_p calls on opposite sides of the change."""
+    setup = Setup(exchange=2) if a.sets == 'tempering' else SETUPS[name]
+    d = setup.write(TMP / ('nwrap_' + name), 1, sweeps=1)
+    ok(d)
+    fixed = TMP / ('fixed_' + name)
+    shutil.copytree(d, fixed)
+    ok(fixed)
+    whole = setup.write(TMP / ('whole_' + name), 2, sweeps=1)
+    ok(whole)
+    bad = compare(fixed, whole, name)
+    # Tempering broadcasts VAR_QMC from the root file. PP reads one file per group.
+    pp = a.sets == 'parallel_params'
+    f = d / ('Temp_1' if pp else '.') / 'parameters'
+    f.write_text(f.read_text().replace('Nwrap = 5', 'Nwrap = 10'))
+    ok(d)
+    for folder in FOLDERS:
+        changed = not pp or folder == 'Temp_1'
+        for path, warn in ((fixed, False), (d, changed)):
+            info = (path / folder / 'info').read_text()
+            warnings = [l.strip() for l in info.splitlines() if 'WARNING: restart Nwrap' in l]
+            if warnings != (['WARNING: restart Nwrap old=5 new=10'] if warn else []):
+                bad.append(f'{path.name}/{folder}: wrong Nwrap warnings {warnings}')
+            if 'input=v2' not in info: bad.append(f'{path.name}/{folder}: did not continue the set')
+
+    def stream(path):
+        if a.h5tool: return [(k, v) for k, v in content(path) if k.startswith('/rng/')]
+        return [l for l in content(path) if l.startswith('rng/')]
+
+    counts = lambda path: [[o[k] for k in ('group', 'id', 'bins', 'sweeps', 'equal', 'tau')] for o in manifest(path)]
+    if counts(d) != counts(fixed) or any(o['bins'] != '2' for o in manifest(d)):
+        bad.append(f'{name}: wrong counts')
+    if name == 'projector' and any(o['tau'] != '2' for o in manifest(d)):
+        bad.append('projector: missing Tau_p measurement')
+    for x, y in zip(named(d), named(fixed)):
+        expected = stream(y)
+        if not expected or stream(x) != expected: bad.append(f'{name}/{x.name}: stream changed')
+        got, want = read_field(x), read_field(y)
+        # One sweep on four sites. Allow the ADR 0009 production round-off bound for recomputed forces.
+        tol = 1.e-14 if setup.continuous else 0.
+        if not want or len(got) != len(want) or not all(abs(u-v) <= tol * max(1., abs(v)) for u, v in zip(got, want)):
+            bad.append(f'{name}/{x.name}: wrong fields after continuation')
+    return bad
+
+def t_nwrap_refused():
+    """A second difference on either side of q:nwrap, or different saved intervals within one group."""
+    setup = SETUPS['walkers2']
+    source = setup.write(TMP / 'old_wrap', 1)
+    ok(source)
+    donor = setup.write(TMP / 'new_wrap', 1)
+    f = donor / 'parameters'
+    f.write_text(f.read_text().replace('Nwrap = 5', 'Nwrap = 10'))
+    ok(donor)
+    bad = []
+    for case in ('model', 'update', 'mixed', 'mixed_ranks'):
+        if case == 'mixed_ranks' and not a.mpiexec: continue
+        d = TMP / ('nwrap_and_' + case)
+        shutil.copytree(source, d)
+        if case.startswith('mixed'):
+            # Replace one walker or a whole rank, including each file's valid manifest line.
+            n = 2 if case == 'mixed_ranks' else 1
+            for path in named(donor)[-n:]: shutil.copy(path, d)
+            m = d / 'confout.manifest'
+            lines = m.read_text().splitlines()
+            lines[-n-1:-1] = (donor / m.name).read_text().splitlines()[-n-1:-1]
+            m.write_text('\n'.join(lines) + '\n')
+        else:
+            text = f.read_text()
+            if case == 'model': text = text.replace('ham_U = 4.0', 'ham_U = 5.0')
+            else: text = text.replace('Ltau = 1', 'Ltau = 1, Propose_S0 = .true.')
+            (d / 'parameters').write_text(text)
+        before = snapshot(d)
+        rc, out = run(d)
+        if rc in (0, None) or 'damaged, or written by another model, update scheme, build or walker' not in out:
+            bad.append(f'{case}: expected the model refusal, rc={rc}: {out[-500:]}')
+        if snapshot(d) != before or 'WARNING: restart Nwrap' in (d / 'info').read_text():
+            bad.append(f'{case}: files changed or unexpected warning')
+    return bad
+
 if a.sets:
     TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n]))
              for n in ('sequential', 'sequential_ltau0', 'su2', 'langevin', 'hmc', 'mala')]
@@ -597,6 +676,13 @@ if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_befo
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
+
+if not (a.device and a.mpiexec):
+    TESTS.append(('nwrap_sequential', lambda: t_nwrap('sequential')))
+    if not a.device and not a.sets:
+        TESTS += [('nwrap_' + n, lambda n=n: t_nwrap(n)) for n in
+                  ('walkers2', 'projector', 'global_moves', 'global_tau', 'langevin', 'hmc', 'mala', 'hmc_mala')]
+        TESTS.append(('nwrap_refused', t_nwrap_refused))
 
 failures = []
 for name, test in TESTS:

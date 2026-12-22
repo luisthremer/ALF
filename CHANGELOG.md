@@ -1,5 +1,12 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 Changing `Nwrap` on continuation (#340)
+
+When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the
+old and new values to `info` and rebuilds the stabilisation data. It still refuses any
+other change to a stored model or update parameter, even alongside `Nwrap`.
+Support for more general parameter changes remains open (#423).
+
 ### 2026-12-22 Restart sets continue in place (#373)
 
 **Starting ALF again in a folder with `confout.manifest` always continues that run.**
