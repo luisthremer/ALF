@@ -225,6 +225,19 @@ def rtx(ended=None, expected=None):
         time.sleep(0.1)
 
 
+F3_WINDOW = 2.0  # s: the allowance of F3 after a child, not counting query time
+
+
+def rtx_once(state, ended, expected):
+    """F3 where a card query costs seconds (xpu-smi): the idle answer taken after a child ended also serves the next
+    launch, a step boundary or the exit while it is younger than the 2.0 s of F3. A check after a child always asks."""
+    if (ended is None and machine.query() == "xpu-smi"
+            and time.monotonic() - state.get("idle", -F3_WINDOW) < F3_WINDOW):
+        return
+    rtx(ended, expected)
+    state["idle"] = time.monotonic()  # rtx returns only for an empty list and exactly 0 %
+
+
 def watch_board(done, found):
     """Positive control of the trial on an xpu-smi machine: poll the watched board until it lists a process of this
     command. The guard itself looks only between the launches."""
@@ -538,10 +551,12 @@ def acquire_phase(args, resources):
             problems = control_group(args, directory, serial) + other.result()
     args.offload = observe
 
+    answer = {}
+
     def guard(ended=None):
         if time.monotonic() > deadline:
             raise Infrastructure(f"S{step} timeout")
-        rtx(ended, metadata["gpu"])
+        rtx_once(answer, ended, metadata["gpu"])
         seconds = deadline - time.monotonic()
         if seconds <= 0:
             raise Infrastructure(f"S{step} timeout")

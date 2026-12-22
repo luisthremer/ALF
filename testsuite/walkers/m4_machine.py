@@ -1,5 +1,6 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 """One manager-selected machine for B14 and B15. No discovery or scheduling."""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import math
@@ -235,11 +236,20 @@ def xpu_stats(timeout=10):
 
 def xpu_line(timeout=15):
     """Card line and PID list of B14 F3: name, UUID, driver, utilisation of the busier tile rounded up."""
-    card = xpu_card(timeout)[:3]
-    stats, pids = xpu_stats(timeout), xpu_pids(timeout)
+    # A call costs 1.0 to 1.6 s on the node (job 580752). The three run at the same time: the check costs the slowest
+    # one, and its three answers are of one moment.
+    with ThreadPoolExecutor(3) as pool:
+        calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_stats, xpu_pids)]
+        card, stats, pids = [call.result() for call in calls]
+    card = card[:3]
     require(stats is not None and pids is not None, "unreadable xpu-smi stats or process list")
     busy = math.ceil(max(t["utilization_percent"] for t in stats["tiles"]))
     return ", ".join([*card, str(busy)]), [str(p) for p in pids]
+
+
+def xpu_dump(seconds):
+    """The streaming form of the card sample: one persistent process prints a line every `seconds` s."""
+    return ["xpu-smi", "dump", "-d", board(), "-m", "0,1,2,3,18", "-i", str(seconds)]
 
 
 def profile_tool(m):

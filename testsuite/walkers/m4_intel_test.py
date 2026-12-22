@@ -1,12 +1,15 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 """B14/B15 on a machine whose card query is xpu-smi. The fixture xpu-580701.json is the JSON that
 xpu-smi printed on a Max 1550 node (job 580701), trimmed. No GPU, no Slurm, no ssh."""
+from contextlib import ExitStack, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -155,6 +158,84 @@ class Intel(unittest.TestCase):
         with self.assertRaises(suite.Infrastructure):
             suite.rtx(expected=IDLE)
 
+    def test_query_cost(self):
+        """A call takes 1.0 to 1.6 s on the node (job 580752). What each guard may spend on it."""
+        real = subprocess.run.side_effect
+
+        def slow(cmd, **kwargs):
+            time.sleep(0.3)
+            return real(cmd, **kwargs)
+
+        # B14 F3: one check asks its three questions at the same time.
+        with patch.object(subprocess, "run", side_effect=slow):
+            start = time.monotonic()
+            self.assertEqual(suite.rtx(expected=IDLE), IDLE)
+            self.assertLess(time.monotonic() - start, 0.75)  # one after the other: 0.9 s
+        self.assertEqual(sorted(self.calls), ["xpu-smi"] * 3)
+        # B15 before a process: the answer of the sampler, which update() has just waited for, and no call of its own.
+        del self.calls[:]
+        watch = rng.Watch(Path("absent/run/monitor.jsonl"), dict(data=True, machine=MAX, cpu=None))
+        with patch.object(watch, "update") as update:
+            for pids, refused in (([], False), ([314], True), (None, True)):
+                watch.samples = [dict(ns=1, gpu_pids=[7], cpu_percent=0.), dict(ns=2, gpu_pids=pids, cpu_percent=0.)]
+                with self.subTest(pids=pids):
+                    if refused:
+                        with self.assertRaisesRegex(rng.Busy, "foreign GPU process or unreadable query"):
+                            watch.before()
+                    else:
+                        watch.before()
+            self.assertEqual(update.call_count, 3)
+            self.assertLessEqual(time.time_ns() - update.call_args[0][0], 2_000_000_000)  # the 1.5 s of the code
+        self.assertEqual(self.calls, [])
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        watch = rng.Watch(Path("absent/run/monitor.jsonl"), dict(data=True, machine=nvidia, cpu=None))
+        watch.samples = [dict(ns=2, gpu_pids=[], cpu_percent=0.)]
+        with patch.object(watch, "update"), patch.object(rng.monitor, "foreign_gpu", return_value=[]) as direct:
+            watch.before()
+        self.assertEqual(direct.call_count, 1)  # as before
+        # B15 sampler: the ten-second values come from the stream, never from a call inside the one-second loop.
+        self.assertEqual(machine.xpu_dump(10), ["xpu-smi", "dump", "-d", "0", "-m", "0,1,2,3,18", "-i", "10"])
+        ticks = iter(range(11))
+
+        def tick(seconds):
+            if next(ticks, None) is None:
+                raise KeyboardInterrupt
+
+        stream = SimpleNamespace(latest=lambda: dict(row="20:34:13.092,    0, 0.00"))
+        with tempfile.TemporaryDirectory() as work, patch.object(rng.monitor, "Stream", return_value=stream) as start, \
+                patch.object(rng.monitor, "card_pids", return_value=([], [])), \
+                patch.object(rng.monitor, "reading", return_value=(0, {})), \
+                patch.object(rng.monitor.time, "sleep", side_effect=tick), self.assertRaises(KeyboardInterrupt):
+            log = Path(work) / "monitor.jsonl"
+            try:
+                rng.monitor.main(str(log), 11, False)
+            finally:
+                samples = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(start.call_args[0][0], machine.xpu_dump(10))
+        self.assertEqual([i for i, sample in enumerate(samples) if "gpu" in sample], [0, 10])
+        self.assertEqual(samples[10]["gpu"], stream.latest())
+        self.assertEqual(self.calls, [])
+
+    def test_stream(self):
+        # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
+        lines = ("Timestamp, DeviceId, GPU Utilization (%), GPU Power (W), GPU Frequency (MHz), GPU Core Temperature "
+                 "(Celsius Degree), GPU Memory Utilization (%), GPU Memory Used (MiB)",
+                 "20:34:13.092,    0, 0.00, 265.61, 1300.00,  N/A, 0.30, 394.42",
+                 "20:34:14.092,    0, 0.00, 191.26, 0.00,  N/A, 0.30, 394.42")
+        script = "sleep 0.3; " + "; ".join(f"echo '{line}'" for line in lines) + "; sleep 30"
+        stream = rng.monitor.Stream(["bash", "-c", script])
+        self.addCleanup(stream.child.kill)
+        self.assertIsNone(stream.latest())  # nothing yet: recorded as null, not invented
+        until = time.monotonic() + 10
+        while (stream.latest() or {}).get("row") != lines[2] and time.monotonic() < until:
+            time.sleep(0.05)
+        latest = stream.latest()
+        self.assertEqual((latest["header"], latest["row"]), (lines[0], lines[2]))
+        self.assertLess(latest["age_s"], 5)
+        time.sleep(0.2)
+        self.assertGreater(stream.latest()["age_s"], latest["age_s"])  # the age of the line is on record
+        self.assertIsNone(rng.monitor.Stream(["/nonexistent/xpu-smi"]).latest())
+
     def test_profile(self):
         reason = "profile refused: nsys .* not available on this machine"
         with self.assertRaisesRegex(ValueError, reason):
@@ -276,6 +357,45 @@ class Control(unittest.TestCase):
                         machine.seen(found, "trial")
 
 
+def trial(test, found, guard=False):
+    """The trial phase of B14 on the Max 1550 with stand-ins for the rows, the card and the declaration."""
+    asked = []
+
+    def trial_row(args, directory, key, row):
+        (directory / key).mkdir()
+        (directory / key / "result.json").write_text("{}")
+        args.offload("mock")
+        if guard:  # as restart_matrix.checked does for every launch
+            args.guard()
+            args.guard(4242)
+        return True
+
+    def watch_board(done, own):
+        own.extend([True] * found)
+
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        root = Path(work)
+        args = SimpleNamespace(phase="trial", keep=root, builds=root, lock=root / "lock", compiler="ifx", freeze="",
+                               declaration="", device_sha256="", rehearse=False)
+        stack.enter_context(redirect_stdout(io.StringIO()))
+        stack.enter_context(patch.dict(os.environ, dict(JOB, OMP_TARGET_OFFLOAD="MANDATORY", M4_GPU_UUID=UUID), clear=True))
+        stack.enter_context(patch("platform.node", return_value=NODE))
+        stack.enter_context(patch.object(suite.machine, "folder", return_value=root))
+        stack.enter_context(patch.object(suite.machine, "bind", side_effect=suite.machine.allocation))
+        stack.enter_context(patch("rng_monitor.require_idle"))
+        stack.enter_context(patch.object(Path, "rglob", return_value=range(864)))
+        stack.enter_context(patch.object(suite, "run_row", side_effect=trial_row))
+        stack.enter_context(patch.object(suite, "watch_board", side_effect=watch_board))
+        stack.enter_context(patch.object(suite, "configure", side_effect=lambda a: setattr(a, "target", "device")))
+        stack.enter_context(patch.object(suite, "rtx", side_effect=lambda ended=None, expected=None: asked.append(ended) or IDLE))
+        for name in ("declaration", "offload", "pins", "scripts", "phase_plan", "frozen_phase"):
+            result = dict(files={}, scripts={}, machine=MAX) if name in ("phase_plan", "frozen_phase") else {}
+            stack.enter_context(patch.object(suite, name, return_value=result))
+        result = suite.acquire(args)
+        test.assertEqual(json.loads((root / "trial/plan.json").read_text())["allocation"], PLACE)
+        return result, asked, len(suite.catalog("trial"))
+
+
 def build_modules():
     """The module lines of the Phase 2 case of configure.sh, in order, and the HDF5 one."""
     text = (Path(__file__).resolve().parents[2] / "configure.sh").read_text()
@@ -357,6 +477,100 @@ class Scripts(unittest.TestCase):
                 del os.environ["HDF5_LIBDIR"]  # planted: the module variable is missing
                 with self.assertRaisesRegex(ValueError, "dh build refused: .*no HDF5 module .*no --hdf5"):
                     build.module_hdf5("ifx")
+
+    def test_trial_stage(self):
+        # The first B14 stage on the card ends only if the watched board listed a process of the trial.
+        self.assertEqual(trial(self, found=True)[0], 0)
+        with self.assertRaisesRegex(ValueError, "trial refused: no own ALF process was seen on board 0"):
+            trial(self, found=False)
+        # F3 with 1.5 s per query: the check after a child also serves the next launch while younger than 2.0 s.
+        _, asked, rows = trial(self, found=True, guard=True)
+        self.assertEqual(asked.count(4242), rows)  # after every child, always
+        self.assertLessEqual(asked.count(None), 3)  # entry, first launch, nothing per launch
+        clock = [100.0]
+        with patch.dict(os.environ, {"M4_MACHINE": json.dumps(MAX)}), patch.object(suite, "rtx") as rtx, \
+                patch.object(suite.time, "monotonic", side_effect=lambda: clock[0]):
+            state = {}
+            for step, calls in ((0.0, 1), (0.5, 1), (1.4, 1), (0.2, 2), (0.0, 2)):  # 1.9 s old: reused; 2.1 s: asked
+                clock[0] += step
+                suite.rtx_once(state, None, IDLE)
+                self.assertEqual(rtx.call_count, calls)
+            suite.rtx_once(state, 4242, IDLE)
+            suite.rtx_once(state, 4242, IDLE)
+            self.assertEqual(rtx.call_count, 4)
+            rtx.side_effect = suite.Infrastructure("busy GPU")
+            clock[0] += 5
+            with self.assertRaises(suite.Infrastructure):
+                suite.rtx_once(state, None, IDLE)
+            rtx.side_effect = None
+            clock[0] += 0.1
+            suite.rtx_once(state, None, IDLE)  # a refused check leaves no answer to reuse
+            self.assertEqual(rtx.call_count, 6)
+        with patch.dict(os.environ, clear=True), patch.object(suite, "rtx") as rtx:  # NVIDIA: every check asks
+            state = {}
+            suite.rtx_once(state, None, IDLE)
+            suite.rtx_once(state, None, IDLE)
+            self.assertEqual(rtx.call_count, 2)
+
+    def test_correctness_stage(self):
+        # The first B15 stage on the card: session() itself refuses before passed.json.
+        watch = SimpleNamespace(before=lambda: None, update=lambda end: None, check_streak=lambda: None, shared=False,
+                                samples=[dict(ns=1, own_gpu_pids=[]), dict(ns=2, own_gpu_pids=None)])
+
+        class Watch:
+            def __init__(self, *_):
+                pass
+
+            def __enter__(self):
+                return watch
+
+            def __exit__(self, *_):
+                return False
+
+        with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+            root = Path(work)
+            d = dict(data=True, machine=MAX, cpu=min(os.sched_getaffinity(0)), schedules="s")
+            stack.enter_context(patch.dict(os.environ, JOB, clear=True))
+            control = stack.enter_context(patch.object(rng, "control"))
+            for name, value in (("lock_dir", root), ("check_pins", None), ("all_ids", []), ("claim", None),
+                                ("session_record", dict(attempt=0)), ("write", None), ("Watch", Watch)):
+                stack.enter_context(patch.object(rng, name, **(dict(new=value) if name == "Watch" else dict(return_value=value))))
+            stack.enter_context(patch.object(rng.monitor, "require_idle"))
+            stack.enter_context(patch.object(rng.k, "write_schedules", return_value="s"))
+            users = SimpleNamespace(stdout="")
+            stack.enter_context(patch.object(subprocess, "run", return_value=users))
+            with self.assertRaisesRegex(ValueError, "correctness refused: no own ALF process was seen on board 0"):
+                rng.session(root, d, "d" * 64, SimpleNamespace(pins={}), "correctness")
+            self.assertEqual(control.call_count, 1)
+            self.assertFalse((root / "correctness/passed.json").exists())
+
+    def test_build_record(self):
+        # The shell that builds writes its compiler next to the build; the receipt is taken after that.
+        ran = []
+
+        def shell(cmd, **kwargs):
+            ran.append((cmd, kwargs))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"M4_MACHINE": json.dumps(MAX)}))
+            stack.enter_context(patch.object(Path, "cwd", return_value=Path(work)))
+            for name in ("real_git", "check_tree", "merged"):
+                stack.enter_context(patch.object(build.runner, name))
+            stack.enter_context(patch.object(build, "pristine"))
+            stack.enter_context(patch.object(build, "module_hdf5"))
+            stack.enter_context(patch.object(build, "receipt", side_effect=lambda *_: dict(after=len(ran))))
+            stack.enter_context(patch.object(subprocess, "run", side_effect=shell))
+            for name in ("dev", "dh"):
+                del ran[:]
+                build.build(SimpleNamespace(name=name, commit="a" * 40, rtx=True))
+                (cmd, kwargs), = ran
+                self.assertEqual(cmd[:2], ["bash", "-c"])
+                self.assertEqual(cmd[3:], ["_", "SuperMUCNG2", "noMPI", "DEBUG", "GPU=intel"] + ["HDF5"] * (name == "dh"))
+                self.assertTrue(cmd[2].endswith(" && ifx --version >" + build.COMPILER), cmd[2])
+                self.assertLess(cmd[2].index("cmake --build"), cmd[2].index("ifx --version"))
+                self.assertEqual(kwargs["cwd"], Path(work) / name)
+                self.assertEqual(json.loads((Path(work) / (name + "-build.json")).read_text()), dict(after=1))
 
     def test_job_lines(self):
         """What the two guarded lines of the set-up do in a shell with the options of the job script."""
