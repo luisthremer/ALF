@@ -40,13 +40,14 @@
 !> One of the files that provide accel_backend_mod; a build compiles exactly one (Libraries/Modules/Makefile). The
 !> variants are the former ALF_LA_ONEMKL blocks of linalg_mod, moved here unchanged (ticket #19): each runs on the
 !> device when its operands are mapped there and returns .true., else .false. and linalg_mod makes the host call.
-!> No sync variant: the oneMKL calls drain their queue themselves. Also declares the backend's settings, limits and moved
+!> Batched calls wait for completion on the shared queue. Also declares the backend's settings, limits and moved
 !> environment variables, and installs its own kernels (sycl_kernels_mod) in the kernel table.
 !--------------------------------------------------------------------
 module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device
   use linalg_onemkl_mod, only: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, &
-       &                       om_finalize
+       &                       om_finalize, om_sync, om_free_bytes, om_batch_workspace, om_batch_reserve, &
+       &                       om_batch_gemm, om_batch_trsm, om_batch_geqrf, om_batch_getrf, om_batch_getri
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
   use accel_coverage_mod, only: Coverage_declare_assisted
   use debug_config_mod, only: Debug_declare_env
@@ -70,7 +71,16 @@ contains
     t%getri => d_zgetri
     t%geqrf => d_zgeqrf
     t%unmqr => d_zunmqr
+    t%decompose_unmqr => d_zunmqr
     t%qrpp => d_zqrpp
+    t%batch_gemm => om_batch_gemm
+    t%batch_trsm => om_batch_trsm
+    t%batch_geqrf => om_batch_geqrf
+    t%batch_getrf => om_batch_getrf
+    t%batch_getri => om_batch_getri
+    t%batch_workspace => om_batch_workspace
+    t%batch_reserve => om_batch_reserve
+    t%sync => om_sync
     t%finalize => om_finalize
     call la_set_device(t)
     call Accel_set_backend_label('SYCL/oneMKL (OpenMP offload)', 'ONEMKL')
@@ -88,6 +98,7 @@ contains
     call Debug_declare_env('ALFSH_OBSCORR', 'a', 'sycl_obscorr', ' ')
     call Sycl_declare_settings()
     k = Kernels_get()
+    k%free_bytes => om_free_bytes
     k%vxb_init => sb_vxb_init          ! the native vertex-block kernel runs on the interop queue
     call Kernels_install(k)
   end subroutine Backend_install

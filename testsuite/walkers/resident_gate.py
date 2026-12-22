@@ -76,16 +76,25 @@ def verify_batches(text, target, case, groups, nstm, eq, bins, width, updates):
     cgr = 2 * nstm * flavours * groups
     displaced = nstm * flavours * passes
     qr = 2 * (cgr + displaced)
+    individual = target == "device" and re.search(r"(?m)^[ \t]*Backend ONEMKL[ \t]*$", text)
+    separate = cgr + displaced if individual else 0
+    if separate:
+        expect(text, "GPU resident individual device calls", unmqr=separate * width)
+    else:
+        require("GPU resident individual device calls" not in text, "unexpected individual operation")
     expect(text, "GPU resident batches", qr=qr, cgr=cgr, flushes=bins, tau_samples=samples, hops=hops,
            dense_gemm=hops if dense and target == "device" else 0, updates=updates, wraps=updates * flavours,
-           apply_q=qr, stab_gemm=10 * cgr + 7 * displaced, trsm=3 * (cgr + displaced),
+           apply_q=qr - separate, stab_gemm=10 * cgr + 7 * displaced - 3 * separate,
+           trsm=3 * (cgr + displaced) - separate,
            lu=displaced, inverse=displaced, tau_cgr=displaced)
     # Per member of each displaced solve, column norms and pivots of size n
     # and 2n, two QR signs, two scale checks and the displaced precision check.
     solver_bytes = 3 * case.sites * (8 + 4) + 2 * 4 + 2 * 32 + 72
     if target == "device":
-        # Five pointer pairs for QR/TRSM, three pointers and two statuses for LU/inverse.
-        solver_bytes += (5 * 2 + 3) * 8 + 2 * 4
+        # Both solvers return two status words. Strided calls have no pointer lists.
+        solver_bytes += 2 * 4
+        if not individual:
+            solver_bytes += (5 * 2 + 3) * 8
     expect(text, "GPU resident measurements", scalar=3 * equal, local=0, corr=3 * equal, tau_corr=3 * samples,
            reconstruction=0, tau_solver_bytes=solver_bytes * displaced * width)
 

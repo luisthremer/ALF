@@ -634,7 +634,7 @@ Contains
        Call Sync_to_device_i('resident local flavours',s%nfe,local_fl_d)
     Endif
     If (Sync_skipped()/=0) Call Resident_error('missing transfer')
-    If (s%backend_bytes>0) Call la_batch_reserve(s%width)
+    If (s%backend_bytes>0) Call la_batch_reserve(s%width,s%n,s%with_tau)
     gpu_active=.true.
   End Subroutine
 

@@ -21,7 +21,7 @@ End Module
 
 Program batched_linalg
   Use incomplete_backend, only: lost_status
-  Use linalg_mod, only: la_device_t, la_set_device, LA_BATCH_UNAVAILABLE
+  Use linalg_mod, only: la_device_t, la_set_device, la_batch_available, LA_BATCH_UNAVAILABLE
   Use iso_fortran_env, only: int64, error_unit
   Use omp_lib, only: omp_is_initial_device
   Use device_memory_mod, only: Sync_bytes, SYNC_SETUP
@@ -38,7 +38,7 @@ Program batched_linalg
   Complex(dp), parameter :: alpha=(0.7d0,-0.5d0), beta=(-0.1d0,0.3d0), one=(1.d0,0.d0), pad=(-7.d0,32.d0)
   Complex(dp) :: a(ld,cols,nw), b(ld,cols,nw), c(ld,cols,nw), expected(ld,cols,nw)
   Complex(dp) :: original(ld,cols,nw), tau(ld,nw), work(256), q(n,n), u(n,n), eye(n,n)
-  Integer :: i,j,l,method,info(nw),ipiv(n,nw),ios,grouped
+  Integer :: i,j,l,method,info(nw),ipiv(n,nw),ios,grouped,pivots(n,nw)
   Logical :: initial
   Type(la_device_t) :: incomplete
   Call comm_init()
@@ -48,8 +48,17 @@ Program batched_linalg
   !$omp end target
   grouped=merge(LA_BATCH_HOST,LA_BATCH_GROUP,initial)
   Write(*,'(a,l1)') 'initial device=',initial
-  Call require(la_batch_workspace(nw)==merge(0,80,initial),'workspace')
-  Call la_batch_reserve(nw)
+  If (.not.initial) Call require(la_batch_available(),'incomplete device batch interface')
+  Call require(la_batch_workspace(-1,n,.false.)<0,'negative count')
+  Call require(la_batch_workspace(nw,-1,.true.)<0,'negative matrix order')
+  Call require(la_batch_workspace(0,n,.true.)==0,'zero workspace')
+#ifdef ALF_LA_ONEMKL
+  Call require(la_batch_workspace(nw,n,.false.)>=8_int64*n*nw+4*nw+16,'packed pivots, statuses and scratch')
+  Call require(la_batch_workspace(nw,n,.true.)>=la_batch_workspace(nw,n,.false.),'larger QR reservation')
+#else
+  Call require(la_batch_workspace(nw,n,.false.)==merge(0,80,initial),'workspace')
+#endif
+  Call la_batch_reserve(nw,n,.false.)
   Call products(1,'N','N')
   Call products(nw,'C','N')
   Call products(nw,'T','C')
@@ -94,12 +103,19 @@ Program batched_linalg
   !$omp target data map(tofrom:a,ipiv,c)
   Call la_zgetrf_batch(n,a,ld,pitch,ipiv,nw,info,method)
   Call require(method==grouped .and. all(info==0),'LU status')
+  Call la_device_sync()
+  !$omp end target data
+  expected=a
+  pivots=ipiv
+  !$omp target data map(tofrom:a,ipiv,c)
   Call la_zgetri_batch(n,a,ld,pitch,ipiv,c,ld,pitch,nw,info,method)
   Call require(method==grouped .and. all(info==0),'inverse status')
   Call la_device_sync()
   !$omp end target data
+  Call require(all(a==expected).and.all(ipiv==pivots),'inverse changed its LU input or pivots')
   Do l=1,nw
      Call require(maxval(abs(matmul(original(1:n,1:n,l),c(1:n,1:n,l))-eye))<1.d-12,'inverse residual')
+     Call require(all(ipiv(:,l)>=[1,2,3]).and.all(ipiv(:,l)<=n),'packed pivot range')
   Enddo
   Call require(all(c(n+1:,:,:)==pad) .and. all(c(:,n+1:,:)==pad),'inverse padding')
   a=original
@@ -110,7 +126,11 @@ Program batched_linalg
   Call require(method==grouped .and. all(info==[0,0,2,0]),'isolated singular member')
   Write(*,'(a,4i3)') 'LU INFO=',info
   If (.not.initial) Then
+#ifdef ALF_LA_ONEMKL
+     Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==0,'strided calls must not copy pointer lists')
+#else
      Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==384,'address list bytes')
+#endif
      Call require(Sync_bytes(SYNC_SETUP,'batch factor status')==48,'factor status bytes')
   Endif
   Call la_device_finalize()

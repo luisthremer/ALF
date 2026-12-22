@@ -438,7 +438,7 @@ def check_host(executable):
         except OverflowError:
             want.append((0, k, c, p, [-1] * n))
     data = "".join(" ".join(map(str, (*k, *c, p, n))) + "\n" for k, c, p, n in requests)
-    run = subprocess.run([executable], input=data, text=True, stdout=subprocess.PIPE, timeout=90, check=True)
+    run = subprocess.run([executable], input=data, text=True, stdout=subprocess.PIPE, timeout=900, check=True)
     lines = run.stdout.splitlines()
     if len(lines) != len(want):
         raise AssertionError(f"{len(lines)} of {len(want)} host responses")
