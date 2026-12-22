@@ -44,12 +44,27 @@ Module restart_schema_mod
 
   Integer, parameter :: RESTART_VERSION = 2, RESTART_TEXT = 1, RESTART_HDF5 = 2
 
+  ! Only a manifest continuation can supply this policy. Writers, readback
+  ! and ordinary readers always require the exact setup identity.
+  Abstract interface
+     Subroutine source_layout_interface(saved,current,cache_length,cache_id,ok)
+       Import :: int64
+       Character(*), intent(in) :: saved,current
+       Integer(int64), intent(inout) :: cache_length
+       Character(:), allocatable, intent(inout) :: cache_id
+       Logical, intent(out) :: ok
+     End Subroutine source_layout_interface
+  End interface
+
   ! Expected metadata comes from the requested simulation, never from a file.
   Type :: restart_target_t
      Integer :: parameter_group = -1, walker_id = -1, ntime = -1
      Integer, allocatable :: vertex_type(:)
      Character(:), allocatable :: model_id, cache_id
      Integer(int64) :: cache_length = -1
+     Procedure(source_layout_interface), pointer, nopass :: source_layout => null()
+   Contains
+     Procedure :: resolve_model
   End Type restart_target_t
 
   ! The owner pair occurs once, inside rng. The encoding is supplied by the
@@ -67,6 +82,21 @@ Module restart_schema_mod
   End Type restart_record_t
 
 Contains
+
+  !> @brief Resolve the source cache layout before allocating it, on a private copy of the target.
+  !> @details The owner, RNG checks, field types and extents always come from the current run.
+  Subroutine resolve_model(this,saved,ok)
+    Class(restart_target_t), intent(inout) :: this
+    Character(*), intent(in) :: saved
+    Logical, intent(out) :: ok
+
+    ok = .false.
+    If (.not.allocated(this%model_id)) return
+    ok = len(saved)==len(this%model_id) .and. saved==this%model_id
+    If (ok .or. .not.associated(this%source_layout)) return
+    Call this%source_layout(saved,this%model_id,this%cache_length,this%cache_id,ok)
+    If (ok) this%model_id = saved
+  End Subroutine resolve_model
 
   !> @brief Check external extents against setup before narrowing or allocation.
   !> @details The pair array and the cache must each fit in signed 64-bit byte

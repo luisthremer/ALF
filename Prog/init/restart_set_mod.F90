@@ -478,8 +478,8 @@ Contains
     Endif
     If (ok) ok = record%format_version==RESTART_VERSION
     If (ok) ok = Matches_header(owner,record)
-    If (.not.ok) problem = 'cannot continue from '//file//': damaged, or written by another model, ' &
-         & //'update scheme, build or walker'
+    If (.not.ok) problem = 'cannot continue from '//file//': damaged record or incompatible ' &
+         & //'lattice, field layout, cache, build or walker'
   End Subroutine Set_read_record
 
   !> @brief Publish the checkpoints of this process as part of one set. Collective over the world.

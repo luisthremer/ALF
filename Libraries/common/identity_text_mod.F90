@@ -35,7 +35,7 @@ Module identity_text_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
   Private
-  Public :: Identity_add
+  Public :: Identity_add, Identity_value
 
   Interface Identity_add
      Module Procedure add_integer, add_logical, add_real, add_string
@@ -43,6 +43,27 @@ Module identity_text_mod
   End Interface Identity_add
 
 Contains
+
+  !> @brief Return a canonical parameter value, including its type tag.
+  !> @details An empty result means absent. Keys are matched only on line boundaries.
+  Function Identity_value(text,key,occurrence) result(value)
+    Character(*), intent(in) :: text,key
+    Integer, optional, intent(in) :: occurrence
+    Character(:), allocatable :: value
+    Integer :: first,last,i,n,offset
+
+    value = ''
+    n = 1
+    If (present(occurrence)) n = occurrence
+    first = 1
+    Do i = 1,n
+       offset = index(text(first:),new_line('a')//key//'=')
+       If (offset==0) return
+       first = first+offset+len(key)+1
+    Enddo
+    last = index(text(first:),new_line('a'))
+    If (last>0) value = text(first:first+last-2)
+  End Function Identity_value
 
   Subroutine add_line(text,key,type,value)
     Character(:), allocatable, intent(inout) :: text

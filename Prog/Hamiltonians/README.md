@@ -2,6 +2,7 @@
 
 The models (cannot move: the build scripts name this folder).
 
+- `restart_fields_mod.F90`: field kinds of the Hamiltonians in version 2 restart sets.
 - `LRC_mod.F90`: Long-range Coulomb helper.
 - `Hamiltonian_##NAME##_smod.F90`: Template for a new model.
 - `Hamiltonian_Hubbard_smod.F90`: Hubbard model.

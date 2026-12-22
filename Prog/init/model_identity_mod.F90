@@ -29,12 +29,14 @@
 !     - If you make substantial changes to the program we require you to either consider contributing
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
-!> @brief Model identity of a run (#373): the inputs that decide whether another run may continue its checkpoint.
+!> @brief Model identity of a run (#373): the inputs compared on continuation.
 !> @details The text holds the dimensions, every parameter of the Hamiltonian, the run-time settings that enter
-!> the updates, the tempering schedule and a digest of the operators. NOTES of #373 list what is left out.
+!> the updates, the tempering schedule and a digest of the operators. See DESIGN.md for the format.
 Module model_identity_mod
   Use, intrinsic :: iso_fortran_env, only: int64
-  Use identity_text_mod, only: Identity_add
+  Use identity_text_mod, only: Identity_add, Identity_value
+  Use restart_fields_mod, only: Saved_fields_match
+  Use Langevin_HMC_mod, only: Langevin_cache_layout
   Use fs_mod, only: Digest_start, Digest_add
   Use Hamiltonian_main, only: ham, Op_V, Op_T, WF_L, WF_R, Calc_Fl, Ndim, N_FL, N_SUN, Ltrot, Thtrot, Projector, Symm
   Use program_variant_mod, only: tempering_enabled, parallel_params_enabled
@@ -48,7 +50,9 @@ Module model_identity_mod
   Use tempering_mod, only: get_N_exchange_steps, get_N_Tempering_frequency, get_Tempering_calc_det
   Implicit none
   Private
-  Public :: Build_model_id
+  Public :: Build_model_id, Source_layout, Write_model_changes, Parameter_id, Only_nwrap_changed
+  Character(*), parameter :: lf = new_line('a'), header = 'ALF-model/1'//lf
+  Character(*), parameter :: hex_digits = '0123456789ABCDEF'
 
 Contains
 
@@ -65,7 +69,7 @@ Contains
        text = ''
        return
     Endif
-    text = 'ALF-model/1'//new_line('a')//parameters
+    text = header//parameters
     Call Identity_add(text,'dims',[Ndim, N_SUN, N_FL, Ltrot, size(Op_V,1), size(Op_T,1), Thtrot])
     Call Identity_add(text,'projector',Projector)
     Call Identity_add(text,'symm',Symm)
@@ -85,6 +89,277 @@ Contains
     Write(hex,'(z16.16)') Operator_digest()
     text = text//'ops='//hex//new_line('a')
   End Subroutine Build_model_id
+
+  !> @brief Key the HDF5 parameter groups by just the Hamiltonian and its namelists.
+  !> @details Attribute comparisons in the selected group still check the actual values.
+  Function Parameter_id(text) result(label)
+    Character(*), intent(in) :: text
+    Character(16) :: label
+    Integer :: last
+
+    last = index(text,lf//'dims(1)=')
+    Write(label,'(z16.16)') Digest_add(Digest_start(),text(:last))
+  End Function Parameter_id
+
+  !> @brief Does the identity agree apart from the stabilisation interval?
+  !> @details The last Langevin step weights the first measurement of the
+  !> next segment and still applies when only the stack spacing changes.
+  Logical Function Only_nwrap_changed(saved,current)
+    Character(*), intent(in) :: saved,current
+    Character(*), parameter :: marker = lf//'q:nwrap='
+    Integer :: first,last
+
+    Only_nwrap_changed = .false.
+    first = index(saved,marker)
+    If (first==0) return
+    first = first+len(marker)
+    last = first+len(Identity_value(saved,'q:nwrap'))
+    Only_nwrap_changed = saved(:first-1)//Identity_value(current,'q:nwrap')//saved(last:)==current
+  End Function Only_nwrap_changed
+
+  ! Read a positive dimension without list-directed repeat counts or separators.
+  Integer Function Dimension_value(text,key) result(number)
+    Character(*), intent(in) :: text,key
+    Character(:), allocatable :: token
+    Character(128) :: detail
+    Integer :: ios
+
+    number = 0
+    token = Identity_value(text,key)
+    If (len(token)<3 .or. index(token,'i:')/=1) return
+    If (verify(token(3:),'0123456789')/=0) return
+    Read(token(3:),*,iostat=ios,iomsg=detail) number
+    If (ios/=0) number = 0
+  End Function Dimension_value
+
+  ! Guard the line grammar before using any input as a key or printing it.
+  Logical Function Valid_entry(key,token)
+    Character(*), intent(in) :: key, token
+    Integer :: first
+
+    Valid_entry = .false.
+    If (len(key)==0 .or. verify(key,'abcdefghijklmnopqrstuvwxyz0123456789_.:()')/=0) return
+    If (key=='ham') then
+       Valid_entry = len(token)>0 .and. verify(token,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_')==0
+    Else If (key=='ops') then
+       Valid_entry = len(token)==16 .and. verify(token,hex_digits)==0
+    Else
+       If (len(token)<2) return
+       Select case (token(:2))
+       Case ('i:')
+          first = 3
+          If (index(token,'i:-')==1) first = 4
+          If (len(token)<first) return
+          Valid_entry = verify(token(first:),'0123456789')==0
+       Case ('l:')
+          Valid_entry = token=='l:T' .or. token=='l:F'
+       Case ('r:')
+          Valid_entry = len(token)==18 .and. verify(token(3:),hex_digits)==0
+       Case ('s:')
+          Valid_entry = mod(len(token),2)==0 .and. verify(token(3:),hex_digits)==0
+       Case default
+          return
+       End select
+    Endif
+  End Function Valid_entry
+
+  Logical Function Valid_identity(saved,current,flavours)
+    Character(*), intent(in) :: saved,current
+    Integer, intent(in) :: flavours
+    Integer :: pos,last,eq,nfl,i
+    Logical :: same_ham
+    Character(:), allocatable :: key,token
+    Character(19), parameter :: required(*) = [Character(19) :: 'projector','symm','q:sequential','q:global_moves', &
+         & 'q:langevin','q:hmc','q:global_mala_moves']
+
+    Valid_identity = .false.
+    If (index(saved,header//'ham=')/=1 .or. flavours<1) return
+    If (len(saved)>max(2**16,len(current))) return
+    If (Dimension_value(saved,'dims(2)')<1) return
+    If (index(Identity_value(saved,'dims(6)'),'i:')/=1 .or. index(Identity_value(saved,'dims(7)'),'i:')/=1) return
+    same_ham = Identity_value(saved,'ham')==Identity_value(current,'ham')
+    pos = len(header)+1
+    nfl = 0
+    Do while (pos<=len(saved))
+       last = index(saved(pos:),lf)+pos-1
+       If (last<pos) return
+       eq = index(saved(pos:last),'=')+pos-1
+       If (eq<=pos) return
+       key = saved(pos:eq-1)
+       token = saved(eq+1:last-1)
+       If (.not.Valid_entry(key,token)) return
+       If (key=='calc_fl') then
+          nfl = nfl+1
+          If (token/='l:T' .and. token/='l:F') return
+       Else
+          If (index(saved(:pos-1),lf//key//'=')/=0) return
+       Endif
+       If (key=='ops' .and. last/=len(saved)) return
+       If (same_ham .and. index(key,'p:')==1) then
+          If (index(current,lf//key//'='//token(:2))==0) return
+       Endif
+       pos = last+1
+    Enddo
+    If (key/='ops' .or. nfl/=flavours .or. Dimension_value(saved,'q:nwrap')<=0) return
+    Do i = 1,size(required)
+       token = Identity_value(saved,trim(required(i)))
+       If (token/='l:T' .and. token/='l:F') return
+    Enddo
+    If (same_ham) then
+       pos = index(current,lf//'p:')
+       Do while (pos>0)
+          eq = index(current(pos:),'=')+pos-1
+          If (index(saved,current(pos:eq))==0) return
+          pos = eq+index(current(eq:),lf)-1
+          If (index(current(pos:),lf//'p:')/=1) exit
+       Enddo
+    Endif
+    Valid_identity = .true.
+  End Function Valid_identity
+
+  !> @brief Check the old field layout and derive its cache contract before reading that block.
+  !> @details Only the source layout is used for validation. A changed identity always
+  !> takes the uncached route on the new run.
+  Subroutine Source_layout(saved,current,cache_length,cache_id,ok)
+    Character(*), intent(in) :: saved,current
+    Integer(int64), intent(inout) :: cache_length
+    Character(:), allocatable, intent(inout) :: cache_id
+    Logical, intent(out) :: ok
+    Logical :: langevin,hmc,mala
+    Integer :: i,flavours,n
+    Integer(int64) :: forces,determinants
+    Character(26), parameter :: fixed(*) = [Character(26) :: 'p:var_lattice.lattice_type','p:var_lattice.l1', &
+         & 'p:var_lattice.l2','dims(1)','dims(4)','dims(5)']
+
+    ok = .false.
+    flavours = Dimension_value(saved,'dims(3)')
+    If (.not.Valid_identity(saved,current,flavours)) return
+    Do i = 1,size(fixed)
+       If (Identity_value(saved,trim(fixed(i)))/=Identity_value(current,trim(fixed(i)))) return
+    Enddo
+    If (Identity_value(saved,'ham')/=Identity_value(current,'ham') .or. &
+         & Identity_value(saved,'ops')/=Identity_value(current,'ops')) then
+       If (.not.Saved_fields_match(saved,Ndim,Op_V(:,1)%type)) return
+    Endif
+    langevin = Identity_value(saved,'q:langevin')=='l:T'
+    hmc = Identity_value(saved,'q:hmc')=='l:T' .and. .not.langevin
+    mala = Identity_value(saved,'q:global_mala_moves')=='l:T' .and. .not.langevin
+    forces = 1_int64+2_int64*size(Op_V,1)*Ltrot
+    determinants = (int(Ndim,int64)+2)*flavours
+    If (langevin .or. hmc) then
+       If (forces>huge(0)-1 .or. determinants>huge(0)) return
+       If (hmc .and. (forces+determinants)*merge(2,1,mala)>huge(0)) return
+    Endif
+    Call Langevin_cache_layout(size(Op_V,1),Ltrot,Ndim,flavours,langevin,hmc,mala,n,cache_id)
+    cache_length = n
+    ok = .true.
+  End Subroutine Source_layout
+
+  Function Display_value(token) result(word)
+    Character(*), intent(in) :: token
+    Character(:), allocatable :: word
+    Character(128) :: buffer,detail
+    Integer(int64) :: bits
+    Integer :: i,code,ios
+
+    word = token
+    If (len(token)==0) word = '<absent>'
+    If (len(token)<2) return
+    Select case (token(:2))
+    Case ('i:','l:')
+       word = token(3:)
+    Case ('r:')
+       Read(token(3:),'(z16)',iostat=ios,iomsg=detail) bits
+       If (ios/=0) return
+       If (ibits(bits,52,11)==2047) return
+       Write(buffer,'(g0.17)') transfer(bits,0.d0)
+       word = trim(adjustl(buffer))
+    Case ('s:')
+       word = '"'
+       Do i=3,len(token),2
+          Read(token(i:i+1),'(z2)',iostat=ios,iomsg=detail) code
+          If (ios/=0) then
+             word = token
+             return
+          Endif
+          If (code<32 .or. code>126) then
+             word = token
+             return
+          Endif
+          word = word//achar(code)
+       Enddo
+       word = word//'"'
+    Case default
+       return
+    End select
+  End Function Display_value
+
+  !> @brief Append changed parameters to the accepted continuation's info file.
+  !> @details Both directions cover newly active and disappearing keys. The repeated
+  !> calc_fl lines are compared by flavour. Only the group root writes.
+  Subroutine Write_model_changes(path,saved,current,with_cache,bins)
+    Character(*), intent(in) :: path,saved,current
+    Logical, intent(in) :: with_cache
+    Integer(int64), intent(in) :: bins
+    Integer :: unit
+
+    Open(newunit=unit,file=path,status='unknown',position='append',action='write')
+    Write(unit,'(a,i0,a)') ' WARNING: restart parameters changed. Completed bins=',bins,'. Check before combining measurements.'
+    Call Compare_keys(saved,current,.false.)
+    Call Compare_keys(current,saved,.true.)
+    If (with_cache) Write(unit,'(a)') ' WARNING: restart discards stored caches. ALF will recompute forces and ' &
+         & //'determinants as needed.'
+    If (get_Langevin()) then
+       If (Only_nwrap_changed(saved,current)) then
+          Write(unit,'(a)') ' WARNING: restart will keep the Langevin step from the preceding move.'
+       Else
+          Write(unit,'(a)') ' WARNING: restart will reset the Langevin step to Delta_t_Langevin_HMC.'
+       Endif
+    Endif
+    Close(unit)
+
+  Contains
+
+    Subroutine Compare_keys(text,other,added)
+      Character(*), intent(in) :: text,other
+      Logical, intent(in) :: added
+      Character(:), allocatable :: key,old_value,new_value
+      Character(24) :: suffix
+      Integer :: pos,last,eq,nfl,occurrence
+
+      pos = len(header)+1
+      nfl = 0
+      Do while (pos<=len(text))
+         last = index(text(pos:),lf)+pos-1
+         eq = index(text(pos:last),'=')+pos-1
+         key = text(pos:eq-1)
+         occurrence = 1
+         If (key=='calc_fl') then
+            nfl = nfl+1
+            occurrence = nfl
+         Endif
+         old_value = Identity_value(other,key,occurrence)
+         new_value = text(eq+1:last-1)
+         pos = last+1
+         If (old_value==new_value .or. (added .and. len(old_value)>0)) cycle
+         If (key=='calc_fl') then
+            Write(suffix,'("(",i0,")")') nfl
+            key = key//trim(suffix)
+         Endif
+         If (added) then
+            Call Report(key,old_value,new_value)
+         Else
+            Call Report(key,new_value,old_value)
+         Endif
+      Enddo
+    End Subroutine Compare_keys
+
+    Subroutine Report(key,before,after)
+      Character(*), intent(in) :: key,before,after
+      Write(unit,'(a)') ' WARNING: restart '//key//' old='//Display_value(before)//' new='//Display_value(after)
+    End Subroutine Report
+
+  End Subroutine Write_model_changes
 
   !> @brief &VAR_QMC: the switches, and the settings of the update schemes they turn on. Settings of an
   !> inactive scheme do not move the chain and stay out.

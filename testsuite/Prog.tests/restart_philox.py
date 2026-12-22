@@ -575,6 +575,38 @@ def t_exchange():
     if extra != [4 * 4 * 6] * 2: bad.append(f'exchange: extra draws {extra}, expected 96 on each rank')
     return bad
 
+def t_nwrap(name):
+    """Start both continuations from identical streams. Theta/Dtau=5 crosses the two Tau_p sites."""
+    setup = SETUPS[name]
+    d = setup.write(TMP / ('nwrap_' + name), 1)
+    ok(d)
+    ref = TMP / ('fixed_' + name)
+    shutil.copytree(d, ref)
+    changed = FOLDERS[-1]
+    f = d / changed / 'parameters'
+    f.write_text(f.read_text().replace('Nwrap = 5', 'Nwrap = 10'))
+    ok(ref)
+    ok(d)
+    bad = []
+    for folder in FOLDERS:
+        for path, expected in ((ref, False), (d, folder == changed)):
+            info = (path / folder / 'info').read_text().lower()
+            warning = 'warning: restart q:nwrap old=5 new=10'
+            if info.count(warning) != int(expected) or (not expected and 'warning: restart ' in info):
+                bad.append(f'{path.name}/{folder}: wrong Nwrap warning')
+            if expected and name == 'langevin' and 'recompute' not in info:
+                bad.append('no notice about rebuilding the force')
+    def state(path):
+        # Include every RNG byte (also position, counter and cursor), counts and discrete fields.
+        if a.h5tool:
+            return [(k, v) for k, v in content(path) if k.startswith('/rng/') or
+                    (name != 'langevin' and k != '/model_id')]
+        return [l for l in content(path) if l.startswith('rng/') or
+                (name != 'langevin' and not l.startswith('model_id '))]
+    if len(named(d)) != NP or [state(x) for x in named(d)] != [state(x) for x in named(ref)]:
+        bad.append(f'{name}: changing Nwrap changed the stream, counts or discrete fields')
+    return bad
+
 if a.sets:
     TESTS = [(f'split_{n}', lambda n=n: split(n, SETUPS[n]))
              for n in ('sequential', 'sequential_ltau0', 'su2', 'langevin', 'hmc', 'mala')]
@@ -597,6 +629,11 @@ if not a.device: TESTS += [('old_script', t_old_script), ('before_setup', t_befo
 if not a.device and not a.sets:
     TESTS += [(f'split_{n}', splits(n)) for n in SETUPS]
     TESTS += [(f'refused_{n}', lambda n=n: refused(f'refused_{n}', *REFUSED[n])) for n in REFUSED]
+
+if a.sets != 'tempering' and not (a.device and a.mpiexec):
+    TESTS.append(('nwrap', lambda: t_nwrap('sequential')))
+    if not a.device and not a.sets:
+        TESTS += [('nwrap_projector', lambda: t_nwrap('projector')), ('nwrap_langevin', lambda: t_nwrap('langevin'))]
 
 failures = []
 for name, test in TESTS:

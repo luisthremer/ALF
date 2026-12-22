@@ -159,6 +159,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 - [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
 - [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
 - [0015 · Continue from the published set](../adr/0015-continue-from-the-published-set.md)
+- [0016 · Continue with changed parameters and warn](../adr/0016-continue-with-changed-parameters.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
@@ -353,14 +354,15 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
 
 ### Version 2 restart record
 
-Both readers stage a `restart_record_t` from `restart_schema_mod`. Obtain the expected
-`restart_target_t` independently from model setup and the requested owner mapping. Never fill
-it from file metadata. The target describes one owner, vertex types in operator order, time
-extent, model identity and the required cache identity and length. Model identity must cover
-the model, parameters, operator order, field protocols and update settings affecting continuation.
-Cache identity includes its layout version and dependencies. Compare the complete canonical bytes
-including their length. Equal array sizes alone prove neither identity. ALF refuses exact
-continuation for a model without sufficient metadata or a check for its required cache.
+Both readers stage a `restart_record_t` from `restart_schema_mod`. Obtain the owner,
+field types in operator order, field dimensions and current identity of the
+`restart_target_t` independently from model setup and the requested walker mapping.
+By default the codecs require exact canonical model and cache identities, including
+their lengths. Publication and readback always use this rule. Only continuation from
+a checked manifest supplies `Source_layout` to validate a different model identity and
+derive the **source** cache contract on a private copy of the target. Validate the
+source cache ID and length even when discarding it. A model without sufficient
+metadata cannot continue a set.
 
 Use the following order in text and the same names at the HDF5 root or in its `rng` group.
 The first text line is exactly `#ALF_RESTART 2`. The HDF5 root has a scalar `H5T_STD_I64LE` attribute
@@ -426,8 +428,31 @@ dataset still exists with shape `[n_time,0,2]`. Legacy writers omit the field ro
 
 #### Model and cache identities
 
-Treat each identity as a byte string. For continuation compare the entire string including
-its length with the one built at setup. The following describes the production writer.
+A restart set keeps the identities already written by #373. All walkers of one parameter
+set must agree on their saved identity. Compare the entire string with the one built at
+setup. For a difference, apply the following rules (ADR 0016).
+
+* Require the same lattice type, L1, L2, Ndim, Ltrot and number and kinds of fields.
+  Check field values separately. The operator digest covers types but also changes with
+  couplings. For different operators or a different Hamiltonian,
+  `Prog/Hamiltonians/restart_fields_mod.F90` reconstructs the source type sequence for
+  the seven supplied models. Extend this mapping when adding a model. A custom model
+  can continue with an unchanged Hamiltonian name and operator digest.
+* After collective validation the group root logs the completed bin count and each
+  changed key with old and new values in its own `info`. An inactive or missing entry
+  prints as `<absent>`. Continue the saved streams and counters. Checkpoint the new
+  identity on the next publication. Existing measurement bins stay in place.
+* Discard old force and determinant blocks and compute what the new scheme needs
+  through its uncached start. For Langevin use the input `Delta_t_Langevin_HMC` on
+  a change, except when only `Nwrap` changes. Then the preceding move's step still
+  weights the first equal-time measurement. Never consult plain step history for a set.
+  No UDV stacks or stabilisation slices are stored. Changing `Nwrap` can change
+  round-off and later Monte Carlo decisions.
+* In an existing `data.h5`, preserve the initial `/parameters` attributes. Store changed
+  Hamiltonian parameters under `/parameters/restart_<digest>`, using the hex FNV-1a
+  digest of the identity up to and including the LF before `dims(1)`. Reuse and check
+  this subgroup on later starts with those parameters. The bin boundary is in `info`.
+
 `model_id` is ASCII with one LF after **every** line. Order and repeated keys matter.
 
 1. `ALF-model/1`, then `ham=<Hamiltonian name>`.

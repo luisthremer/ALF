@@ -6,7 +6,7 @@ Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first le
 then on ALF.out reads that set directly. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
 Kills: restart_kill.c, compiled here and preloaded, stops ALF.out at each step of a publication."""
-import argparse, os, re, shutil, subprocess as sp, sys, tempfile, time
+import argparse, os, re, shutil, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 import h5mini
 import proc_run
@@ -412,8 +412,96 @@ def t_refusals():
                                                (d / 'confin_0').write_text('x\n')), 'is missing beside', 'new folder')
             + refused('both', lambda d: ((d / 'confin_0').write_text('x\n'), switch_import(d, True)),
                       'Restart_import_configuration=.false.', 'new folder')
-            + refused('model', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 5.0'), 'cannot continue from')
+            + refused('lattice', lambda d: edit(d, 'L1 = 4, L2 = 1', 'L1 = 2, L2 = 2'), 'cannot continue from')
+            + refused('slices', lambda d: edit(d, 'Beta = 1.0', 'Beta = 2.0'), 'cannot continue from')
+            + refused('field_count', lambda d: edit(d, 'ham_U = 4.0', 'ham_U = 0.0'), 'cannot continue from')
+            + refused('field_kind', lambda d: edit(d, 'Continuous = .false.', 'Continuous = .true.'), 'cannot continue from')
+            + refused('walkers', lambda d: edit(d, 'NBin = 1', 'NBin = 1, N_walkers = 2'), 'complete set')
             + refused('philox', philox, 'conflicts'))
+
+def t_model(multiple=False):
+    """Continue twice, retaining the original measurements and their parameter metadata."""
+    name = 'multiple' if multiple else 'model'
+    d = TMP / name
+    shutil.copytree(TMP / 'sequential_set', d)
+    old_bins = int(manifest(d)[0]['bins'])
+    edit(d, 'ham_U = 4.0', 'ham_U = 5.0')
+    expected = {'p:var_hubbard.ham_u': (4., 5.)}
+    if multiple:
+        edit(d, 'ham_T = 1.0', 'ham_T = 0.75')
+        edit(d, 'Nwrap = 5', 'Nwrap = 10, Propose_S0 = .true.')
+        expected.update({'p:var_hubbard.ham_t': (1., 0.75), 'q:nwrap': (5, 10), 'q:propose_s0': ('F', 'T')})
+    bad = []
+    for leg in (1, 2):
+        ok(d)
+        info = (d / 'info').read_text()
+        for key, pair in expected.items():
+            rows = re.findall(r'WARNING: restart ' + re.escape(key) + r' old=(\S+) new=(\S+)', info)
+            if len(rows) == 1 and not isinstance(pair[0], str): rows = [tuple(map(float, rows[0]))]
+            if rows != [pair]: bad.append(f'{name} leg {leg}: {key} {rows}, expected {pair} exactly once')
+        if any(int(o['bins']) != old_bins + leg for o in manifest(d)): bad.append(f'{name}: wrong bin count')
+    if H5:
+        data = h5mini.dump(d / 'data.h5')
+        us = [v[-1] for k, v in data.items() if k.endswith('/var_hubbard@ham_u')]
+        if data['/parameters/var_hubbard@ham_u'][-1] != struct.pack('<d', 4.) or struct.pack('<d', 5.) not in us:
+            bad.append(f'{name}: parameter history lost')
+        bins = data['/Ener_scal/obser'][3][0]
+    else:
+        bins = len((d / 'Ener_scal').read_text().splitlines())
+    if bins != old_bins + 3: bad.append(f'{name}: expected original legacy bin and {old_bins+2} set bins, got {bins}')
+    return bad
+
+def t_hamiltonian():
+    """Two model implementations with the same square lattice and discrete fields."""
+    d = folder('hamiltonian', 'sequential')
+    edit(d, "'N_leg_ladder'", "'Square'")
+    edit(d, 'L2 = 1', 'L2 = 4')
+    philox(d)
+    ok(d)
+    edit(d, "ham_name = 'Hubbard'", "ham_name = 'Hubbard_Plain_Vanilla'")
+    edit(d, '&VAR_Hubbard', '&VAR_Hubbard_Plain_Vanilla')
+    edit(d, ', Mz = .true., Continuous = .false.', ', Dtau = 0.1, Beta = 1.0')
+    ok(d)
+    if 'WARNING: restart ham old=Hubbard new=Hubbard_Plain_Vanilla' not in (d / 'info').read_text():
+        return ['missing Hamiltonian warning']
+    return []
+
+def t_cache_change(old, new, nwrap_only=False):
+    """Reference: the same fields and native stream without a cache, with the requested initial step."""
+    name = 'step_nwrap' if nwrap_only else f'{old}_to_{new}'
+    ltau = ', Ltau = 0' if nwrap_only else ', Ltau = 1'
+    legacy = folder(name + '_legacy', old, ltau)
+    ok(legacy)
+    source = as_set(legacy, name + '_source', old)
+    d = folder(name, new, ltau)
+    if nwrap_only:
+        edit(d, 'Nwrap = 5', 'Nwrap = 10')
+    else:
+        edit(d, 'Delta_t_Langevin_HMC = 0.1', 'Delta_t_Langevin_HMC = 0.05')
+    ref = TMP / (name + '_reference')
+    shutil.copytree(d, ref)
+    for f in source.glob('confout*'): shutil.copy(f, d)
+    for i in range(NP):
+        f = ref / f'confin_{i}{H5}'
+        shutil.copy(legacy / f'confout_{i}{H5}', f)
+        if H5:
+            if '/restart_cache' in h5mini.dump(f): h5mini.tool('remove', f, 'restart_cache')
+        else:
+            f.write_bytes(f.read_bytes().split(b'#restart_cache')[0])
+    if nwrap_only:
+        # The step belongs to the preceding move. It weights the first Ltau=0 measurement.
+        shutil.copy(legacy / 'Langevin_time_steps', ref)
+    elif new == 'langevin': (ref / 'Langevin_time_steps').write_text('0.05\n' * NP)
+    (d / 'Langevin_time_steps').write_text('0.875\n' * NP)
+    ok(ref)
+    ok(d)
+    bad = differs(d, ref, new, name)
+    info = (d / 'info').read_text()
+    if 'recompute' not in info: bad.append(f'{name}: no cache warning')
+    if new == 'langevin':
+        action = 'keep' if nwrap_only else 'reset'
+        if action + ' the Langevin step' not in info: bad.append(f'{name}: no step warning')
+    return bad
 
 def philox(d):
     (d / 'acceleration').write_text('&ACCEL\nrng = "philox"\n/\n')
@@ -508,10 +596,9 @@ def t_miscount():
     d = TMP / 'miscount'; shutil.copytree(TMP / 'sequential_legacy', d)
     shift(d)
     launch = a.mpiexec.split() + ['-n', str(NP)] if a.mpiexec else []
-    p = sp.run(launch + [SEED, 'miscount'], cwd=d, capture_output=True, text=True, timeout=90)
-    out = p.stdout + p.stderr
+    rc, out = proc_run.run([SEED, 'miscount'], d, 90, launcher=launch)
     bad = []
-    if p.returncode == 0: bad.append('miscount: rc=0')
+    if rc in (0, None): bad.append(f'miscount: rc={rc}')
     if 'differ from the schedule' not in out: bad.append('miscount: no message: ' + out.strip()[-300:])
     if list(d.glob('confout*')): bad.append(f"miscount: written: {[f.name for f in d.glob('confout*')]}")
     return bad
@@ -834,6 +921,10 @@ def t_script_and_alf():
     return bad
 
 TESTS = [(f'chain_{k}', lambda k=k: t_chain(k)) for k in KINDS if k != 'walkers2']
+TESTS += [('step_nwrap', lambda: t_cache_change('langevin', 'langevin', True))]
+TESTS += [('model', t_model), ('multiple', lambda: t_model(True)), ('hamiltonian', t_hamiltonian)]
+TESTS += [(f'{old}_to_{new}', lambda old=old, new=new: t_cache_change(old, new))
+          for old, new in [('langevin', 'langevin'), ('langevin', 'hmc'), ('hmc', 'mala'), ('mala', 'langevin')]]
 TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('counter_checks', t_counter_checks),
           ('way_out', t_way_out), ('owners', t_owners), ('generation', t_generation), ('full_library', t_full_library), ('full_disk', t_full_disk),
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),

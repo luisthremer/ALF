@@ -143,6 +143,7 @@ Contains
     Type(restart_record_t), allocatable :: staged
     Type(h5_session_t) :: s
     Integer(HID_T) :: file
+    Type(restart_target_t) :: source_target
     Logical :: attribute, link
     Integer :: ios, err, k
     Character(96) :: problem
@@ -175,7 +176,8 @@ Contains
     problem = ''
     If (s%ok) then
        If (attribute) then
-          Call Read_v2(s,file,target,import,staged)
+          source_target = target
+          Call Read_v2(s,file,source_target,import,staged)
        Else
           Call Get_seed_Len(k)
           Call Read_legacy(s,file,k,size(target%vertex_type),target%ntime,words,staged%field,staged%cache,problem)
@@ -189,7 +191,7 @@ Contains
           If (allocated(staged%cache)) Deallocate(staged%cache)
           If (allocated(staged%cache_id)) Deallocate(staged%cache_id)
        Else
-          If (.not.staged%valid(target)) return
+          If (.not.staged%valid(source_target)) return
        Endif
     Else
        ! Legacy metadata is inferred from the run, never proof of its source.
@@ -801,9 +803,8 @@ Contains
   Subroutine Read_v2(s,file,target,import,record)
     Type(h5_session_t), intent(inout) :: s
     Integer(HID_T), intent(in) :: file
-    Type(restart_target_t), intent(in) :: target
+    Type(restart_target_t), intent(inout) :: target
     Logical, intent(in) :: import
-    Type(restart_target_t) :: relaxed
     Integer :: length
     Integer(int64) :: count
     Type(restart_record_t), intent(inout) :: record
@@ -859,7 +860,7 @@ Contains
     root = common
     ! An import takes the members the file has: its cache is checked and dropped.
     with_cache = target%cache_length > 0
-    If (import) with_cache = Has_link(s,file,'restart_cache')
+    If (import .or. associated(target%source_layout)) with_cache = Has_link(s,file,'restart_cache')
     If (with_cache) root = [Character(name_len) :: root, 'cache_id', 'restart_cache']
     If (Link_count(s,file) /= size(root)) s%ok = .false.
     Do i = 1, size(root)
@@ -897,9 +898,21 @@ Contains
     cache_length = Number(s,file,'cache_length')
     If (.not.s%ok) return
     ! An import drops the cache, so the file may hold any length.
-    relaxed = target
-    If (import) relaxed%cache_length = cache_length
-    If (.not.Restart_extents(relaxed,n_op,n_time,cache_length)) then
+    If (import .or. associated(target%source_layout)) then
+       length = Stored_length(s,file,'model_id')
+    Else
+       length = Expected_length(s,target%model_id)
+    Endif
+    Call Read_bytes(s,file,'model_id',length,record%model_id)
+    If (.not.s%ok) return
+    If (import) then
+       target%cache_length = cache_length
+    Else
+       Call target%resolve_model(record%model_id,s%ok)
+       If (.not.s%ok) return
+    Endif
+    If ((cache_length>0) .neqv. with_cache) s%ok = .false.
+    If (.not.Restart_extents(target,n_op,n_time,cache_length)) then
        s%ok = .false.
        return
     Endif
@@ -915,12 +928,6 @@ Contains
     Call Release(s)
     If (.not.s%ok) return
     record%field(:,:) = cmplx(pairs(1,:,:),pairs(2,:,:),kind(0.d0))
-    If (import) then
-       length = Stored_length(s,file,'model_id')
-    Else
-       length = Expected_length(s,target%model_id)
-    Endif
-    Call Read_bytes(s,file,'model_id',length,record%model_id)
     If (cache_length > 0) then
        If (import) then
           length = Stored_length(s,file,'cache_id')

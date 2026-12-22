@@ -1,5 +1,18 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 Changing parameters on continuation (#340)
+
+When continuing from `confout.manifest`, you can change `Nwrap`, couplings or update
+settings. ALF records changed identity entries and the completed bin count in `info`,
+keeps the saved random streams and rebuilds dependent caches. The lattice, time
+extent, number and kinds of fields and walker inventory must still match. The existing
+generator and integrity checks still apply. Sets already written by #373 remain readable.
+
+**ALF appends measurements.** Decide whether to equilibrate again and which bins can
+be combined. In `data.h5` the original parameter attributes describe the first segment.
+Changed model parameters go under `/parameters/restart_<digest>`. See `info` for the
+segment boundaries. Plain checkpoints retain their existing rules.
+
 ### 2026-12-22 Restart sets continue in place (#373)
 
 **Starting ALF again in a folder with `confout.manifest` always continues that run.**

@@ -156,6 +156,24 @@ an interrupted write. Avoid repacking files or mixing runs. The manifest checks 
 but has no run identifier. Older plain inputs are ignored. If the set fails validation,
 ALF stops without selecting a backup.
 
+\subsubsection*{Changing parameters in a restart set}
+You may change \path{Nwrap}, Hamiltonian parameters or the update scheme.
+Keep the same lattice, number of time slices and number and kinds of auxiliary
+fields in operator order. The walker and random number rules below still apply.
+Each affected parameter set records the completed bin count and the old and new
+values of changed model and active update settings in \path{info}.
+ALF restores the random streams and counters. It recomputes forces and determinants
+as needed. Langevin starts with \path{Delta_t_Langevin_HMC} after a change, except
+that changing only \path{Nwrap} keeps the preceding move's step. A different
+stabilisation interval can change round-off and subsequent decisions.
+
+\textbf{ALF appends to existing measurements.} Decide whether to equilibrate again
+and which bins to analyse together. In \path{data.h5} the original attributes in
+\path{/parameters} describe the initial model. Changed model parameters are stored
+under \path{/parameters/restart_<digest>}. Use \path{info} to identify the segments.
+If you need new statistics, follow the configuration import procedure below.
+
+\subsubsection*{Recovering an earlier set}
 Keep the recovery copies and their numbered files. To go back one checkpoint, stop ALF,
 check the bin number and completeness of the previous set and run
 \begin{lstlisting}[style=bash]
@@ -194,7 +212,7 @@ or is missing when plain output needs moving. The Bash driver \path{Start_chain.
 skips failed entries and reports them after processing the rest of \path{Sims}.
 
 \subsubsection*{Preserve the walkers}
-Keep the same parameter sets and the same number of walkers per set. Where multiple walkers
+Keep the same parameter set IDs and the same number of walkers per set. Where multiple walkers
 per process are supported, two MPI ranks with two walkers each can resume on four ranks with
 one each, or one rank with four. Three walkers would leave a checkpoint unused.
 Changing the order of sums can affect the last digits of observables.

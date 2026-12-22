@@ -61,7 +61,7 @@
       public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec, io_hdf5_bin_failed, io_hdf5_check_bins
       public :: io_hdf5_bin_keep, io_hdf5_bin_undo
       public :: io_conf_read_h5, io_conf_write_h5
-      public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
+      public :: io_params_restart, io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_header_hdf5, Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5
       public :: Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count, Restart_h5_calls, Restart_h5_real_failure
 #if defined(HDF5)
@@ -153,6 +153,8 @@
 
 #if defined(HDF5)
       INTEGER(HID_T) :: params_file_id, params_group_id
+      Character(:), allocatable :: params_restart_group
+      Logical :: params_model_changed
 #endif
 
       ! Set once a bin could not be appended to the data file (#266), never cleared.
@@ -733,20 +735,46 @@
 !--------------------------------------------------------------------
 ! Hamiltonian parameters (written by the generated write_parameters_hdf5 of a model)
 !--------------------------------------------------------------------
+      !> @brief Select the parameter metadata for the next accepted continuation.
+      !> @details The first segment owns /parameters. Keep each subsequent model's
+      !> attributes in its own subgroup and test them again when it resumes.
+      Subroutine io_params_restart(label, changed)
+        Character(*), intent(in) :: label
+        Logical, intent(in) :: changed
+#if defined(HDF5)
+        params_restart_group = 'parameters/restart_'//label
+        params_model_changed = changed
+#endif
+      End Subroutine io_params_restart
+
       !> Opens the data file and its group "parameters" (created if missing).
       Subroutine io_params_open(filename)
         Character (len=*), intent(in) :: filename
 #if defined(HDF5)
-        Logical :: link_exists
+        Logical :: link_exists, have_model
         Integer :: ierr
+        Character(:), allocatable :: group_path
 
-        CALL h5fopen_f (filename, H5F_ACC_RDWR_F, params_file_id, ierr)
-        CALL h5lexists_f(params_file_id, "parameters", link_exists, ierr)
-        if ( .not. link_exists ) then
-          call h5gcreate_f(params_file_id, "parameters", params_group_id, ierr)
-        else
-          call h5gopen_f (params_file_id, "parameters", params_group_id, ierr)
-        endif
+        Call h5fopen_f(filename,H5F_ACC_RDWR_F,params_file_id,ierr)
+        If (ierr/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        group_path = 'parameters'
+        Call h5lexists_f(params_file_id,group_path,link_exists,ierr)
+        If (ierr/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (link_exists .and. allocated(params_restart_group)) then
+           Call h5lexists_f(params_file_id,params_restart_group,have_model,ierr)
+           If (ierr/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           If (params_model_changed .or. have_model) then
+              group_path = params_restart_group
+              link_exists = have_model
+           Endif
+        Endif
+        If (allocated(params_restart_group)) Deallocate(params_restart_group)
+        If (link_exists) then
+           Call h5gopen_f(params_file_id,group_path,params_group_id,ierr)
+        Else
+           Call h5gcreate_f(params_file_id,group_path,params_group_id,ierr)
+        Endif
+        If (ierr/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
 #endif
       end Subroutine io_params_open
 

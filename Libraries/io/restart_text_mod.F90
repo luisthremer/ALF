@@ -402,19 +402,23 @@ Contains
     Decode_bits=.true.
   End Function Decode_bits
 
-  ! Import: any identity of even hex length, returned as stored.
-  Subroutine Read_stored(s,label,saved)
+  ! Variable-length identity, returned as stored.
+  Subroutine Read_stored(s,label,saved,max_bytes)
     Type(text_input_t), intent(inout) :: s
     Character(*), intent(in) :: label
     Character(:), allocatable, intent(out) :: saved
+    Integer, optional, intent(in) :: max_bytes
     Character(:), allocatable :: row
     Character(256) :: detail
     Integer :: n,i,j,ios,high,low,first
+    Integer(int64) :: capacity
 
     If (.not.s%ok) return
-    s%ok=s%remaining<huge(0)-1
+    capacity=s%remaining
+    If (present(max_bytes)) capacity=min(capacity,2_int64*max_bytes+len(label)+1)
+    s%ok=capacity<huge(0)-1
     If (.not.s%ok) return
-    Allocate(character(int(s%remaining)+1) :: row,stat=ios,errmsg=detail)
+    Allocate(character(int(capacity)+1) :: row,stat=ios,errmsg=detail)
     If (ios/=0) then
        s%ok=.false.
        return
@@ -568,16 +572,22 @@ Contains
     ! An import drops the cache, so the file may hold any length.
     extents=target
     If (s%import) extents%cache_length=cache_length
+    If (.not.s%import .and. associated(target%source_layout)) then
+       Call Read_stored(s,'model_id',record%model_id,2**24)
+       If (.not.s%ok) return
+       Call extents%resolve_model(record%model_id,s%ok)
+       If (.not.s%ok) return
+    Endif
     If (.not.Restart_extents(extents,ops,times,cache_length)) return
     If (s%import) then
        Call Read_stored(s,'model_id',record%model_id)
        If (cache_length>0) Call Read_stored(s,'cache_id',record%cache_id)
     Else
        If (.not.allocated(target%model_id)) return
-       Call Read_identity(s,'model_id',target%model_id,record%model_id)
+       If (.not.allocated(record%model_id)) Call Read_identity(s,'model_id',target%model_id,record%model_id)
        If (cache_length>0) then
-          If (.not.allocated(target%cache_id)) return
-          Call Read_identity(s,'cache_id',target%cache_id,record%cache_id)
+          If (.not.allocated(extents%cache_id)) return
+          Call Read_identity(s,'cache_id',extents%cache_id,record%cache_id)
        Endif
     Endif
     Call Read_rng(s,record)
@@ -618,7 +628,7 @@ Contains
     If (s%import) then
        ok=record%importable(target)
     Else
-       ok=record%valid(target)
+       ok=record%valid(extents)
     Endif
   End Subroutine Read_v2
 

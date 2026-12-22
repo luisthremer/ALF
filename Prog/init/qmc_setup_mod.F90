@@ -69,7 +69,7 @@ Module qmc_setup_mod
        &                     set_N_Global_tau_MALA, set_Nt_sequential_end, set_Nt_sequential_start
   Use restart_schema_mod, only: restart_record_t, restart_target_t
   Use restart_set_mod, only: set_owner_t, Set_file, Set_read_record, Set_identity, Set_start, Set_check_manifests
-  Use model_identity_mod, only: Build_model_id
+  Use model_identity_mod, only: Build_model_id, Source_layout, Write_model_changes, Parameter_id, Only_nwrap_changed
   Use Random_Wrap, only: rng_state_t
   Use tempering_mod, only: Tempering_write_info, Tempering_warn_langevin, Tempering_langevin_override
   Use runtime_error_mod, only: Terminate_on_error, ERROR_HAMILTONIAN, ERROR_GENERIC
@@ -112,7 +112,7 @@ Module qmc_setup_mod
   Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use Random_wrap, only: RNG_PHILOX
   Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins, io_params_restart
 
   Implicit none
   private
@@ -317,9 +317,9 @@ Module qmc_setup_mod
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
       ! Restart sets (#373)
-      Logical :: from_set, described
+      Logical :: from_set, described, changed, with_cache
       Integer :: length, input_generation
-      Character(:), allocatable :: model_id, cache_id, file
+      Character(:), allocatable :: model_id, cache_id, file, saved_model
       Type(set_owner_t) :: owner
       Type(restart_target_t) :: target
       Type(restart_record_t), allocatable :: record
@@ -389,6 +389,9 @@ Module qmc_setup_mod
       Call comm_allreduce_sum_i4(merge(1,0,from_set .or. philox),n_philox,comm_world())
       If (n_philox/=0) Call Check_equal_bins(problem)
       If (n_philox/=0 .and. .not.from_set) Call Set_check_manifests(problem)
+      changed = .false.
+      with_cache = .false.
+      saved_model = ''
       If (from_set .and. described) then
          Do iw = 1, N_w
             owner = inputs(iw)
@@ -399,16 +402,30 @@ Module qmc_setup_mod
             target%ntime = Ltrot
             target%vertex_type = Op_V(:,1)%type
             target%model_id = model_id
+            target%source_layout => Source_layout
             target%cache_length = length
             If (allocated(cache_id)) target%cache_id = cache_id
             Call Set_read_record(owner, file, target, record, problem)
             If (problem/='') exit
+            If (iw==1) saved_model = record%model_id
+            If (record%model_id/=saved_model) then
+               problem = 'inconsistent model identities within the restart set'
+               exit
+            Endif
+            changed = saved_model/=model_id
+            with_cache = allocated(record%cache) .or. length>0
             cache = [Real(Kind=Kind(0.d0)) ::]
-            If (length>0) cache = record%cache
-            ! The adaptive step is the last value of a Langevin cache and not part of the force cache.
+            If (.not.changed .and. length>0) cache = record%cache
+            ! On a change, take the uncached route. Never consult plain step history for a set.
             If (get_Langevin()) then
-               If (iw==1) step = cache(length)
-               cache = cache(1:length-1)
+               If (iw==1) then
+                  If (.not.changed .or. Only_nwrap_changed(saved_model,model_id)) then
+                     step = record%cache(length)
+                  Else
+                     step = get_Delta_t_Langevin_HMC()
+                  Endif
+               Endif
+               If (.not.changed) cache = cache(1:length-1)
             Endif
             stored(iw) = record%rng
             If (.not.allocated(record%rng%words)) then
@@ -434,6 +451,7 @@ Module qmc_setup_mod
             If (problem=='') problem = fault
          Enddo
       Endif
+      If (from_set) Call Check_group_identity(saved_model,problem)
       If (import) Call Check_import_sources(source, problem)
       If (import .and. philox .and. problem=='') then
          Do iw = 1, N_w
@@ -497,6 +515,13 @@ Module qmc_setup_mod
             Call Rng_startup(continuation,binary,decision,philox_refusal=refusal)
          Endif
       Endif
+      If (from_set .and. hdf5_enabled .and. comm_rank(Group_Comm)==0) &
+           & Call io_params_restart(Parameter_id(model_id),Parameter_id(saved_model)/=Parameter_id(model_id))
+      If (changed .and. comm_rank(Group_Comm)==0) then
+         Call Write_model_changes(Tempering_folder(parameter_group)//'info',saved_model,model_id,with_cache, &
+              & walkers(1)%report%bins)
+         Write(error_unit,'(a)') ' WARNING: restart parameters changed. See '//Tempering_folder(parameter_group)//'info'
+      Endif
       ! Only after the start has been accepted. Remove stale history before any rank can
       ! publish a checkpoint, even if the run is killed before cleanup.
       If (import .or. mixed_langevin) then
@@ -529,6 +554,22 @@ Module qmc_setup_mod
       Enddo
     end Subroutine Setup_walker_fields
 
+
+    ! A mixed set must not be reported as a parameter change on just one walker.
+    Subroutine Check_group_identity(saved_model,problem)
+      Character(*), intent(in) :: saved_model
+      Character(*), intent(inout) :: problem
+      Character(:), allocatable :: first_model
+      Integer :: n
+
+      n = len(saved_model)
+      Call comm_bcast(n,Group_Comm)
+      If (n==0) return
+      Allocate(character(n) :: first_model)
+      If (comm_rank(Group_Comm)==0) first_model(:) = saved_model
+      Call comm_bcast(first_model,Group_Comm)
+      If (problem=='' .and. first_model/=saved_model) problem = 'inconsistent model identities within the restart set'
+    End Subroutine Check_group_identity
 
     !> @brief Why this build and configuration do not run with Philox; empty if they do.
     !> @details Only what a whole-run test covers is opened (testsuite/Prog.tests/restart_philox.py).
