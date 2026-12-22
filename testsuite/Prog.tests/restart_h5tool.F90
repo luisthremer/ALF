@@ -7,6 +7,7 @@
 !>   restart_h5tool set FILE DATASET INT...   overwrite an integer dataset
 !>   restart_h5tool remove FILE NAME          delete a link
 !>   restart_h5tool freeze FILE DATASET       recreate the dataset so that it can not be extended
+!>   restart_h5tool reshape FILE DATASET N... new empty-valued dataset of these C order extents, the first unlimited
 !>   restart_h5tool create FILE SPEC          new file: name (quoted), int|byte|real, rank, extents, one per line, values;
 !>                                            a name "@..." is an attribute of the root group
 Program restart_h5tool
@@ -29,13 +30,14 @@ Program restart_h5tool
      Call Check(err)
      Call Attributes(f,'/')
      Call Walk(f,'')
-  Case ('set','remove','freeze')
+  Case ('set','remove','freeze','reshape')
      Call h5fopen_f(trim(file),H5F_ACC_RDWR_F,f,err)
      Call Check(err)
      If (command=='set') Call Set_integers(f,trim(name))
      If (command=='remove') Call h5ldelete_f(f,trim(name),err)
      If (command=='remove') Call Check(err)
      If (command=='freeze') Call Freeze(f,trim(name))
+     If (command=='reshape') Call Reshape_dataset(f,trim(name))
   Case ('create')
      Call h5fcreate_f(trim(file),H5F_ACC_EXCL_F,f,err)
      Call Check(err)
@@ -194,6 +196,37 @@ Contains
     Call h5dclose_f(set,err)
     Call Check(err)
   End Subroutine Set_integers
+
+  ! The attributes are not kept: ALF does not read them when it appends.
+  Subroutine Reshape_dataset(file, path)
+    Integer(HID_T), intent(in) :: file
+    Character(*), intent(in) :: path
+    Integer(HID_T) :: set, space, plist
+    Integer(HSIZE_T) :: extent(7), most(7), chunk(7)
+    Character(32) :: word
+    Integer :: rank, i, err
+
+    rank = command_argument_count()-3
+    Do i = 1, rank
+       Call get_command_argument(3+i,word)
+       Read(word,*) extent(rank-i+1)
+    Enddo
+    most = extent
+    most(rank) = H5S_UNLIMITED_F
+    chunk = extent
+    chunk(rank) = 1
+    Call h5ldelete_f(file,path,err)
+    Call Check(err)
+    Call h5screate_simple_f(rank,extent(1:rank),space,err,most(1:rank))
+    Call h5pcreate_f(H5P_DATASET_CREATE_F,plist,err)
+    Call h5pset_chunk_f(plist,rank,chunk(1:rank),err)
+    Call h5dcreate_f(file,path,H5T_NATIVE_DOUBLE,space,set,err,plist)
+    Call Check(err)
+    Call h5dclose_f(set,err)
+    Call h5pclose_f(plist,err)
+    Call h5sclose_f(space,err)
+    Call Check(err)
+  End Subroutine Reshape_dataset
 
   Subroutine Freeze(file, path)
     Type(c_ptr) :: address

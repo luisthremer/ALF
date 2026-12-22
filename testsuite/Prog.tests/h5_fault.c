@@ -1,0 +1,52 @@
+/*  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and
+    LICENSES/LicenseRef-ALF-additional-terms.txt. */
+
+/* Test code of restart_append.py (#266), not part of ALF.out: linked with -Wl,--wrap into a second ALF.
+   ALF_H5FAIL = <H5Dwrite|H5Dclose|H5Fclose>:<end of the dataset or file name>: that call reports a failure.
+   hid_t is a 64 bit integer since HDF5 1.10. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+
+ssize_t H5Iget_name(int64_t id, char *name, size_t size);
+ssize_t H5Fget_name(int64_t id, char *name, size_t size);
+int __real_H5Dwrite(int64_t set, int64_t type, int64_t mem, int64_t file, int64_t plist, const void *data);
+int __real_H5Dclose(int64_t set);
+int __real_H5Fclose(int64_t file);
+
+static int hit(const char *call, ssize_t (*name_of)(int64_t, char *, size_t), int64_t id)
+{
+    const char *want = getenv("ALF_H5FAIL");
+    size_t k = strlen(call), m, n;
+    char name[4096];
+
+    if (!want || strncmp(want, call, k) || want[k] != ':') return 0;
+    want += k + 1;
+    if (name_of(id, name, sizeof name) <= 0) return 0;
+    m = strlen(want);
+    n = strlen(name);
+    if (n < m || strcmp(name + n - m, want)) return 0;
+    fprintf(stderr, "ALF_H5FAIL fired: %s %s\n", call, name);
+    return 1;
+}
+
+int __wrap_H5Dwrite(int64_t set, int64_t type, int64_t mem, int64_t file, int64_t plist, const void *data)
+{
+    if (hit("H5Dwrite", H5Iget_name, set)) return -1;
+    return __real_H5Dwrite(set, type, mem, file, plist, data);
+}
+
+/* The handle is closed, only the report is a failure. */
+int __wrap_H5Dclose(int64_t set)
+{
+    int fail = hit("H5Dclose", H5Iget_name, set), rc = __real_H5Dclose(set);
+    return fail ? -1 : rc;
+}
+
+int __wrap_H5Fclose(int64_t file)
+{
+    int fail = hit("H5Fclose", H5Fget_name, file), rc = __real_H5Fclose(file);
+    return fail ? -1 : rc;
+}

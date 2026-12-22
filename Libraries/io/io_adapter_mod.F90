@@ -58,7 +58,7 @@
       Implicit none
       private
       public :: hdf5_enabled, io_hdf5_open, io_hdf5_create_data_file
-      public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec, io_hdf5_bin_failed
+      public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec, io_hdf5_bin_failed, io_hdf5_check_bins
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
@@ -177,17 +177,78 @@
 
 #if defined(HDF5)
       !> Nothing more is appended after the first failure.
-      Subroutine Append_bin(file_id, dsetname, dat_ptr)
+      Subroutine Append_bin(file_id, dsetname, dat_ptr, extents)
         INTEGER(HID_T), intent(in) :: file_id
         Character (len=64), intent(in) :: dsetname
         TYPE(C_PTR), intent(in) :: dat_ptr
+        Integer, intent(in) :: extents(:)
         Logical :: ok
 
         If (bin_failed) return
-        Call append_dat(file_id, dsetname, dat_ptr, ok=ok)
+        Call append_dat(file_id, dsetname, dat_ptr, ok=ok, extents=extents)
         If (.not.ok) bin_failed = .true.
       End Subroutine Append_bin
 #endif
+
+      !> @brief The datasets of an observable hold the same number of bins. No-op without HDF5 or without the file.
+      !> @details A run that stopped while appending a bin leaves them unequal, and the next bins would be
+      !> paired with the wrong signs. Observables may differ from each other: Ltau can change between runs.
+      !> problem is set and nothing is changed. A file that does not open is reported later, as before.
+      Subroutine io_hdf5_check_bins(filename, problem)
+        Character (len=*), intent(in) :: filename
+        Character (len=*), intent(inout) :: problem
+#if defined(HDF5)
+        Character (len=256) :: name
+        INTEGER(HID_T) :: file_id
+        INTEGER(HSIZE_T) :: bins(3)
+        INTEGER :: members, i, kind, hdferr
+        Logical :: there
+
+        If (problem/='') return
+        Inquire (file=filename, exist=there)
+        If (.not.there) return
+        CALL h5open_f(hdferr)
+        CALL h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, hdferr)
+        If (hdferr /= 0) return
+        CALL h5gn_members_f(file_id, '/', members, hdferr)
+        If (hdferr /= 0) members = 0
+        Do i = 0, members-1
+          CALL h5gget_obj_info_idx_f(file_id, '/', i, name, kind, hdferr)
+          If (hdferr /= 0 .or. kind /= H5G_GROUP_F) cycle
+          bins = [Bins_of(trim(name)//'/obser'), Bins_of(trim(name)//'/sign'), Bins_of(trim(name)//'/back')]
+          ! -1: no such dataset, or not one the append could extend; that stops the run at its first bin.
+          If (bins(1)<0 .or. bins(2)<0) cycle
+          If (bins(1)/=bins(2) .or. (bins(3)>=0 .and. bins(3)/=bins(1))) then
+            problem = filename//': the datasets of '//trim(name)//' hold different numbers of bins, as after a run' &
+                 & //' that stopped while writing a bin. Cut them to the same number or move the file away.'
+            exit
+          Endif
+        Enddo
+        CALL h5fclose_f(file_id, hdferr)
+      contains
+        INTEGER(HSIZE_T) Function Bins_of(dataset)
+          Character (len=*), intent(in) :: dataset
+          INTEGER(HID_T) :: dset_id, space
+          INTEGER(HSIZE_T) :: dims(32), maxdims(32)
+          INTEGER :: rank, err
+          Logical :: exists
+
+          Bins_of = -1
+          CALL h5lexists_f(file_id, dataset, exists, err)
+          If (err /= 0 .or. .not.exists) return
+          CALL h5dopen_f(file_id, dataset, dset_id, err)
+          If (err /= 0) return
+          CALL h5dget_space_f(dset_id, space, err)
+          CALL h5sget_simple_extent_ndims_f(space, rank, err)
+          If (rank>=1 .and. rank<=size(dims)) then
+            CALL h5sget_simple_extent_dims_f(space, dims(1:rank), maxdims(1:rank), err)
+            If (err>=0) Bins_of = dims(rank)
+          Endif
+          CALL h5sclose_f(space, err)
+          CALL h5dclose_f(dset_id, err)
+        end Function Bins_of
+#endif
+      end Subroutine io_hdf5_check_bins
 
       !> h5open_f (no-op without HDF5).
       Subroutine io_hdf5_open()
@@ -300,16 +361,16 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1,1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write background
         dat_ptr = C_LOC(obs0(1))
-        CALL Append_bin(file_id, bak_dsetname, dat_ptr)
+        CALL Append_bin(file_id, bak_dsetname, dat_ptr, [2, size(obs0)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.
@@ -366,12 +427,12 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.
@@ -427,12 +488,12 @@
 
         !Write data
         dat_ptr = C_LOC(data(1))
-        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr, [2, shape(data)])
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr, [Integer ::])
 
         CALL h5fclose_f(file_id, hdferr)
         if (hdferr /= 0) bin_failed = .true.

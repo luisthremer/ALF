@@ -153,7 +153,7 @@
 
 !--------------------------------------------------------------------
          
-         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in, ok)
+         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in, ok, extents)
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project
@@ -175,6 +175,10 @@
 !>  data should be all double precision.
 !>  The length of the data is assumed from the existing dataset.
 !> \endverbatim
+!> @param [IN] extents(:) Integer, optional
+!> \verbatim
+!>  Shape of one bin of the data; a dataset of another rank or shape is not written (#266)
+!> \endverbatim
 !> @param [OUT] ok Logical, optional
 !> \verbatim
 !>  .false. if the bin was not written (#266)
@@ -191,6 +195,7 @@
            TYPE(C_PTR),        intent(in) :: dat_ptr
            INTEGER, optional,  intent(in) :: Nbins_in
            LOGICAL, optional,  intent(out) :: ok
+           INTEGER, optional,  intent(in) :: extents(:)
            
            INTEGER                       :: rank, hdferr, i, Nbins, closeerr
            LOGICAL                       :: wrote
@@ -223,6 +228,17 @@
            
            !Get dataspace's dimensions.
            CALL h5sget_simple_extent_dims_f(dataspace, dims, maxdims, hdferr)
+           
+           !The data must have the shape of one bin of the dataset (#266).
+           if (present(extents)) then
+             wrote = hdferr >= 0 .and. rank == size(extents)+1
+             if (wrote) wrote = all(dims(1:rank-1) == int(extents,HSIZE_T))
+             if (.not.wrote) then
+               CALL h5sclose_f(dataspace, closeerr)
+               CALL h5dclose_f(dset_id, closeerr)
+               return
+             endif
+           endif
            
            !Extent dataset and define hyperslab to write on
            offset(:)    = 0

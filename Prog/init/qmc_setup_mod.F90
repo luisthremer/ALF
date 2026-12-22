@@ -111,7 +111,7 @@ Module qmc_setup_mod
   Use iso_fortran_env, only: output_unit, error_unit
   Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use device_path_mod, only: Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
+  Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
   private
@@ -339,6 +339,7 @@ Module qmc_setup_mod
          If (problem=='') problem = fault
       Enddo
       If (problem=='') Call Restart_check_inventory(Group_Comm, parameter_group, comm_size(Group_Comm)*N_w, problem)
+      If (comm_rank(Group_Comm)==0) Call io_hdf5_check_bins(Tempering_folder(parameter_group)//'data.h5', problem)
       n_per_group = comm_size(Group_Comm)*N_w
       n_owners = comm_world_size()*N_w
       set = Set_present()
