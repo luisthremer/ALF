@@ -93,6 +93,21 @@ def layout(owners, label, script):
         scenario(t + '-first-v2', script, v2('confout', owners, 1, suffix, 'new'),
                  {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 1, suffix, 'new').items()})
 
+def previous(owners, label, script):
+    """confout.manifest.previous: what only it names goes with it; what the current one names stays."""
+    out = v2('confout', owners, 3, '-', 'new')
+    prev = {name('confout', f, i, 2): f'prev {f} {i}' for f, i in owners}
+    prev['confout.manifest.previous'] = manifest(owners, 2, '-')
+    moved = {k.replace('confout', 'confin'): x for k, x in out.items()}
+    old = v2('confin', owners, 1, '-', 'old')
+    scenario(label + '-previous', script, old | out | prev, moved)
+    scenario(label + '-previous-same', script, old | out | {'confout.manifest.previous': out['confout.manifest']}, moved)
+
+def notice(label, script, start):
+    d = build(label, start)
+    rc, out = run(script, d)
+    check(label, rc == 0 and files(d) == start and 'unfinished' in out, f'rc={rc} {out} {sorted(files(d))}')
+
 def refused(label, script, start, *words):
     d = build(label, start)
     rc, out = run(script, d)
@@ -104,11 +119,21 @@ layout(ONE, 'plain', PLAIN)
 for i, script in enumerate(TEMPER):
     layout(SETS, f'temper{i}', script)
 
+previous(ONE, 'plain', PLAIN)
+previous(SETS, 'temper', TEMPER[0])
+
 for i, script in enumerate([PLAIN] + TEMPER):
     owners = ONE if script == PLAIN else SETS
-    part = plain('confin', owners, '-', 'old') | {name('confout', owners[0][0], owners[0][1], 1): 'partial'}
-    refused(f'unfinished{i}', script, part, 'unfinished set')
+    partial = {name('confout', owners[0][0], owners[0][1], 1): 'partial'}
+    refused(f'unfinished{i}', script, partial, 'unfinished set')
+    part = plain('confin', owners, '-', 'old') | partial
+    notice(f'unfinished-plain-input{i}', script, part)
+    notice(f'unfinished-v2-input{i}', script, v2('confin', owners, 1, '-', 'old') | partial)
     refused(f'unfinished-both{i}', script, part | plain('confout', owners, '-', 'x'), 'unfinished set')
+    two = plain('confin', owners, '-', 'old') | plain('confout', owners, '-', 'x') | plain('confout', owners, 'h5', 'y')
+    refused(f'two-formats{i}', script, v2('confin', owners, 1, '-', 'old') | plain('confout', owners, '-', 'x')
+            | plain('confout', owners, 'h5', 'y'), 'Both')
+    refused(f'two-formats-plain{i}', script, two, 'Both')
     refused(f'both{i}', script, plain('confout', owners, '-', 'x') | v2('confout', owners, 2, '-', 'y'), 'remove one')
     d = build(f'incomplete{i}', {'confout.manifest': 'ALF-restart-manifest 1\n'})
     rc, out = run(script, d)

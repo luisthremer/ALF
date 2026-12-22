@@ -70,6 +70,20 @@ sets_drop_old() {   # remove what only the previous input manifest names
   rm -f confin.manifest.old || sets_fail "cannot remove confin.manifest.old"
 }
 
+sets_drop_previous() {   # remove what only confout.manifest.previous names, then that file
+  local folder id gen suffix file keep="" current
+  [ -e confout.manifest.previous ] || return 0
+  for current in confin.manifest confout.manifest; do
+    [ -e "$current" ] || continue
+    while read -r folder id gen suffix; do keep="$keep $(sets_file confout "$folder" "$id" "$gen" "$suffix") "; done < <(sets_lines "$current")
+  done
+  while read -r folder id gen suffix; do
+    file=$(sets_file confout "$folder" "$id" "$gen" "$suffix")
+    case "$keep" in *" $file "*) ;; *) rm -f "$file" || sets_fail "cannot remove $file" ;; esac
+  done < <(sets_lines confout.manifest.previous)
+  rm -f confout.manifest.previous || sets_fail "cannot remove confout.manifest.previous"
+}
+
 legacy_to_in() {   # plain output replaces a version 2 input
   local folder file
   if [ -e confin.manifest ]; then mv confin.manifest confin.manifest.old || sets_fail "cannot rename confin.manifest"; fi
@@ -82,12 +96,18 @@ legacy_to_in() {   # plain output replaces a version 2 input
 
 # <folders...>: returns 1 if no version 2 set is involved, so that the plain renaming applies.
 restart_sets() {
-  local folder file plain=0 unfinished="" direction=""
+  local folder file plain=0 input=0 text hdf both="" unfinished="" direction=""
   folders=("$@")
   for folder in "${folders[@]}"; do
-    for file in "$folder"/confout_+([0-9]) "$folder"/confout_+([0-9]).h5; do [ -e "$file" ] && plain=1; done
+    text=0; hdf=0
+    for file in "$folder"/confout_+([0-9]); do [ -e "$file" ] && text=1; done
+    for file in "$folder"/confout_+([0-9]).h5; do [ -e "$file" ] && hdf=1; done
+    [ "$text$hdf" != 00 ] && plain=1
+    [ "$text$hdf" = 11 ] && both="$folder"
     for file in "$folder"/confout_+([0-9]).g+([0-9]) "$folder"/confout_+([0-9]).g+([0-9]).h5; do [ -e "$file" ] && unfinished="$file"; done
+    for file in "$folder"/confin_+([0-9]) "$folder"/confin_+([0-9]).h5; do [ -e "$file" ] && input=1; done
   done
+  [ -e confin.manifest ] && input=1
   if [ -e out_to_in.pending ]; then
     read -r direction < out_to_in.pending
     if [ -z "$direction" ]; then direction=legacy; [ -e confout.manifest ] && direction=v2; fi
@@ -95,13 +115,21 @@ restart_sets() {
     [ "$plain" = 1 ] && sets_fail "both confout.manifest and plain confout files are present. Please remove one of them."
     direction=v2
   else
-    [ -n "$unfinished" ] && sets_fail "$unfinished belongs to an unfinished set (no confout.manifest). To go on from the old input, remove the confout_*.g* files."
+    if [ -n "$unfinished" ]; then
+      # Without any input ALF would start afresh without a word.
+      if [ "$plain" = 1 ] || [ "$input" = 0 ]; then
+        sets_fail "$unfinished belongs to an unfinished set (no confout.manifest). Remove the confout_*.g* files to go on."
+      fi
+      echo "out_to_in: $unfinished belongs to an unfinished set (no confout.manifest); nothing is changed."
+      return 0
+    fi
     [ -e confin.manifest ] || return 1
     [ "$plain" = 1 ] || return 0
     direction=legacy
   fi
+  [ "$direction" = legacy ] && [ -n "$both" ] && sets_fail "Both plain text and HDF5 configuration present in $both. Please remove one of them."
   # Checked here: a failure inside the loops' input could not stop the script.
-  for file in confout.manifest confin.manifest confin.manifest.old; do
+  for file in confout.manifest confout.manifest.previous confin.manifest confin.manifest.old; do
     [ ! -e "$file" ] || [ "$(tail -n 1 "$file")" = end ] || sets_fail "$file is incomplete"
   done
   echo "$direction" > out_to_in.pending || sets_fail "cannot write out_to_in.pending"
@@ -111,6 +139,7 @@ restart_sets() {
     *) sets_fail "out_to_in.pending is damaged" ;;
   esac
   sets_drop_old
+  sets_drop_previous
   rm -f out_to_in.pending || sets_fail "cannot remove out_to_in.pending"
 }
 # <<< restart sets
