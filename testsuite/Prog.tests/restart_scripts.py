@@ -67,7 +67,7 @@ def scenario(label, script, start, expected):
             break
         now = files(k)
         # ALF must refuse (out_to_in.pending) unless nothing changed yet or the new set is complete.
-        rest = {x: y for x, y in now.items() if x != 'out_to_in.pending'}
+        rest = {x: y for x, y in now.items() if not x.startswith('out_to_in.pending') and not x.endswith('.tmp')}
         check(f'{label} kill{n}', 'out_to_in.pending' in now or rest == start or rest == expected, f'no marker: {sorted(now)}')
         rc, out = run(script, k)
         check(f'{label} kill{n} rerun', rc == 0, out)
@@ -76,6 +76,15 @@ def scenario(label, script, start, expected):
         bad.append(f'{label}: more than 59 file operations')
     return n
 
+def aside(content):
+    """The names of a restart set once a script has set it aside."""
+    return {(k.rsplit('/', 1)[0] + '/' if '/' in k else '') + 'replaced.' + k.rsplit('/', 1)[-1]: x
+            for k, x in content.items()}
+
+def imported(owners, gen, suffix):
+    """What ALF leaves when it imports from the input set."""
+    return {'confin.manifest.imported': manifest(owners, gen, suffix)}
+
 def layout(owners, label, script):
     keep = {name('confout', owners[0][0], 9, 7): 'unnamed output', name('confin', owners[0][0], 9, 1): 'unnamed input',
             'parameters': 'p'}
@@ -83,13 +92,20 @@ def layout(owners, label, script):
         t = f'{label}{suffix}'.replace('-', 'text')
         # A leftover of an unfinished set stays untouched in every case but the refusal below.
         scenario(t + '-v2-v2', script, v2('confin', owners, 1, suffix, 'old') | v2('confout', owners, 3, suffix, 'new') | keep,
-                 {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 3, suffix, 'new').items()} | keep)
+                 {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 3, suffix, 'new').items()}
+                 | aside(v2('confin', owners, 1, suffix, 'old')) | keep)
         scenario(t + '-legacy-v2', script, plain('confin', owners, suffix, 'old') | v2('confout', owners, 3, suffix, 'new') | keep,
                  {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 3, suffix, 'new').items()}
                  | {k.replace('confin', 'replaced.confin'): x for k, x in plain('confin', owners, suffix, 'old').items()} | keep)
         keep2 = {k: x for k, x in keep.items() if not k.split('/')[-1].startswith('confout')}
-        scenario(t + '-v2-legacy', script, v2('confin', owners, 2, suffix, 'old') | plain('confout', owners, suffix, 'new') | keep2,
-                 plain('confin', owners, suffix, 'new') | keep2)
+        scenario(t + '-v2-legacy', script, v2('confin', owners, 2, suffix, 'old') | imported(owners, 2, suffix)
+                 | plain('confout', owners, suffix, 'new') | keep2,
+                 plain('confin', owners, suffix, 'new') | aside(v2('confin', owners, 2, suffix, 'old')) | keep2)
+        # A second replacement removes the set aside before; only then.
+        scenario(t + '-second', script, aside(v2('confin', owners, 1, suffix, 'older')) | v2('confin', owners, 2, suffix, 'old')
+                 | v2('confout', owners, 3, suffix, 'new'),
+                 {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 3, suffix, 'new').items()}
+                 | aside(v2('confin', owners, 2, suffix, 'old')))
         scenario(t + '-first-v2', script, v2('confout', owners, 1, suffix, 'new'),
                  {k.replace('confout', 'confin'): x for k, x in v2('confout', owners, 1, suffix, 'new').items()})
 
@@ -100,8 +116,9 @@ def previous(owners, label, script):
     prev['confout.manifest.previous'] = manifest(owners, 2, '-')
     moved = {k.replace('confout', 'confin'): x for k, x in out.items()}
     old = v2('confin', owners, 1, '-', 'old')
-    scenario(label + '-previous', script, old | out | prev, moved)
-    scenario(label + '-previous-same', script, old | out | {'confout.manifest.previous': out['confout.manifest']}, moved)
+    scenario(label + '-previous', script, old | out | prev, moved | aside(old))
+    scenario(label + '-previous-same', script, old | out | {'confout.manifest.previous': out['confout.manifest']},
+             moved | aside(old))
 
 def notice(label, script, start):
     d = build(label, start)
@@ -140,7 +157,36 @@ for i, script in enumerate([PLAIN] + TEMPER):
     check(f'incomplete{i}', rc != 0 and 'incomplete' in out and (d / 'confout.manifest').exists(), out)
     d = build(f'missing{i}', {k: x for k, x in v2('confout', owners, 2, '-', 'y').items() if k.endswith('manifest')})
     rc, out = run(script, d)
-    check(f'missing{i}', rc != 0 and 'is missing' in out and (d / 'out_to_in.pending').exists(), out)
+    check(f'missing{i}', rc != 0 and 'missing' in out and not (d / 'out_to_in.pending').exists(), out)
+    # Nothing replaces a set unless every owner of it has new output that is known to be new.
+    for suffix in ('-', 'h5'):
+        t = f'{i}{suffix}'
+        old = v2('confin', owners, 1, suffix, 'old')
+        got = imported(owners, 1, suffix)
+        lost = name('confout', owners[1][0], owners[1][1])
+        some = plain('confout', owners[:1], suffix, 'new')
+        refused(f'partial{t}', script, old | got | some, 'missing', lost)
+        refused(f'partial-output-set{t}', script, old | {k: x for k, x in v2('confout', owners, 2, suffix, 'new').items()
+                if k != name('confout', owners[1][0], owners[1][1], 2, suffix)}, 'missing',
+                name('confout', owners[1][0], owners[1][1], 2, suffix))
+        refused(f'stale{t}', script, old | plain('confout', owners, suffix, 'stale'), 'may be older')
+        refused(f'stale-receipt{t}', script, old | imported(owners, 7, suffix) | plain('confout', owners, suffix, 'stale'),
+                'may be older')
+        refused(f'empty-marker-partial{t}', script, old | some | {'out_to_in.pending': ''}, 'pending is empty')
+        d = build(f'empty-marker{t}', old | {'out_to_in.pending': ''})
+        rc, out = run(script, d)
+        check(f'empty-marker{t}', rc == 0 and files(d) == old, f'rc={rc} {out} {sorted(files(d))}')
+
+# sh is bash on macOS and dash on many Linux systems: the script works or names bash.
+for i, script in enumerate([PLAIN] + TEMPER):
+    owners = ONE if script == PLAIN else SETS
+    start = v2('confout', owners, 1, '-', 'new')
+    d = build(f'sh{i}', start)
+    p = sp.run(['sh', str(script)], cwd=d, capture_output=True, text=True, timeout=30)
+    moved = {k.replace('confout', 'confin'): x for k, x in start.items()}
+    check(f'sh{i}', (p.returncode == 0 and files(d) == moved)
+          or (p.returncode != 0 and 'bash' in p.stderr and 'syntax' not in p.stderr.lower() and files(d) == start),
+          f'rc={p.returncode} {p.stderr}')
 
 # Without any set the renaming is the plain one.
 for i, script in enumerate([PLAIN] + TEMPER):

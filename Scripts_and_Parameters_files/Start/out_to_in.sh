@@ -1,9 +1,15 @@
 #!/bin/bash
+if [ -z "$BASH_VERSION" ]; then
+  >&2 echo "out_to_in: run this script with bash"
+  exit 1
+fi
 shopt -s extglob
 
 # >>> restart sets (#373): the same text in every out_to_in script
 # A set written in the version 2 format is a manifest and the files it names. out_to_in.pending exists
 # while inputs are being replaced; ALF refuses to start then, and running this script again finishes.
+# No complete set is removed: the replaced one is set aside as replaced.confin.manifest and replaced.confin_*.
+# The set aside before that one is removed by the next replacement.
 sets_fail() { >&2 echo "out_to_in: $*"; exit 1; }
 
 sets_lines() {   # <manifest>: "folder id generation suffix" per owner
@@ -16,6 +22,49 @@ sets_file() {    # <confin|confout> <folder> <id> <generation> <suffix>
   echo "$name"
 }
 
+sets_aside() {   # <file>: its name once set aside
+  case "$1" in */*) echo "${1%/*}/replaced.${1##*/}" ;; *) echo "replaced.$1" ;; esac
+}
+
+# The set that is to replace the input is complete. <direction> <pending: 0 or 1>
+sets_check() {
+  local folder id gen suffix file manifest missing="" stale=""
+  if [ "$1" = v2 ]; then
+    [ -e confout.manifest ] || return 0      # already moved
+    while read -r folder id gen suffix; do
+      file=$(sets_file confout "$folder" "$id" "$gen" "$suffix")
+      [ -e "$file" ] || { [ "$2" = 1 ] && [ -e "$(sets_file confin "$folder" "$id" "$gen" "$suffix")" ]; } \
+        || missing="$missing $file"
+    done <<SETS_END
+$(sets_lines confout.manifest)
+SETS_END
+    [ -z "$missing" ] || sets_fail "the new set is not complete, missing:$missing. Nothing is changed."
+    return 0
+  fi
+  manifest=confin.manifest
+  [ -e "$manifest" ] || manifest=confin.manifest.old
+  [ -e "$manifest" ] || return 0
+  while read -r folder id gen suffix; do
+    if [ -e "$folder/confout_$id" ] || [ -e "$folder/confout_$id.h5" ]; then
+      :
+    elif [ "$2" = 0 ] || { [ ! -e "$folder/confin_$id" ] && [ ! -e "$folder/confin_$id.h5" ]; }; then
+      missing="$missing $folder/confout_$id"
+    fi
+    if [ "$2" = 0 ]; then
+      for file in "$folder/confin_$id" "$folder/confin_$id.h5"; do [ ! -e "$file" ] || stale="$stale $file"; done
+    fi
+  done <<SETS_END
+$(sets_lines "$manifest")
+SETS_END
+  [ -z "$missing" ] || sets_fail "the plain output does not replace every owner of $manifest, missing:$missing. Nothing is changed."
+  [ -z "$stale" ] || sets_fail "both $manifest and plain input files are present:$stale. Nothing is changed."
+  # ALF leaves confin.manifest.imported when it imports from the set; it refuses to do so beside plain output.
+  [ "$2" = 1 ] || cmp -s confin.manifest confin.manifest.imported || sets_fail "plain confout files stand beside the" \
+    "restart set confin.manifest and no import from this set wrote them, so they may be older than the set. Nothing" \
+    "is changed. To continue from the set, remove or rename the plain confout files; to continue from them, rename" \
+    "confin.manifest."
+}
+
 sets_to_in() {   # the output is a version 2 set
   local folder id gen suffix from to old
   if [ -e confout.manifest ]; then
@@ -24,28 +73,48 @@ sets_to_in() {   # the output is a version 2 set
     fi
     while read -r folder id gen suffix; do
       from=$(sets_file confout "$folder" "$id" "$gen" "$suffix"); to=$(sets_file confin "$folder" "$id" "$gen" "$suffix")
-      if [ -e "$from" ]; then mv "$from" "$to" || sets_fail "cannot move $from"
-      elif [ ! -e "$to" ]; then sets_fail "$from is missing"; fi
+      if [ -e "$from" ]; then mv "$from" "$to" || sets_fail "cannot move $from"; fi
       # A plain input of the same owner is replaced by this set.
       for old in "confin_$id" "confin_$id.h5"; do
         if [ -e "$folder/$old" ]; then mv "$folder/$old" "$folder/replaced.$old" || sets_fail "cannot move $folder/$old"; fi
       done
-    done < <(sets_lines confout.manifest)
+    done <<SETS_END
+$(sets_lines confout.manifest)
+SETS_END
     mv confout.manifest confin.manifest || sets_fail "cannot rename confout.manifest"
   fi
 }
 
-sets_drop_old() {   # remove what only the previous input manifest names
+sets_retire() {   # the new set is in place: set the previous one aside
   local folder id gen suffix file keep=""
-  [ -e confin.manifest.old ] || return 0
-  if [ -e confin.manifest ]; then
-    while read -r folder id gen suffix; do keep="$keep $(sets_file confin "$folder" "$id" "$gen" "$suffix") "; done < <(sets_lines confin.manifest)
+  if [ -e confin.manifest.old ]; then
+    if [ -e confin.manifest ]; then
+      while read -r folder id gen suffix; do keep="$keep $(sets_file confin "$folder" "$id" "$gen" "$suffix") "; done <<SETS_END
+$(sets_lines confin.manifest)
+SETS_END
+    fi
+    if [ -e replaced.confin.manifest ]; then
+      while read -r folder id gen suffix; do
+        file=$(sets_aside "$(sets_file confin "$folder" "$id" "$gen" "$suffix")")
+        rm -f "$file" || sets_fail "cannot remove $file"
+      done <<SETS_END
+$(sets_lines replaced.confin.manifest)
+SETS_END
+      rm -f replaced.confin.manifest || sets_fail "cannot remove replaced.confin.manifest"
+    fi
+    while read -r folder id gen suffix; do
+      file=$(sets_file confin "$folder" "$id" "$gen" "$suffix")
+      case "$keep" in
+        *" $file "*) ;;
+        *) if [ -e "$file" ]; then mv "$file" "$(sets_aside "$file")" || sets_fail "cannot set $file aside"; fi ;;
+      esac
+    done <<SETS_END
+$(sets_lines confin.manifest.old)
+SETS_END
+    mv confin.manifest.old replaced.confin.manifest || sets_fail "cannot set confin.manifest.old aside"
+    echo "out_to_in: the previous restart set is set aside: replaced.confin.manifest and the replaced.confin_* files."
   fi
-  while read -r folder id gen suffix; do
-    file=$(sets_file confin "$folder" "$id" "$gen" "$suffix")
-    case "$keep" in *" $file "*) ;; *) rm -f "$file" || sets_fail "cannot remove $file" ;; esac
-  done < <(sets_lines confin.manifest.old)
-  rm -f confin.manifest.old || sets_fail "cannot remove confin.manifest.old"
+  rm -f confin.manifest.imported || sets_fail "cannot remove confin.manifest.imported"
 }
 
 sets_drop_previous() {   # remove what only confout.manifest.previous names, then that file
@@ -53,12 +122,16 @@ sets_drop_previous() {   # remove what only confout.manifest.previous names, the
   [ -e confout.manifest.previous ] || return 0
   for current in confin.manifest confout.manifest; do
     [ -e "$current" ] || continue
-    while read -r folder id gen suffix; do keep="$keep $(sets_file confout "$folder" "$id" "$gen" "$suffix") "; done < <(sets_lines "$current")
+    while read -r folder id gen suffix; do keep="$keep $(sets_file confout "$folder" "$id" "$gen" "$suffix") "; done <<SETS_END
+$(sets_lines "$current")
+SETS_END
   done
   while read -r folder id gen suffix; do
     file=$(sets_file confout "$folder" "$id" "$gen" "$suffix")
     case "$keep" in *" $file "*) ;; *) rm -f "$file" || sets_fail "cannot remove $file" ;; esac
-  done < <(sets_lines confout.manifest.previous)
+  done <<SETS_END
+$(sets_lines confout.manifest.previous)
+SETS_END
   rm -f confout.manifest.previous || sets_fail "cannot remove confout.manifest.previous"
 }
 
@@ -72,9 +145,19 @@ legacy_to_in() {   # plain output replaces a version 2 input
   done
 }
 
+sets_complete_input() {   # confin.manifest names only files that are there
+  local folder id gen suffix
+  [ -e confin.manifest ] && [ "$(tail -n 1 confin.manifest)" = end ] || return 1
+  while read -r folder id gen suffix; do
+    [ -e "$(sets_file confin "$folder" "$id" "$gen" "$suffix")" ] || return 1
+  done <<SETS_END
+$(sets_lines confin.manifest)
+SETS_END
+}
+
 # <folders...>: returns 1 if no version 2 set is involved, so that the plain renaming applies.
 restart_sets() {
-  local folder file plain=0 input=0 text hdf both="" unfinished="" direction=""
+  local folder file plain=0 input=0 text hdf both="" unfinished="" direction="" pending=0
   folders=("$@")
   for folder in "${folders[@]}"; do
     text=0; hdf=0
@@ -87,8 +170,19 @@ restart_sets() {
   done
   [ -e confin.manifest ] && input=1
   if [ -e out_to_in.pending ]; then
+    pending=1
     read -r direction < out_to_in.pending
-    if [ -z "$direction" ]; then direction=legacy; [ -e confout.manifest ] && direction=v2; fi
+    if [ -z "$direction" ]; then
+      if [ -e confout.manifest ]; then direction=v2
+      elif [ "$plain" = 0 ] && sets_complete_input; then
+        rm -f out_to_in.pending || sets_fail "cannot remove out_to_in.pending"
+        echo "out_to_in: out_to_in.pending was empty, there is no output and the input set is complete; nothing else is changed."
+        return 0
+      else
+        sets_fail "out_to_in.pending is empty and what was interrupted cannot be told. Nothing is changed. Check the" \
+          "confin and confout files, then remove out_to_in.pending."
+      fi
+    fi
   elif [ -e confout.manifest ]; then
     [ "$plain" = 1 ] && sets_fail "both confout.manifest and plain confout files are present. Please remove one of them."
     direction=v2
@@ -107,16 +201,17 @@ restart_sets() {
   fi
   [ "$direction" = legacy ] && [ -n "$both" ] && sets_fail "Both plain text and HDF5 configuration present in $both. Please remove one of them."
   # Checked here: a failure inside the loops' input could not stop the script.
-  for file in confout.manifest confout.manifest.previous confin.manifest confin.manifest.old; do
+  for file in confout.manifest confout.manifest.previous confin.manifest confin.manifest.old replaced.confin.manifest; do
     [ ! -e "$file" ] || [ "$(tail -n 1 "$file")" = end ] || sets_fail "$file is incomplete"
   done
-  echo "$direction" > out_to_in.pending || sets_fail "cannot write out_to_in.pending"
+  case "$direction" in v2|legacy) ;; *) sets_fail "out_to_in.pending is damaged" ;; esac
+  sets_check "$direction" "$pending"
+  echo "$direction" > out_to_in.pending.tmp && mv out_to_in.pending.tmp out_to_in.pending || sets_fail "cannot write out_to_in.pending"
   case "$direction" in
     v2) sets_to_in ;;
     legacy) legacy_to_in ;;
-    *) sets_fail "out_to_in.pending is damaged" ;;
   esac
-  sets_drop_old
+  sets_retire
   sets_drop_previous
   rm -f out_to_in.pending || sets_fail "cannot remove out_to_in.pending"
 }
