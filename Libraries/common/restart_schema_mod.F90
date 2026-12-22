@@ -40,7 +40,7 @@ Module restart_schema_mod
   Private
   Public :: restart_record_t, restart_target_t, Restart_extents, Restart_inventory
   Public :: Restart_legacy_valid, Restart_legacy_importable, Restart_matches, Restart_payload_matches
-  Public :: RESTART_VERSION, RESTART_TEXT, RESTART_HDF5
+  Public :: RESTART_VERSION, RESTART_TEXT, RESTART_HDF5, Restart_saved_nwrap
 
   Integer, parameter :: RESTART_VERSION = 2, RESTART_TEXT = 1, RESTART_HDF5 = 2
 
@@ -50,6 +50,7 @@ Module restart_schema_mod
      Integer, allocatable :: vertex_type(:)
      Character(:), allocatable :: model_id, cache_id
      Integer(int64) :: cache_length = -1
+     Logical :: allow_nwrap_change = .false.  ! Only when continuing a published set, never on readback.
   End Type restart_target_t
 
   ! The owner pair occurs once, inside rng. The encoding is supplied by the
@@ -133,6 +134,36 @@ Contains
     If (len(saved,kind=int64)/=len(expected,kind=int64) .or. len(saved,kind=int64)==0) return
     Same_identity = saved==expected
   End Function Same_identity
+
+  !> @brief Return the saved Nwrap if only its decimal digits differ, zero for an incompatible identity.
+  !> @details Locate the update entry in the identity from setup. Compare both surrounding byte strings,
+  !> including the line ending and the length. The writer emits a positive integer without leading zeros.
+  Integer Function Restart_saved_nwrap(saved,expected) result(interval)
+    Character(*), intent(in) :: saved,expected
+    Character(*), parameter :: key = new_line('a')//'q:nwrap=i:'
+    Integer :: first, old_end, new_end, i, digit, value
+
+    interval = 0
+    first = index(expected,key,back=.true.)
+    If (first==0) return
+    first = first+len(key)
+    If (len(saved)<first) return
+    If (saved(:first-1)/=expected(:first-1)) return
+    new_end = index(expected(first:),new_line('a'))+first-1
+    old_end = index(saved(first:),new_line('a'))+first-1
+    If (old_end<=first .or. new_end<=first) return
+    If (len(saved)-old_end/=len(expected)-new_end) return
+    If (saved(old_end:)/=expected(new_end:)) return
+    If (saved(first:first)=='0') return
+    value = 0
+    Do i = first, old_end-1
+       digit = iachar(saved(i:i))-iachar('0')
+       If (digit<0 .or. digit>9) return
+       If (value>(huge(value)-digit)/10) return
+       value = 10*value+digit
+    Enddo
+    interval = value
+  End Function Restart_saved_nwrap
 
   ! Exact binary64 encodings allow no lossy text rounding for discrete fields.
   ! Masking the sign bit accepts both signs of zero even with fast math.
@@ -296,7 +327,11 @@ Contains
     If (this%format_version/=RESTART_VERSION) return
     If (this%encoding/=RESTART_TEXT .and. this%encoding/=RESTART_HDF5) return
     If (this%generation<=0 .or. min(this%bins,this%sweeps,this%equal_count,this%tau_count)<0) return
-    If (.not.Same_identity(this%model_id,target%model_id)) return
+    If (.not.Same_identity(this%model_id,target%model_id)) then
+       If (.not.target%allow_nwrap_change) return
+       If (.not.allocated(this%model_id) .or. .not.allocated(target%model_id)) return
+       If (Restart_saved_nwrap(this%model_id,target%model_id)==0) return
+    Endif
     If (.not.this%rng%valid(target%parameter_group,target%walker_id)) return
     If (.not.allocated(this%field)) return
     n = 0

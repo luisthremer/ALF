@@ -156,6 +156,13 @@ an interrupted write. Avoid repacking files or mixing runs. The manifest checks 
 but has no run identifier. Older plain inputs are ignored. If the set fails validation,
 ALF stops without selecting a backup.
 
+You may change \path{Nwrap} when continuing a restart set. ALF records the old and new
+values in a warning in the affected parameter set's \path{info} file. It rebuilds the
+stabilisation data and keeps the last Langevin step as the weight of the previous move.
+Changing the stabilisation interval can change round-off and hence later decisions.
+ALF still refuses any other change to a stored model or update parameter, even if
+\path{Nwrap} also changes. Support for more general parameter changes remains open (issue 423).
+
 Keep the recovery copies and their numbered files. To go back one checkpoint, stop ALF,
 check the bin number and completeness of the previous set and run
 \begin{lstlisting}[style=bash]

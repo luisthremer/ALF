@@ -30,7 +30,7 @@ Module restart_set_mod
   Implicit none
   Private
   Public :: Set_present, Set_preflight, Set_file, Set_read_record, Set_identity, Set_start, Set_writes_v2, Set_publish_walkers
-  Public :: Set_check_manifests, Set_accept, Set_plain_checkpoint
+  Public :: Set_check_manifests, Set_accept, Set_plain_checkpoint, Set_record_error
   Public :: set_owner_t
 
   Character(*), parameter :: magic = 'ALF-restart-manifest 1'
@@ -651,9 +651,17 @@ Contains
     Endif
     If (ok) ok = record%format_version==RESTART_VERSION
     If (ok) ok = Matches_header(owner,record)
-    If (.not.ok) problem = 'cannot continue from '//file//': damaged, or written by another model, ' &
-         & //'update scheme, build or walker'
+    If (.not.ok) problem = Set_record_error(file)
   End Subroutine Set_read_record
+
+  !> @brief Refusal for a record incompatible with this run or another walker in its group.
+  Function Set_record_error(file) result(message)
+    Character(*), intent(in) :: file
+    Character(:), allocatable :: message
+
+    message = 'cannot continue from '//file//': damaged, or written by another model, ' &
+         & //'update scheme, build or walker'
+  End Function Set_record_error
 
   !> @brief Publish the checkpoints of this process as part of one set. Collective over the world.
   !> @details Each walker's restart_cache is what the legacy checkpoint would hold; a Langevin set gets the
