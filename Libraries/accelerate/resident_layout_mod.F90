@@ -48,7 +48,7 @@ Module resident_layout_mod
      Integer :: owners=0, width=0, first_id=0, parameter_group=0
      Integer :: sites=1, bands=1, eq_slots=0, tau_slots=0, times=1, local_values=0
      Integer :: measure_steps=0
-     Logical :: with_local=.false.
+     Logical :: with_local=.false., with_philox=.false.
      Logical :: with_tau=.false., dense=.false.
      Logical :: with_stab=.false., with_tau_solver=.false.
      Integer(int64) :: shared_bytes=0, backend_bytes=0, scratch_bytes=0
@@ -148,6 +148,12 @@ Contains
        Call array_bytes(p%work_bytes,[s%measure_steps,s%width],16,2)
        Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width],16,1)
        If (s%with_tau) Call array_bytes(p%work_bytes,[s%n,s%n,s%nfl,s%width,4],16,1)
+    Endif
+    If (s%with_philox) Then
+       ! One key/cursor request and raw result per active lane, plus
+       ! four uniform slots (two proposal, gate, decision).
+       Call array_bytes(p%work_bytes,[8,s%width],8,2)
+       Call array_bytes(p%work_bytes,[4,s%width],8,1)
     Endif
     If (s%with_local) Then
        Call array_bytes(p%work_bytes,[s%nfe],4,1)

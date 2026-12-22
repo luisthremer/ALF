@@ -173,6 +173,10 @@ target_include_directories(philox-host-driver PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME philox-host COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/philox_host.py
          $<TARGET_FILE:philox-host-driver>)
 set_tests_properties(philox-host PROPERTIES TIMEOUT 120)
+# B13 (#375): the window and grouped cases of the fixed manifest as word requests to the same scalar driver.
+add_test(NAME philox-b13-host COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/../GPU.tests/philox_cases.py
+         host $<TARGET_FILE:philox-host-driver>)
+set_tests_properties(philox-b13-host PROPERTIES TIMEOUT 300)
 
 add_executable(philox-draws-driver philox_draws.F90)
 target_link_libraries(philox-draws-driver ${LIB_LIST})

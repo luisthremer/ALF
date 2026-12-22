@@ -88,11 +88,16 @@ owner-major order. A forward or reverse pass locks a complete group before writi
 `Dev_resident_end` waits for target tasks and the backend queue before release or host reads.
 A change of width at restart rebuilds the mapping from the logical IDs.
 
-The Fortran stream still belongs to the walker. Prepared proposal and decision values have
-two reserved real entries per owner, independent of the current lane. A future opaque RNG
-state would add one checked byte range per ID under the same validity stamp and queue
-completion. A checkpoint must wait for outstanding writes before exporting that state and
-any unconsumed values. The reserved entries do not change draws or the checkpoint format.
+The Fortran stream belongs to the walker. Two real entries per owner remain reserved.
+For in-memory Philox tests, `with_philox` adds 160 bytes per active lane. The first wrap
+of each plain resident vertex stages two uniforms for type 1 or three for type 2.
+One synchronous target generates the group's raw words and midpoint uniforms from
+the exact owner cursors. Each lane uploads 64 bytes and downloads 32 bytes per vertex.
+The raw verification probe downloads another 64 bytes per lane. The host still owns
+the cursor, field proposal, integer choice, Gaussian conversion, tickets and replay.
+No window crosses a vertex in this variant. A window or unretired decision prevents
+snapshot, restore and reuse. This internal path does not enable public Philox runs
+or change the resident operator restrictions.
 
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array
