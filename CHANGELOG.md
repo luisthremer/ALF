@@ -9,6 +9,10 @@ ranks or walkers), a name with a leading zero such as `confin_00`, both `confin_
 Move these files away to continue. A refused start changes no file and leaves no `RUNNING`.
 A continuation no longer needs the `seeds` file.
 
+Continuing a Langevin run now requires its `Langevin_time_steps` file with exactly one finite
+positive step per MPI rank. Without it the run was started with the step from `parameters` and
+was therefore not an exact continuation; it is now refused.
+
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 
 A failed HDF5 write of `confout_*.h5` could replace the previous checkpoint with an incomplete

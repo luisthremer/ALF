@@ -122,6 +122,7 @@ def accepted(d):
 def rec(i): return f'confin_{i}{SFX}'
 def c_valid(d):     return accepted(d)                                   # control
 def c_noseeds(d):   (d / 'seeds').unlink(); return accepted(d)
+def c_badseeds(d):  (d / 'seeds').write_text('junk\n'); return accepted(d)    # a continuation does not read it
 def c_orphan(d):    (d / rec(0)).rename(d / rec(NP)); return refused(d, f'confin_{NP}')
 def c_alias(d):     shutil.copy(d / rec(0), d / f'confin_00{SFX}'); return refused(d, 'confin_00')
 def c_surplus(d):   shutil.copy(d / rec(0), d / rec(7)); return refused(d, 'confin_7')
@@ -137,9 +138,22 @@ def c_late(d):                                                  # damaged record
         lines[-1] = 'junk'
         p.write_text('\n'.join(lines) + '\n')
     return refused(d, rec(NP-1))
-CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('orphan', 'discrete', c_orphan),
+def steps(d, fn):
+    p = d / 'Langevin_time_steps'
+    fn(p, p.read_text().splitlines())
+    return refused(d, 'Langevin_time_steps')
+def s_missing(d):   return steps(d, lambda p, l: p.unlink())
+def s_extra(d):     return steps(d, lambda p, l: p.write_text('\n'.join(l + [l[0]]) + '\n'))
+def s_token(d):     return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + [l[-1] + ' junk']) + '\n'))
+def s_short(d):     return steps(d, lambda p, l: p.write_text(''.join(x + '\n' for x in l[:-1])))
+def s_nan(d):       return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['NaN']) + '\n'))
+
+CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('badseeds', 'discrete', c_badseeds), ('orphan', 'discrete', c_orphan),
          ('alias', 'discrete', c_alias), ('surplus', 'discrete', c_surplus), ('mixed', 'discrete', c_mixed),
-         ('late', 'discrete', c_late)]
+         ('late', 'discrete', c_late),
+         ('steps-valid', 'langevin', c_valid), ('steps-missing', 'langevin', s_missing),
+         ('steps-extra', 'langevin', s_extra), ('steps-token', 'langevin', s_token),
+         ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan)]
 if a.tempering:
     start = tempering_base()
     CASES = [('tempering-valid', start, t_valid), ('tempering-unused', start, t_unused),

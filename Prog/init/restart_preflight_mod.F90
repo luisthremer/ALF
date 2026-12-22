@@ -38,10 +38,10 @@ Module restart_preflight_mod
   Use comm_mod, only: comm_world, comm_world_rank, comm_world_size, comm_size, comm_bcast, comm_barrier, &
        & comm_allreduce_sum_i4
   Use program_variant_mod, only: tempering_enabled, Tempering_folder
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_FIELDS, Is_finite
   Implicit none
   Private
-  Public :: Restart_check_inventory, Restart_refuse_unless_agreed
+  Public :: Restart_check_inventory, Restart_check_step_history, Restart_refuse_unless_agreed
 
   Integer, parameter :: name_length = 256
 
@@ -114,6 +114,51 @@ Contains
        Enddo
     Enddo
   End Subroutine Restart_check_inventory
+
+  !> @brief A Langevin continuation needs the adaptive step of every rank from Langevin_time_steps.
+  !> @details Exactly one finite positive value per line and world rank; only blank lines may follow.
+  !> No communication.
+  Subroutine Restart_check_step_history(problem)
+    Character(*), intent(inout) :: problem
+    Character(name_length) :: line
+    Real(Kind=Kind(0.d0)) :: step
+    Integer :: unit, ios, n
+    Logical :: present, good
+
+    If (problem/='') return
+    Inquire(file='Langevin_time_steps', exist=present)
+    good = present
+    If (good) then
+       Open(newunit=unit, file='Langevin_time_steps', status='old', action='read', iostat=ios)
+       good = ios==0
+    Endif
+    If (good) then
+       n = 0
+       Do
+          Read(unit,'(a)',iostat=ios) line
+          If (ios/=0) exit
+          If (line=='') then
+             If (n<comm_world_size()) good = .false.
+          Else
+             n = n+1
+             line = adjustl(line)
+             ! One token: no second value, separator or repeat count.
+             good = good .and. len_trim(line)<len(line) .and. scan(trim(line),' ,;/*'//achar(9))==0
+             If (good) then
+                Read(line,*,iostat=ios) step
+                good = ios==0
+                If (good) good = Is_finite(step)
+                If (good) good = step>0.d0
+             Endif
+          Endif
+          If (.not.good) exit
+       Enddo
+       good = good .and. n==comm_world_size()
+       Close(unit)
+    Endif
+    If (.not.good) problem = 'Langevin_time_steps is missing, incomplete or malformed: continuing a Langevin run' &
+         & //' needs exactly one finite positive step per MPI rank, one per line'
+  End Subroutine Restart_check_step_history
 
   !> @brief Collective over all ranks: refuse the start on every rank if any rank has a problem.
   !> @details World rank 0 prints the problem of the lowest failing rank and removes RUNNING,
