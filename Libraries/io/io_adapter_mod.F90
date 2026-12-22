@@ -58,7 +58,7 @@
       Implicit none
       private
       public :: hdf5_enabled, io_hdf5_open, io_hdf5_create_data_file
-      public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
+      public :: io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec, io_hdf5_bin_failed
       public :: io_conf_read_h5, io_conf_write_h5
       public :: io_params_open, io_params_namelist, io_params_attr, io_params_close
       public :: Restart_read_hdf5, Restart_import_hdf5, Restart_write_hdf5, Restart_h5_fail_at, Restart_h5_fired, Restart_h5_open_count
@@ -148,6 +148,9 @@
       INTEGER(HID_T) :: params_file_id, params_group_id
 #endif
 
+      ! Set once a bin could not be appended to the data file (#266), never cleared.
+      Logical, save :: bin_failed = .false.
+
     contains
 
 #if defined(HDF5)
@@ -165,6 +168,25 @@
         Restart_h5_written = n==0 .or. status==H5D_SPACE_STS_ALLOCATED_F .or. &
              & (one_piece .and. status==H5D_SPACE_STS_PART_ALLOCATED_F)
       End Function Restart_h5_written
+#endif
+
+      !> True once this process could not append a bin; the caller stops the run before it publishes a checkpoint.
+      Logical Function io_hdf5_bin_failed()
+        io_hdf5_bin_failed = bin_failed
+      End Function io_hdf5_bin_failed
+
+#if defined(HDF5)
+      !> Nothing more is appended after the first failure.
+      Subroutine Append_bin(file_id, dsetname, dat_ptr)
+        INTEGER(HID_T), intent(in) :: file_id
+        Character (len=64), intent(in) :: dsetname
+        TYPE(C_PTR), intent(in) :: dat_ptr
+        Logical :: ok
+
+        If (bin_failed) return
+        Call append_dat(file_id, dsetname, dat_ptr, ok=ok)
+        If (.not.ok) bin_failed = .true.
+      End Subroutine Append_bin
 #endif
 
       !> h5open_f (no-op without HDF5).
@@ -278,18 +300,19 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1,1))
-        CALL append_dat(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
 
         !Write background
         dat_ptr = C_LOC(obs0(1))
-        CALL append_dat(file_id, bak_dsetname, dat_ptr)
+        CALL Append_bin(file_id, bak_dsetname, dat_ptr)
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL append_dat(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
 
         CALL h5fclose_f(file_id, hdferr)
+        if (hdferr /= 0) bin_failed = .true.
 #endif
       end Subroutine io_hdf5_bin_latt
 
@@ -343,14 +366,15 @@
 
         !Write data
         dat_ptr = C_LOC(data(1,1,1))
-        CALL append_dat(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL append_dat(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
 
         CALL h5fclose_f(file_id, hdferr)
+        if (hdferr /= 0) bin_failed = .true.
 #endif
       end Subroutine io_hdf5_bin_latt_local
 
@@ -403,14 +427,15 @@
 
         !Write data
         dat_ptr = C_LOC(data(1))
-        CALL append_dat(file_id, obs_dsetname, dat_ptr)
+        CALL Append_bin(file_id, obs_dsetname, dat_ptr)
 
         !Write sign
         sgn = sgn_in
         dat_ptr = C_LOC(sgn)
-        CALL append_dat(file_id, sgn_dsetname, dat_ptr)
+        CALL Append_bin(file_id, sgn_dsetname, dat_ptr)
 
         CALL h5fclose_f(file_id, hdferr)
+        if (hdferr /= 0) bin_failed = .true.
 #endif
       end Subroutine io_hdf5_bin_vec
 

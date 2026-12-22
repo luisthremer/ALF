@@ -1,5 +1,13 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-22 A failed HDF5 append stops the run (#266)
+
+If a bin could not be appended to `data.h5` the run used to end successfully and to write the next
+checkpoint, so that observables and configuration no longer matched. It now stops with
+`a bin could not be appended to data.h5; no checkpoint is written`. The previous checkpoint is kept;
+`data.h5` may hold a part of the failed bin, so check the number of bins of every observable before
+continuing in the same folder.
+
 ### 2026-12-22 Restart names are checked before a run starts (#373)
 
 A run directory that was accepted before is now refused if a parameter-set folder holds a
@@ -18,7 +26,9 @@ keeps a small file `Langevin_step_<n>` beside `confout_<n>`, updated with every 
 run can be started again from its old `confin_<n>` or from its last `confout_<n>`. A record takes
 precedence over `Langevin_time_steps`. If it belongs to neither file the run is refused: import the
 configuration, or remove a record that does not belong to this run (also needed after an older ALF, which
-ignores records, ran in the folder). Without a record `Langevin_time_steps` is used; it is read strictly:
+ignores records, ran in the folder, or if a `confin_<n>` of another run was copied in). The message reads
+`Langevin_step_<n> does not belong to confin_<n>. Start a new run from the stored configuration with
+Restart_import_configuration=.true., or remove the record if it belongs to another run.` Without a record `Langevin_time_steps` is used; it is read strictly:
 exactly one finite positive value per MPI rank, no blank lines, second tokens or trailing commas.
 
 A warm-up with another update scheme (sequential, HMC or MALA) and the killed first run of an older ALF

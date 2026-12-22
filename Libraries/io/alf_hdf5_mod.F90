@@ -153,7 +153,7 @@
 
 !--------------------------------------------------------------------
          
-         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in)
+         Subroutine append_dat(file_id, dsetname, dat_ptr, Nbins_in, ok)
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project
@@ -175,6 +175,10 @@
 !>  data should be all double precision.
 !>  The length of the data is assumed from the existing dataset.
 !> \endverbatim
+!> @param [OUT] ok Logical, optional
+!> \verbatim
+!>  .false. if the bin was not written (#266)
+!> \endverbatim
 !> @param [IN] Nbins_in Integer, optional
 !> \verbatim
 !>  Number of bins to be written, default = 1
@@ -186,8 +190,10 @@
            Character (len=64), intent(in) :: dsetname
            TYPE(C_PTR),        intent(in) :: dat_ptr
            INTEGER, optional,  intent(in) :: Nbins_in
+           LOGICAL, optional,  intent(out) :: ok
            
-           INTEGER                       :: rank, hdferr, i, Nbins
+           INTEGER                       :: rank, hdferr, i, Nbins, closeerr
+           LOGICAL                       :: wrote
            INTEGER(HSIZE_T)              :: mem_dims(1)
            INTEGER(HSIZE_T), allocatable :: dims(:), maxdims(:), offset(:), count(:)
            INTEGER(HID_T)                :: dset_id, dataspace, memspace
@@ -199,11 +205,17 @@
              Nbins = 1
            endif
            
+           if (present(ok)) ok = .false.
            !Open the  dataset.
            CALL h5dopen_f(file_id, dsetname, dset_id, hdferr)
+           if (hdferr /= 0) return
            
            !Get dataset's dataspace handle.
            CALL h5dget_space_f(dset_id, dataspace, hdferr)
+           if (hdferr /= 0) then
+             CALL h5dclose_f(dset_id, closeerr)
+             return
+           endif
            
            !Get dataspace's rank.
            CALL h5sget_simple_extent_ndims_f(dataspace, rank, hdferr)
@@ -219,7 +231,11 @@
            count(rank)  = Nbins
            dims(rank)   = dims(rank)+Nbins
            CALL h5dset_extent_f(dset_id, dims, hdferr)
-           CALL h5sclose_f(dataspace, hdferr)
+           CALL h5sclose_f(dataspace, closeerr)
+           if (hdferr /= 0) then
+             CALL h5dclose_f(dset_id, closeerr)
+             return
+           endif
            CALL h5dget_space_f(dset_id, dataspace, hdferr)
            CALL h5sselect_hyperslab_f(dataspace, H5S_SELECT_SET_F, offset, count, hdferr)
            
@@ -233,11 +249,13 @@
            !Write data
            CALL H5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, dat_ptr, hdferr, &
                            mem_space_id = memspace, file_space_id = dataspace)
+           wrote = hdferr == 0
            
            !Close objects
-           CALL h5sclose_f(memspace, hdferr)
-           CALL h5sclose_f(dataspace, hdferr)
-           CALL h5dclose_f(dset_id,   hdferr)
+           CALL h5sclose_f(memspace, closeerr)
+           CALL h5sclose_f(dataspace, closeerr)
+           CALL h5dclose_f(dset_id,   closeerr)
+           if (present(ok)) ok = wrote .and. closeerr == 0
            
            deallocate( dims, maxdims, offset, count )
            
