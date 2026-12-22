@@ -36,7 +36,7 @@ Program restart_seed
   Use qmc_init_mod, only: QMC_init
   Use qmc_walker_mod, only: qmc_walker_t
   Use restart_set_mod, only: Set_start, Set_publish_walkers
-  Use comm_mod, only: comm_barrier, comm_world, comm_finalize
+  Use comm_mod, only: comm_barrier, comm_world, comm_world_rank, comm_finalize
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:)
   Integer :: nbins, unit
@@ -50,7 +50,9 @@ Program restart_seed
   Call Set_publish_walkers(walkers,0)
   ! Nothing was measured, so there is nothing to finalize but the run marker and MPI.
   Call comm_barrier(comm_world())
-  Open(newunit=unit, file='RUNNING', status='unknown')
-  Close(unit, status='delete')
+  If (comm_world_rank()==0) then
+     Open(newunit=unit, file='RUNNING', status='unknown')
+     Close(unit, status='delete')
+  Endif
   Call comm_finalize()
 End Program restart_seed

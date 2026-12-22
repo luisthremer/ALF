@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """#373: the model identity changes with every model and update input and with nothing else.
-usage: model_identity.py <driver> <Start dir> <workdir>"""
+usage: model_identity.py <driver> <Start dir> <workdir>
+       model_identity.py <driver> <Start dir> <workdir> --parallel-params T|F <mpiexec and flags>
+The second form, for TEMPERING (F) and PARALLEL_PARAMS (T) builds on two parameter sets, checks only that the
+identity says which of the two wrote it."""
 import os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
 
@@ -31,6 +34,22 @@ def identity(settings):
     text = (d / 'model_id').read_text()
     shutil.rmtree(d)
     return text
+
+if len(sys.argv) > 4:
+    expect, launch = sys.argv[5], sys.argv[6:]
+    for d in (top, top / 'Temp_0', top / 'Temp_1'):
+        d.mkdir(exist_ok=True)
+        (d / 'parameters').write_text(change(template, {('VAR_TEMP', 'mpi_per_parameter_set'): '1'}))
+        shutil.copy(start / 'seeds', d / 'seeds')
+    p = sp.run([*launch, '-n', '2', str(driver)], cwd=top, env=env, capture_output=True, text=True,
+               errors='replace', timeout=120)
+    if p.returncode: sys.exit('FAIL: ' + (p.stdout + p.stderr)[-1500:])
+    for d in (top / 'Temp_0', top / 'Temp_1'):
+        lines = [l for l in (d / 'model_id').read_text().splitlines() if l.startswith('t:parallel_params=')]
+        if len(lines) != 1 or not lines[0].endswith(expect): sys.exit(f'FAIL: {d.name}: {lines}, expected {expect}')
+    shutil.rmtree(top)
+    print('PASS: model identity')
+    sys.exit()
 
 small = {('VAR_lattice', 'L1'): '4', ('VAR_lattice', 'L2'): '4', ('VAR_Model_Generic', 'Beta'): '1.d0',
          ('VAR_Hubbard_Plain_Vanilla', 'Beta'): '1.d0', ('VAR_Z2_Matter', 'Beta'): '1.d0'}

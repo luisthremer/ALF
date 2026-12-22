@@ -259,6 +259,22 @@ if(Python3_FOUND)
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs)
     set_tests_properties(model-identity PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
+  # #373: the same parameters identify differently in a TEMPERING and a PARALLEL_PARAMS build.
+  if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    add_executable(model-identity ${a3_dir}/model_identity.F90)
+    target_compile_options(model-identity PRIVATE ${FLAG_LIST})
+    target_include_directories(model-identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(model-identity ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    set(identity_kind F)
+    if(LOWRANK_BUILD STREQUAL "parallel_params")
+      set(identity_kind T)
+    endif()
+    add_test(NAME model-identity COMMAND ${Python3_EXECUTABLE} ${a3_dir}/model_identity.py $<TARGET_FILE:model-identity>
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${CMAKE_CURRENT_BINARY_DIR}/model_identity_runs
+             --parallel-params ${identity_kind} ${LOWRANK_MPIRUN})
+    set_tests_properties(model-identity PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
   # #373: ALF.out continues restart sets as it continues legacy checkpoints. The test tool creates the first set.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_executable(restart-seed ${a3_dir}/restart_seed.F90)

@@ -29,12 +29,15 @@
 !     - If you make substantial changes to the program we require you to either consider contributing
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
-! Driver of model_identity.py (#373): normal model setup, then write the model identity to 'model_id'.
+! Driver of model_identity.py (#373): normal model setup, then write the model identity to 'model_id'
+! in the parameter set's folder.
 Program model_identity_probe
   Use qmc_init_mod, only: QMC_init
   Use qmc_walker_mod, only: qmc_walker_t
   Use model_identity_mod, only: Build_model_id
   Use Hamiltonian_main, only: ham_base
+  Use program_variant_mod, only: Tempering_folder
+  Use comm_mod, only: comm_barrier, comm_world, comm_finalize
   Implicit none
   Type(qmc_walker_t), allocatable :: walkers(:)
   Type(ham_base) :: unbound
@@ -47,7 +50,9 @@ Program model_identity_probe
   Call QMC_init(walkers,nbins)
   Call Build_model_id(text,ok)
   If (.not.ok) Error stop 'no model identity'
-  Open(newunit=unit, file='model_id', status='replace')
+  Open(newunit=unit, file=Tempering_folder(walkers(1)%parameter_group)//'model_id', status='replace')
   Write(unit,'(a)',advance='no') text
   Close(unit)
+  Call comm_barrier(comm_world())
+  Call comm_finalize()
 End Program model_identity_probe
