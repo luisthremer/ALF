@@ -27,6 +27,11 @@ endif()
 
 Project(matmod.tests C Fortran)
 
+# Program objects shared by the unit tests and the MPI profiling executable.
+file(GLOB LOWRANK_UNIT_PROG_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../Prog/*.o)
+list(FILTER LOWRANK_UNIT_PROG_OBJS EXCLUDE REGEX ".*/main\\.o$")
+file(GLOB LOWRANK_UNIT_HAM_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../Prog/Hamiltonians/*.o)
+
 add_subdirectory(matmod.tests)
 add_subdirectory(Prog.tests)
 add_subdirectory(Analysis.tests)

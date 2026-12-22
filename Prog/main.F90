@@ -124,7 +124,7 @@ Program Main
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
        &                    Walker_group_last
-  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written, Stop_if_a_bin_was_lost
+  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
 
@@ -237,10 +237,7 @@ Program Main
      Endif
   ENDDO
 
-  ! A parameter set that lost a bin waits for the others and ends the run with an error (#266)
-  If (bin_lost) Call Stop_if_a_bin_was_lost(.true.)
-
-  ! Free everything, close the info file, remove RUNNING
-  Call QMC_finalize(walkers, NBin_eff)
+  ! Finish each complete set before reporting a lost bin to the whole run.
+  Call QMC_finalize(walkers, NBin_eff, bin_lost)
 
 end Program Main

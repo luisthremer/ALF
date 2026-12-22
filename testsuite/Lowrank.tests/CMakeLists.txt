@@ -4,9 +4,6 @@
 # Lowrank_update_mod kernels against an exactly recomputed Green function, so it links every Prog object
 # except main.o (Prog/*.o) plus the Hamiltonian submodules.
 add_executable(36-lowrank-unit 36-lowrank-unit.F90)
-file(GLOB LOWRANK_UNIT_PROG_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/*.o)
-list(FILTER LOWRANK_UNIT_PROG_OBJS EXCLUDE REGEX ".*/main\\.o$")
-file(GLOB LOWRANK_UNIT_HAM_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/Hamiltonians/*.o)
 target_link_libraries(36-lowrank-unit ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
 foreach(iflag ${FLAG_LIST})
   target_compile_options(36-lowrank-unit PRIVATE ${iflag})
