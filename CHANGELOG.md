@@ -111,9 +111,10 @@ starts fresh beside `.import`.
 * Fortran output stays plain. Check the bin and run the move script before continuing with
   the switch off. ALF refuses another import beside plain files and `.import` because those
   files can be newer. To import them, use a separate folder or archive the old set first.
-* If `confout.import.partial` remains, the checkpoint write was interrupted. The script alone
-  cannot establish matching bins. Restore a complete backup or retry the original import
-  after moving away unfinished measurements and all plain files.
+* If `confout.import.partial` remains in any participating folder, the checkpoint write was
+  interrupted. The script alone cannot establish matching bins. To retry the original import,
+  leave the marker in place and move all measurements and plain checkpoints out of every
+  participating folder. ALF removes the marker when it accepts the retry.
 * To go back to the original set, stop ALF, set the switch off, put aside the new run's
   files and restore the old parameters and measurements. Then run
 

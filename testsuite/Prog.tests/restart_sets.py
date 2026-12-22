@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#373: ALF.out continues a restart set exactly as it continues the legacy checkpoint of the same state.
 usage: restart_sets.py <ALF.out> <restart-seed> <out_to_in.sh> [--mpiexec "<launcher and flags>"] [--h5tool P] [--only NAME ...]
---sets (PARALLEL_PARAMS build, with out_to_in_temper.sh): two parameter sets on two ranks, and only the cases for them.
+--sets (PARALLEL_PARAMS or TEMPERING, with out_to_in_temper.sh): only cases for two parameter sets.
 Reference: legacy chains of ALF.out. restart-seed (test tool) turns the first legacy checkpoint into a set; from
 then on ALF.out reads that set directly. Fields, generator words and caches must be equal bit for bit, the
 measurement files byte for byte (HDF5: dataset for dataset).
@@ -596,10 +596,10 @@ def kill_library():
         if cc.returncode: raise Failed(f'restart_kill.c does not compile: {cc.stderr[-500:]}')
     return str(lib)
 
-def killed(d, point):
+def killed(d, point, np=NP):
     """ALF.out in d, killed at point; its user removes RUNNING afterwards."""
     preload = 'DYLD_INSERT_LIBRARIES' if sys.platform == 'darwin' else 'LD_PRELOAD'
-    rc, out = run(d, env={preload: kill_library(), 'ALF_KILL': point})
+    rc, out = run(d, np=np, env={preload: kill_library(), 'ALF_KILL': point})
     if 'ALF_KILL fired' not in out: raise Failed(f'{d.name}: the fault did not fire at {point}: rc={rc}: ' + out[-400:])
     if rc in (0, None):
         raise Failed(f'{d.name}: not killed at {point}: rc={rc}: ' + ' | '.join(out.strip().splitlines()[-6:])[-500:])
@@ -826,12 +826,47 @@ def t_import():
 
 MARKER = 'confout.manifest.import'
 
-def blocked(d, word):
+def blocked(d, word, *more, forbidden=(), np=NP):
     before = snapshot(d)
-    rc, out = run(d)
-    if rc in (0, None) or word not in out or snapshot(d) != before or (d / 'RUNNING').exists():
-        return [f'{d.name}: expected refusal with {word}: rc={rc} {out[-400:]}']
+    rc, out = run(d, np=np)
+    if (rc in (0, None) or any(w not in out for w in (word, *more)) or any(w in out for w in forbidden)
+            or snapshot(d) != before or (d / 'RUNNING').exists()):
+        return [f'{d.name}: expected refusal with {(word, *more)}: rc={rc} {out[:500]}']
     return []
+
+def t_import_messages():
+    """A retry must identify its actual source, including failures before reading any walker."""
+    base = folder('messages', 'walkers2')
+    philox(base); ok(base)
+    for f in base.iterdir():
+        if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+    switch_import(base, True)
+    incomplete = MARKER + ' does not describe one complete set'
+    cases = [('count', lambda d: edit(d, 'N_walkers = 2', 'N_walkers = 1'), incomplete),
+             ('duplicate', count(2, 0), incomplete),
+             ('counters', count(8, 99), MARKER + ' has impossible counters'),
+             ('damage', lambda d: flip(first(d)), MARKER + ' is missing or changed')]
+    if not H5:
+        cases.append(('encoding', lambda d: lines_of(d, set_word(5, 'h5')), MARKER + ' names HDF5 files'))
+    bad = []
+    for case, change, message in cases:
+        d = TMP / ('retry_' + case)
+        shutil.copytree(base, d)
+        change(d)
+        (d / MANIFESTS[0]).rename(d / MARKER)
+        bad += blocked(d, message, forbidden=('new folder',))
+    return bad
+
+def t_continue_dangling():
+    """An ordinary publication replaces a dangling recovery link as it did before in-place imports."""
+    d = folder('continue_dangling', 'sequential')
+    philox(d); ok(d)
+    saved = (d / MANIFESTS[0]).read_bytes()
+    for backup in MANIFESTS[1:]: (d / backup).symlink_to('absent')
+    ok(d)
+    if any(o['bins'] != '2' for o in manifest(d)): return ['dangling backup: did not continue']
+    return [f'{backup}: did not save the input' for backup in MANIFESTS[1:]
+            if (d / backup).is_symlink() or (d / backup).read_bytes() != saved]
 
 def t_import_backups():
     """Only the old current can remain active as the import source. Both backups may be newer after rollback."""
@@ -952,6 +987,10 @@ def t_import_kills():
         if bins == '1' and (d / start).read_bytes() != saved: bad.append(f'{point}: lost start')
     return bad
 
+def check_partial_advice(d, np=NP):
+    return blocked(d, 'newer plain', 'confout.import.partial', 'move', 'measurements', 'retry',
+                   forbidden=('out_to_in', 'Restart_import_configuration=.false.'), np=np)
+
 def t_plain_kill():
     """A later partial plain write over a complete input must not look complete after the move."""
     d = folder('plain_kill', 'walkers2')
@@ -976,9 +1015,11 @@ def t_plain_kill():
     if not (d / MARKER).exists(): bad.append('plain kill: source lost')
     if not guard.exists(): bad.append('script removed the partial marker')
     switch_import(d, True)
-    bad += blocked(d, 'newer plain')
+    bad += check_partial_advice(d)
     for f in d.iterdir():
         if f.name.startswith(('confin_', 'confout_')) and '.g' not in f.name: f.unlink()
+    bad += blocked(d, guard.name, 'measurements', 'retry', forbidden=('Restart_import_configuration=.false.',))
+    for f in d.iterdir():
         if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
     for rng in ('philox', 'fortran'):
         retry = TMP / f'plain_retry_{rng}'
@@ -993,6 +1034,45 @@ def t_plain_kill():
     sentinel.write_text('unrelated')
     ok(ordinary); shift(ordinary); ok(ordinary)
     if sentinel.read_text() != 'unrelated': bad.append('ordinary run touched the marker')
+    return bad
+
+def t_sets_plain_kill():
+    """Stop all plain writers before publication, then interrupt Temp_1 during publication and at cleanup."""
+    base = two_sets('sets_plain')
+    edit(base, 'mpi_per_parameter_set = 1', 'mpi_per_parameter_set = 2')
+    folders = [base, base / 'Temp_0', base / 'Temp_1']
+    for folder in folders: philox(folder)
+    ok(base, np=4)
+    saved = (base / MANIFESTS[0]).read_bytes()
+    for folder in folders:
+        for f in folder.iterdir():
+            if f.name.endswith(('_scal', '_eq', '_tau')) or f.name == 'data.h5': f.unlink()
+        switch_import(folder, True)
+        (folder / 'acceleration').write_text('&ACCEL\nrng = "fortran"\n/\n')
+    ok(base, np=4)
+    guard = 'confout.import.partial'
+    if list(base.rglob(guard)): return ['marker left after a complete grouped checkpoint']
+    shift(base)
+    for folder in folders: switch_import(folder, False)
+    bad = []
+    # Match every rank first so none can publish. PP groups need not reach the write together.
+    before = f'rename:{H5}.tmp:1'
+    for i, point in enumerate((before, f'rename:Temp_1/confout_0{H5}.tmp:1',
+                               f'renamed:Temp_1/confout_0{H5}.tmp:1', f'remove:Temp_1/{guard}:1')):
+        d = TMP / f'sets_interrupted{i}'
+        shutil.copytree(base, d)
+        killed(d, point, np=4)
+        if point == before and list(d.glob(f'Temp_*/confout_[01]{H5}')):
+            bad.append('a walker published before the first rename')
+        shift(d)
+        marked = {p.parent.name for p in d.glob(f'Temp_*/{guard}') if p.is_file()}
+        if not marked or (point != before and 'Temp_1' not in marked) or (d / guard).exists():
+            bad.append(f'{point}: missing or misplaced group marker')
+        if (d / MARKER).read_bytes() != saved: bad.append(f'{point}: changed import source')
+        bad += blocked(d, 'Plain checkpoint interrupted', np=4)
+        # Temp_0 can finish first. Its plain inputs must not lead to advice that ignores Temp_1.
+        for folder in (d, d / 'Temp_0', d / 'Temp_1'): switch_import(folder, True)
+        bad += check_partial_advice(d, np=4)
     return bad
 
 def t_script_and_alf():
@@ -1022,9 +1102,12 @@ TESTS += [('script_reads_alf', t_script_reads_alf), ('refusals', t_refusals), ('
           ('damaged_write', t_damaged_write), ('no_fsync', t_no_fsync),
           ('order', t_order), ('script_and_alf', t_script_and_alf), ('ways_out', t_ways_out), ('miscount', t_miscount), ('kills', t_kills), ('first_publication', t_first_publication), ('kill_first_set', t_kill_first_set),
           ('kill_chain', lambda: t_kill_chain('sequential') + t_kill_chain('langevin')), ('schedules', t_schedules), ('import', t_import),
+          ('import_messages', t_import_messages), ('continue_dangling', t_continue_dangling),
           ('import_backups', t_import_backups), ('import_kills', t_import_kills), ('plain_kill', t_plain_kill)]
 
-if a.sets: TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max), ('sets_bin_fails', t_sets_bin_fails)]
+if a.sets:
+    TESTS = [('sets_chain', t_sets_chain), ('sets_nbin', t_sets_nbin), ('sets_cpu_max', t_sets_cpu_max),
+             ('sets_bin_fails', t_sets_bin_fails), ('sets_plain_kill', t_sets_plain_kill)]
 
 failures = []
 for name, test in TESTS:

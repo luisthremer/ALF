@@ -119,15 +119,17 @@ Contains
 
   !> @brief A set import must not inherit plain checkpoints. On a later plain continuation
   !> all outputs must have been moved, even if an older complete input still exists.
-  Subroutine Restart_check_import_names(group, importing, published, retained, problem)
+  Subroutine Restart_check_import_names(group, importing, published, retained, partial, problem)
     Integer, intent(in) :: group
-    Logical, intent(in) :: importing, published, retained
+    Logical, intent(in) :: importing, published, retained, partial
     Character(*), intent(inout) :: problem
     Character(name_length), allocatable :: names(:)
     Character(:), allocatable :: folder
     Integer :: i
     Integer(int64) :: id
     Logical :: ok, record, canonical, binary, have_text, have_h5
+    Character(*), parameter :: retry_import = 'Interrupted write (confout.import.partial). To retry the original import, ' &
+         & //'move all plain checkpoints and measurements away in every participating folder.'
 
     If (problem/='') return
     folder = Tempering_folder(group)
@@ -148,6 +150,8 @@ Contains
        If (published .and. retained) then
           problem = 'Unexpected plain checkpoint '//folder//trim(names(i))//' beside both manifests. ' &
                & //'Verify the published set and archive the unrelated confout.manifest.import with its files.'
+       Else If (retained .and. importing .and. partial) then
+          problem = 'Possible newer plain checkpoint '//folder//trim(names(i))//'. '//retry_import
        Else If (retained .and. importing) then
           problem = 'Possible newer plain checkpoint '//folder//trim(names(i))//'. Check the bin and finish out_to_in. ' &
                & //'Set Restart_import_configuration=.false. to continue, or import the plain inputs in a new folder.'
@@ -161,6 +165,7 @@ Contains
     Enddo
     If (importing) then
        Call Restart_check_import_folder(group,.true.,problem)
+       If (partial .and. problem/='') problem = retry_import
     Else If (.not.published) then
        Inquire(file=folder//'confin_0',exist=have_text)
        Inquire(file=folder//'confin_0.h5',exist=have_h5)

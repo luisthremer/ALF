@@ -38,11 +38,11 @@ Module restart_set_mod
 
   Character(*), parameter :: imported = current//'.import'
   Character(*), parameter :: old_previous = imported//'.previous', old_start = imported//'.start'
-  Logical, save :: have_parked = .false.
+  Logical, save :: have_parked = .false., backups_ready = .true.
   Logical, save :: have_current = .false., have_import = .false.
   Character(:), allocatable, save :: plain_guard
 
-  Character(*), parameter :: incomplete = current//' does not describe one complete set of exactly the walkers of this run'
+  Character(*), parameter :: incomplete = ' does not describe one complete set of exactly the walkers of this run'
 
   Type :: set_owner_t
      Integer :: group = -1, id = -1, generation = -1
@@ -90,11 +90,9 @@ Contains
        Call comm_allreduce_sum_i4(merge(1,0,have_parked),n_found,comm_world())
        If (n_found/=0 .and. n_found/=comm_world_size()) Call Stop_set('not every rank sees the import backups')
        If (have_current .and. .not.have_import) then
-          ! Check BOTH pairs before moving either. INQUIRE alone misses dangling links.
-          ok = Backup_ready(previous,old_previous) .and. Backup_ready(saved_start,old_start)
-          Call comm_allreduce_sum_i4(merge(0,1,ok),n_found,comm_world())
-          If (n_found/=0) Call Stop_set('duplicate or dangling recovery copy. Check '//previous//' and '//saved_start &
-               & //' and their .import backups.')
+          ! The import switch is read later. Only a move to or from the import backups
+          ! needs both pairs checked against the directory listing before the first rename.
+          backups_ready = Backup_ready(previous,old_previous) .and. Backup_ready(saved_start,old_start)
           return
        Endif
     Endif
@@ -135,7 +133,7 @@ Contains
     Type(set_owner_t), allocatable :: owners(:), source(:)
     Character(:), allocatable :: file, request
     Character(256) :: problem
-    Integer :: iw, first_id, algorithm, n_import
+    Integer :: iw, first_id, algorithm, n_import, n_partial
     Logical :: ok, partial
     Character(:), allocatable :: path
 
@@ -148,10 +146,17 @@ Contains
        plain_guard = Tempering_folder(group)//'confout.import.partial'
        Inquire(file=plain_guard,exist=partial)
        If (partial .and. have_current) problem = 'Move away '//plain_guard//' from an interrupted plain run before importing.'
+       If (have_import .and. .not.have_current) then
+          ! The first rank reporting plain files may be in a group that finished its write.
+          Call comm_allreduce_sum_i4(merge(1,0,partial),n_partial,comm_world())
+          partial = n_partial/=0
+       Endif
        If (partial .and. .not.importing) problem = 'Plain checkpoint interrupted during import. Restore a complete ' &
             & //'checkpoint or move unfinished files away and import again.'
-       Call Restart_check_import_names(group,importing,have_current,have_import,problem)
+       Call Restart_check_import_names(group,importing,have_current,have_import,partial,problem)
     Endif
+    If ((importing .or. have_parked) .and. .not.backups_ready) &
+         & problem = 'duplicate or dangling recovery copy. Check '//previous//' and '//saved_start//' and their .import backups.'
     If (n_per_rank>huge(0)/comm_world_size()) problem = 'walker inventory exceeds the logical ID range'
     Call Restart_refuse_unless_agreed(problem, before_lock=.true.)
     path = current
@@ -159,7 +164,7 @@ Contains
     Call Read_manifest(path,owners,ok)
     If (.not.ok) problem = path//' is damaged or incomplete. Restore a complete backup.'
     If (problem=='') then
-       If (size(owners)/=comm_world_size()*n_per_rank) problem = incomplete
+       If (size(owners)/=comm_world_size()*n_per_rank) problem = path//incomplete
     Endif
     If (have_current .or. importing) Call Set_check_manifests(problem)
     If (problem=='' .and. have_current .and. have_import) then
@@ -179,7 +184,7 @@ Contains
     first_id = mod(comm_world_rank(),group_size)*n_per_rank
     request = Accel_get_text('rng')
     Do iw = 1, n_per_rank
-       Call Set_input_file(owners,group,first_id+iw-1,group_size*n_per_rank,local(iw),file,problem)
+       Call Set_input_file(path,owners,group,first_id+iw-1,group_size*n_per_rank,local(iw),file,problem)
        If (problem/='') exit
        If (local(iw)%suffix=='h5') then
           Call io_hdf5_open()
@@ -558,10 +563,11 @@ Contains
     If (ios/=0) ok = .false.
   End Subroutine Parse_line
 
-  !> @brief The input file of one owner, from confout.manifest, checked against its line. No communication.
+  !> @brief The input file of one owner, checked against its manifest line. No communication.
   !> @details The manifest must list exactly the walkers of this run, all of one generation, format
   !> and number of bins, and each parameter group one sweep and measurement count.
-  Subroutine Set_input_file(owners, parameter_group, walker, n_per_group, owner, file, problem)
+  Subroutine Set_input_file(path, owners, parameter_group, walker, n_per_group, owner, file, problem)
+    Character(*), intent(in) :: path
     Type(set_owner_t), intent(in) :: owners(:)
     Integer, intent(in) :: parameter_group, walker, n_per_group
     Type(set_owner_t), intent(out) :: owner
@@ -586,7 +592,7 @@ Contains
          ! sweep has at most two time-displaced passes.
          If (min(o%bins,o%sweeps,o%equal_count,o%tau_count)<0 .or. o%bins>o%sweeps .or. &
               & (o%sweeps==0 .and. max(o%equal_count,o%tau_count)>0) .or. o%tau_count-o%sweeps>o%sweeps) then
-            problem = 'confout.manifest has impossible counters'
+            problem = path//' has impossible counters'
             return
          Endif
          ok = o%group>=0 .and. o%id>=0 .and. o%id<n_per_group .and. o%group<size(owners)/n_per_group .and. o%generation>0
@@ -604,19 +610,19 @@ Contains
        End associate
     Enddo
     If (.not.ok .or. mine==0) then
-       problem = incomplete
+       problem = path//incomplete
        return
     Endif
     owner = owners(mine)
     file = Set_file(owner)
     If (owner%suffix=='h5' .and. .not.hdf5_enabled) then
-       problem = 'confout.manifest names HDF5 files, but ALF is compiled without HDF5'
+       problem = path//' names HDF5 files, but ALF is compiled without HDF5'
        return
     Endif
     Call File_digest(file,digest,length,ok)
     If (.not.ok .or. digest/=owner%digest .or. length/=owner%length) &
-         & problem = 'a file of the set named in confout.manifest is missing or changed: '//file// &
-         & '. Restore a complete backup. For a field import use Restart_import_configuration=.true. in a new folder.'
+         & problem = 'a file of the set named in '//path//' is missing or changed: '//file// &
+         & '. Restore a complete backup before continuing or importing with Restart_import_configuration=.true.'
   End Subroutine Set_input_file
 
   Logical Function Matches_header(owner,record)

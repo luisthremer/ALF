@@ -159,6 +159,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 - [0013 · Resident device groups](../adr/0013-resident-walker-batching.md)
 - [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
 - [0015 · Continue from the published set](../adr/0015-continue-from-the-published-set.md)
+- [0017 · Import a configuration in the same folder](../adr/0017-import-in-the-same-folder.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
@@ -612,7 +613,7 @@ submodule: GCC 12 and 14 do not export a private contained procedure of the pare
 ### Checkpoint selection and publication
 
 All ranks agree on the presence of `confout.manifest` (M) and `confout.manifest.import`
-(I) in the run root (ADR 0015). M selects the published set. When M stands alone,
+(I) in the run root (ADRs 0015 and 0017). M selects the published set. When M stands alone,
 continuation ignores any old plain inputs. Reject damage, never search by generation
 or select a recovery copy automatically. Without either manifest or any recovery copy,
 use the plain inventory, with exactly one legacy input per walker, canonical IDs starting
@@ -656,6 +657,8 @@ can be mistaken for a checkpoint of the new run. If M still exists alone, an acc
 continuation restores each copy to its original name and syncs the folder. An accepted
 import completes the moves instead. Before moving either copy, reject a dangling
 backup or a pair with both names occupied. Neither direction overwrites a backup.
+An ordinary continuation with no import backups keeps the ADR 0015 behaviour.
+It treats a dangling `.previous` or `.start` link as absent and replaces it on publication.
 
 The table covers a process kill at each change of state. The suffixes below are relative
 to M. Both old and shipped move scripts act only on plain files. Assume the run has stopped,
@@ -693,11 +696,12 @@ before any walker replaces output. The writers agree on creation and wait for al
 checkpoints and any Langevin step records before removing the marker. Synchronisation
 covers the world except for independent parallel parameter sets, which use their group.
 A failed bin exits before marker creation. A kill or error during a write leaves the
-marker intentionally. Neither move script matches it. An accepted retry from I removes
-it before starting either generator, after rejecting any remaining plain files and
-measurements. Ordinary plain runs never inspect, create or remove it. This guard covers
-process interruption only. It cannot undo a measurement append or guarantee durability
-of plain files after power loss.
+marker intentionally. At restart, a marker in any group blocks plain continuation for
+all groups, including those that finished writing. Neither move script matches it.
+An accepted retry from I removes it before starting either generator, after rejecting
+any remaining plain files and measurements. Ordinary plain runs never inspect, create
+or remove it. This guard covers process interruption only. It cannot undo a measurement
+append or guarantee durability of plain files after power loss.
 
 For a retry from I, move unfinished measurements and plain files away. To go back instead,
 set aside the new run's files including any partial marker, restore the original parameters
