@@ -1,0 +1,740 @@
+#  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
+"""B15 single-use sessions. Only acquisition holds the machine lock. Analysis reads deterministic paths."""
+import argparse
+import contextlib
+import fcntl
+import io
+import math
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import rng_bench as k
+import rng_monitor as monitor
+import rng_production as prod
+import rng_profile
+from resident_science import parameters
+from walker_reference import require, seed_layout
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+BUILD = REPO / "testsuite/check"
+if not BUILD.exists():
+    BUILD = REPO / "testsuite/tests"
+BIN = {"binary": BUILD / "GPU.tests/91-rng-bench", "exe": REPO / "Prog/ALF.out",
+       "demand": BUILD / "GPU.tests/rng-demand", "probe": BUILD / "Lowrank.tests/walkers-seed-layout"}
+SOURCES = ("testsuite/Prog.tests/philox_reference.py",
+           "testsuite/GPU.tests/91-rng-bench.F90", "testsuite/GPU.tests/CMakeLists.txt",
+           "testsuite/GPU.tests/gpu_e2e.py", "testsuite/GPU.tests/gpu_replay.py",
+           "testsuite/Lowrank.tests/compare_schemes.py", "testsuite/Lowrank.tests/scenarios.py",
+           "Scripts_and_Parameters_files/Start/parameters", "Scripts_and_Parameters_files/Start/seeds")
+STAGES = ("correctness", "calibrate", "run", "repeat", "profile")
+RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
+ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")
+
+
+def write(path, obj):
+    with path.open("x") as f:
+        json.dump(obj, f, sort_keys=True, allow_nan=False)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def claim(folder, digest, stage, directory):
+    write(folder / f"b15-{digest}-{stage}", str(directory))
+
+
+def executable_paths():
+    return dict(BIN, probe=BIN["probe"] if BIN["probe"].exists() else BUILD / "GPU.tests/resident-seed-layout")
+
+
+def capture(*cmd):
+    result = subprocess.run(cmd, check=True, capture_output=True, timeout=30, text=True)
+    require(result.stdout.strip(), "empty machine record " + cmd[0])
+    return result.stdout.strip()
+
+
+def identity(real):
+    tools = [*HERE.glob("rng_*"), *(HERE / name for name in (
+        "resident_science.py", "resident_benchmark.py", "resident_gate.py", "walker_reference.py", "walker_gate.py",
+        "restart_inventory.py", "seed_layout.F90"))]
+    result = dict(tools={p.name: k.sha(p) for p in tools if p.is_file()},
+                  sources={s: k.sha(REPO / s) for s in SOURCES},
+                  host=platform.node(), uname=platform.platform(), lscpu=[x for x in capture("lscpu").splitlines() if "MHz" not in x and "BogoMIPS" not in x],
+                  compiler=capture("nvfortran" if real else "gfortran", "--version"),
+                  ctest=capture("ctest", "--version"), python=platform.python_version(), ranks=1,
+                  **{n: k.sha(p) for n, p in executable_paths().items()})
+    if real:
+        result.update(gpu=capture("nvidia-smi", "--query-gpu=name,uuid,driver_version,memory.total",
+                                  "--format=csv,noheader"), nsys=capture("nsys", "--version"))
+        require("RTX 4060" in result["gpu"] and "\n" not in result["gpu"], "expected the single RTX 4060")
+        require(not any(x in os.environ for x in ("LD_PRELOAD", "NVCOMPILER_ACC_NOTIFY", "NVCOMPILER_ACC_TIME",
+                                                  "ALF_TEST_ACCEL", "ALF_TEST_DEBUG")), "profiling or test override")
+        result["build"] = read(REPO.parent / "build.json")
+    return result
+
+
+def arguments(declared):
+    return SimpleNamespace(repo=REPO, cpu=declared["cpu"], resident="device" if declared["require_offload"] else "initial",
+                           **executable_paths())
+
+
+def declare(root, a):
+    require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
+    root.mkdir()
+    real = not a.rehearsal
+    env = dict(ENV, OMP_TARGET_OFFLOAD="MANDATORY" if real else "DISABLED")
+    os.environ.update(env)
+    parameters(REPO)
+    declared = dict(commit=a.commit, data=real, require_offload=real, flags=a.flags, env=env, rule=RULE,
+                    directory=str(root), cpu=a.cpu, **identity(real))
+    if real:
+        build = declared["build"]
+        require(build["commit"] == a.commit and build["flags"] == a.flags and
+                len(build["merged"]) == 2 and "-DALF_DEBUG" not in a.flags and "-DALF_REPLAY_BUILD" not in a.flags and "-DALF_LA_CUDA" in a.flags,
+                "unpinned B11/B13 build, missing CUDA or DEBUG")
+        require(a.cpu is not None and a.cpu in os.sched_getaffinity(0) and len(os.sched_getaffinity(0)) > 1,
+                "reserve a measurement core and a separate monitor core")
+    args = arguments(declared)
+    layout = seed_layout(args.probe)
+    declared.update(layout=dict(widths=layout.widths, limit=layout.limit),
+                    schedules=k.write_schedules(root / "schedules"))
+    declared["cells"], declared["unavailable"] = k.declaration()
+    declared["production"] = [prod.specification(args, side, name)
+                              for side in ((4, 8, 12, 16) if real else (4,)) for name in prod.NAMES]
+    declared["control"] = prod.specification(args, 4, "mz1", "correctness")
+    declared["calibration"] = [prod.specification(args, side, "su2_0", "calibration")
+                               for side in ((12, 16) if real else (4,))]
+    write(root / "declared.json", declared)
+    print(k.sha(root / "declared.json"))
+
+
+def lock_dir(root, declared):
+    return Path.home() / "alf-gpu-check" if declared["data"] else root
+
+
+def listing(root, digest):
+    require(k.sha(root / "declared.json") == digest, "wrong published declaration")
+    d = read(root / "declared.json")
+    require(d["rule"] == RULE and d["require_offload"] == d["data"], "wrong repeat or offload policy")
+    require(d["directory"] == str(root), "relocated or substituted list")
+    require([c["id"] for c in d["cells"]] == [c["id"] for c in k.cells()[0]], "incomplete kernel list")
+    require([c["id"] for c in d["production"]] ==
+            [f"L{s}-{n}" for s in ((4, 8, 12, 16) if d["data"] else (4,)) for n in prod.NAMES],
+            "incomplete production list")
+    for cell in d["production"]:
+        require(cell["generators"] == "FP" and
+                [(s["gen"], s["route"]) for s in cell["order"][4:36]] ==
+                [(g, r) for _, g, r in k.production_order(cell["side"], cell["name"])], "missing arm or width")
+    for name, value in d["schedules"].items():
+        require(k.sha(root / "schedules" / name) == value, f"changed schedule {name}")
+    os.environ.update(d["env"])
+    for key, actual in identity(d["data"]).items():
+        require(d[key] == actual, "wrong " + key)
+    return d
+
+
+class Busy(Exception):
+    pass
+
+
+class Watch:
+    """One persistent sampler on other cores. Poll only outside measured intervals."""
+    def __init__(self, path, d):
+        self.path, self.d = path, d
+        self.sid = os.getsid(0)
+        self.samples = []
+        self.checked = 0
+
+    def __enter__(self):
+        cmd = [sys.executable, "-B", str(HERE / "rng_monitor.py"), str(self.path), str(self.sid),
+               "real" if self.d["data"] else "rehearsal"]
+        if self.d["cpu"] is not None:
+            cores = os.sched_getaffinity(0) - {self.d["cpu"]}
+            cmd = ["taskset", "-c", ",".join(map(str, sorted(cores)))] + cmd
+        self.graphics = None
+        if self.d["data"]:
+            # Persistent pmon. It must not extend the period of the compute and CPU samples.
+            with self.path.with_suffix(".pmon").open("x") as out, self.path.with_suffix(".err").open("x") as err:
+                self.graphics = subprocess.Popen(cmd[:3] + ["nvidia-smi", "pmon", "-d", "1", "-o", "DT"],
+                                                 stdout=out, stderr=err)
+        self.child = subprocess.Popen(cmd)
+        self.offset = 0
+        return self
+
+    def __exit__(self, *_):
+        for child in (self.child, self.graphics):
+            if child is not None and child.poll() is None:
+                child.terminate()
+                child.wait(timeout=15)
+
+    def update(self, end):
+        until = time.monotonic() + 15
+        while len(self.samples) < 2 or self.samples[-1]["ns"] < end:
+            if self.child.poll() is not None or (self.graphics and self.graphics.poll() is not None) or time.monotonic() > until:
+                raise Busy("monitor unavailable")
+            time.sleep(.025)
+            if self.path.exists():
+                with self.path.open() as f:
+                    f.seek(self.offset)
+                    for line in f:
+                        if line.endswith("\n"):
+                            self.samples.append(json.loads(line))
+                            self.offset += len(line.encode())
+
+    def before(self):
+        self.update(time.time_ns() - 1_500_000_000)
+        if self.d["data"]:
+            if monitor.foreign_gpu(self.sid) != []:
+                raise Busy("foreign GPU process or unreadable query")
+            # Latch even a short job which has gone away before the next launch.
+            for i in range(max(1, self.checked), len(self.samples)):
+                pair = self.samples[i-1:i+1]
+                if i == 1:  # the very first reading only establishes the baseline
+                    pair = [dict(pair[0], cpu_percent=0.), pair[1]]
+                reason = k.busy(pair, pair[0]["ns"], pair[1]["ns"])
+                if reason:
+                    raise Busy(reason)
+            self.checked = len(self.samples)
+
+    def after(self, start, end):
+        if not self.d["data"]:
+            return
+        self.update(end)
+        why = k.busy(self.samples, start, end)
+        if why and self.d["data"]:
+            raise Busy(why)
+
+
+def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
+    real = watch.d["data"]
+    cmd = rng_profile.command(argv, kind, real, watch.d["cpu"])
+    if real and kind == "trace":
+        out, err = "profiler.out", "profiler.err"
+    binary = k.sha(argv[0])
+    watch.before()
+    with (path / out).open("x") as so, (path / err).open("x") as se:
+        start = time.time_ns()
+        then = time.perf_counter()
+        child = subprocess.Popen(cmd, cwd=path, stdout=so, stderr=se)
+        try:
+            if real and kind == "memory":
+                rng_profile.sample(child, path / "memory.jsonl", timeout)
+            rc = child.wait(timeout=timeout)
+        except (ValueError, subprocess.TimeoutExpired) as exc:
+            child.kill()
+            child.wait(timeout=20)
+            rc = str(exc)
+        elapsed = time.perf_counter() - then
+        end = time.time_ns()
+    if real and kind == "trace":
+        if rc == 0:
+            rc = int((path / "exit").read_text()) if (path / "exit").exists() else "missing child status"
+    else:
+        (path / "exit").write_text(f"{rc}\n")
+    return dict(argv=argv, command=cmd, binary=binary, kind=kind, pid=child.pid, rc=rc,
+                start_ns=start, end_ns=end, process_s=elapsed)
+
+
+def kernel_cmd(args, directory, cell, reps=10):
+    return k.command(args.binary, directory / "schedules" / f"{cell['kind']}-{cell['size']}", cell, reps=reps)
+
+
+def execute_alf(watch, kind):
+    def execute(exe, path):
+        return process(watch, [str(exe)], path, kind, 43200)
+    return execute
+
+
+def control(d, a, dest, watch):
+    with (dest / "check.out").open("x") as f, contextlib.redirect_stdout(f):
+        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before)
+    require(rc == 0, "kernel correctness failed")
+    prod.acquire(a, d["control"], dest / "production", a.layout, execute_alf(watch, "correctness"))
+    check_control(d, a, dest)
+
+
+def check_control(d, a, dest):
+    text = (dest / "check.out").read_text()
+    require(text.endswith("checked 69 cells and 5 controls, 0 failures\n"), "kernel correctness not passed")
+    with contextlib.redirect_stdout(io.StringIO()) as checked:
+        require(k.check(a.binary, dest / "check", d["require_offload"], replay=True) == 0,
+                "changed kernel correctness records")
+    require(checked.getvalue() == text, "wrong correctness summary")
+    rows, runs, failures = prod.inspect(a, d["control"], dest / "production", a.layout, d["exe"], kind="correctness")
+    faults = prod.comparisons(d["control"], runs, failures)
+    require(not failures and not any(faults.values()), f"failed ALF correctness: {faults}")
+    return dict(kernel=k.sha(dest / "check.out"), production=k.sha(dest / "production/runs.jsonl"))
+
+
+def calibration(d, a, dest, watch):
+    for cell in d["calibration"]:
+        prod.acquire(a, cell, dest / cell["id"], a.layout, execute_alf(watch, "calibration"))
+        _, _, errors = prod.inspect(a, cell, dest / cell["id"], a.layout, d["exe"], kind="calibration")
+        require(not errors, str(errors))
+    for c in d["cells"]:
+        if (c["size"], c["kind"], c["mode"]) == ("L4", "uni", "e2e"):
+            path = dest / str(c["width"])
+            path.mkdir()
+            row = process(watch, kernel_cmd(a, dest, c, 1), path, "calibration", 900)
+            write(path / "record.json", row)
+            require(row["rc"] == 0, "failed calibration")
+
+
+def all_ids(d):
+    return [c["id"] for c in d["cells"] + d["production"]]
+
+
+def repeats(d, first):
+    """Read only the ordered cell boundaries, stop and load, before looking at any times or outcomes."""
+    windows = k.jsonl(first / "windows.jsonl")
+    samples = k.jsonl(first / "monitor.jsonl")
+    stop = k.jsonl(first / "stops.jsonl")
+    ids = all_ids(d)
+    require([w["id"] for w in windows] == ids[:len(windows)], "wrong first attempt order")
+    require(len(stop) <= 1 and (len(windows) == len(ids) or stop), "missing first attempt")
+    return [w["id"] for w in windows if k.busy(samples, w["start_ns"], w["end_ns"]) or w["partial"]] + ids[len(windows):]
+
+
+def measure(d, a, dest, watch, selected, attempt):
+    with (dest / "windows.jsonl").open("x") as windows, (dest / "runs.jsonl").open("x") as log:
+        for i, cell in enumerate(c for c in d["cells"] + d["production"] if c["id"] in selected):
+            watch.before()
+            start = time.time_ns()
+            partial = False
+            try:
+                if "mode" in cell:
+                    path = dest / "runs" / str(i)
+                    path.mkdir(parents=True)
+                    r = process(watch, kernel_cmd(a, dest, cell), path, "timed", 900, "out", "err")
+                    row = dict(cell=cell["id"], attempt=attempt, exe_sha256=r["binary"], rc=r["rc"],
+                               argv=r["argv"], start_ns=r["start_ns"], end_ns=r["end_ns"],
+                               out=f"runs/{i}/out", err=f"runs/{i}/err")
+                    print(json.dumps(row), file=log, flush=True)
+                else:
+                    prod.acquire(a, cell, dest / cell["id"], a.layout, execute_alf(watch, "timed"))
+            except Busy:
+                partial = True
+                raise
+            finally:
+                end = time.time_ns()
+                print(json.dumps(dict(id=cell["id"], start_ns=start, end_ns=end, partial=partial)),
+                      file=windows, flush=True)
+            watch.after(start, end)
+
+
+def session_record(d, digest, stage):
+    keys = ("commit", "binary", "exe", "probe", "demand", "tools", "sources", "flags", "data",
+            "require_offload", "env", "host", "uname", "lscpu", "compiler", "ctest", "python", "ranks", "cpu")
+    return dict({key: d[key] for key in keys}, gpu=d.get("gpu"), nsys=d.get("nsys"),
+                declared=digest, stage=stage, attempt={"run": 1, "repeat": 2}.get(stage, 0))
+
+
+def require_idle(samples, start, end):
+    reason = k.busy(samples, start, end)
+    require(not reason, f"invalid prerequisite load record: {reason}")
+
+
+def validate_session(root, d, digest, stage):
+    dest = root / stage
+    marker = lock_dir(root, d) / f"b15-{digest}-{stage}"
+    require(read(marker) == str(dest) and dest.resolve() == dest, "wrong or missing attempt marker")
+    row = read(dest / "session.json")
+    for key, value in session_record(d, digest, stage).items():
+        require(row.get(key) == value, f"{stage}: wrong {key}")
+    require(row["check"] == ("pending" if stage == "correctness" else "passed") and
+            (dest / "finished.json").is_file(), "no passed check or unfinished session")
+    finished = read(dest / "finished.json")
+    require(row["started"] <= finished["begin"] < finished["end"], "bad session timestamps")
+    if d["data"] and stage in ("correctness", "calibrate"):
+        require_idle(k.jsonl(dest / "monitor.jsonl"), finished["begin"], finished["end"])
+    require(not (dest / "stops.jsonl").exists() or stage in ("run", "repeat"), "stopped prerequisite")
+    if stage != "correctness":
+        gate = root / "correctness/passed.json"
+        require(row["gate"] == k.sha(gate) and read(gate)["end"] < row["started"], "wrong or late correctness record")
+    return row
+
+
+def verify_gate(root, d, digest, a):
+    dest = root / "correctness"
+    validate_session(root, d, digest, "correctness")
+    proof = read(dest / "passed.json")
+    require(proof == dict(session_record(d, digest, "correctness"), check="passed",
+                          end=read(dest / "finished.json")["end"], evidence=check_control(d, a, dest)),
+            "wrong correctness record, binary, commit or offload")
+
+
+def session(root, d, digest, a, stage):
+    folder = lock_dir(root, d)
+    dest = root / stage
+    with (folder / "gpu.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if d["data"]:
+            # Do not consume an attempt when the machine is already in use.
+            require(monitor.foreign_gpu(os.getsid(0)) == [], "GPU busy or unreadable")
+            before, _ = monitor.reading(os.getsid(0))
+            then = time.monotonic()
+            time.sleep(1)
+            after, _ = monitor.reading(os.getsid(0))
+            require(100*(after-before) / os.sysconf("SC_CLK_TCK") / (time.monotonic()-then) < k.CPU_LIMIT,
+                    "foreign CPU load before session")
+        gate = None
+        if stage != "correctness":
+            verify_gate(root, d, digest, a)
+            gate = k.sha(root / "correctness/passed.json")
+        if stage in ("run", "repeat", "profile"):
+            validate_session(root, d, digest, "calibrate")
+        selected = all_ids(d)
+        if stage in ("repeat", "profile"):
+            validate_session(root, d, digest, "run")
+            selected = repeats(d, root / "run")
+            if stage == "repeat":
+                require(selected, "no repeat allowed")
+            elif selected:
+                validate_session(root, d, digest, "repeat")
+        claim(folder, digest, stage, dest)
+        dest.mkdir()
+        record = session_record(d, digest, stage)
+        write(dest / "session.json", dict(record, check="passed" if gate else "pending", gate=gate,
+                                          started=time.time_ns(), argv=sys.argv, selected=selected,
+                                          users=subprocess.run(["who"], capture_output=True, timeout=10,
+                                                               text=True).stdout if d["data"] else None))
+        require(k.write_schedules(dest / "schedules") == d["schedules"], "wrong schedules")
+        with Watch(dest / "monitor.jsonl", d) as watch:
+            begin = time.time_ns()
+            try:
+                watch.before()
+                begin = time.time_ns()
+                if stage == "correctness":
+                    control(d, a, dest, watch)
+                elif stage == "calibrate":
+                    calibration(d, a, dest, watch)
+                elif stage in ("run", "repeat"):
+                    measure(d, a, dest, watch, selected, record["attempt"])
+                else:
+                    profiles(root, d, a, dest, watch, selected)
+            except Busy as exc:
+                write(dest / "stops.jsonl", dict(ns=time.time_ns(), stop=str(exc)))
+            finally:
+                end = time.time_ns()
+                watch.update(end)
+        stopped = (dest / "stops.jsonl").exists()
+        write(dest / "finished.json", dict(begin=begin, end=end, stopped=stopped))
+        if d["data"] and stage in ("correctness", "calibrate") and not stopped:
+            require_idle(k.jsonl(dest / "monitor.jsonl"), begin, end)
+        if stage == "correctness" and not stopped:
+            write(dest / "passed.json", dict(record, check="passed", end=end, evidence=check_control(d, a, dest)))
+        if stage == "run":
+            print(f"Cells requiring one repeat: {len(repeats(d, dest))}")
+        return 3 if stopped else 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("stage", choices=("declare", *STAGES, "analyze"))
+    ap.add_argument("root", type=Path)
+    ap.add_argument("digest", nargs="?")
+    ap.add_argument("--commit")
+    ap.add_argument("--flags")
+    ap.add_argument("--cpu", type=int)
+    ap.add_argument("--rehearsal", action="store_true")
+    a = ap.parse_args(argv)
+    root = a.root.resolve()
+    try:
+        if a.stage == "declare":
+            declare(root, a)
+            return 0
+        d = listing(root, a.digest)
+        args = arguments(d)
+        args.layout = SimpleNamespace(**d["layout"])
+        if a.stage == "analyze":
+            return final(root, d, a.digest, args)
+        return session(root, d, a.digest, args, a.stage)
+    except (*prod.ERRORS, subprocess.SubprocessError, Busy) as exc:
+        print(f"B15 refused: {exc}", file=sys.stderr)
+        return 4
+
+
+def production_attempt(d, a, dest, cell, partial=False):
+    return prod.inspect(a, cell, dest / cell["id"], a.layout, d["exe"], partial=partial)
+
+
+def production_specs(cell, kind, failures):
+    if kind == "diagnostic":
+        return [s for s in cell["order"] if s["diagnostic"] and
+                any(f"{s['gen']}-{r}-1" in failures for r in range(4))]
+    return [s for s in cell["order"] if s["key"][2:4] == "0-"]
+
+
+def profile_production(d, a, dest, cell, source, acquire):
+    rows, runs, failures = production_attempt(d, a, source, cell)
+    warm = {g: runs[g+"-warm"] for g in "FP" if g+"-warm" in runs}
+    for g in "FP":
+        for rep in range(4):
+            key = f"{g}-{rep}-1"
+            host = runs.get(f"{g}-{rep}-host")
+            if key in runs and host:
+                try:
+                    prod.science.ref.match_states(runs[key].states, host.states)
+                    if g+"-null" in runs:
+                        prod.science.compare(runs[key], host, prod.science.tolerance(host, runs[g+"-null"]))
+                except prod.ERRORS as exc:
+                    failures[key] = str(exc)
+    details = {}
+    faults = {r: [] for r in prod.ROUTES}
+    for kind in ("trace", "memory", "diagnostic"):
+        specs = production_specs(cell, kind, failures)
+        if not specs:
+            continue
+        path = dest / (cell["id"] + "-" + kind)
+        if acquire:
+            prod.acquire(a, cell, path, a.layout, execute_alf(acquire, kind), specs, warm)
+            continue
+        try:
+            records, results, errors = prod.inspect(a, cell, path, a.layout, d["exe"], specs, warm, kind=kind)
+        except prod.ERRORS as exc:
+            details[kind] = dict(error=str(exc))
+            if kind != "diagnostic":
+                for route in faults:
+                    faults[route].append(f"{kind}: {exc}")
+            continue
+        for spec, row in zip(specs, records):
+            key, route = spec["key"], spec["route"]
+            folder = path / key
+            info = details[kind+"/"+key] = dict(data=False)
+            try:
+                require(key not in errors, errors.get(key))
+                expected = runs[spec["gen"]+"-0-"+route]
+                if kind != "diagnostic":
+                    prod.science.compare(results[key], expected, 0.)
+                if kind == "diagnostic":
+                    host = runs[spec["gen"]+"-0-host"]
+                    info["scaled"] = prod.science.compare(results[key], host, prod.science.tolerance(
+                        host, runs[spec["gen"]+"-null"]))
+                elif not d["data"]:
+                    info["capability"] = "host rehearsal, no device evidence"
+                elif kind == "memory":
+                    info["peak_MiB"] = rng_profile.peak(k.jsonl(folder / "memory.jsonl"), row["pid"]) \
+                        if route != "host" else "GPU disabled"
+                else:
+                    info["trace"] = rng_profile.trace(folder / "trace.sqlite", int(route) if route != "host" else 1,
+                                                      row["demand"]["launches"], active=route != "host")
+            except prod.ERRORS as exc:
+                info["error"] = str(exc)
+                if kind != "diagnostic":
+                    faults[route].append(f"{kind}/{key}: {exc}")
+    return details, faults
+
+
+def profile_kernel(d, a, dest, cell, i, acquire):
+    if cell["target"] != "device":
+        return {}
+    info = {}
+    cmd = kernel_cmd(a, dest, cell, 1)
+    for kind in ("trace", "memory"):
+        path = dest / f"{kind}-{i}"
+        if acquire:
+            path.mkdir()
+            row = process(acquire, cmd, path, kind, 43200)
+            write(path / "record.json", row)
+            continue
+        row = read(path / "record.json")
+        require(row["argv"] == cmd and row["binary"] == d["binary"] and row["rc"] == 0 and row["kind"] == kind
+                and row["command"] == rng_profile.command(cmd, kind, d["data"], d["cpu"]),
+                "wrong profile executable, arguments or exit")
+        faults, _ = k.process_faults(cell, k.read_stdout((path / "stdout").read_text()), d["require_offload"], reps=1)
+        require(not faults, str(faults))
+        if not d["data"]:
+            info[kind] = "host rehearsal, no device evidence"
+        elif kind == "memory":
+            info["peak_MiB"] = rng_profile.peak(k.jsonl(path / "memory.jsonl"), row["pid"])
+        else:
+            groups = cell["counts"]["P"]["groups"]
+            kernel = {"raw": "raw_words", "uniform": "conversion"}.get(cell["mode"])
+            info[kind] = rng_profile.trace(path / "trace.sqlite", cell["width"],
+                                           groups if cell["mode"] == "e2e" else 0, kernel, groups)
+    return info
+
+
+def profiles(root, d, a, dest, watch, selected):
+    for i, cell in enumerate(d["cells"]):
+        profile_kernel(d, a, dest, cell, i, watch)
+    for cell in d["production"]:
+        source = root / ("repeat" if cell["id"] in selected else "run")
+        try:
+            profile_production(d, a, dest, cell, source, watch)
+        except prod.ERRORS as exc:
+            write(dest / (cell["id"]+"-error.json"), str(exc))
+
+
+def load_windows(dest, selected):
+    windows = k.jsonl(dest / "windows.jsonl")
+    samples = k.jsonl(dest / "monitor.jsonl")
+    stop = k.jsonl(dest / "stops.jsonl")
+    end = read(dest / "finished.json")
+    start = read(dest / "session.json")["started"]
+    require(end["stopped"] == bool(stop) and len(stop) <= 1, "wrong stop record")
+    require(samples and all(x["ns"] < y["ns"] for x, y in zip(samples, samples[1:])), "bad monitor order")
+    require([w["id"] for w in windows] == (selected[:len(windows)] if stop else selected), "wrong or missing cells")
+    result = {}
+    for i, cid in enumerate(selected):
+        if i >= len(windows):
+            result[cid] = dict(load="stopped before launch", missing=True)
+            continue
+        w = windows[i]
+        require(start <= w["start_ns"] < w["end_ns"] <= end["end"], "misordered cell window")
+        start = w["end_ns"]
+        require(not w["partial"] or (stop and i == len(windows)-1), "unexplained partial cell")
+        result[cid] = dict(w, load=k.busy(samples, w["start_ns"], w["end_ns"]) or
+                           ("stopped during cell" if w["partial"] else None))
+    return result
+
+
+def verify_inventory(root, d, digest, a):
+    verify_gate(root, d, digest, a)
+    selected = repeats(d, root / "run")
+    expected = [s for s in STAGES if s != "repeat" or selected]
+    markers = {x.name for x in lock_dir(root, d).glob(f"b15-{digest}-*")}
+    require(markers == {f"b15-{digest}-{s}" for s in expected}, "missing, extra or repeated session marker")
+    require({x.name for x in root.iterdir() if x.is_dir()} == set(expected + ["schedules"]),
+            "missing, extra or repeated session directory")
+    sessions = set(root.rglob("session*.json"))
+    require(sessions == {root / stage / "session.json" for stage in expected}, "wrong session inventory")
+    last = 0
+    for stage in expected:
+        row = validate_session(root, d, digest, stage)
+        require(row["started"] >= last, "sessions out of order")
+        last = read(root / stage / "finished.json")["end"]
+        require(row["selected"] == (selected if stage in ("repeat", "profile") else all_ids(d)),
+                "wrong repeat list")
+        for name, value in d["schedules"].items():
+            require(k.sha(root / stage / "schedules" / name) == value, "wrong schedule")
+    return selected
+
+
+def attempts(root, d, selected, a):
+    attempts = {}
+    for stage in (["run", "repeat"] if selected else ["run"]):
+        dest = root / stage
+        windows = load_windows(dest, selected if stage == "repeat" else all_ids(d))
+        ks = [c for c in d["cells"] if c["id"] in windows and not windows[c["id"]].get("missing")
+              and not windows[c["id"]]["partial"]]
+        rows = k.jsonl(dest / "runs.jsonl")
+        allowed = {"runs", "schedules"} | {cid for cid, w in windows.items() if not w.get("missing")}
+        require(all(p.name in allowed for p in dest.iterdir() if p.is_dir()), "undeclared attempt directory")
+        require([r["cell"] for r in rows] == [c["id"] for c in ks], "missing, extra or repeated kernel row")
+        for i, (r, cell) in enumerate(zip(rows, ks)):
+            w = windows[r["cell"]]
+            require(r["argv"] == kernel_cmd(a, dest, cell) and r["out"] == f"runs/{i}/out" and
+                    r["err"] == f"runs/{i}/err" and (dest / r["err"]).is_file(), "wrong kernel invocation")
+            require(w["start_ns"] <= r["start_ns"] < r["end_ns"] <= w["end_ns"], "wrong kernel window")
+            require((dest / r["out"]).with_name("exit").read_text().strip() == str(r["rc"]), "wrong kernel exit")
+        attempts[stage] = windows
+    return attempts
+
+
+def assess(root, d, digest, a):
+    selected = verify_inventory(root, d, digest, a)
+    windows = attempts(root, d, selected, a)
+    # Kernel and production share attempt markers but use different row schemas.
+    report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if selected else None, windows)
+    for i, cell in enumerate(d["cells"]):
+        entry = report["cells"][cell["id"]]
+        try:
+            entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
+        except prod.ERRORS as exc:
+            entry["reasons"].append(f"profile: {exc}")
+            for key in ("rates", "speed_P_over_F", "verdict", "F", "P"):
+                entry.pop(key, None)
+            entry["status"] = "invalid"
+        if d["data"] and entry["status"] != "valid":
+            for attempt in entry["attempts"]:
+                attempt["unranked_ns"] = {g: dict(median=prod.median(v), low=min(v), high=max(v))
+                                          for g, v in attempt["times_ns"].items() if len(v) == k.PAIRS}
+    report["grouping_effect"] = k.grouping_effect(report["cells"], d)
+    full = dict(section="full simulation", cells={}, data=d["data"], errors=[], repeat_list=selected,
+                accepted_proposals_per_s="unavailable: ALF emits an acceptance ratio only")
+    for cell in d["production"]:
+        cid = cell["id"]
+        history = []
+        bad = {r: [] for r in prod.ROUTES}
+        for stage in windows:
+            if cid not in windows[stage]:
+                continue
+            w = windows[stage][cid]
+            history.append(dict(stage=stage, **w))
+            if w.get("missing"):
+                continue
+            try:
+                records, runs, failures = production_attempt(d, a, root / stage, cell, w["partial"])
+                t = w["start_ns"]
+                for r in records:
+                    require(t <= r["start_ns"] < r["end_ns"] <= w["end_ns"], "bad production order or window")
+                    t = r["end_ns"]
+                faults = prod.comparisons(cell, runs, failures)
+                history[-1].update(records=records, faults=faults)
+                for route in bad:
+                    bad[route].extend(faults[route])
+            except prod.ERRORS as exc:
+                history[-1]["error"] = str(exc)
+                for route in bad:
+                    bad[route].append(str(exc))
+        final_attempt = history[-1]
+        profile, profile_errors = {}, {}
+        try:
+            profile, profile_errors = profile_production(d, a, root / "profile", cell,
+                                                          root / final_attempt["stage"], None)
+        except prod.ERRORS as exc:
+            profile_errors = {r: [f"profile: {exc}"] for r in bad}
+        for route in bad:
+            bad[route].extend(profile_errors[route])
+        valid = [r for r in bad if not bad[r] and not final_attempt["load"] and d["data"]]
+        full.setdefault("attempts", {})[cid] = history
+        full.setdefault("untimed", {})[cid] = profile
+        for route in prod.ROUTES:
+            reasons = list(dict.fromkeys(bad[route]))
+            status = "valid" if route in valid else "invalid" if reasons else "checked"
+            if final_attempt["load"]:
+                reasons.append(final_attempt["load"])
+                status = "missing"
+            elif reasons and all("Q4:" in reason for reason in reasons):
+                status = "unavailable"
+            entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
+            if route == "1":
+                entry["note"] = "individual width 1, #357 fused risk"
+            elif route in ("2", "4"):
+                entry["note"] = f"resident local update-w{route}"
+            if d["data"] and status != "valid":
+                entry["unranked_seconds"] = [prod.unranked(t.get("records", []), route) for t in history]
+            if status == "valid":
+                entry.update(prod.summary(final_attempt["records"], route, valid))
+    telemetry = {}
+    for stage in ("correctness", "calibrate", *windows, "profile"):
+        samples = k.jsonl(root / stage / "monitor.jsonl")
+        require(len(samples) >= 2, f"{stage}: no monitor coverage")
+        periods = [(y["ns"] - x["ns"]) / 1e9 for x, y in zip(samples, samples[1:])]
+        costs = [r["cost_s"] for r in samples]
+        require(all(math.isfinite(v) and v >= 0 for v in costs), f"{stage}: missing monitor cost")
+        telemetry[stage] = dict(samples=len(samples), max_period_s=max(periods), max_query_s=max(costs),
+                                median_query_s=prod.median(costs), median_period_s=prod.median(periods))
+    for table in (report, full):
+        table.update(declaration=digest, commit=d["commit"], monitor=telemetry,
+                     coverage_assumption="independent repetitions, paired ranges include every observation")
+    return report, full
+
+
+def final(root, d, digest, args):
+    with contextlib.redirect_stdout(sys.stderr):
+        tables = assess(root, d, digest, args)
+    for table in tables:
+        print(json.dumps(table, allow_nan=False))
+    return int(any(t["errors"] or any(x["status"] not in ("valid", "checked", "unavailable")
+                                     for x in t["cells"].values()) for t in tables))

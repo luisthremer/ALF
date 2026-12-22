@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+#  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
+"""B15 load log: one JSON line per second. rng_monitor.py <out file> <session id> <mode>
+
+cpu_percent: CPU time of everything outside the session since the last sample, in percent of one core: busy time
+of the machine (/proc/stat) minus the time of the session's processes, their reaped children included. Short
+processes count. So do kernel threads, also those working for our own GPU calls. null in the first sample.
+gpu_pids: foreign GPU compute processes, null if the query failed. A GPU process that starts and ends between two
+queries is not seen. Clocks and memory are recorded every tenth sample, not judged."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+SMI = "nvidia-smi"
+PROC = "/proc"
+PERIOD = 1.0
+
+
+def processes():
+    """pid -> (session id, CPU ticks with reaped children)."""
+    found = {}
+    for name in os.listdir(PROC):
+        if name.isdigit():
+            try:
+                with open(f"{PROC}/{name}/stat") as f:
+                    fields = f.read().rpartition(")")[2].split()
+            except OSError:
+                continue
+            found[int(name)] = (int(fields[3]), sum(int(x) for x in fields[11:15]))
+    return found
+
+
+def machine():
+    """Busy ticks of all CPUs: user nice system irq softirq steal."""
+    with open(f"{PROC}/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:9]]
+    return sum(v) - v[3] - v[4]
+
+
+def reading(session):
+    """(foreign busy ticks, table). The machine is read before and after the processes to cancel the scan time."""
+    before = machine()
+    table = processes()
+    busy = (before + machine()) / 2
+    return busy - sum(t for s, t in table.values() if s == session), table
+
+
+def smi(*args):
+    try:
+        done = subprocess.run([SMI, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def foreign_gpu(session):
+    text = smi("--query-compute-apps=pid", "--format=csv,noheader")
+    if text is None:
+        return None
+    try:
+        pids = [int(x) for x in text.split()]
+    except ValueError:
+        return None
+    table = processes()
+    return [p for p in pids if table.get(p, (None,))[0] != session]
+
+
+def main(out, session, rehearsal):
+    hz = os.sysconf("SC_CLK_TCK")
+    old, then, n = None, None, 0
+    previous = {}
+    with open(out, "x") as log:
+        while True:
+            start = time.monotonic()
+            ticks, table = reading(session)
+            now = time.monotonic()
+            percent = None if old is None else max(0.0, 100.0 * (ticks - old) / hz / (now - then))
+            active = {}
+            if not rehearsal:
+                for pid, (sid, total) in table.items():
+                    if sid != session and pid in previous and total > previous[pid][1]:
+                        active[pid] = 100. * (total-previous[pid][1]) / hz / (now-then)
+            previous = table
+            old, then = ticks, now
+            sample = dict(ns=time.time_ns(), gpu_pids=[] if rehearsal else foreign_gpu(session), cpu_percent=percent,
+                          foreign_percent=active, loadavg=os.getloadavg())
+            if n % 10 == 0 and not rehearsal:
+                sample["gpu"] = smi("--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used",
+                                    "--format=csv,noheader")
+            sample["cost_s"] = time.monotonic() - start
+            print(json.dumps(sample), file=log, flush=True)
+            n += 1
+            time.sleep(max(0.0, PERIOD - (time.monotonic() - start)))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], int(sys.argv[2]), sys.argv[3] == "rehearsal")

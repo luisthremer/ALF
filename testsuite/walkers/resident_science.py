@@ -7,8 +7,10 @@ from a separate process, including for the host null.
 """
 import hashlib
 import math
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -50,6 +52,9 @@ class Result:
     seconds: float
     started_ns: int
     ended_ns: int
+    initial: dict = None
+    published: dict = None
+    progress: tuple = (0, 0, 0, 0, 0)
 
 
 def parameters(repo):
@@ -121,21 +126,49 @@ def verify_settings(info, case, changes):
         require(value(key)[0] == ("T" if changes.get(setting, True) else "F"), f"unexpected {key}")
 
 
-def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edits=None, previous=None,
-             disabled=False, reverse=False, record=False, force=None):
+def run_apart(exe, path, timeout=3600):
+    """Run ALF with standard output and standard error in two files."""
+    with (path / "stdout").open("a") as out, (path / "stderr").open("a") as err:
+        rc = subprocess.run([str(exe)], cwd=path, stdout=out, stderr=err,
+                            env=dict(os.environ, OMP_NUM_THREADS="1"), timeout=timeout).returncode
+    (path / "exit").write_text(f"{rc}\n")
+    return rc
+
+
+def pin_generator(path, generator):
+    """Name the generator in the acceleration file of one run."""
+    accel = path / "accel"
+    text = accel.read_text() if accel.exists() else "&ACCEL\n/\n"
+    head, slash, tail = text.rpartition("/")
+    require(slash == "/" and "rng" not in head, f"{accel}: unexpected acceleration file")
+    accel.write_text(f'{head}rng = "{generator}"\n/{tail}')
+
+
+def prepare_inputs(args, root, case, label, width, ids, edits, disabled, generator, settings=None,
+                   record=False, force=None):
     changes = {**ref.COMMON, **case.edits, **(edits or {})}
     if record or force is not None:
         changes["Debug_file"] = "debug"
-    path = gate.setup(Path(args.repo).resolve(), root, label, width, case, ids=ids, edits=changes, disabled=disabled)
+    path = gate.setup(Path(args.repo).resolve(), root, label, width, case, ids=ids, edits=changes, disabled=disabled,
+                      settings=settings)
     # prepare() has already expanded the generated acceleration comment.
     # Keep the actual parameter files identical across benchmark routes.
     inputs = path / "parameters"
     text = inputs.read_text()
     if text.startswith("! accel: "):
         inputs.write_text(text.partition("\n")[2])
-    if previous:
-        for i in range(len(ids)):
-            shutil.copyfile(previous.path / f"confout_{i}", path / f"confin_{i}")
+    if generator:
+        pin_generator(path, generator)
+    return path, changes
+
+
+def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edits=None, previous=None,
+             disabled=False, reverse=False, record=False, force=None, generator=None, settings=None, execute=None):
+    path, changes = prepare_inputs(args, root, case, label, width, ids, edits, disabled, generator, settings,
+                                   record, force)
+    initial = ref.restart.copy_initial(previous.path, path, len(ids)) if previous else {}
+    if previous and previous.published:
+        require(initial == previous.published, f"{path}: changed restart input before launch")
     if record or force is not None:
         mode = "record" if record else "replay"
         (path / "debug").write_text(f"&DEBUG\nreplay = '{mode}'\n/\n")
@@ -143,18 +176,47 @@ def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edi
         for f in force.glob("replay_decisions*.txt"):
             shutil.copyfile(f, path / f.name)
     exe = Path(args.resident_reverse if reverse else args.exe).resolve()
-    started_ns = time.time_ns()
-    start = time.perf_counter()
-    rc = gate.execute(exe, path, None, 1)
-    elapsed = time.perf_counter() - start
-    ended_ns = time.time_ns()
+    if execute:
+        rc, started_ns, ended_ns, elapsed = execute(exe, path, initial)
+    else:
+        started_ns = time.time_ns()
+        start = time.perf_counter()
+        rc = run_apart(exe, path) if generator else gate.execute(exe, path, None, 1)
+        elapsed = time.perf_counter() - start
+        ended_ns = time.time_ns()
+    return inspect_run(args, path, layout, case, changes, width, ids, previous, disabled, generator,
+                       initial, rc, started_ns, ended_ns, elapsed, reverse)
+
+
+def inspect_run(args, path, layout, case, changes, width, ids, previous, disabled, generator,
+                initial, rc, started_ns, ended_ns, elapsed, reverse=False):
+    """Recheck the raw outputs independently of the acquisition log."""
+    label = path.name
     bins, sweeps, wrap = (changes[k] for k in ("NBin", "NSweep", "Nwrap"))
     owners = len(ids)
     info, output = gate.outputs(path, rc, case, bins, owners, with_bins=True)
+    if generator:
+        require(re.findall(r"(?m)^\s*RNG requested=(\w+)\s+effective=(\w+)", info) == [(generator, generator)],
+                f"{label}: generator not switched")
+        source = "v2-text" if generator == "philox" else "legacy-text"
+        mode = ("continue", source) if previous else ("fresh", "none")
+        require(re.findall(r"(?m)^\s*RNG mode=(\w+)\s+input=([\w-]+)", info) == [mode],
+                f"{label}: unexpected RNG start or import")
     verify_settings(info, case, changes)
     seeds = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
     require(seeds == (() if previous else ids), f"{label}: wrong restart or seed order {seeds}")
-    states = ref.read_states(path, owners, case, layout)
+    steps = bins * sweeps
+    increments = (bins, bins, steps, steps * (2 * case.slices - 1), steps * changes["Ltau"])
+    base = previous.progress if previous else (0,) * 5
+    progress = tuple(a + b for a, b in zip(base, increments))
+    manifest = path / ref.restart.MANIFEST
+    if generator:
+        require(manifest.exists() == (generator == "philox"), f"{label}: wrong restart format")
+    states = ref.read_states(path, owners, case, layout, progress=progress, seeds=ids)
+    if manifest.exists():
+        published = ref.restart.hashes(path, [manifest.name] + [r[0] for r in ref.restart.inventory(path).values()])
+    else:
+        published = {f"confin_{i}": hashlib.sha256(raw).hexdigest() for i, raw in enumerate(states)}
     rates = [float(x.replace("D", "E")) for x in re.findall(
         r"(?m)^\s*(?:Effective )?Acceptance\s*:\s*(\S+)", info)]
     require(len(rates) == (2 if case.vertices else 0) and all(0 <= x <= 1 for x in rates), f"{label}: bad acceptance {rates}")
@@ -164,7 +226,7 @@ def run_case(args, root, layout, case, label, width, *, ids=ref.SEEDS_BY_ID, edi
         visits = re.findall(r"(?m)^\s*Resident order ([\d ]+)$", (path / "stdout").read_text())
         require([list(map(int, x.split())) for x in visits] == [[2, 3], [0, 1]] * (bins * sweeps),
                 f"{label}: order was {visits}")
-    return Result(path, info, states, output, rates, elapsed, started_ns, ended_ns)
+    return Result(path, info, states, output, rates, elapsed, started_ns, ended_ns, initial, published, progress)
 
 
 def expect_failure(label, check):
