@@ -125,7 +125,9 @@ h5mini.tool('reshape', d / faulty / 'data.h5', 'Ener_scal/sign', e[0] + 1, *e[1:
 before = checkpoints(d), (d / faulty / 'data.h5').read_bytes()
 rc, out = run(d)
 why = [] if rc not in (0, None) and 'different numbers of bins' in out else [f'rc={rc}: {out[-300:]}']
-for word in (f'Ener_scal/sign: {e[0] + 1} bins, cut to {e[0]}', f'Ener_scal/obser: {e[0]} bins'):
+# The number for the observables written before it, and how to see theirs.
+for word in (f'Ener_scal/sign: {e[0] + 1} bins, cut to {e[0]}', f'Ener_scal/obser: {e[0]} bins',
+             f'cut those that hold {e[0] + 1} bins to {e[0]}', 'h5ls -r'):
     if word not in out: why.append(f'message without "{word}": {out[-600:]}')
 if (checkpoints(d), (d / faulty / 'data.h5').read_bytes()) != before: why.append('files changed')
 report('continuation with unequal bins', why)
