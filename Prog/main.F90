@@ -116,9 +116,8 @@ Program Main
   Use Hamiltonian_main, only: ham, Group_Comm
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
-  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack, Langevin_history_prepare, Langevin_history_commit, &
-       &                       Langevin_history_invalidate
-  Use program_variant_mod, only: parallel_params_enabled
+  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
+  Use langevin_step_mod, only: Step_record_begin, Step_record_checkpoint
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
@@ -133,7 +132,7 @@ Program Main
   ! N_walkers independent Markov chains per process (one by default), advanced in walker groups
   Type (qmc_walker_t), allocatable :: walkers(:)
   Integer :: NBC, NSW, iw, ig, NBin_eff
-  Logical :: prog_truncation, history_per_bin
+  Logical :: prog_truncation
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
   ! Parameters, model, fields, observables, update schemes
@@ -152,10 +151,9 @@ Program Main
   ! Acceptance and precision statistics start with the first bin
   Call Control_init(Group_Comm,walkers%report)
 
-  ! The Langevin step history goes out with every checkpoint. PARALLEL_PARAMS groups do not reach the
-  ! checkpoints equally often, so there it is written at the end only and removed before the first
-  ! checkpoint. Otherwise every rank reads the same &VAR_QMC and takes the CPU_MAX decision together.
-  history_per_bin = get_Langevin() .and. .not. parallel_params_enabled
+  ! Each Langevin walker keeps the step of its input and of its last checkpoint beside them (#373).
+  ! Continuous updates run with one walker per process.
+  If (get_Langevin()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
 
   DO NBC = 1, get_NBin()
      ! New bin: observables to zero (G is on time slice 0)
@@ -207,9 +205,6 @@ Program Main
      Call Tempering_print()
 
      ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
-     ! Continuous updates run with one walker per process
-     If (history_per_bin) Call Langevin_history_prepare(walkers(1)%Langevin_HMC%get_Delta_t_running())
-     If (NBC == 1 .and. get_Langevin() .and. .not. history_per_bin) Call Langevin_history_invalidate()
      Do iw = 1, size(walkers)
         Call Walker_assert_ready(walkers(iw))
         If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
@@ -217,7 +212,7 @@ Program Main
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
         Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
      Enddo
-     If (history_per_bin) Call Langevin_history_commit()
+     If (get_Langevin()) Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
 
      ! CPU_MAX: stop before a bin that would not finish in time
      call system_clock(count_bin_end)

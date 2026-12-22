@@ -1149,6 +1149,33 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS)")
   endif()
 endif()
 
+# #373: the Langevin step record and every state an interrupted run can leave. PARALLEL_PARAMS builds run the
+# cases with Langevin in one, the other or both parameter sets on 2 and 4 ranks.
+if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND
+   ("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS" OR NOT "${FLAG_LIST}" MATCHES "-DTEMPERING"))
+  find_program(PYTHON_EXECUTABLE_373S NAMES python3)
+  set(args_373s "")
+  if("${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)")
+    find_program(MPIEXEC_373S NAMES mpiexec mpirun)
+    set(flags_373s "-n")
+    execute_process(COMMAND ${MPIEXEC_373S} --version OUTPUT_VARIABLE mpi_version_373s ERROR_QUIET)
+    if("${mpi_version_373s}" MATCHES "Open MPI|OpenRTE")
+      set(flags_373s "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_373s --mpiexec ${MPIEXEC_373S} "--mpiexec-flags=${flags_373s}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+    list(APPEND args_373s --sets)
+  endif()
+  if(PYTHON_EXECUTABLE_373S AND (MPIEXEC_373S OR NOT "${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)"))
+    add_test(NAME restart-steps COMMAND ${PYTHON_EXECUTABLE_373S} ${CMAKE_CURRENT_SOURCE_DIR}/restart_steps.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh ${args_373s})
+    set_tests_properties(restart-steps PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart steps" TIMEOUT 900
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+  endif()
+endif()
+
 # #373: Restart_import_configuration starts a new run from stored fields: same bytes as a fresh run from that
 # configuration and those seeds, refusals that change nothing, and the workflows that need it.
 if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_GPU|PARALLEL_PARAMS|TEMPERING)")

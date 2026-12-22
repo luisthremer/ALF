@@ -115,6 +115,9 @@ def import_cases(probe):
                        ('rng/position', -1), ('rng/p', 5)):
         neither(probe.fixture(dict(example(0), **{key: value})))
     neither(probe.fixture(dict(example(0), restart_cache=[float('nan'), 1.0])))
+    # A Fortran state carries no owner key: the record's owner is the only check.
+    for key in ('walker_id', 'parameter_group'):
+        neither(probe.fixture(dict(native, **{key: 1})))
     for bad in ({'rng/word_bits': 64}, {'rng/word_count': 1025, 'rng/words': [0] * 1025},
                 {'rng/word_count': 0, 'rng/words': []}):
         neither(probe.fixture(dict(native, **bad)))

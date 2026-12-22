@@ -146,6 +146,10 @@ If \texttt{ALF\_SHM\_CHUNK\_SIZE\_GB} is not defined or set to values smaller th
 
 To restart the code using the configuration from a previous simulation as a starting point, first run the script \texttt{out\_to\_in.sh}, which copies outputted field configurations into input files, before calling the ALF executable.   This file is located in the  directory \path{$ALF_DIR/Scripts_and_Parameters_files/Start/}
 
+A run with \texttt{Langevin = .true.} also needs the adaptive time step that belongs to the configuration. It is taken from \path{Langevin_step_<n>}, which every walker writes beside \path{confout_<n>} at every checkpoint, or else from \path{Langevin_time_steps}, written at the end of a run.
+
+To start a new run from stored configurations only, for example to switch the update scheme after a warm-up, set \texttt{Restart\_import\_configuration = .true.} in the namelist \texttt{VAR\_QMC} and run \texttt{out\_to\_in.sh}. The random numbers then come from the file \path{seeds}; generator state, forces, Langevin steps and counters are not read. The import is refused if the run directory, with tempering each \path{Temp_<n>} folder, already holds measurement output: \path{data.h5} or a file whose name ends in \texttt{\_scal}, \texttt{\_eq} or \texttt{\_tau}. Set the parameter back to \texttt{.false.} before the next run.
+
 Notice that, when compiled with DHF5 the code checks whether the parameters stored in existing data files have the same values as those in the parameter file and exit with an error when they do not.
 
 %

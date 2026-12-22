@@ -11,23 +11,25 @@ A continuation no longer needs the `seeds` file. A model that draws random numbe
 `Hamiltonian_set_nsigma` gets the same numbers as before from `seeds`; without that file it gets a
 fixed stream and ALF prints a warning.
 
-Continuing a Langevin run now requires its `Langevin_time_steps` file with exactly one finite
-positive step per MPI rank. Without it the run was started with the step from `parameters` and
-was therefore not an exact continuation; it is now refused. The file is now replaced together
-with the checkpoints of every bin (at the end of the run only, as before, with PARALLEL_PARAMS,
-where it is removed before the first checkpoint), so a killed run leaves matching checkpoints and steps or no
-steps file.
+Continuing a Langevin run needs the adaptive step that belongs to `confin_<n>`. Without one the run was
+started with the step from `parameters` and was therefore not an exact continuation; it is now refused.
+`Langevin_time_steps` is written as before, at the normal end of a run. In addition every Langevin walker
+keeps a small file `Langevin_step_<n>` beside `confout_<n>`, updated with every checkpoint, so that a killed
+run can be started again from its old `confin_<n>` or from its last `confout_<n>`. A record takes
+precedence over `Langevin_time_steps`. If it belongs to neither file the run is refused: import the
+configuration, or remove a record that does not belong to this run (also needed after an older ALF, which
+ignores records, ran in the folder). Without a record `Langevin_time_steps` is used; it is read strictly:
+exactly one finite positive value per MPI rank, no blank lines, second tokens or trailing commas.
 
-The file is read strictly: a blank line before a value, a second token or a trailing comma on a
-line, lines beyond the number of ranks, and values that are zero, negative or not finite are refused.
+A warm-up with another update scheme (sequential, HMC or MALA) and the killed first run of an older ALF
+leave no step. Use the configuration-only import for them; do not write the files by hand. A later run of
+an older ALF that was killed leaves the `Langevin_time_steps` of the run before, which ALF cannot detect
+without a record: do not rely on such a continuation being exact, import instead.
 
-Two cases have no `Langevin_time_steps` and are refused: switching to Langevin from a warm-up with
-another update scheme (sequential, HMC or MALA), and a directory left by the first run of an older
-ALF that was killed. Use the configuration-only import (`Restart_import_configuration`, #373) for
-both once it is available; do not write the file by hand.
-
-A later run of an older ALF that was killed leaves the step file of the run before. ALF cannot
-detect that. Do not rely on such a continuation being exact: delete the file and import.
+`Restart_import_configuration = .true.` in `&VAR_QMC` starts a new run from the stored configurations only:
+random numbers from `seeds`, no saved generator state, forces, steps or counters. It is refused if a
+parameter-set folder already holds measurement output (`data.h5` or a file ending in `_scal`, `_eq` or
+`_tau`). Set it back to `.false.` afterwards.
 
 ### 2026-12-22 Checked HDF5 checkpoints (#372, #265)
 

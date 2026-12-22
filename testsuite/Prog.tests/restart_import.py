@@ -139,6 +139,8 @@ def results(d):
             h = h5py.File(p); items = []
             h.visititems(lambda n, o: items.append((n, o[()].tobytes())) if isinstance(o, h5py.Dataset) else None)
             out[p.name] = items; h.close()
+        elif p.name.startswith('Langevin_step_'):     # the start line names the input, which differs by design
+            out[p.name] = [l for l in p.read_text().splitlines() if not l.startswith('start ')]
         else:
             out[p.name] = p.read_bytes()
     return out
@@ -153,6 +155,8 @@ def equality(name, kind, variant):
     got = import_folder(name, kind, variant)
     if kind != 'discrete':
         (got / 'Langevin_time_steps').write_text('7.7\n' * NP)      # left over: must be neither read nor kept
+        for i in range(NP if kind == 'langevin' else 0):              # a record is ignored as well
+            (got / f'Langevin_step_{i}').write_text('junk\n')
     for d in (ref, got):
         rc, out = run(d)
         if rc != 0: return [f'{d.name}: rc={rc} ' + ' | '.join(out.strip().splitlines()[-6:])]

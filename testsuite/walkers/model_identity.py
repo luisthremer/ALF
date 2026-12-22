@@ -96,8 +96,19 @@ for name, value in [('NSweep', '3'), ('NBin', '2'), ('CPU_MAX', '1.0'), ('Ltau',
                     ('N_walkers', '2'), ('Unstable_threshold', '5.0')]:
     if identity(base_set | q(name, value)) != base: bad.append(f'{name}={value} changes the identity')
 for name, value in [('Nwrap', '5'), ('Sequential', '.F.'), ('Propose_S0', '.T.'), ('Global_tau_moves', '.T.'),
-                    ('Global_moves', '.T.'), ('N_Global', '2'), ('Amplitude', '0.5d0')]:
+                    ('Global_moves', '.T.')]:
     if identity(base_set | q(name, value)) == base: bad.append(f'{name}={value} does not change the identity')
+# Settings of update schemes that are not active (discrete fields of type 2, sequential only).
+for name, value in [('N_Global', '2'), ('N_Global_tau', '3'), ('Amplitude', '0.5d0'), ('Delta_t_Langevin_HMC', '0.05'),
+                    ('Max_Force', '1.5'), ('Leapfrog_Steps', '7'), ('N_HMC_sweeps', '3'), ('N_Global_MALA_sweeps', '3'),
+                    ('Delta_t_MALA_global', '0.05'), ('Max_Force_MALA_global', '1.5'), ('Delta_t_MALA_sequential', '0.05'),
+                    ('Max_Force_MALA_sequential', '1.5'), ('N_Global_tau_MALA', '3'), ('Delta_t_MALA_global_tau', '0.05'),
+                    ('Max_Force_MALA_global_tau', '1.5')]:
+    if identity(base_set | q(name, value)) != base: bad.append(f'{name}={value} is unused but changes the identity')
+# The same settings once their scheme is on.
+for switch, name, value in [('Global_moves', 'N_Global', '2'), ('Global_tau_moves', 'N_Global_tau', '3')]:
+    on = base_set | q(switch, '.T.')
+    if identity(on | q(name, value)) == identity(on): bad.append(f'{switch}: {name}={value} does not change the identity')
 window = base_set | q('Global_tau_moves', '.T.')
 if identity(window | q('Nt_sequential_end', '2')) == identity(window): bad.append('Nt_sequential_end is ignored')
 cont = base_set | {('VAR_Hubbard', 'Continuous'): '.T.', ('VAR_QMC', 'Sequential'): '.F.'}
@@ -105,11 +116,25 @@ for scheme in ('Langevin', 'HMC'):
     one = cont | q(scheme, '.T.')
     base = identity(one)
     if base.startswith('RUN'): bad.append(f'{scheme}: {base}'); continue
-    for name, value in [('Ltau', '0'), ('Max_Force', '1.5'), ('Delta_t_Langevin_HMC', '0.05')]:
+    used = [('Ltau', '0'), ('Delta_t_Langevin_HMC', '0.05')]
+    used += [('Max_Force', '1.5')] if scheme == 'Langevin' else [('Leapfrog_Steps', '7'), ('N_HMC_sweeps', '3')]
+    unused = [('Leapfrog_Steps', '7'), ('Amplitude', '0.5d0')] if scheme == 'Langevin' else [('Amplitude', '0.5d0')]
+    for name, value in unused:
+        if identity(one | q(name, value)) != base: bad.append(f'{scheme}: {name}={value} is unused but changes the identity')
+    for name, value in used:
         if identity(one | q(name, value)) == base: bad.append(f'{scheme}: {name}={value} does not change the identity')
     if identity(one | q('NBin', '2')) != base: bad.append(f'{scheme}: NBin changes the identity')
 ops = lambda s: [l for l in identity(s).splitlines() if l.startswith('ops=')]
 if ops(base_set) == ops(base_set | {('VAR_Hubbard', 'ham_T'): '0.5d0'}): bad.append('the digest ignores the hopping')
+if ops(base_set) == ops(base_set | {('VAR_Hubbard', 'ham_U'): '2.d0'}): bad.append('the digest ignores the couplings of Op_V')
+# Same operators, another trial wave function: only Hubbard_Plain_Vanilla takes N_part.
+proj = dict(small) | {('VAR_ham_name', 'ham_name'): '"Hubbard_Plain_Vanilla"', ('VAR_Hubbard_Plain_Vanilla', 'Projector'): '.T.',
+                      ('VAR_Hubbard_Plain_Vanilla', 'Theta'): '1.d0'}
+parts = [ops(proj | {('VAR_Hubbard_Plain_Vanilla', 'N_part'): n}) for n in ('6', '8')]
+if not all(parts) or parts[0] == parts[1]: bad.append('the digest ignores the trial wave functions')
+# Amplitude moves the fields of type 3 in the sequential update.
+field3 = base_set | {('VAR_Hubbard', 'Continuous'): '.T.'}
+if identity(field3 | q('Amplitude', '0.5d0')) == identity(field3): bad.append('Amplitude is ignored for type 3 fields')
 
 print(count, 'runs')
 if bad:

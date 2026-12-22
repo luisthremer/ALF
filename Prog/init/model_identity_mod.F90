@@ -37,7 +37,7 @@ Module model_identity_mod
   Use identity_text_mod, only: Identity_add
   Use fs_mod, only: Digest_start, Digest_add
   Use Hamiltonian_main, only: ham, Op_V, Op_T, WF_L, WF_R, Calc_Fl, Ndim, N_FL, N_SUN, Ltrot, Thtrot, Projector, Symm
-  Use program_variant_mod, only: tempering_enabled
+  Use program_variant_mod, only: tempering_enabled, parallel_params_enabled
   Use QMC_runtime_var, only: get_Nwrap, get_Ltau, get_sequential, get_Propose_S0, get_Global_moves, get_N_Global, &
        & get_Global_tau_moves, get_N_Global_tau, get_Nt_sequential_start, get_Nt_sequential_end, get_Langevin, &
        & get_HMC, get_Leapfrog_steps, get_N_HMC_sweeps, get_Delta_t_Langevin_HMC, get_Max_Force, get_Amplitude, &
@@ -73,34 +73,10 @@ Contains
        Call Identity_add(text,'calc_fl',Calc_Fl(i))
     Enddo
 
-    Call Identity_add(text,'q:nwrap',get_Nwrap())
-    Call Identity_add(text,'q:sequential',get_sequential())
-    Call Identity_add(text,'q:propose_s0',get_Propose_S0())
-    Call Identity_add(text,'q:global_moves',get_Global_moves())
-    Call Identity_add(text,'q:n_global',get_N_Global())
-    Call Identity_add(text,'q:global_tau_moves',get_Global_tau_moves())
-    Call Identity_add(text,'q:n_global_tau',get_N_Global_tau())
-    Call Identity_add(text,'q:nt_sequential',[get_Nt_sequential_start(), get_Nt_sequential_end()])
-    Call Identity_add(text,'q:amplitude',get_Amplitude())
-    Call Identity_add(text,'q:langevin',get_Langevin())
-    Call Identity_add(text,'q:hmc',get_HMC())
-    Call Identity_add(text,'q:leapfrog_steps',get_Leapfrog_steps())
-    Call Identity_add(text,'q:n_hmc_sweeps',get_N_HMC_sweeps())
-    Call Identity_add(text,'q:delta_t_langevin_hmc',get_Delta_t_Langevin_HMC())
-    Call Identity_add(text,'q:max_force',get_Max_Force())
-    Call Identity_add(text,'q:global_mala_moves',get_Global_MALA_moves())
-    Call Identity_add(text,'q:sequential_mala',get_Sequential_MALA())
-    Call Identity_add(text,'q:global_tau_mala_moves',get_Global_tau_MALA_moves())
-    Call Identity_add(text,'q:n_global_mala_sweeps',get_N_Global_MALA_sweeps())
-    Call Identity_add(text,'q:n_global_tau_mala',get_N_Global_tau_MALA())
-    Call Identity_add(text,'q:max_force_mala',[get_MAX_Force_MALA_global(), get_Max_Force_MALA_global_tau(), &
-         & get_Max_Force_MALA_sequential()])
-    Call Identity_add(text,'q:delta_t_mala',[get_Delta_t_MALA_global(), get_Delta_t_MALA_global_tau(), &
-         & get_Delta_t_MALA_sequential()])
-    ! Continuous-field updates take their forces from the time-displaced pass if Ltau = 1.
-    If (get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves() .or. get_Sequential_MALA() &
-         & .or. get_Global_tau_MALA_moves()) Call Identity_add(text,'q:ltau',get_Ltau())
+    Call Add_update_settings(text)
     If (tempering_enabled) then
+       ! A PARALLEL_PARAMS build has the same settings but never exchanges configurations.
+       Call Identity_add(text,'t:parallel_params',parallel_params_enabled)
        Call Identity_add(text,'t:n_exchange_steps',get_N_exchange_steps())
        Call Identity_add(text,'t:n_tempering_frequency',get_N_Tempering_frequency())
        Call Identity_add(text,'t:tempering_calc_det',get_Tempering_calc_det())
@@ -109,6 +85,59 @@ Contains
     Write(hex,'(z16.16)') Operator_digest()
     text = text//'ops='//hex//new_line('a')
   End Subroutine Build_model_id
+
+  !> @brief &VAR_QMC: the switches, and the settings of the update schemes they turn on. Settings of an
+  !> inactive scheme do not move the chain and stay out.
+  Subroutine Add_update_settings(text)
+    Character(:), allocatable, intent(inout) :: text
+    Logical :: continuous_force
+
+    Call Identity_add(text,'q:nwrap',get_Nwrap())
+    Call Identity_add(text,'q:sequential',get_sequential())
+    Call Identity_add(text,'q:global_moves',get_Global_moves())
+    Call Identity_add(text,'q:langevin',get_Langevin())
+    Call Identity_add(text,'q:hmc',get_HMC())
+    Call Identity_add(text,'q:global_mala_moves',get_Global_MALA_moves())
+    If (get_Global_moves()) Call Identity_add(text,'q:n_global',get_N_Global())
+    ! The sweep and everything inside it
+    If (get_sequential()) then
+       Call Identity_add(text,'q:propose_s0',get_Propose_S0())
+       Call Identity_add(text,'q:nt_sequential',[get_Nt_sequential_start(), get_Nt_sequential_end()])
+       Call Identity_add(text,'q:global_tau_moves',get_Global_tau_moves())
+       If (get_Global_tau_moves()) Call Identity_add(text,'q:n_global_tau',get_N_Global_tau())
+       Call Identity_add(text,'q:sequential_mala',get_Sequential_MALA())
+       If (get_Sequential_MALA()) then
+          Call Identity_add(text,'q:max_force_mala_sequential',get_Max_Force_MALA_sequential())
+          Call Identity_add(text,'q:delta_t_mala_sequential',get_Delta_t_MALA_sequential())
+       Endif
+       Call Identity_add(text,'q:global_tau_mala_moves',get_Global_tau_MALA_moves())
+       If (get_Global_tau_MALA_moves()) then
+          Call Identity_add(text,'q:n_global_tau_mala',get_N_Global_tau_MALA())
+          Call Identity_add(text,'q:max_force_mala_global_tau',get_Max_Force_MALA_global_tau())
+          Call Identity_add(text,'q:delta_t_mala_global_tau',get_Delta_t_MALA_global_tau())
+       Endif
+    Endif
+    ! Amplitude is the proposal width of the field types 3 and 4
+    If ((get_sequential() .or. get_Global_moves()) .and. Has_real_fields()) &
+         & Call Identity_add(text,'q:amplitude',get_Amplitude())
+    If (get_Langevin() .or. get_HMC()) Call Identity_add(text,'q:delta_t_langevin_hmc',get_Delta_t_Langevin_HMC())
+    If (get_Langevin()) Call Identity_add(text,'q:max_force',get_Max_Force())
+    If (get_HMC()) Call Identity_add(text,'q:n_hmc_sweeps',get_N_HMC_sweeps())
+    If (get_HMC() .or. get_Global_MALA_moves()) Call Identity_add(text,'q:leapfrog_steps',get_Leapfrog_steps())
+    If (get_Global_MALA_moves()) then
+       Call Identity_add(text,'q:n_global_mala_sweeps',get_N_Global_MALA_sweeps())
+       Call Identity_add(text,'q:max_force_mala_global',get_MAX_Force_MALA_global())
+       Call Identity_add(text,'q:delta_t_mala_global',get_Delta_t_MALA_global())
+    Endif
+    ! Continuous-field updates take their forces from the time-displaced pass if Ltau = 1.
+    continuous_force = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves() .or. get_Sequential_MALA() &
+         & .or. get_Global_tau_MALA_moves()
+    If (continuous_force) Call Identity_add(text,'q:ltau',get_Ltau())
+  End Subroutine Add_update_settings
+
+  Logical Function Has_real_fields()
+    Has_real_fields = any(Op_V%type==3 .or. Op_V%type==4)
+  End Function Has_real_fields
 
   ! What the model setup made of the parameters: operators and trial wave functions.
   Integer(int64) Function Operator_digest() result(digest)

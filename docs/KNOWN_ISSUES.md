@@ -887,3 +887,11 @@ luisthremer/ALF#311. On upstream master (the fork fixes them in the root cleanup
 
 Not a results problem. Upstream issue: to be drafted for the manager (AGENTS.md "Upstream": workers only draft the text).
 
+## PP1. PARALLEL_PARAMS: Langevin in only some parameter sets hangs or aborts at the end (2026-12-22; class C; open)
+
+`Langevin_HMC_clear` writes `Langevin_time_steps` by letting world rank 0 receive one step from every world
+rank, but only ranks of Langevin sets call it. Reproduce with a PARALLEL_PARAMS build, two parameter sets,
+`mpiexec -n 2`: `Temp_0/parameters` with `Langevin = .true.`, `Temp_1/parameters` discrete and sequential.
+The run hangs after the last bin. With Langevin in set 1 only, `Langevin_time_steps` is not written, and on 4
+ranks MPICH aborts in `MPI_Finalize` (unmatched message). All bins, checkpoints and `Langevin_step_<n>`
+records are written before. Found by the review of #373; present before it. Test: `restart_steps.py --sets`.

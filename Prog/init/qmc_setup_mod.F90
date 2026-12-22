@@ -76,9 +76,10 @@ Module qmc_setup_mod
        & Field_input_present
   Use restart_preflight_mod, only: Restart_check_inventory, Restart_check_step_history, &
        & Restart_refuse_unless_agreed, Restart_check_import_folder
-  Use fs_mod, only: Digest_start, Digest_add
+  Use fs_mod, only: Digest_start, Digest_add, Remove_path
   Use Random_Wrap, only: RNG_PHILOX
-  Use Langevin_HMC_mod, only: Langevin_history_invalidate
+  Use Langevin_HMC_mod, only: Langevin_history_select
+  Use langevin_step_mod, only: Step_record_resolve, Step_record_import
   Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
@@ -103,7 +104,7 @@ Module qmc_setup_mod
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use program_variant_mod, only: Tempering_folder
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use device_path_mod, only: Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file
 
@@ -302,7 +303,9 @@ Module qmc_setup_mod
       Logical :: continuation, binary
       Type(field_input_t) :: source(size(walkers))
       Integer :: iw, N_w, parameter_group, first_id, n_import, Seed_in, format_version, algorithm
-      Logical :: import, seeds_usable
+      Logical :: import, seeds_usable, has_record
+      Integer :: n_history
+      Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
 
       N_w = size(walkers)
@@ -351,8 +354,25 @@ Module qmc_setup_mod
          Enddo
       Endif
       If (import) Call Check_import_sources(source, problem)
-      If (problem=='' .and. Field_input_staged(source(1)) .and. get_Langevin()) then
-         Call Restart_check_step_history(problem)
+      ! The Langevin step of a continuation: the record of the walker, else Langevin_time_steps (C4).
+      has_record = .false.
+      If (problem=='' .and. get_Langevin()) then
+         If (import) then
+            Call Step_record_import(parameter_group,first_id)
+         Else
+            Call Step_record_resolve(parameter_group,first_id,Field_input_staged(source(1)),has_record,step,problem)
+            If (Field_input_staged(source(1)) .and. .not.has_record) Call Restart_check_step_history(problem)
+         Endif
+      Endif
+      ! Reading Langevin_time_steps is collective over all ranks: it is read if any walker lacks a record.
+      Call Langevin_history_select(.not.import)
+      If (.not.import .and. (get_Langevin() .or. parallel_params_enabled)) then
+         Call comm_allreduce_sum_i4(merge(1,0,get_Langevin() .and. .not.has_record), n_history, comm_world())
+         If (has_record) then
+            Call Langevin_history_select(n_history>0, step)
+         Else
+            Call Langevin_history_select(n_history>0)
+         Endif
       Endif
       Call Restart_refuse_unless_agreed(problem)
       ! The collective selection also waits for every rank to finish validation.
@@ -362,7 +382,10 @@ Module qmc_setup_mod
          Call Rng_startup(continuation,binary,decision)
          decision%imported_format = format_version
          ! The steps belong to the old run. Every rank may remove the file.
-         Call Langevin_history_invalidate()
+         If (.not.Remove_path('Langevin_time_steps')) then
+            Write(error_unit,'(a)') 'ERROR: cannot remove the old Langevin_time_steps'
+            Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+         Endif
          If (comm_rank(Group_Comm)==0) Call Write_import_info(parameter_group, source(1), decision)
       Else
          Call Field_input_origin(source,continuation,binary)

@@ -103,27 +103,6 @@ def t_steps_cpumax(d):   # CPU_MAX stops all ranks of all parameter sets in the 
     why = accepted(d)
     if not why and len((d / 'Langevin_time_steps').read_text().split()) != 2: why.append('history incomplete')
     return why
-def t_steps_killed(d):   # killed before the first checkpoint: the unchanged confin files stay restartable
-    start_fresh(d)
-    langevin_sets(d, NBin='1')
-    if accepted(d): return ['setup run failed']
-    for g in (0, 1): take(d / f'Temp_{g}', 0)
-    before = (d / 'Langevin_time_steps').read_bytes()
-    langevin_sets(d, NSweep='2000000')
-    info = d / 'Temp_0' / 'info'
-    size = info.stat().st_size
-    p = sp.Popen(LAUNCH + [EXE], cwd=d, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
-    end = time.time() + 40
-    while p.poll() is None and time.time() < end and info.stat().st_size == size:
-        time.sleep(0.01)
-    time.sleep(2)            # setup is done, the first bin takes far longer
-    running = p.poll() is None
-    if running: os.killpg(p.pid, signal.SIGTERM)
-    p.wait(timeout=30)
-    if not running or list(d.rglob('confout_*')): return ['the run was not inside its first bin']
-    if not (d / 'Langevin_time_steps').exists() or (d / 'Langevin_time_steps').read_bytes() != before:
-        return ['the history of the unchanged checkpoints is gone']
-    return []
 def t_valid(d):      return accepted(d)
 def t_unused(d):     # a record left in a parameter-set folder this run does not use
     (d / 'Temp_7').mkdir(); shutil.copy(d / 'Temp_0' / f'confin_0{SFX}', d / 'Temp_7' / f'confin_0{SFX}')
@@ -192,7 +171,8 @@ def damaged(d, owner):
         lines[-1] = 'junk'
         p.write_text('\n'.join(lines) + '\n')
     return refused(d, rec(owner))
-def steps(d, fn):
+def steps(d, fn):     # as left by an ALF without step records (those are in restart_steps.py)
+    for r in d.glob('Langevin_step_*'): r.unlink()
     p = d / 'Langevin_time_steps'
     fn(p, p.read_text().splitlines())
     return refused(d, 'Langevin_time_steps')
@@ -210,43 +190,9 @@ def s_spellings(d):   # one value per line as other compilers may write it: blan
 def s_short(d):     return steps(d, lambda p, l: p.write_text(''.join(x + '\n' for x in l[:-1])))
 def s_nan(d):       return steps(d, lambda p, l: p.write_text('\n'.join(l[:-1] + ['NaN']) + '\n'))
 
-# The step history is published with every checkpoint (#373).
-def long_run(name, bins):
-    d = TMP / name; d.mkdir()
-    (d / 'parameters').write_text(params('langevin').replace('NSweep = 2, NBin = 1', f'NSweep = 3000, NBin = {bins}'))
-    (d / 'seeds').write_text('8752143\n6469788\n')
-    return d
 def bins_written(d):
     p = d / 'Ener_scal'
     return len(p.read_text().splitlines()) if p.exists() else 0
-def s_killed(d):
-    """A killed run leaves a history that belongs to its checkpoint, or none (then it is refused)."""
-    text_output = (base('langevin') / 'Ener_scal').exists()      # HDF5 builds: no bin count, no byte comparison
-    ready = lambda k: (bins_written(k) >= 2 or not text_output) and (k / 'Langevin_time_steps').exists()
-    for attempt in range(5):
-        k = long_run(f'killed-{attempt}', 100000)
-        p = sp.Popen(LAUNCH + [EXE], cwd=k, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True)
-        end = time.time() + 40
-        while p.poll() is None and time.time() < end and not ready(k):
-            time.sleep(0.005)
-        seen = ready(k)
-        if p.poll() is None: os.killpg(p.pid, signal.SIGTERM)      # mpiexec forwards it to its ranks
-        p.wait(timeout=30)
-        if not seen: return ['no step history while the run is going']
-        if (k / 'Langevin_time_steps').exists(): break
-    else:
-        return ['every kill fell between removing and publishing the history']
-    history = (k / 'Langevin_time_steps').read_bytes()
-    if len(history.split()) != NP: return [f'history has {len(history.split())} values']
-    if not text_output: return []
-    n = bins_written(k)
-    for bins in (n, n - 1):             # killed before the old history of bin n-1 was removed
-        r = long_run(f'reference-{attempt}-{bins}', bins)
-        rc, out = run(r)
-        if rc != 0: return [f'reference rc={rc}']
-        same = all((r / f.name).read_bytes() == f.read_bytes() for f in k.glob('confout_*') if f.suffix != '.h5')
-        if same and (r / 'Langevin_time_steps').read_bytes() == history: return []
-    return [f'history does not belong to the checkpoint after {n} bins']
 def s_cpumax(d):    # CPU_MAX stops all ranks in the same bin: the per-bin history must not hang
     for f in d.glob('confin_*'): f.unlink()
     (d / 'Langevin_time_steps').unlink()
@@ -258,18 +204,6 @@ def s_cpumax(d):    # CPU_MAX stops all ranks in the same bin: the per-bin histo
     if (d / 'RUNNING').exists(): why.append('RUNNING left')
     if (d / 'Ener_scal').exists() and not 0 < bins_written(d) - 1 < 1000000: why.append('CPU_MAX did not stop it')
     return why
-def s_blocked(d):   # the new history cannot be written: stop, keep the old pair, publish no checkpoint
-    before = (d / 'Langevin_time_steps').read_bytes()
-    (d / 'Langevin_time_steps.tmp').mkdir()
-    rc, out = run(d)
-    why = []
-    if rc in (0, None): why.append(f'rc={rc}')
-    if 'Langevin_time_steps' not in out: why.append('message does not name the file')
-    if not (d / 'Langevin_time_steps').exists() or (d / 'Langevin_time_steps').read_bytes() != before:
-        why.append('old history changed')
-    if list(d.glob('confout_*')): why.append('checkpoint written')
-    return why
-
 CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('badseeds', 'discrete', c_badseeds), ('orphan', 'discrete', c_orphan),
          ('alias', 'discrete', c_alias), ('surplus', 'discrete', c_surplus), ('mixed', 'discrete', c_mixed),
          ('late', 'discrete', c_late),
@@ -280,13 +214,11 @@ CASES = [('valid', 'discrete', c_valid), ('noseeds', 'discrete', c_noseeds), ('b
          ('steps-valid', 'langevin', c_valid), ('steps-missing', 'langevin', s_missing),
          ('steps-extra', 'langevin', s_extra), ('steps-token', 'langevin', s_token),
          ('steps-short', 'langevin', s_short), ('steps-nan', 'langevin', s_nan),
-         ('steps-killed', 'langevin', s_killed), ('steps-blocked', 'langevin', s_blocked),
          ('steps-cpumax', 'langevin', s_cpumax)]
 if a.tempering:
     start = tempering_base()
     CASES = [('tempering-valid', start, t_valid), ('tempering-unused', start, t_unused),
-             ('tempering-surplus', start, t_surplus), ('tempering-steps-cpumax', start, t_steps_cpumax),
-             ('tempering-steps-killed', start, t_steps_killed)]
+             ('tempering-surplus', start, t_surplus), ('tempering-steps-cpumax', start, t_steps_cpumax),]
 failed = 0
 for name, kind, fn in CASES:
     if a.only and name not in a.only: continue
