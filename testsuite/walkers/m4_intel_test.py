@@ -25,7 +25,8 @@ UUID = "00000000-0000-003a-0000-002f0bd58086"
 DRIVER = "I915_23.10.83_PSB_231129.91"
 MAX = dict(host="supermuc-ng2", access="batch", card=CARD, driver=DRIVER, query="xpu-smi")
 NODE = "i20r03c02s10"
-JOB = dict(SLURM_CLUSTER_NAME="supermuc-ng2", SLURM_JOB_PARTITION="test", SLURM_JOB_ID="580701",
+# Slurm calls this cluster sng2 (job 580988); the declaration calls the machine supermuc-ng2.
+JOB = dict(SLURM_CLUSTER_NAME="sng2", SLURM_JOB_PARTITION="test", SLURM_JOB_ID="580701",
            SLURM_JOB_NODELIST=NODE, SLURMD_NODENAME=NODE, ZE_AFFINITY_MASK="0", ZE_FLAT_DEVICE_HIERARCHY="FLAT",
            M4_MACHINE=json.dumps(MAX))
 PLACE = dict(node=NODE, partition="test", card=CARD, uuid=UUID, driver=DRIVER, tile="0", board="0")
@@ -97,6 +98,10 @@ class Intel(unittest.TestCase):
             machine.bind(MAX)
         for key in ("SLURM_CLUSTER_NAME", "ZE_AFFINITY_MASK", "ZE_FLAT_DEVICE_HIERARCHY"):
             with self.subTest(key=key), patch.dict(os.environ, {key: "1"}), self.assertRaises(ValueError):
+                machine.bind(MAX)
+        # The name of the declaration is not the name Slurm gives the cluster; another cluster's name is refused.
+        for name in ("supermuc-ng2", "sng", "julia2"):
+            with self.subTest(cluster=name), patch.dict(os.environ, SLURM_CLUSTER_NAME=name), self.assertRaises(ValueError):
                 machine.bind(MAX)
         for wrong in (dict(MAX, query="nvidia-smi"), {k: v for k, v in MAX.items() if k != "query"},
                       dict(MAX, card="NVIDIA L40"), dict(MAX, uuid=UUID), dict(MAX, access="ssh", uuid=UUID),
@@ -576,7 +581,8 @@ class Scripts(unittest.TestCase):
                          (0, "/m/hdf5/bin:/usr/bin:/bin\nreached\n"))
 
     def test_slurm(self):
-        work = "/hppfs/work/pn93la/di38zuw/alf-gpu-check"
+        # Scratch, not work: on a compute node /hppfs/work created 300 small files in 202 s (job 580737).
+        work = "/hppfs/scratch/0C/di38zuw/alf-gpu-check"
         modules, hdf5 = build_modules()
         self.assertEqual((len(modules), len(hdf5)), (3, 1))
         for stage, limit in dispatch.MINUTES.items():

@@ -21,7 +21,11 @@ MAX = "Intel(R) Data Center GPU Max 1550"  # a node has four boards with two til
 # configure machine, GPU option, compiler, flag of the linear algebra backend
 BUILD = {"nvidia-smi": ("PGI", "GPU=nvidia", "nvfortran", "-DALF_LA_CUDA"),
          "xpu-smi": ("SuperMUCNG2", "GPU=intel", "ifx", "-DALF_LA_ONEMKL")}
-WORK = {"supermuc-ng2": "/hppfs/work/pn93la/di38zuw"}  # never the home on this cluster
+# Never the home on this cluster, and not /hppfs/work: on a compute node it created 300 small files in 202 s
+# (job 580737) and in more than 240 s (job 580988); scratch needed 0.04 s.
+WORK = {"supermuc-ng2": "/hppfs/scratch/0C/di38zuw"}
+# What Slurm calls the cluster (SLURM_CLUSTER_NAME, job 580988) where that is not the host of the declaration.
+CLUSTER = {"supermuc-ng2": "sng2"}
 HDF5 = {"supermuc-ng2": "hdf5/1.14.5-intel25"}  # configure.sh links this module there; elsewhere --hdf5 names a folder
 ABSENT = "not available on this machine"
 NOT_TESTED = "not tested (no tool on this machine)"
@@ -92,13 +96,13 @@ def node(m):
         slurm_node()
         if query(m) == "xpu-smi":
             # The job script selects the tile. Slurm gives the whole node and names no card.
-            require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"]
+            require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == CLUSTER.get(m["host"], m["host"])
                     and os.environ.get("ZE_FLAT_DEVICE_HIERARCHY") == "FLAT" and os.environ.get("ZE_AFFINITY_MASK") == "0",
                     "need tile 0 on the declared Slurm compute node")
             return
         visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
         index = os.environ.get("SLURM_JOB_GPUS", "")
-        require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"] and index.isdigit()
+        require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == CLUSTER.get(m["host"], m["host"]) and index.isdigit()
                 and (visible == index or UUID.fullmatch(visible)),
                 "need one GPU on the declared Slurm compute node")
 
