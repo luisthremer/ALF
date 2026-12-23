@@ -316,7 +316,7 @@ class Intel(unittest.TestCase):
             del os.environ["M4_MACHINE"]
             for m, refused in ((MAX, names), (L40, {})):
                 with self.subTest(m=m["host"]):
-                    listed, items, table, failures = report(m, suite.catalog("device", m))
+                    listed, items, table, failures, _ = report(m, suite.catalog("device", m))
                     declared = {k: v for k, v in listed.items() if not k.startswith("device/")}
                     self.assertEqual(declared, suite.LIMITATIONS)
                     self.assertEqual({k: v for k, v in listed.items() if k not in declared},
@@ -328,15 +328,36 @@ class Intel(unittest.TestCase):
                         self.assertFalse({"device/" + k for k in refused} & {row["key"] for row in items[i]["required"]})
                         n = str(len(items[i]["required"]))
                         columns = ("planned", "attempted", "passed", "failed", "missing", "unsupported", "status")
-                        self.assertEqual([table[i][k] for k in columns], [n, n, n, "0", "0", str(len(part)), "PASS"])
+                        row = [table[i][k] for k in columns]
+                        self.assertEqual([*row[:-1], row[-1].split(",")[0]], [n, n, n, "0", "0", str(len(part)), "PASS"])
             # Only these rows are excused: a missing text row and a run with other rows than the declared machine's fail.
-            _, _, table, failures = report(MAX, suite.catalog("device", MAX), gone="philox-text-mz1-DD")
-            self.assertEqual((table[9]["missing"], table[9]["status"]), ("1", "FAIL"))
+            _, _, table, failures, _ = report(MAX, suite.catalog("device", MAX), gone="philox-text-mz1-DD")
+            self.assertEqual((table[9]["missing"], table[9]["status"].split(",")[0]), ("1", "FAIL"))
             self.assertIn("device/philox-text-mz1-DD", [row["key"] for row in failures["missing"]])
             for m, other in ((MAX, L40), (L40, MAX)):
-                _, _, table, failures = report(m, suite.catalog("device", other))
-                self.assertEqual(table[9]["status"], "FAIL")
+                _, _, table, failures, _ = report(m, suite.catalog("device", other))
+                self.assertEqual(table[9]["status"].split(",")[0], "FAIL")
                 self.assertIn("wrong ledger", {row["failure"] for kind in failures.values() for row in kind})
+
+    def test_hdf5_not_tested(self):
+        """An item that lost HDF5 rows on this machine says NOT TESTED in words: in its file, in the table and in
+        limits.json. Its verdict over the rows that ran stays; on another machine nothing is added."""
+        text = "HDF5 restart on the device NOT TESTED on this machine"
+        lost = {4: 16, 5: 16, 6: 16, 7: 16, 9: 24, 11: 24, 12: 16, 13: 24, 14: 8}
+        with patch.dict(os.environ):
+            del os.environ["M4_MACHINE"]
+            _, items, table, _, untested = report(MAX, suite.catalog("device", MAX))
+            for i in range(1, 17):
+                with self.subTest(item=i):
+                    note = f"{text}: {lost[i]} rows not supported" if i in lost else None
+                    self.assertEqual(items[i].get("not_tested"), note)
+                    self.assertEqual(table[i]["status"], f"PASS, {note}" if note else "PASS")
+            self.assertEqual(untested, [f"{text}: 24 rows not supported, items A4, A5, A6, A7, A9, A11, A12, A13, A14"])
+            _, _, table, _, _ = report(MAX, suite.catalog("device", MAX), gone="philox-text-mz1-DD")
+            self.assertEqual(table[9]["status"], f"FAIL, {text}: 24 rows not supported")
+            _, items, table, _, untested = report(L40, suite.catalog("device", L40))
+            self.assertEqual(untested, [])
+            self.assertFalse([i for i in range(1, 17) if "not_tested" in items[i] or table[i]["status"] != "PASS"])
 
     def test_stream(self):
         # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
@@ -689,7 +710,8 @@ class Control(unittest.TestCase):
 
 def report(m, ran, gone=None):
     """The B16 table of a session on machine m in which every row passed. The device phase ran the rows of ran; the row
-    gone left no evidence. Returns the unsupported list, the item files, the table and the failures."""
+    gone left no evidence. Returns the unsupported list, the item files, the table, the failures and what limits.json
+    names as untested."""
     with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
         root = Path(work)
         args = SimpleNamespace(keep=root, rehearse=False, commit="C", require_merged=["a", "b"], freeze="F", declaration="D")
@@ -719,8 +741,9 @@ def report(m, ran, gone=None):
         suite.report(args)
         header, *lines = [line.split("\t") for line in (root / "B16.tsv").read_text().splitlines()]
         items = {i: json.loads((root / f"A{i}.json").read_text()) for i in range(1, 18)}
-        return (json.loads((root / "limits.json").read_text())["unsupported"], items,
-                {i: dict(zip(header, line)) for i, line in enumerate(lines, 1)}, json.loads((root / "failures.json").read_text()))
+        limits = json.loads((root / "limits.json").read_text())
+        return (limits["unsupported"], items, {i: dict(zip(header, line)) for i, line in enumerate(lines, 1)},
+                json.loads((root / "failures.json").read_text()), limits["hardware_untested"])
 
 
 def trial(test, found, guard=False, launches=432):

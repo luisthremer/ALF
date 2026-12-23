@@ -268,7 +268,7 @@ class Controls(unittest.TestCase):
         import science_suite as suite
         self.assertFalse([k for k in suite.LIMITATIONS if "refusal" in k or "MALA" in k])
         found = {k: v for k, v in suite.LIMITATIONS.items() if "ype 4 fields" in k}
-        self.assertEqual(list(found.values()), [[1, 4, 12]])
+        self.assertEqual(list(found.values()), [[1, 4, 6, 7, 12, 15]])  # every item the a1-fields rows feed, and 12
         self.assertIn("SELF only, no exact reference", *found)
 
     def test_payload(self):
@@ -359,9 +359,10 @@ class Controls(unittest.TestCase):
                 check(status, text)
 
     def test_mala_rows(self):
-        """Philox runs the same driver command as Fortran, and only exit 0 passes."""
+        """Philox runs the same driver command as Fortran, and only exit 0 passes. The planted-bias control too: it is
+        the control of the sequential rows of both generators."""
         import science_exact
-        for name in ("mala-sequential", "mala-tau"):
+        for name in ("mala-sequential", "mala-tau", "mala-bias"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
                 folder = Path(work)
                 args = SimpleNamespace(repo=folder, cpu=folder, rehearse=False)

@@ -25,8 +25,6 @@ PROGRAMS = {
 
 def exact(args, root, rng, name):
     program, *flags = PROGRAMS[name]
-    if rng == "philox" and name == "mala-bias":
-        flags[0] = "global"
     start = args.repo / "Scripts_and_Parameters_files/Start"
     code = args.repo / "testsuite/Exact.tests" / (program + ".py")
     argv = [sys.executable, code, args.cpu / "Prog/ALF.out", start, *flags, "--rng", rng, "--keep", root]

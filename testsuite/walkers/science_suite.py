@@ -38,6 +38,7 @@ LIMITS = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
 XPU_LIMITS = {3: 4588, 5: 5271}
 HDF5_REASON = ("not supported on this machine: the GPU=intel build refuses several walkers and Philox with HDF5 checkpoints "
                "(limits walkers_builds, philox_builds)")
+NOT_TESTED = "HDF5 restart on the device NOT TESTED on this machine"
 
 
 def limits():
@@ -638,7 +639,7 @@ def score(root, key, digest, diagnostic=False):
 
 
 LIMITATIONS = {
-    "Type 4 fields with Fortran or Philox (SELF only, no exact reference)": [1, 4, 12],
+    "Type 4 fields with Fortran or Philox (SELF only, no exact reference)": [1, 4, 6, 7, 12, 15],
     "MPI resident execution": [8, 13],
     "Device projector": [2, 13],
     "Device mixed and continuous updates": [3, 13],
@@ -692,8 +693,15 @@ def reduced_failure(root, row, reason):
 
 def table(root, rows, rehearsal, diagnostics, cards, refused):
     """B16 uses the complete inventory. Diagnostic successes never enter the default totals. The rows refused on the
-    declared machine are listed as unsupported, one by one, and are in no other count."""
+    declared machine are listed as unsupported, one by one, and are in no other count. Every item that lost such rows
+    says NOT_TESTED with their number: in its file, behind its verdict in the table and in limits.json. The verdict
+    itself is the one of the rows that ran."""
     unsupported_items = {**LIMITATIONS, **{f"device/{k}: {HDF5_REASON}": v["items"] for k, v in refused.items()}}
+    lost = {i: sum(i in v["items"] for v in refused.values()) for i in range(1, len(ITEMS) + 1)}
+    untested = ["declared machine"] if rehearsal else []
+    if refused:
+        untested.append(f"{NOT_TESTED}: {len(refused)} rows not supported, items " +
+                        ", ".join(f"A{i}" for i, n in lost.items() if n))
     failures = {name: [] for name in ("missing", "stream", "trajectory", "numerical", "other")}
     for row in rows:
         error = row["failure"]
@@ -703,9 +711,8 @@ def table(root, rows, rehearsal, diagnostics, cards, refused):
     matrix.write_json(root / "failures.json", failures)
     matrix.write_json(root / "diagnostics.json", diagnostics)
     matrix.write_json(root / "paired.json", paired(rows))
-    matrix.write_json(root / "limits.json", dict(unsupported=unsupported_items,
-                      hardware_untested=["declared machine"] if rehearsal else [], prior=["G7/G9", "#357", "RG14", "MG11"],
-                      interpretation=runner.analysis.NOTE))
+    matrix.write_json(root / "limits.json", dict(unsupported=unsupported_items, hardware_untested=untested,
+                      prior=["G7/G9", "#357", "RG14", "MG11"], interpretation=runner.analysis.NOTE))
     label = "NOT-DATA" if rehearsal else "B16"
     bad = False
     with (root / (label + ".tsv")).open("x") as out:
@@ -717,9 +724,11 @@ def table(root, rows, rehearsal, diagnostics, cards, refused):
             passed = sum(not r["failure"] and r["attempted"] for r in part)
             limits = [k for k, ids in unsupported_items.items() if i in ids]
             evidence = f"A{i}.json"
-            matrix.write_json(root / evidence, dict(required=part, unsupported=limits))
-            status = "PASS" if part and passed == len(part) else "FAIL"
-            bad |= status == "FAIL"
+            note = f"{NOT_TESTED}: {lost[i]} rows not supported" if lost[i] else None
+            matrix.write_json(root / evidence, dict(required=part, unsupported=limits, **({"not_tested": note} if note else {})))
+            verdict = "PASS" if part and passed == len(part) else "FAIL"
+            bad |= verdict == "FAIL"
+            status = f"{verdict}, {note}" if note else verdict
             reduced = sum(bool(r.get("reduced_stat_fail")) for r in part)
             split = (reduced, attempted-passed-reduced) if rehearsal else (json.dumps(cards, sort_keys=True),)
             fields = (f"A{i}", name, evidence, len(part), attempted, passed, attempted-passed,
