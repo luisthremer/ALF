@@ -33,20 +33,45 @@ ITEMS = ("finite temperature", "projector", "mixed updates", "complex equal and 
 LIMITS = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
 # Step limits of an xpu-smi machine that follow a measured time (#376 addendum of 2026-12-23): twice the planned launches
 # of the step times the measured time per launch with its card checks, never below the declared limit. Trial rehearsal
-# 581116 on the Max 1550: 147 launches in 896.1 s, 6.1 s per launch. S3 has 376 launches, S5 has 864.
-XPU_LIMITS = {3: 4588, 5: 10541}
+# 581116 on the Max 1550: 147 launches in 896.1 s, 6.1 s per launch. S3 has 376 launches, S5 has
+# 432 there (its text rows, see unsupported).
+XPU_LIMITS = {3: 4588, 5: 5271}
+HDF5_REASON = ("not supported on this machine: the GPU=intel build refuses several walkers and Philox with HDF5 checkpoints "
+               "(limits walkers_builds, philox_builds)")
+NOT_TESTED = "HDF5 restart on the device NOT TESTED on this machine"
 
 
 def limits():
     """The step limits of the declared machine, in seconds."""
     return {**LIMITS, **XPU_LIMITS} if machine.query() == "xpu-smi" else LIMITS
+
+
+def launches():
+    """The S5 launches of the declared machine, which a complete trial has."""
+    return 432 if machine.query() == "xpu-smi" else 864
+
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def catalog(phase):
-    """Key -> generator, driver, positional arguments, acceptance items, device step."""
+def unsupported(m=None):
+    """The device rows that machine m (by default the job's own declaration) cannot run. They are not launched, and the
+    report names each of them with HDF5_REASON."""
+    if machine.query(m) != "xpu-smi":
+        return {}
+    return {k: v for k, v in inventory("device").items() if v["step"] == 5 and v["args"][0] == "hdf5"}
+
+
+def catalog(phase, m=None):
+    """The rows that a phase runs. Only the device and trial rows depend on the machine (see unsupported)."""
     if phase == "trial":
-        return {k: v for k, v in catalog("device").items() if v["step"] == 5}
+        return {k: v for k, v in catalog("device", m).items() if v["step"] == 5}
+    refused = unsupported(m) if phase == "device" else {}
+    return {k: v for k, v in inventory(phase).items() if k not in refused}
+
+
+def inventory(phase):
+    """Key -> generator, driver, positional arguments, acceptance items, device step."""
     rows = {}
 
     def add(key, driver, params, items, step=0):
@@ -69,11 +94,9 @@ def catalog(phase):
         if phase == "cpu":
             for case in ref.CASES:
                 items = (2,) if case == "projector" else (3,) if case == "mixed" else (1,)
-                refused = rng == "philox" and case == "fields"
-                add("a1-" + case, "a1", (case,), (10, 15) if refused else (*items, 4, 6, 7, 15))
+                add("a1-" + case, "a1", (case,), (*items, 4, 6, 7, 15))
             for name in exact.PROGRAMS:
-                refused = rng == "philox" and name in ("mala-sequential", "mala-tau")
-                add("exact-" + name, "exact", (name,), (10, 15) if refused else (1, 5, 12, 15))
+                add("exact-" + name, "exact", (name,), (1, 5, 12, 15))
         if phase != "device":
             for fmt in matrix.FORMATS:
                 for case in matrix.HOST:
@@ -584,7 +607,7 @@ def acquire_phase(args, resources):
         count = sum(1 for _ in directory.rglob("launch.json"))
         elapsed = time.monotonic() - (deadline - limits()[5])
         print(f"NOT-DATA S5 {elapsed:.3f}s {count} launches", flush=True)
-        require(observed and count == 864 and elapsed <= limits()[5], "incomplete S5 trial")
+        require(observed and count == launches() and elapsed <= limits()[5], "incomplete S5 trial")
     elif gpu:
         guard()
         step = 6
@@ -616,9 +639,7 @@ def score(root, key, digest, diagnostic=False):
 
 
 LIMITATIONS = {
-    "Philox type 4 fields (refusal tested)": [1, 4],
-    "Philox sequential MALA (refusal tested)": [3, 12],
-    "Philox global-tau MALA (refusal tested)": [3, 12],
+    "Type 4 fields with Fortran or Philox (SELF only, no exact reference)": [1, 4, 6, 7, 12, 15],
     "MPI resident execution": [8, 13],
     "Device projector": [2, 13],
     "Device mixed and continuous updates": [3, 13],
@@ -661,7 +682,7 @@ def reduced_failure(root, row, reason):
         return reason.startswith("ValueError: ring outside predeclared band ")
     if row["driver"] == "cohort":
         return reason == "ValueError: NOT-DATA INSUFFICIENT PRECISION"
-    if row["driver"] != "exact" or row["items"] == [10, 15] or row["args"][0] in ("free", "mu", "beta"):
+    if row["driver"] != "exact" or row["args"][0] in ("free", "mu", "beta"):
         return False
     if reason != f'ValueError: {row["args"][0]} exited 1, see stdout and stderr':
         return False
@@ -670,8 +691,17 @@ def reduced_failure(root, row, reason):
                 (lines[-1] == "FAIL" or lines[-1].endswith(": NOT DETECTED")))
 
 
-def table(root, rows, rehearsal, diagnostics, cards):
-    """B16 uses the complete inventory. Diagnostic successes never enter the default totals."""
+def table(root, rows, rehearsal, diagnostics, cards, refused):
+    """B16 uses the complete inventory. Diagnostic successes never enter the default totals. The rows refused on the
+    declared machine are listed as unsupported, one by one, and are in no other count. Every item that lost such rows
+    says NOT_TESTED with their number in its file and behind its verdict in the table. limits.json says it once, with
+    the number of all such rows and the list of these items. The verdict itself is the one of the rows that ran."""
+    unsupported_items = {**LIMITATIONS, **{f"device/{k}: {HDF5_REASON}": v["items"] for k, v in refused.items()}}
+    lost = {i: sum(i in v["items"] for v in refused.values()) for i in range(1, len(ITEMS) + 1)}
+    untested = ["declared machine"] if rehearsal else []
+    if refused:
+        untested.append(f"{NOT_TESTED}: {len(refused)} rows not supported, items " +
+                        ", ".join(f"A{i}" for i, n in lost.items() if n))
     failures = {name: [] for name in ("missing", "stream", "trajectory", "numerical", "other")}
     for row in rows:
         error = row["failure"]
@@ -681,7 +711,7 @@ def table(root, rows, rehearsal, diagnostics, cards):
     matrix.write_json(root / "failures.json", failures)
     matrix.write_json(root / "diagnostics.json", diagnostics)
     matrix.write_json(root / "paired.json", paired(rows))
-    matrix.write_json(root / "limits.json", dict(unsupported=LIMITATIONS, hardware_untested=["declared machine"] if rehearsal else [],
+    matrix.write_json(root / "limits.json", dict(unsupported=unsupported_items, hardware_untested=untested,
                       prior=["G7/G9", "#357", "RG14", "MG11"], interpretation=runner.analysis.NOTE))
     label = "NOT-DATA" if rehearsal else "B16"
     bad = False
@@ -692,11 +722,13 @@ def table(root, rows, rehearsal, diagnostics, cards):
             part = [r for r in rows if i in r["items"]]
             attempted = sum(r["attempted"] for r in part)
             passed = sum(not r["failure"] and r["attempted"] for r in part)
-            limits = [k for k, ids in LIMITATIONS.items() if i in ids]
+            limits = [k for k, ids in unsupported_items.items() if i in ids]
             evidence = f"A{i}.json"
-            matrix.write_json(root / evidence, dict(required=part, unsupported=limits))
-            status = "PASS" if part and passed == len(part) else "FAIL"
-            bad |= status == "FAIL"
+            note = f"{NOT_TESTED}: {lost[i]} rows not supported" if lost[i] else None
+            matrix.write_json(root / evidence, dict(required=part, unsupported=limits, **({"not_tested": note} if note else {})))
+            verdict = "PASS" if part and passed == len(part) else "FAIL"
+            bad |= verdict == "FAIL"
+            status = f"{verdict}, {note}" if note else verdict
             reduced = sum(bool(r.get("reduced_stat_fail")) for r in part)
             split = (reduced, attempted-passed-reduced) if rehearsal else (json.dumps(cards, sort_keys=True),)
             fields = (f"A{i}", name, evidence, len(part), attempted, passed, attempted-passed,
@@ -717,10 +749,12 @@ def report(args):
         print("Invalid declaration", exc)
     if not args.rehearse:
         phases.append("device")
+    # The report may run on another computer: the frozen declaration names the machine. Without one no row is excused.
+    m = (args.frozen or {}).get("machine", {})
     invalid = (ValueError, KeyError, TypeError, OSError)
     for phase in phases:
         root = args.keep / phase
-        wanted = catalog(phase)
+        wanted = catalog(phase, m)
         issue = None
         try:
             book = json.loads((root / "plan.json").read_text())
@@ -774,7 +808,7 @@ def report(args):
                              file=str(path.relative_to(args.keep)), reduced_stat_fail=reduced))
     rows.append(dict(key="independent-review", items=[17], attempted=False, failure="owner review outstanding",
                      file="independent-review"))
-    return table(args.keep, rows, args.rehearse, diagnostics, cards)
+    return table(args.keep, rows, args.rehearse, diagnostics, cards, unsupported(m))
 
 
 def walker_check(args):

@@ -252,10 +252,24 @@ class Controls(unittest.TestCase):
 
     def test_inventory(self):
         import science_suite as suite
-        for key in ("philox-a1-fields", "philox-exact-mala-tau", "philox-exact-mala-sequential"):
-            self.assertEqual(suite.catalog("cpu")[key]["items"], [10, 15])
+        cpu = suite.catalog("cpu")
+        for key, items in (("a1-fields", [1, 4, 6, 7, 15]), ("exact-mala-tau", [1, 5, 12, 15]),
+                           ("exact-mala-sequential", [1, 5, 12, 15])):
+            for rng in plan.GENERATORS:
+                with self.subTest(row=f"{rng}-{key}"):
+                    self.assertEqual(cpu[f"{rng}-{key}"]["items"], items)
+        self.assertEqual(len(cpu), 114)
+        self.assertEqual(sum(len(suite.catalog(p)) for p in ("controls", "cpu", "initial", "device", "ensemble")), 434)
         self.assertIn("dev", suite.catalog("controls"))
         self.assertIn("dh", suite.catalog("controls"))
+
+    def test_limitations(self):
+        """No refusal is claimed for the rows that run, and the type 4 row is no physical reference."""
+        import science_suite as suite
+        self.assertFalse([k for k in suite.LIMITATIONS if "refusal" in k or "MALA" in k])
+        found = {k: v for k, v in suite.LIMITATIONS.items() if "ype 4 fields" in k}
+        self.assertEqual(list(found.values()), [[1, 4, 6, 7, 12, 15]])  # every item the a1-fields rows feed, and 12
+        self.assertIn("SELF only, no exact reference", *found)
 
     def test_payload(self):
         import science_suite as suite
@@ -323,16 +337,109 @@ class Controls(unittest.TestCase):
             self.assertEqual(suite.category("ValueError: physical discrepancy"), "numerical")
 
     def test_false_refusal(self):
-        import argparse
+        """A generator change on restart is still a declared refusal: a run or another error must not pass for it."""
+        import restart_matrix as matrix
+        import science_suite as suite
+        self.assertEqual(suite.catalog("cpu")["philox-text-rng"]["args"], ["text", "mz1", "rng"])
+        reasons = []
+        matrix.incompatible(lambda *args, **kw: reasons.append(kw.get("refusal")), "rng")
+        reason = reasons[-1]
+        self.assertTrue(reason)
+
+        def check(status, text):
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / "stdout").touch()
+                (root / "stderr").write_text(text)
+                with patch.object(runner, "command", return_value=status):
+                    matrix.checked(["/usr/bin/true"], root, refusal=reason)
+        check(1, reason)
+        for status, text in ((0, ""), (0, reason), (1, "another reason")):
+            with self.subTest(status=status, text=text), self.assertRaisesRegex(ValueError, "expected " + reason):
+                check(status, text)
+
+    def test_mala_rows(self):
+        """Philox runs the same driver command as Fortran, and only exit 0 passes. The planted-bias control too: it is
+        the control of the sequential rows of both generators."""
         import science_exact
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as work:
-            folder = Path(work)
-            args = argparse.Namespace(repo=folder, cpu=folder, rehearse=True)
-            (folder / "stderr").write_text("ValueError: expected sequential or global-tau MALA, rc=0")
-            with patch.object(runner, "command", return_value=1):
-                with self.assertRaisesRegex(ValueError, "missing specific"):
-                    science_exact.exact(args, folder, "philox", "mala-tau")
+        for name in ("mala-sequential", "mala-tau", "mala-bias"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
+                folder = Path(work)
+                args = SimpleNamespace(repo=folder, cpu=folder, rehearse=False)
+                commands = {}
+                for rng in plan.GENERATORS:
+                    with patch.object(runner, "command", return_value=0) as command:
+                        science_exact.exact(args, folder, rng, name)
+                    commands[rng] = list(map(str, command.call_args[0][0]))
+                got = commands["philox"]
+                self.assertEqual(got[got.index("--rng") + 1], "philox")
+                self.assertEqual([{"philox": "fortran"}.get(x, x) for x in got], commands["fortran"])
+
+    def test_mala_refusal_fails(self):
+        """The old refusal of ALF, sent through the real driver, now fails the row."""
+        import science_exact
+        repo = Path(__file__).resolve().parents[2]
+        for name in ("mala-sequential", "mala-tau"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
+                folder = Path(work).resolve()
+                exe = folder / "Prog/ALF.out"
+                exe.parent.mkdir()
+                exe.write_text("#!/bin/sh\necho 'no sequential or global-tau MALA' >&2\nexit 1\n")
+                exe.chmod(0o755)
+                root = folder / "row"
+                root.mkdir()
+                with self.assertRaisesRegex(ValueError, f"{name} exited 1"):
+                    science_exact.exact(SimpleNamespace(repo=repo, cpu=folder, rehearse=True), root, "philox", name)
+                self.assertIn("no sequential or global-tau MALA", (root / "stderr").read_text())
+
+    def test_mala_verified(self):
+        """exact_lib launches both generators alike and always verifies the finished run."""
+        import shutil
+        import sys
+        import restart_matrix as matrix
+        import science_exact
+        repo = Path(__file__).resolve().parents[2]
+        edits = dict(ham_U="2.d0", NBin="321", NSweep="100")
+        with patch.object(sys, "path", [str(repo / "testsuite/Exact.tests"), *sys.path]):
+            import exact_lib
+            for label in ("mala_sequential", "mala_global_tau"):
+                options = {}
+                for rng in plan.GENERATORS:
+                    with self.subTest(label=label, rng=rng), tempfile.TemporaryDirectory() as work, \
+                            patch.object(sys, "argv", ["driver", "--rng", rng, "--keep", work]), \
+                            patch.object(matrix, "checked") as launch, patch.object(science_exact, "verify") as verify:
+                        shutil.rmtree(exact_lib.run_alf("ALF.out", repo / "Scripts_and_Parameters_files/Start", edits, label))
+                        options[rng] = launch.call_args[1]
+                        self.assertIsNone(options[rng].get("refusal"))
+                        verify.assert_called_once()
+                        self.assertEqual(verify.call_args[0][1], rng)
+                        self.assertEqual({k: verify.call_args[0][3][k] for k in edits}, edits)
+                self.assertEqual(options.get("philox"), options.get("fortran"))
+
+    def test_type4_groups(self):
+        """The type 4 row makes the same launches and comparisons as another Philox A1 row."""
+        import restart_matrix as matrix
+        import walker_reference as ref
+
+        def launches(label):
+            calls = []
+
+            def run(name, width=1, **kw):
+                calls.append((name, width, kw))
+                return SimpleNamespace(name=name, states=[0, int(name == "perturb"), 0, 0])
+            run.case, run.rng, run.ids, run.perturb = ref.CASES[label], "philox", (1, 2, 3, 4), (1, 5, 3, 4)
+            with patch.object(matrix, "compare") as compare, patch.object(matrix, "match") as match:
+                matrix.a1(run)
+            pairs = [tuple(x.name for x in c[0]) for c in (*compare.call_args_list, *match.call_args_list)]
+            return calls, pairs
+        calls, pairs = launches("fields")
+        self.assertEqual((calls, pairs), launches("mz1"))
+        self.assertFalse([name for name, _, kw in calls if kw.get("refusal") or not kw.get("words")])
+        self.assertEqual({name: width for name, width, kw in calls if not kw.get("ranks")},
+                         {"group-1": 1, "group-2": 2, "group-4": 4, "perturb": 4, "part-2": 2, "part-4": 4})
+        self.assertTrue(all(width == 1 and kw["ranks"] == 4 for _, width, kw in calls if kw.get("ranks")))
+        self.assertTrue({("group-1", "controls"), ("group-2", "controls"), ("group-4", "controls"),
+                         ("perturb", "altered"), ("part-4", "group-1")} <= set(pairs))
 
     def test_overlap(self):
         seeds = plan.read_seeds(Path(__file__).resolve().parents[2])

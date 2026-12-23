@@ -36,6 +36,7 @@ JOB = dict(SLURM_CLUSTER_NAME="sng2", SLURM_JOB_PARTITION="test", SLURM_JOB_ID="
            M4_MACHINE=json.dumps(MAX))
 PLACE = dict(node=NODE, partition="test", card=CARD, uuid=UUID, driver=DRIVER, tile="0", board="0")
 IDLE = f"{CARD}, {UUID}, {DRIVER}, 0"
+L40 = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
 ABSENT = "not available on this machine"
 NT = "not tested (no tool on this machine)"
 
@@ -270,19 +271,93 @@ class Intel(unittest.TestCase):
     def test_step_limits(self):
         """#376 addendum of 2026-12-23: a step limit of this machine is twice its planned launches times the measured
         time per launch with its card checks, never below the declared limit. Trial rehearsal 581116: 147 launches in
-        896.1 s, 6.1 s per launch. Other machines keep the declared limits."""
-        per_launch, launches = 6.1, {1: 36, 2: 16, 3: 376, 4: 128, 5: 864}
+        896.1 s, 6.1 s per launch. S5 has 432 launches here, without the HDF5 rows. Other machines keep the declared
+        limits."""
+        per_launch, launches = 6.1, {1: 36, 2: 16, 3: 376, 4: 128, 5: suite.launches()}
+        self.assertEqual(launches[5], 432)
         self.assertLessEqual(896.1 / 147, per_launch)
         declared = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
         self.assertEqual(suite.LIMITS, declared)
         expected = {**declared, **{step: max(declared[step], math.ceil(2 * n * per_launch)) for step, n in launches.items()}}
-        self.assertEqual(expected, {1: 900, 2: 3600, 3: 4588, 4: 1800, 5: 10541, 6: 600})
+        self.assertEqual(expected, {1: 900, 2: 3600, 3: 4588, 4: 1800, 5: 5271, 6: 600})
         self.assertEqual(suite.limits(), expected)
         self.assertEqual(dispatch.XPU["trial"], math.ceil((expected[5] + 300) / 60))
         self.assertEqual(dispatch.XPU["device"], math.ceil((sum(expected.values()) + 1200) / 60))
-        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
-        with patch.dict(os.environ, M4_MACHINE=json.dumps(nvidia)):
+        self.assertEqual((dispatch.XPU["trial"], dispatch.XPU["device"]), (93, 300))
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(L40)):
             self.assertEqual(suite.limits(), declared)
+            self.assertEqual(suite.launches(), 864)
+
+    def test_hdf5_rows(self):
+        """The GPU build of this machine refuses the HDF5 rows of S5. They leave its device rows by name, nobody else's."""
+        cross, forced = [4, 5, 6, 7, 9, 11, 12, 13], [9, 11, 13, 14]
+        names = {f"{rng}-{how}hdf5-{case}-{route}": items for rng in ("fortran", "philox") for case in ("mz1", "su2_1")
+                 for how, routes, items in (("", ("HH", "DD", "HD", "DH"), cross), ("forced-", ("HD", "DH"), forced))
+                 for route in routes}
+        self.assertEqual(len(names), 24)
+        device, trial_rows, initial = (suite.catalog(phase) for phase in ("device", "trial", "initial"))
+        self.assertEqual((len(device), len(trial_rows)), (124, 24))
+        self.assertFalse([key for key in (*device, *trial_rows) if "hdf5" in key])
+        self.assertEqual({key: row["items"] for key, row in suite.unsupported().items()}, names)
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(L40)):
+            full = suite.catalog("device")
+            self.assertEqual((len(full), len(suite.catalog("trial")), suite.unsupported()), (148, 48, {}))
+            self.assertEqual(suite.catalog("device", MAX), device)  # the declaration decides, not the reader's shell
+            self.assertEqual(suite.catalog("initial"), initial)  # the CPU phases do not depend on the machine
+        self.assertEqual({**device, **suite.unsupported()}, full)
+        self.assertLessEqual(names.keys(), initial.keys())
+
+    def test_hdf5_report(self):
+        """The report runs on another computer without M4_MACHINE. It counts the 24 rows as unsupported, nothing else."""
+        names = suite.unsupported()
+        reason = ("not supported on this machine: the GPU=intel build refuses several walkers and Philox with HDF5 "
+                  "checkpoints (limits walkers_builds, philox_builds)")
+        with patch.dict(os.environ):
+            del os.environ["M4_MACHINE"]
+            for m, refused in ((MAX, names), (L40, {})):
+                with self.subTest(m=m["host"]):
+                    listed, items, table, failures, _ = report(m, suite.catalog("device", m))
+                    declared = {k: v for k, v in listed.items() if not k.startswith("device/")}
+                    self.assertEqual(declared, suite.LIMITATIONS)
+                    self.assertEqual({k: v for k, v in listed.items() if k not in declared},
+                                     {f"device/{k}: {reason}": row["items"] for k, row in refused.items()})
+                    self.assertEqual([row["key"] for kind in failures.values() for row in kind], ["independent-review"])
+                    for i in range(1, 17):
+                        part = [k for k, ids in listed.items() if i in ids]
+                        self.assertEqual(items[i]["unsupported"], part)
+                        self.assertFalse({"device/" + k for k in refused} & {row["key"] for row in items[i]["required"]})
+                        n = str(len(items[i]["required"]))
+                        columns = ("planned", "attempted", "passed", "failed", "missing", "unsupported", "status")
+                        row = [table[i][k] for k in columns]
+                        self.assertEqual([*row[:-1], row[-1].split(",")[0]], [n, n, n, "0", "0", str(len(part)), "PASS"])
+            # Only these rows are excused: a missing text row and a run with other rows than the declared machine's fail.
+            _, _, table, failures, _ = report(MAX, suite.catalog("device", MAX), gone="philox-text-mz1-DD")
+            self.assertEqual((table[9]["missing"], table[9]["status"].split(",")[0]), ("1", "FAIL"))
+            self.assertIn("device/philox-text-mz1-DD", [row["key"] for row in failures["missing"]])
+            for m, other in ((MAX, L40), (L40, MAX)):
+                _, _, table, failures, _ = report(m, suite.catalog("device", other))
+                self.assertEqual(table[9]["status"].split(",")[0], "FAIL")
+                self.assertIn("wrong ledger", {row["failure"] for kind in failures.values() for row in kind})
+
+    def test_hdf5_not_tested(self):
+        """An item that lost HDF5 rows on this machine says NOT TESTED in words: in its file, in the table and in
+        limits.json. Its verdict over the rows that ran stays; on another machine nothing is added."""
+        text = "HDF5 restart on the device NOT TESTED on this machine"
+        lost = {4: 16, 5: 16, 6: 16, 7: 16, 9: 24, 11: 24, 12: 16, 13: 24, 14: 8}
+        with patch.dict(os.environ):
+            del os.environ["M4_MACHINE"]
+            _, items, table, _, untested = report(MAX, suite.catalog("device", MAX))
+            for i in range(1, 17):
+                with self.subTest(item=i):
+                    note = f"{text}: {lost[i]} rows not supported" if i in lost else None
+                    self.assertEqual(items[i].get("not_tested"), note)
+                    self.assertEqual(table[i]["status"], f"PASS, {note}" if note else "PASS")
+            self.assertEqual(untested, [f"{text}: 24 rows not supported, items A4, A5, A6, A7, A9, A11, A12, A13, A14"])
+            _, _, table, _, _ = report(MAX, suite.catalog("device", MAX), gone="philox-text-mz1-DD")
+            self.assertEqual(table[9]["status"], f"FAIL, {text}: 24 rows not supported")
+            _, items, table, _, untested = report(L40, suite.catalog("device", L40))
+            self.assertEqual(untested, [])
+            self.assertFalse([i for i in range(1, 17) if "not_tested" in items[i] or table[i]["status"] != "PASS"])
 
     def test_stream(self):
         # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
@@ -633,7 +708,45 @@ class Control(unittest.TestCase):
                         machine.seen(found, "trial")
 
 
-def trial(test, found, guard=False):
+def report(m, ran, gone=None):
+    """The B16 table of a session on machine m in which every row passed. The device phase ran the rows of ran; the row
+    gone left no evidence. Returns the unsupported list, the item files, the table, the failures and what limits.json
+    names as untested."""
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        root = Path(work)
+        args = SimpleNamespace(keep=root, rehearse=False, commit="C", require_merged=["a", "b"], freeze="F", declaration="D")
+        same = dict(rehearsal=False, commit="C", seeds={}, scripts={}, files={}, require_merged=["a", "b"], freeze="F",
+                    declaration="D")
+        for phase in (*suite.CPU_PHASES, "device", "trial"):
+            folder, results = root / phase, {}
+            folder.mkdir()
+            rows = ran if phase == "device" else {} if phase == "trial" else suite.catalog(phase)
+            for key in rows:
+                (folder / key).mkdir()
+                (folder / key / "log").touch()
+                path = folder / key / "result.json"
+                suite.matrix.write_json(path, dict(key=key, passed=True, reason=None, diagnostic=False,
+                                                   files={"log": suite.runner.sha(folder / key / "log")}))
+                results[key] = suite.runner.sha(path)
+                if key == gone and phase == "device":
+                    path.unlink()
+            suite.matrix.write_json(folder / "plan.json", dict(same, phase=phase, rows=rows))
+            suite.matrix.write_json(folder / "end.json", dict(plan=suite.runner.sha(folder / "plan.json"), failed=[],
+                                                              diagnostics=[], results=results))
+        suite.matrix.write_json(root / "rtx.json", dict(stage_cards={}))
+        stack.enter_context(redirect_stdout(io.StringIO()))
+        for name, value in dict(declaration=dict(machine=m, cohort={}), frozen_phase=dict(files={}), device_card=PLACE,
+                                seed_book={}, scripts={}).items():
+            stack.enter_context(patch.object(suite, name, return_value=value))
+        suite.report(args)
+        header, *lines = [line.split("\t") for line in (root / "B16.tsv").read_text().splitlines()]
+        items = {i: json.loads((root / f"A{i}.json").read_text()) for i in range(1, 18)}
+        limits = json.loads((root / "limits.json").read_text())
+        return (limits["unsupported"], items, {i: dict(zip(header, line)) for i, line in enumerate(lines, 1)},
+                json.loads((root / "failures.json").read_text()), limits["hardware_untested"])
+
+
+def trial(test, found, guard=False, launches=432):
     """The trial phase of B14 on the Max 1550 with stand-ins for the rows, the card and the declaration."""
     asked = []
 
@@ -659,7 +772,7 @@ def trial(test, found, guard=False):
         stack.enter_context(patch.object(suite.machine, "folder", return_value=root))
         stack.enter_context(patch.object(suite.machine, "bind", side_effect=suite.machine.allocation))
         stack.enter_context(patch("rng_monitor.require_idle"))
-        stack.enter_context(patch.object(Path, "rglob", return_value=range(864)))
+        stack.enter_context(patch.object(Path, "rglob", return_value=range(launches)))
         stack.enter_context(patch.object(suite, "run_row", side_effect=trial_row))
         stack.enter_context(patch.object(suite, "watch_board", side_effect=watch_board))
         stack.enter_context(patch.object(suite, "configure", side_effect=lambda a: setattr(a, "target", "device")))
@@ -759,6 +872,9 @@ class Scripts(unittest.TestCase):
         self.assertEqual(trial(self, found=True)[0], 0)
         with self.assertRaisesRegex(ValueError, "trial refused: no own ALF process was seen on board 0"):
             trial(self, found=False)
+        for launches in (431, 433, 864):  # exactly the launches of the text rows
+            with self.subTest(launches=launches), self.assertRaisesRegex(ValueError, "incomplete S5 trial"):
+                trial(self, found=True, launches=launches)
         # F3: every launch has its own check before it and one after its child. No answer serves two checks, however
         # much a query costs on this card ("No subsequent launch can use this allowance").
         _, asked, rows = trial(self, found=True, guard=True)
@@ -864,7 +980,7 @@ class Scripts(unittest.TestCase):
                 pins = ["b" * 40] * 3 + ["d" * 64] * (1 if stage == "declare-device" else 2)
             # The two ifx builds with all test programs need 26 min on this machine (jobs 581009, 581020): twice that.
             # Trial and device follow the step limits of this machine (test_step_limits): S5 + 300 s, the sum + 1200 s.
-            limit = {"build": 55, "trial": 181, "device": 388}.get(stage, limit)
+            limit = {"build": 55, "trial": 93, "device": 300}.get(stage, limit)
             a = SimpleNamespace(stage=stage, pins=pins, partition="general", account="pr94vu", seconds=limit * 60,
                                 job=None, setup=None, qos=None, hdf5=None)
             with self.subTest(stage=stage):
