@@ -345,8 +345,31 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   sweep of each bin so restart and uninterrupted proposals see the same inputs.
   Resident groups and the `GPU=nvidia` device path require a serial build and plain
   sequential sweeps at finite temperature. See
-  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. Whole runs with
-  Philox on a real GPU have yet to be tested.
+  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. A backend states what its
+  checks cover as limits that `Philox_check` reads: `philox` (no Philox), `philox_builds` (only
+  builds without tempering, parallel parameter sets, HDF5, STAB1/2/3 and LOG) and
+  `philox_individual` (on the device path, individual walkers only with plain sequential sweeps in serial
+  builds; fields of type 4, continuous fields and MALA not even with `gpu_disable`).
+  `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
+  builds. On the Intel Max 1550 (#421) a build with `Devel` gives wrong results on the device with
+  either generator (ifx run-time checks in offloaded code; jobs 580743 and 580863), so the device
+  evidence has to come from `DEBUG` and production builds. That evidence is the whole-run cases
+  `restart-philox-device` registers for this backend (Hubbard and Spin_Peierls; sequential sweeps,
+  projector, `Propose_S0`, global moves, Langevin, HMC and the MALA kinds; fresh start and restart;
+  serial and 2 ranks), device against the host variant: job 580879 in the production build, job
+  580878 in the `DEBUG` build with the host decisions replayed, after job 580863 (three cases). The
+  limit sees the build options, not the model or the kind of start, so it is wider than what ran:
+  other models, `Sequential_scheme = "auto"`, an import or a changed `Nwrap` with anything but
+  Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with one walker, a build that
+  is not compiled ahead of time for the card and other Intel cards are open without a run; no
+  NVIDIA card was run.
+  Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
+  `walkers_builds` (only serial builds with plain files and the default stabilisation) and
+  `walkers_plain` (without resident groups only plain sequential sweeps at finite temperature with the
+  scheme `standard` and discrete fields on single sites, `plain_sweeps`; the resident route refuses everything
+  else itself). Every start asks them in `Setup_walker_fields`, before the generator is selected and the
+  start is accepted, and the device set-up asks again. `GPU=intel` declares the last two (#402),
+  run on the Max 1550 with `DEBUG` and `REPLAY` builds and the Hubbard model (Mz and SU(2)) only.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - Bind this payload to validated fields, caches and identity, with separate file format,

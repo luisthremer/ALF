@@ -91,7 +91,7 @@ Module qmc_setup_mod
   Use measure_mod, only: Measure_declare_settings
   Use lowrank_update_mod, only: Lowrank_init, Lowrank_declare_settings
   Use accel_coverage_mod, only: Coverage_reset, Coverage_write_host_build
-  Use accel_config_mod, only: Accel_backend_tag, Accel_get_log, Accel_limit, Accel_check, Accel_get_str, &
+  Use accel_config_mod, only: Accel_get_log, Accel_limit, Accel_check, Accel_get_str, &
        &                      Accel_get_int, Accel_write_info, Accel_declare_real, ACCEL_STABLE
   Use cgr1_mod, only: Cgr_declare_settings, Cgr_apply_settings
   Use householder_qr_mod, only: Householder_qr_declare_settings
@@ -106,14 +106,16 @@ Module qmc_setup_mod
   Use Langevin_HMC_mod, only: Langevin_declare_settings
   Use Natural_Constants, only: Eps_small
   Use mpi_shared_memory, only: use_mpi_shm
-  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4
+  Use comm_mod, only: is_root, comm_size, comm_rank, comm_world, mpi_enabled, comm_world_rank, comm_world_size, comm_bcast, comm_allreduce_sum_i4, &
+       &              comm_barrier
   Use qmc_walker_mod, only: qmc_walker_t, Walker_declare_settings, Walker_group_check, Walker_group_size
   Use qmc_sweep_mod, only: Sweep_group_write_info, Sweep_parallel_setup
   Use iso8601_datetime_mod, only: iso8601_datetime
   Use iso_fortran_env, only: output_unit, error_unit
-  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
+  Use program_variant_mod, only: Tempering_folder, parallel_params_enabled, tempering_enabled
+  Use UDV_State_mod, only: UDV_LAYOUT
   Use Random_wrap, only: RNG_PHILOX
-  Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_walkers_refused, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
@@ -339,6 +341,18 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
+      ! The walker limits of the backend (several walkers in this build, with these updates) stop the start for
+      ! every generator before anything is seeded, renamed or written. The settings are the same on every rank.
+      refusal = ''
+      If (Device_walkers_refused(refusal)) then
+         If (comm_world_rank()==0) Write(error_unit,'(a)') 'ERROR: '//trim(refusal)
+         Flush(error_unit)
+         ! As the refusals of the restart inventory and of the generator: nothing was run, so the corrected run
+         ! must not find RUNNING. Every rank takes this branch.
+         If (comm_world_rank()==0) ok = Remove_path('RUNNING')
+         Call comm_barrier(comm_world())
+         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+      Endif
       ! Preflight: every check of this rank is collected, then all ranks decide together,
       ! before anything is seeded, drawn or written.
       from_set = present(inputs)
@@ -579,9 +593,16 @@ Module qmc_setup_mod
          If (Accel_limit('philox', refusal)) then
             return                          ! the backend's own reason
          Endif
+         ! A backend checked with Philox in the plain builds only declares philox_builds: its reason stops every other build.
+         If (tempering_enabled .or. parallel_params_enabled .or. hdf5_enabled .or. UDV_LAYOUT/='default') then
+            If (Accel_limit('philox_builds', refusal)) return
+         Endif
+         ! Several walkers: the backend's walker limits stop a Philox run here, before its start is accepted.
+         If (Device_walkers_refused(refusal)) return
          ! Individual walkers draw from their host streams, including Gaussian pairs.
-         ! Only resident groups request Philox windows on target. Keep real backend limits.
-         individual = Accel_backend_tag()=='HOST' .and. .not.Device_resident_requested()
+         ! Only resident groups request Philox windows on target. Keep real backend limits:
+         ! a backend whose individual walkers are tested with plain sweeps only declares philox_individual.
+         individual = .not.Accel_limit('philox_individual') .and. .not.Device_resident_requested()
          If (type_four .and. .not.individual) then
             refusal = 'Philox is not tested with fields of type 4 on this GPU path'
          Else If ((get_Sequential_MALA() .or. get_Global_tau_MALA_moves()) .and. .not.individual) then

@@ -28,7 +28,7 @@ one call. Gated: the scenarios of ONE_CALL (Hubbard vertices, diagonal with a di
 scenario says "loop over the walkers" and counts 0. So the confout comparison of G_g against W is, for ONE_CALL, the
 comparison of the grouped calls against the single-walker code, and a scenario cannot change sides unnoticed.
 
-With --refused-build (GPU=intel and GPU=amd builds, whose backend declares the limit `walkers`) only W runs and must
+With --refused-build (GPU=amd builds, and GPU=intel builds with STAB1/2/3 or LOG: the backend's walker limits) only W runs and must
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
 
 With --resident, check completed device work, transfers and refusals for fixed serial text runs.
@@ -353,7 +353,7 @@ def main():
     ap.add_argument("--resident", choices=("initial", "device"), help="check the resident schedule on the named target")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
-    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 (GPU=intel, amd)")
+    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 in this build (GPU=amd; GPU=intel with STAB or LOG)")
     a = ap.parse_args()
     check_comparison()
     if a.keep or a.rng or a.rehearse:

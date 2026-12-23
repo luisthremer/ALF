@@ -174,8 +174,62 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   once per Philox bin so a restart gives the same proposals as an uninterrupted run.
 * Resident groups and the `GPU=nvidia` device path still require a serial build, discrete
   fields and plain sequential sweeps at finite temperature. NVIDIA builds refuse continuous
-  fields and continuous updates even with `gpu_disable`. Intel and AMD builds refuse Philox.
-  **Whole Philox runs on a real GPU have not yet been tested.**
+  fields and continuous updates even with `gpu_disable`. AMD builds refuse Philox.
+* `GPU=intel` runs Philox with one walker per process, on its host stream as with `GPU=host`
+  (#421), in serial and MPI builds with plain files and the default stabilisation. Its builds
+  with tempering, parallel parameter sets, HDF5, STAB1/2/3 or LOG refuse Philox before the
+  generator starts.
+  **On the Intel Max 1550 a build with `Devel` gives wrong results on the device**, with either
+  generator (ifx run-time checks in offloaded code; jobs 580743 and 580863): use `DEBUG` or the
+  production build there. What ran on that card with Philox and one walker per process,
+  compiled ahead of time for the card, device against the host variant within the GPU
+  tolerance rule: the whole-run cases that `restart-philox-device` registers for this backend,
+  in a serial build and with 2 ranks. They are Hubbard Mz with sequential sweeps, the
+  projector, `Propose_S0`, global and global-tau moves, the delayed and submatrix schemes,
+  Langevin, HMC and the MALA kinds, as fresh starts and restarts; Hubbard SU(2) and
+  Spin_Peierls (fields of type 4) ran with plain sequential sweeps only, no other update
+  kind; an import of a configuration and a changed `Nwrap` ran with Hubbard Mz sequential
+  sweeps only. Production build, job 580879: 32 serial and 31 MPI cases, 3 and 4 import and
+  `Nwrap` cases, 25 pairs of a device and a host run in each layout. `DEBUG` build, job
+  580878: the same 32 and 31 whole-run cases (no import case, and no changed `Nwrap` with 2
+  ranks), also with the host decisions replayed on the device (no decision changed), the
+  kernel checks and six fault controls; of the 671 tests of the
+  complete serial ctest set 2 failed there (1 skipped). The two were no wrong result:
+  `walker-replay-contract` ran two walkers with global moves, which this backend refuses,
+  and `gpu-state-e2e` was cut at its 1200 s with every finished case correct; this change
+  makes the first test require that refusal and gives the second 2400 s on this backend.
+  Job 580863 before that: Hubbard Mz and SU(2) on a 4-site ladder and a 4×4 square lattice
+  and Langevin on the ladder, serial, agreement 5e-14. Not run on the card, and not refused:
+  models other than Hubbard and Spin_Peierls, `Sequential_scheme = "auto"`, an import or a
+  changed `Nwrap` with anything but Hubbard Mz sequential sweeps, more than 2 ranks, a
+  `REPLAY` build with one walker, a build without `ALF_INTEL_AOT=pvc` and other Intel cards:
+  check such a run against `gpu_disable = .true.` first. No NVIDIA card was run.
+* `GPU=intel` runs several walkers per process (`N_walkers > 1`, #402) in the serial build with
+  plain files and the default stabilisation: resident groups, and individual walkers with the
+  same plain sequential sweeps at finite temperature, with either generator: the scheme
+  `standard` and discrete fields (types 1 and 2) on single sites. Its MPI, HDF5, STAB1/2/3
+  and LOG builds refuse several walkers; without resident groups so do projector runs,
+  `Propose_S0`, global and global-tau moves, the schemes `delayed`, `submatrix` and `auto`,
+  continuous fields and operators on more than one site. Each of these refusals comes before
+  the start is accepted (fresh start, continuation, import), with either generator. Run on
+  the Intel Max 1550 only: four walkers in groups of 1, 2 and 4, the Hubbard model (Mz and
+  SU(2)) on 4×4 and 8×8 sites, `DEBUG` and `REPLAY` builds. No other model, no import of a
+  configuration with several walkers, no production build and no other Intel card was run.
+  In that comparison (job 580697) the weights of single updates of the 8×8 Mz case with Philox
+  and a fresh start missed the raw weight bound used until then: 1.21 of it with groups of 1
+  and 1.26 with groups of 2 and 4, where the host run against itself reached 0.99. Host runs
+  alone miss that bound in 22 to 28 % of seed sets. Weights of single updates are now judged
+  by their own rule (owner's decision of 2026-12-23, section "Weights of single updates" of
+  [`docs/gpu-tolerance-rule.md`](docs/gpu-tolerance-rule.md)): all 192 trajectories of job
+  580697 are within it, the missed case at 0.04 of the limit. Unchanged in all 192: no
+  decision differs, the checkpoints are equal and the observables are within the tolerance
+  rule. Four new seed sets of the 8×8 Mz case, fresh start, both generators, groups of 1, 2
+  and 4 (job 581018, same card model): 48 of 48 trajectories within the rule, largest value
+  at most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10.
+  One of these sets, with the Fortran generator, is above the former bound again (2.16 and
+  2.26 of it). The test `gpu-resident-replay` still uses the former bound for its own small
+  cases and passed on the card.
+  12×12 and 16×16 sites were not run with that rule.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 

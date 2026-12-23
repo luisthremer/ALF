@@ -82,6 +82,11 @@ endif()
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   list(APPEND replay_args device)
 endif()
+if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+  # these backends refuse the runs of the replay contract with several walkers (two walkers with global moves, two
+  # ranks with two walkers each): one walker is checked, and the second walker must be refused
+  list(APPEND replay_args walkers-refused)
+endif()
 
 add_executable(walkers-saved-seed ../walkers/saved_seed.F90)
 target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
@@ -340,10 +345,31 @@ if(Python3_FOUND)
   # Whole runs on the initial device. Other backends keep their own capability limits.
   if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND TARGET restart-seed AND LOWRANK_BUILD MATCHES "^(serial|mpi)$")
     set(device_tests "")
+    set(device_only "")
     if("${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET")
       list(APPEND device_tests --host-target)
-    elseif("${FLAG_LIST}" MATCHES "-DALF_LA_(HIP|ONEMKL)")
-      list(APPEND device_tests --backend-refusal)
+    elseif("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
+           ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(HDF5|STAB)"))
+      list(APPEND device_tests --backend-refusal)   # the backend's limit philox, or philox_builds in this build
+    elseif("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
+      # #421: single walkers draw on the host. Exactly the cases checked on the device.
+      list(APPEND device_tests --individual --expect-backend ONEMKL)
+      set(device_only --only individual_delayed individual_submatrix strict_sequential_mala strict_global_tau_mala spare
+          split_host_langevin refused_non_sequential refused_global_only)
+      foreach(case sequential su2 projector propose_s0 global_tau global_moves continuous_sequential langevin
+              langevin_ltau0 hmc hmc_ltau0 hmc_sequential hmc_global mala mala_only hmc_mala projector_hmc
+              projector_langevin type_4 sequential_mala global_tau_mala mixed_mala hmc_seq_mala)
+        list(APPEND device_only compare_${case})
+      endforeach()
+      if(LOWRANK_BUILD STREQUAL "serial")
+        # #402: several walkers in the serial build, individual and in resident groups, with plain sweeps
+        list(APPEND device_only nwrap_sequential split_ltau0_width2)
+        foreach(case mz su2)
+          foreach(part width1 width2 width4 width_2_to_4 host_to_device device_to_host)
+            list(APPEND device_only split_${case}_${part})
+          endforeach()
+        endforeach()
+      endif()
     endif()
     if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
       # Link a test-only copy of Random_Wrap ahead of the archive. Keep the module private.
@@ -376,9 +402,15 @@ if(Python3_FOUND)
     endif()
     add_test(NAME restart-philox-device COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool} ${device_groups} ${device_tests})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool} ${device_groups} ${device_tests}
+             ${device_only})
     set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1")
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
+      # the split cases with resident groups ask the device for its free memory; about 200 runs on the device
+      set_property(TEST restart-philox-device APPEND PROPERTY ENVIRONMENT "ZES_ENABLE_SYSMAN=1")
+      set_tests_properties(restart-philox-device PROPERTIES TIMEOUT 3600)
+    endif()
   endif()
   # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")
@@ -399,15 +431,21 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DALF_GPU")
       set(WALKER_GATE_GPU --gpu-build)   # walker groups (#31) run with the device path off
     endif()
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
-      set(WALKER_GATE_GPU --refused-build)   # the backend refuses N_walkers > 1 (limit walkers, ticket #30)
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
+       ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB)"))
+      # the backend refuses N_walkers > 1 (limit walkers, ticket #30; walkers_builds in this build, #402)
+      set(WALKER_GATE_GPU --refused-build)
     endif()
-    add_test(NAME walkers-gate
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
-                     ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
-                     ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
-                     ${WALKER_GATE_GPU})
-    set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    # GPU=intel with the default stabilisation runs several walkers only as the device jobs did (limit walkers_plain):
+    # the gate's lattices and schemes are neither refused as a whole nor all accepted there, so it is not registered.
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" OR "${FLAG_LIST}" MATCHES "-DSTAB")
+      add_test(NAME walkers-gate
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/walker_gate.py
+                       ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
+                       ${CMAKE_CURRENT_BINARY_DIR}/walkers_gate_runs --scenarios Hubbard_N_Leg_Ladder,Hubbard_Bilayer
+                       ${WALKER_GATE_GPU})
+      set_tests_properties(walkers-gate PROPERTIES TIMEOUT 900)
+    endif()
     # A1 compares the supported host variants. Device refusals stay in walkers-gate.
     if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
       set(walkers_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
