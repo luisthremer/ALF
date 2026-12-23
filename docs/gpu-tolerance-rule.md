@@ -44,8 +44,8 @@ Unchanged next to it: no decision differs, the checkpoints are equal and the out
 Why. Weights were first judged with the limit of the output files. That compared the largest of 20480 single values
 (8x8 sites, 4 walkers, 2 sweeps) with 100 times a mean, and with the null of the observable files instead of the null
 of the weights. The weight error grows by a factor 2 to 3 per time slice after a stabilisation and is reset by the next
-one, so its largest value sits in the last slice before a stabilisation and is a rare tail value: in the case below the
-host run has a mean Precision Green of $1.8\cdot10^{-11}$ and a maximum of $4.2\cdot10^{-8}$. Measured:
+one, so its largest value sits in the last slices before a stabilisation (on the card always the last one) and is a
+rare tail value: in the case below the host run has a mean Precision Green of $1.8\cdot10^{-11}$ and a maximum of $4.2\cdot10^{-8}$. Measured:
 
 - Job 580697 (Intel Max 1550, 4x4 and 8x8, Hubbard Mz and SU(2), both generators, fresh and warmed starts, four walkers
   in groups of 1, 2 and 4): the 8x8 Mz case with Philox and a fresh start missed the former limit, 1.21 of it at width 1
@@ -54,20 +54,28 @@ host run has a mean Precision Green of $1.8\cdot10^{-11}$ and a maximum of $4.2\
 - Host runs alone (GNU, `GPU=host` build, the same 8x8 Mz case, 32 seed sets per generator): the host pair crossed the
   former limit in 7 of 32 sets with the Fortran generator and 9 of 32 with Philox (22 to 28 %).
 - With the rule above, job 580697 has 192 of 192 trajectories within it: largest value at most 0.083 (raw) and 0.092
-  (clipped) of the limit, bulk at most 1.69 of the allowed 10. A wrong device update (`gpu_fault = "upd"`, same 8x8 case
+  (clipped) of the limit, bulk at most 1.69 of the allowed 10. The 192 are not independent: they are 16 different cases
+  (the two `Ltau` settings give the same weights, forced and natural decisions too, and width 4 equals width 2). A wrong
+  device update (`gpu_fault = "upd"`, same 8x8 case
   on `GPU=host`) gives a raw error of 0.16 against a limit of $1.3\cdot10^{-7}$.
 
 - Seeds not seen before the rule was fixed (job 581018, Max 1550, the 8x8 Mz case, fresh start, four new seed sets, both
-  generators, widths 1, 2 and 4, forced and natural decisions): 48 of 48 trajectories within the rule, largest value at
-  most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10; no decision differs.
+  generators, widths 1, 2 and 4, forced and natural decisions): 48 of 48 trajectories within the rule (16 different
+  score rows), largest value at most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10; no
+  decision differs. One of these sets, with the Fortran generator, is above the former limit again: 2.16 of it at width
+  1 and 2.26 at widths 2 and 4 (6 of the 48 trajectories), where its host pair reached 0.24. So the former limit is
+  missed with either generator, and there the device run carries the larger error.
 
-What it costs. For the Mz cases of job 580697 the limit of the largest value is 4 to 30 times wider than the former one,
+What it costs. For the Mz cases of job 580697 the limit of the largest value is 2 to 30 times wider than the former one,
 and it varies between seed sets, because the largest value of a host pair varies (by a factor of about 50 over 32 seed
 sets). Condition 2 is there for that reason: the bulk is stable, so a general loss of accuracy of the device variant
 stays visible. The constants 30 and 10 were chosen after the data of job 580697 had been seen; they are the owner's.
 
-The test suite does not judge weights: `gpu_replay.py` prints the largest weight difference only. The rule is applied
-to the kept weight records of the device comparisons of walker groups (issue #402).
+Where it is applied. To the kept weight records of the device comparisons of walker groups (issue #402), with a
+scorer of that job package. In the test suite `gpu_replay.py` prints the largest weight difference only, and one test,
+`gpu-resident-replay` (`testsuite/walkers/resident_science.py`, `check_forcing`), still judges the largest raw weight
+error of its own small fixed-seed case with the limit of the output files. That is the stricter, former limit; the test
+passed on the Max 1550 (job 580697). It is kept as it is until it is moved to the rule of this section.
 
 Open:
 
@@ -76,7 +84,8 @@ Open:
   generator. It shows in host pairs too, so it is not the device arithmetic; it is not explained.
 - The device variant is less accurate than the host variant: run on a CPU (`GPU=host`, GNU) its error alone is 1.7
   (width 1) to 2.2 (width 2) times the host's in the median of the last slice before a stabilisation; on the Max 1550
-  the 99 % value is 0.95 to 1.26 times the host's at 8x8.
+  the 99 % value of its error alone is 0.95 to 1.26 times the host's for the 8x8 Mz cases and up to 1.6 at 4x4 (each
+  run measured against the run with `Nwrap` halved; this is not the factor of condition 2).
 
 ## Negative controls
 
