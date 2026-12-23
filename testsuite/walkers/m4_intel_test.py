@@ -4,6 +4,7 @@ xpu-smi printed on a Max 1550 node (job 580701), trimmed. No GPU, no Slurm, no s
 from contextlib import ExitStack, redirect_stdout
 import io
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -25,7 +26,8 @@ UUID = "00000000-0000-003a-0000-002f0bd58086"
 DRIVER = "I915_23.10.83_PSB_231129.91"
 MAX = dict(host="supermuc-ng2", access="batch", card=CARD, driver=DRIVER, query="xpu-smi")
 NODE = "i20r03c02s10"
-JOB = dict(SLURM_CLUSTER_NAME="supermuc-ng2", SLURM_JOB_PARTITION="test", SLURM_JOB_ID="580701",
+# Slurm calls this cluster sng2 (job 580988); the declaration calls the machine supermuc-ng2.
+JOB = dict(SLURM_CLUSTER_NAME="sng2", SLURM_JOB_PARTITION="test", SLURM_JOB_ID="580701",
            SLURM_JOB_NODELIST=NODE, SLURMD_NODENAME=NODE, ZE_AFFINITY_MASK="0", ZE_FLAT_DEVICE_HIERARCHY="FLAT",
            M4_MACHINE=json.dumps(MAX))
 PLACE = dict(node=NODE, partition="test", card=CARD, uuid=UUID, driver=DRIVER, tile="0", board="0")
@@ -98,6 +100,10 @@ class Intel(unittest.TestCase):
         for key in ("SLURM_CLUSTER_NAME", "ZE_AFFINITY_MASK", "ZE_FLAT_DEVICE_HIERARCHY"):
             with self.subTest(key=key), patch.dict(os.environ, {key: "1"}), self.assertRaises(ValueError):
                 machine.bind(MAX)
+        # The name of the declaration is not the name Slurm gives the cluster; another cluster's name is refused.
+        for name in ("supermuc-ng2", "sng", "julia2"):
+            with self.subTest(cluster=name), patch.dict(os.environ, SLURM_CLUSTER_NAME=name), self.assertRaises(ValueError):
+                machine.bind(MAX)
         for wrong in (dict(MAX, query="nvidia-smi"), {k: v for k, v in MAX.items() if k != "query"},
                       dict(MAX, card="NVIDIA L40"), dict(MAX, uuid=UUID), dict(MAX, access="ssh", uuid=UUID),
                       dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42", query="xpu-smi")):
@@ -162,16 +168,24 @@ class Intel(unittest.TestCase):
         """A call takes 1.0 to 1.6 s on the node (job 580752). What each guard may spend on it."""
         real = subprocess.run.side_effect
 
+        spans = {}
+
         def slow(cmd, **kwargs):
+            start = time.monotonic()
             time.sleep(0.3)
+            spans[cmd[1]] = (start, time.monotonic())
             return real(cmd, **kwargs)
 
-        # B14 F3: one check asks its three questions at the same time.
+        # B14 F3: name and process list are asked at the same time, the utilisation alone after them. The card counts
+        # the query tool: with all three at once an idle card read above 0 in 12 of 15 checks (job 580994).
         with patch.object(subprocess, "run", side_effect=slow):
             start = time.monotonic()
             self.assertEqual(suite.rtx(expected=IDLE), IDLE)
             self.assertLess(time.monotonic() - start, 0.75)  # one after the other: 0.9 s
         self.assertEqual(sorted(self.calls), ["xpu-smi"] * 3)
+        self.assertEqual(sorted(spans), ["discovery", "ps", "stats"])
+        for other in ("discovery", "ps"):
+            self.assertLessEqual(spans[other][1], spans["stats"][0])  # no other query while the utilisation is read
         # B15 before a process: the answer of the sampler, which update() has just waited for, and no call of its own.
         del self.calls[:]
         watch = rng.Watch(Path("absent/run/monitor.jsonl"), dict(data=True, machine=MAX, cpu=None))
@@ -216,6 +230,56 @@ class Intel(unittest.TestCase):
         self.assertEqual(samples[10]["gpu"], stream.latest())
         self.assertEqual(self.calls, [])
 
+    def test_watcher_and_check(self):
+        """The trial's board watcher asks `ps` from its own thread. None of its queries may run while a check reads the
+        utilisation: together they make an idle card read above 0 (job 580994; trial 581101 stopped at its first check)."""
+        real = subprocess.run.side_effect
+        spans, done = [], threading.Event()
+
+        def slow(cmd, **kwargs):
+            start = time.monotonic()
+            time.sleep(0.05)
+            out = real(cmd, **kwargs)
+            spans.append((cmd[1], threading.get_ident(), start, time.monotonic()))
+            return out
+
+        def watch():
+            while not done.is_set():
+                machine.xpu_own(os.getpid())
+
+        with patch.object(subprocess, "run", side_effect=slow):
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            try:
+                for _ in range(5):
+                    self.assertEqual(suite.rtx(expected=IDLE), IDLE)  # F3 itself: declared card, empty list, exactly 0
+            finally:
+                done.set()
+                watcher.join(10)
+        stats = [span for span in spans if span[0] == "stats"]
+        self.assertEqual(len(stats), 5)
+        for _, _, begin, end in stats:
+            self.assertFalse([span for span in spans if span[0] != "stats" and span[2] < end and span[3] > begin],
+                             "another query ran while the utilisation was read")
+        self.assertTrue([span for span in spans if span[0] == "ps" and span[1] == watcher.ident])  # the watcher did ask
+
+    def test_step_limits(self):
+        """#376 addendum of 2026-12-23: a step limit of this machine is twice its planned launches times the measured
+        time per launch with its card checks, never below the declared limit. Trial rehearsal 581116: 147 launches in
+        896.1 s, 6.1 s per launch. Other machines keep the declared limits."""
+        per_launch, launches = 6.1, {1: 36, 2: 16, 3: 376, 4: 128, 5: 864}
+        self.assertLessEqual(896.1 / 147, per_launch)
+        declared = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
+        self.assertEqual(suite.LIMITS, declared)
+        expected = {**declared, **{step: max(declared[step], math.ceil(2 * n * per_launch)) for step, n in launches.items()}}
+        self.assertEqual(expected, {1: 900, 2: 3600, 3: 4588, 4: 1800, 5: 10541, 6: 600})
+        self.assertEqual(suite.limits(), expected)
+        self.assertEqual(dispatch.XPU["trial"], math.ceil((expected[5] + 300) / 60))
+        self.assertEqual(dispatch.XPU["device"], math.ceil((sum(expected.values()) + 1200) / 60))
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(nvidia)):
+            self.assertEqual(suite.limits(), declared)
+
     def test_stream(self):
         # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
         lines = ("Timestamp, DeviceId, GPU Utilization (%), GPU Power (W), GPU Frequency (MHz), GPU Core Temperature "
@@ -244,26 +308,84 @@ class Intel(unittest.TestCase):
             rng.session(Path("absent"), {"data": True, "machine": MAX}, "d" * 64, None, "profile")
         machine.profile_tool(dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42"))
 
-    def test_tables(self):
-        d = dict(machine=MAX, data=True, allocation={}, commit="a", cells=[dict(id="k", target="device")],
-                 production=[dict(id="p", order=[dict(key="P-0-1")])])
-        entry = dict(status="valid", reasons=[], attempts=[], rates={"P": 1})
-        stage = {"run": {"p": dict(missing=True, load="busy")}}
+    def tables(self, on=MAX, root=Path("absent"), pins=None, selected=(), load=None, failures=None, kernel=None):
+        """The judge on one device kernel cell and one production cell without any profile."""
+        rows = [dict(key=f"{g}-{i}-{route}", process_s=2., sweeps_s=1., demand=dict(proposals=8))
+                for i in range(4) for g in "FP" for route in rng.prod.ROUTES]
+        rows = [dict(row, start_ns=2*n + 1, end_ns=2*n + 2) for n, row in enumerate(rows)]
+        d = dict(machine=on, data=True, allocation={}, commit="a", cells=[dict(id="k", target="device")],
+                 production=[dict(id="p", generators="FP", phase="production",
+                                  order=[dict(key="P-0-" + route) for route in rng.prod.ROUTES])])
+        entry = dict(status="valid", reasons=[], attempts=[], rates={"P": 1}, speed_P_over_F=dict(median=2.), verdict="gain",
+                     F={"median_ns": 2}, P={"median_ns": 1})
+        entry.update(kernel or {})
+        stage = {"run": {"p": dict(load=load, partial=False, start_ns=0, end_ns=100)}}
         samples = [dict(ns=t, cost_s=0.) for t in (1, 2)]
-        with patch.object(rng, "verify_inventory", return_value=[]), patch.object(rng, "attempts", return_value=stage), \
+        with patch.object(rng, "verify_inventory", return_value=list(selected)), \
+                patch.object(rng, "attempts", return_value=stage), \
+                patch.object(rng, "production_attempt", return_value=(rows, {}, failures or {})), \
                 patch.object(rng.k, "kernel_report", return_value={"cells": {"k": entry}}), \
                 patch.object(rng.k, "grouping_effect"), patch.object(rng, "read", return_value={"allocation": {}}), \
+                patch.object(rng, "graphics_clients", return_value=[]), \
                 patch.object(rng.k, "monitor_samples", return_value=samples):
-            tables = rng.assess(Path("absent"), d, "D", SimpleNamespace(pins={}))
+            return rng.assess(root, d, "D", SimpleNamespace(pins=pins or {}))
+
+    def test_tables(self):
+        tables = self.tables()
         for table in tables:
             self.assertEqual(table["monitor"]["profile"]["status"], NT)
-            self.assertEqual(set(table["plan_rows"]), {"A3", "A4", "M11", "M22", "M24", "M25", "V7", "R"})
+            # V14 and the comparison at tolerance 0 need no nsys, but they are part of the profile stage and are lost
+            # with it on this machine: the tables must say so (review of PR 435).
+            self.assertEqual(set(table["plan_rows"]),
+                             {"A3", "A4", "M11", "M22", "M24", "M25", "V7", "V14", "R", "profile against timed"})
+            self.assertIn("unfused width-one diagnostic", table["plan_rows"]["V14"]["value"])
+            self.assertIn("tolerance 0", table["plan_rows"]["profile against timed"]["value"])
             self.assertTrue(all(row["status"] == NT for row in table["plan_rows"].values()))
             self.assertIn(ABSENT, table["monitor"]["run"]["graphics_pids_advisory"])
-        self.assertEqual(entry["profile"]["status"], NT)
-        self.assertNotIn("rates", entry)  # PLAN section 5 is unchanged: no ranking without its profile
-        self.assertEqual(tables[1]["untimed"]["p"]["trace/P-0-1"]["status"], NT)
-        self.assertEqual(tables[1]["untimed"]["p"]["memory/P-0-1"]["status"], NT)
+        # Owner's directive of 2026-12-23: the absent tool is on record and does not withhold the ranking.
+        entry = tables[0]["cells"]["k"]
+        self.assertEqual((entry["status"], entry["reasons"], entry["profile"]), ("valid", [], dict(status=NT)))
+        self.assertEqual((entry["speed_P_over_F"], entry["verdict"], entry["rates"]), (dict(median=2.), "gain", {"P": 1}))
+        self.assertEqual((entry["F"], entry["P"]), ({"median_ns": 2}, {"median_ns": 1}))
+        self.assertIn("profile " + NT, entry["profile_note"])
+        for route in rng.prod.ROUTES:
+            for kind in ("trace", "memory"):
+                self.assertEqual(tables[1]["untimed"]["p"][f"{kind}/P-0-{route}"], dict(status=NT, data=False))
+            row = tables[1]["cells"]["p/" + route]
+            self.assertEqual((row["status"], row["reasons"]), ("valid", []))
+            self.assertIn("speed_P_over_F", row["process_s"])
+            self.assertIn("profile " + NT, row["profile_note"])
+
+    def test_tables_withheld(self):
+        """Only the absent tool is excused. Every other fault, and a missing profile elsewhere, counts as before."""
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        with tempfile.TemporaryDirectory() as work:
+            (Path(work) / "profile").mkdir()
+            for name, case in (("NVIDIA", dict(on=nvidia)), ("pin", dict(pins=dict(profile="0"*64))),
+                               ("folder", dict(root=Path(work)))):
+                with self.subTest(name=name):
+                    kernel, full = self.tables(**case)
+                    entry = kernel["cells"]["k"]
+                    self.assertEqual(entry["status"], "missing")
+                    self.assertFalse({"rates", "speed_P_over_F", "verdict", "F", "P", "profile_note"} & set(entry))
+                    for row in full["cells"].values():
+                        self.assertEqual(row["status"], "missing")
+                        self.assertFalse({"process_s", "profile_note"} & set(row))
+        for name, case, status, reason in (("load", dict(load="foreign CPU"), "missing", "foreign CPU"),
+                                           ("repeat", dict(selected=["p"]), "missing", "incomplete repeat")):
+            with self.subTest(name=name):
+                for row in self.tables(**case)[1]["cells"].values():
+                    self.assertEqual(row["status"], status)
+                    self.assertIn(reason, str(row["reasons"]))
+                    self.assertFalse({"process_s", "profile_note"} & set(row))
+        cells = self.tables(failures={"P-1-2": "wrong state"})[1]["cells"]
+        self.assertEqual({cid: row["status"] for cid, row in cells.items()},
+                         {"p/host": "valid", "p/1": "valid", "p/2": "invalid", "p/4": "valid"})
+        self.assertNotIn("process_s", cells["p/2"])
+        for status in ("invalid", "missing"):
+            entry = self.tables(kernel=dict(status=status, reasons=["fault"]))[0]["cells"]["k"]
+            self.assertEqual((entry["status"], entry["reasons"], entry["profile"]["status"]), (status, ["fault"], NT))
+            self.assertNotIn("profile_note", entry)
 
 
 class Control(unittest.TestCase):
@@ -576,7 +698,8 @@ class Scripts(unittest.TestCase):
                          (0, "/m/hdf5/bin:/usr/bin:/bin\nreached\n"))
 
     def test_slurm(self):
-        work = "/hppfs/work/pn93la/di38zuw/alf-gpu-check"
+        # Scratch, not work: on a compute node /hppfs/work created 300 small files in 202 s (job 580737).
+        work = "/hppfs/scratch/0C/di38zuw/alf-gpu-check"
         modules, hdf5 = build_modules()
         self.assertEqual((len(modules), len(hdf5)), (3, 1))
         for stage, limit in dispatch.MINUTES.items():
@@ -585,10 +708,16 @@ class Scripts(unittest.TestCase):
             pins = [] if stage in ("probe", "build") else ["b" * 40] if stage == "prepare" else ["d" * 64]
             if stage in dispatch.B14 and stage != "build":
                 pins = ["b" * 40] * 3 + ["d" * 64] * (1 if stage == "declare-device" else 2)
+            # The two ifx builds with all test programs need 26 min on this machine (jobs 581009, 581020): twice that.
+            # Trial and device follow the step limits of this machine (test_step_limits): S5 + 300 s, the sum + 1200 s.
+            limit = {"build": 55, "trial": 181, "device": 388}.get(stage, limit)
             a = SimpleNamespace(stage=stage, pins=pins, partition="general", account="pr94vu", seconds=limit * 60,
                                 job=None, setup=None, qos=None, hdf5=None)
             with self.subTest(stage=stage):
                 script = dispatch.script(a, MAX, "a" * 40)
+                if stage == "build":
+                    self.assertIn("export M4_SECONDS=3300\n", script)
+                    self.assertIn("exec timeout 3300 bash -ec ", script)
                 subprocess.run(["bash", "-n"], input=script, text=True, check=True, timeout=5)
                 head = [line for line in script.splitlines() if line.startswith("#SBATCH")]
                 expected = ["partition=general", "account=pr94vu", "nodes=1", "ntasks=1", "cpus-per-task=112",

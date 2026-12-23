@@ -31,6 +31,15 @@ ITEMS = ("finite temperature", "projector", "mixed updates", "complex equal and 
          "physical quantities", "split and cross-backend", "natural and forced", "negative controls",
          "denominators and production screen", "independent review")
 LIMITS = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
+# Step limits of an xpu-smi machine that follow a measured time (#376 addendum of 2026-12-23): twice the planned launches
+# of the step times the measured time per launch with its card checks, never below the declared limit. Trial rehearsal
+# 581116 on the Max 1550: 147 launches in 896.1 s, 6.1 s per launch. S3 has 376 launches, S5 has 864.
+XPU_LIMITS = {3: 4588, 5: 10541}
+
+
+def limits():
+    """The step limits of the declared machine, in seconds."""
+    return {**LIMITS, **XPU_LIMITS} if machine.query() == "xpu-smi" else LIMITS
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -515,7 +524,7 @@ def acquire_phase(args, resources):
     metadata = dict(**actual, command=sys.argv, start=time.time(), freeze=args.freeze, declaration=args.declaration)
     if gpu:
         metadata.update(device_sha256=args.device_sha256, gpu=card, offload="MANDATORY", host=platform.node(),
-                        allocation=machine.allocation(actual["machine"]), lock=str(args.lock.resolve()), limits=LIMITS)
+                        allocation=machine.allocation(actual["machine"]), lock=str(args.lock.resolve()), limits=limits())
     matrix.write_json(directory / "plan.json", metadata)
     problems = []
     failed = []
@@ -560,7 +569,7 @@ def acquire_phase(args, resources):
             if step == 1 and not observed:
                 raise Infrastructure("S1 did not demonstrate offload")
             step = row["step"]
-            deadline = time.monotonic() + LIMITS[step]
+            deadline = time.monotonic() + limits()[step]
             args.guard = guard
         if not run_row(args, directory, key, row):
             problems.append(key)
@@ -573,13 +582,13 @@ def acquire_phase(args, resources):
             watcher.join(30)
             machine.seen(own, "trial")  # the first B14 stage on the card
         count = sum(1 for _ in directory.rglob("launch.json"))
-        elapsed = time.monotonic() - (deadline - LIMITS[5])
+        elapsed = time.monotonic() - (deadline - limits()[5])
         print(f"NOT-DATA S5 {elapsed:.3f}s {count} launches", flush=True)
-        require(observed and count == 864 and elapsed <= LIMITS[5], "incomplete S5 trial")
+        require(observed and count == 864 and elapsed <= limits()[5], "incomplete S5 trial")
     elif gpu:
         guard()
         step = 6
-        deadline = time.monotonic() + LIMITS[step]
+        deadline = time.monotonic() + limits()[step]
         for key in failed:
             run_row(args, directory, "diag-" + key, rows[key], True)
         if failed:

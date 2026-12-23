@@ -10,6 +10,7 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 
 from science_plan import require
 
@@ -21,11 +22,19 @@ MAX = "Intel(R) Data Center GPU Max 1550"  # a node has four boards with two til
 # configure machine, GPU option, compiler, flag of the linear algebra backend
 BUILD = {"nvidia-smi": ("PGI", "GPU=nvidia", "nvfortran", "-DALF_LA_CUDA"),
          "xpu-smi": ("SuperMUCNG2", "GPU=intel", "ifx", "-DALF_LA_ONEMKL")}
-WORK = {"supermuc-ng2": "/hppfs/work/pn93la/di38zuw"}  # never the home on this cluster
+# Never the home on this cluster, and not /hppfs/work: on a compute node it created 300 small files in 202 s
+# (job 580737) and in more than 240 s (job 580988); scratch needed 0.04 s.
+WORK = {"supermuc-ng2": "/hppfs/scratch/0C/di38zuw"}
+# What Slurm calls the cluster (SLURM_CLUSTER_NAME, job 580988) where that is not the host of the declaration.
+CLUSTER = {"supermuc-ng2": "sng2"}
 HDF5 = {"supermuc-ng2": "hdf5/1.14.5-intel25"}  # configure.sh links this module there; elsewhere --hdf5 names a folder
 ABSENT = "not available on this machine"
 NOT_TESTED = "not tested (no tool on this machine)"
 CC = {"a30": "cc80", "rtx 4060": "cc89", "l40": "cc89", "l40s": "cc89", "h100": "cc90"}
+
+# One asker at a time where the utilisation is read. The card counts the query tool itself (job 580994), and the
+# trial's board watcher asks from its own thread: trial 581101 stopped at its first check with a utilisation of 1.
+ASKING = threading.Lock()
 
 
 UUID = re.compile(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -92,13 +101,13 @@ def node(m):
         slurm_node()
         if query(m) == "xpu-smi":
             # The job script selects the tile. Slurm gives the whole node and names no card.
-            require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"]
+            require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == CLUSTER.get(m["host"], m["host"])
                     and os.environ.get("ZE_FLAT_DEVICE_HIERARCHY") == "FLAT" and os.environ.get("ZE_AFFINITY_MASK") == "0",
                     "need tile 0 on the declared Slurm compute node")
             return
         visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
         index = os.environ.get("SLURM_JOB_GPUS", "")
-        require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == m["host"] and index.isdigit()
+        require(os.environ.get("SLURM_CLUSTER_NAME", "").lower() == CLUSTER.get(m["host"], m["host"]) and index.isdigit()
                 and (visible == index or UUID.fullmatch(visible)),
                 "need one GPU on the declared Slurm compute node")
 
@@ -205,7 +214,8 @@ def own(pids, ancestor):
 
 def xpu_own(ancestor, timeout=10):
     """Processes of `ancestor` in the process list of the job's board. None if unreadable."""
-    pids = xpu_pids(timeout)
+    with ASKING:
+        pids = xpu_pids(timeout)
     return None if pids is None else own(pids, ancestor)
 
 
@@ -236,11 +246,13 @@ def xpu_stats(timeout=10):
 
 def xpu_line(timeout=15):
     """Card line and PID list of B14 F3: name, UUID, driver, utilisation of the busier tile rounded up."""
-    # A call costs 1.0 to 1.6 s on the node (job 580752). The three run at the same time: the check costs the slowest
-    # one, and its three answers are of one moment.
-    with ThreadPoolExecutor(3) as pool:
-        calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_stats, xpu_pids)]
-        card, stats, pids = [call.result() for call in calls]
+    # A call costs 0.5 to 1.6 s on the node (jobs 580752, 580988). The card counts the query tool itself: with the three
+    # calls at the same time an idle card read above 0 in 12 of 15 checks, with the utilisation asked after the two
+    # others in 0 of 15 (job 580994). So name and process list are asked together and the utilisation alone after them.
+    with ASKING, ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_pids)]
+        card, pids = [call.result() for call in calls]
+        stats = xpu_stats(timeout)
     card = card[:3]
     require(stats is not None and pids is not None, "unreadable xpu-smi stats or process list")
     busy = math.ceil(max(t["utilization_percent"] for t in stats["tiles"]))

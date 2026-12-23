@@ -86,6 +86,9 @@ target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/udv_state_m
 target_link_libraries(${iter} ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QDRP_decompose_mod.o)
 endforeach(iter)
 
+# Before the libraries: after them, a library list that names a library twice (seen in a device build with HDF5) makes CMake
+# repeat these objects on the link line, and the link stops with "multiple definition".
+target_link_libraries(26-Test-Polymorphic-Fortran ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/OpTTypes_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/DynamicMatrixArray_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ContainerElementBase_mod.o)
 
 foreach(iter ${progtests})
   foreach(iflag ${FLAG_LIST})
@@ -98,7 +101,6 @@ endforeach(iter)
 
 
 target_include_directories(26-Test-Polymorphic-Fortran PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/)
-target_link_libraries(26-Test-Polymorphic-Fortran ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/OpTTypes_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/DynamicMatrixArray_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ContainerElementBase_mod.o)
 foreach(iflag ${FLAG_LIST})
   target_compile_options(26-Test-Polymorphic-Fortran PRIVATE ${iflag})
 endforeach(iflag)
