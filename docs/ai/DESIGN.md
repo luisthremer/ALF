@@ -351,11 +351,13 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   `philox_individual` (on the device path, individual walkers only with plain sequential sweeps in serial
   builds; fields of type 4, continuous fields and MALA not even with `gpu_disable`).
   `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
-  builds. Whole runs with Philox on a real GPU were run on the Intel Max 1550 only, with a
-  `DEBUG Devel` build compiled for that card (#421), for Hubbard (Mz, SU(2), discrete and continuous
-  fields) and Spin_Peierls (type 4). The limit sees the build options, not the model or the kind of
-  start: other models and field types, an import and a changed `Nwrap` under MPI are open and were
-  not run; no production build, other Intel card or
+  builds. On the Intel Max 1550 (#421) a build with `Devel` gives wrong results on the device with
+  either generator (ifx run-time checks in offloaded code; jobs 580743 and 580863), so the device
+  evidence has to come from `DEBUG` and production builds. Job 580863 ran Hubbard Mz and SU(2) with
+  sequential sweeps and one Langevin case there, serial, device against the host variant (agreement
+  5e-14). The limit sees the build options, not the model or the kind of start: the other update
+  kinds, other models and field types, restarts, an import, a changed `Nwrap` and MPI builds are open
+  without a passing run on the card; no other Intel card or
   NVIDIA card was run.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.

@@ -179,12 +179,15 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   (#421), in serial and MPI builds with plain files and the default stabilisation. Its builds
   with tempering, parallel parameter sets, HDF5, STAB1/2/3 or LOG refuse Philox before the
   generator starts.
-  **Whole Philox runs on a real GPU were run on one card with one build profile only:** the
-  Intel Max 1550, `DEBUG Devel`, compiled ahead of time for that card. The models were Hubbard
-  (Mz and SU(2), discrete and continuous fields) and Spin_Peierls (fields of type 4). The
-  backend does not refuse other models and field types, an import of a configuration, or a
-  changed `Nwrap` at a restart under MPI, but none of these was run on the card: check such a
-  run against `gpu_disable = .true.` first. No production build,
+  **On the Intel Max 1550 a build with `Devel` gives wrong results on the device**, with either
+  generator (ifx run-time checks in offloaded code; jobs 580743 and 580863): use `DEBUG` or the
+  production build there. What ran on that card with Philox and one walker (job 580863, serial,
+  compiled ahead of time for the card, `DEBUG` and production build): Hubbard Mz and SU(2) with
+  sequential sweeps on a 4-site ladder and a 4×4 square lattice, and Langevin on the ladder;
+  device and host variant agree to 5e-14. The other update kinds, Spin_Peierls (fields of
+  type 4), restarts, an import of a configuration, a changed `Nwrap` and MPI builds have no
+  passing run on the card yet. The backend does not refuse them: check such a run against
+  `gpu_disable = .true.` first. No other model,
   no other Intel card and no NVIDIA card was run.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)

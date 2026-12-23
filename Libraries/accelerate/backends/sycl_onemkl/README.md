@@ -11,10 +11,14 @@ CTest sets it for these tests. An unavailable query stops setup. The application
 
 Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
 files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,
-parallel parameter sets, HDF5, STAB1/2/3, LOG). Run on the Intel Max 1550 with `DEBUG Devel` and `ALF_INTEL_AOT=pvc`
-only, for Hubbard (Mz, SU(2), discrete and continuous fields) and Spin_Peierls (type 4). Other models and field
-types, an import of a configuration and a changed `Nwrap` under MPI are not refused and were not run;
-no production build and no other Intel card was run.
+parallel parameter sets, HDF5, STAB1/2/3, LOG).
+
+Do not build `GPU=intel` with `Devel`: on the Intel Max 1550 the ifx run-time checks give wrong results on the device,
+with either generator (jobs 580743 and 580863). What ran on that card with `ALF_INTEL_AOT=pvc` (job 580863, serial,
+`DEBUG` and production build): Hubbard Mz and SU(2) with sequential sweeps on a 4-site ladder and a 4x4 square lattice,
+and Langevin on the ladder, device against the host variant (agreement 5e-14). The other update kinds, Spin_Peierls,
+restarts, an import of a configuration, a changed `Nwrap`, MPI builds, other models and field types are not refused
+and have no passing run on the card. No other Intel card was run.
 
 - `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label, limits and settings, and fills the kernel table from `sycl_kernels_mod` (`Backend_start`).
 - `linalg_onemkl_mod.F90`: oneMKL implementations of the `la_*` routines, including device scratch, pivots and per-member status for grouped calls.
