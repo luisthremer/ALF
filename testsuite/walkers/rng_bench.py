@@ -215,12 +215,20 @@ def sha(path):
 
 RNG = {"F": "fortran", "P": "philox"}
 LINE = re.compile(r"^(initial device=[TF]|(run|rep|digest|value)( \w+=[\w.+-]+)+|end)$")
+# The oneMKL backend names its device on stdout when it first selects it: in a run that maps groups, after the header.
+BACKEND_LINE = re.compile(r"^ linalg_mod: oneMKL device: \S.*$")
+DEVICE_HEADER = re.compile(r"^run( \w+=[\w.+-]+)* target=device( \w+=[\w.+-]+)*$")
 
 
 def read_stdout(text):
-    """Parse one process. Any other line means that another stream got into stdout."""
+    """Parse one process. Any other line means that another stream got into stdout.
+
+    The only line read over is the backend's device line, once, directly after the header of an offloaded device run."""
     found = dict(initial=None, run=None, reps=[], digests=[], values=[])
     lines = text.splitlines()
+    offloaded = len(lines) > 2 and lines[0] == "initial device=F" and DEVICE_HEADER.match(lines[1])
+    if offloaded and BACKEND_LINE.match(lines[2]):
+        del lines[2]
     for line in lines:
         if not LINE.match(line) or len(re.findall(r" (\w+)=", line)) != len(set(re.findall(r" (\w+)=", line))):
             raise ValueError(f"foreign line in stdout: {line[:60]!r}")
@@ -871,6 +879,33 @@ def selftest():
         plant("schedule file altered", lambda d: d["schedules"].update({"uni-L4": b"\n"}), "changed or missing schedule")
         plant("merged streams", lambda d: d["outs"].update({"0.out": "Resident group mapping\n" + d["outs"]["0.out"]}),
               "foreign line")
+        named = " linalg_mod: oneMKL device: Some (R) Device 1\n"
+
+        def insert(text, at=2, cell=1):  # a line into the output of one cell, in front of line `at`
+            def change(d):
+                lines = d["outs"][f"{cell}.out"].splitlines(True)
+                lines[at:at] = [text]
+                d["outs"][f"{cell}.out"] = "".join(lines)
+            return change
+
+        data = copy.deepcopy(clean)
+        insert(named)(data)
+        got = evaluate(data, root)
+        test("the backend's device line after the header of an offloaded device run is read over",
+             not got["errors"] and [c["status"] for c in got["cells"].values()][:2] == ["valid", "valid"])
+        plant("backend's device line in a host run", insert(named, cell=0), "foreign line")
+        plant("backend's device line twice", insert(named * 2), "foreign line", cell=1)
+        plant("backend's device line before the header", insert(named, at=1), "foreign line", cell=1)
+        plant("backend's device line after a repetition", insert(named, at=3), "foreign line", cell=1)
+        plant("backend's device line without a name", insert(named[:28] + "\n"), "foreign line", cell=1)
+        plant("another line at that place", insert(" linalg (other): device Some (R) Device 1\n"), "foreign line",
+              cell=1)
+
+        def not_offloaded(d):
+            insert(named)(d)
+            edit("initial device=F", "initial device=T", cell=1)(d)
+
+        plant("backend's device line in a run without offload", not_offloaded, "foreign line", cell=1)
         plant("foreign GPU process", lambda d: d["samples"][1].update(gpu_pids=[1]), "foreign GPU")
         plant("unreadable GPU query", lambda d: d["samples"][1].update(gpu_pids=None), "unreadable")
         plant("foreign CPU load", lambda d: d["samples"][2].update(cpu_percent=10.0), "foreign CPU")
