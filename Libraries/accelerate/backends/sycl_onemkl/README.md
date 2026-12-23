@@ -14,11 +14,24 @@ files and the default stabilisation. The backend declares the limit `philox_buil
 parallel parameter sets, HDF5, STAB1/2/3, LOG).
 
 Do not build `GPU=intel` with `Devel`: on the Intel Max 1550 the ifx run-time checks give wrong results on the device,
-with either generator (jobs 580743 and 580863). What ran on that card with `ALF_INTEL_AOT=pvc` (job 580863, serial,
-`DEBUG` and production build): Hubbard Mz and SU(2) with sequential sweeps on a 4-site ladder and a 4x4 square lattice,
-and Langevin on the ladder, device against the host variant (agreement 5e-14). The other update kinds, Spin_Peierls,
-restarts, an import of a configuration, a changed `Nwrap`, MPI builds, other models and field types are not refused
-and have no passing run on the card. No other Intel card was run.
+with either generator (jobs 580743 and 580863). What ran on that card with `ALF_INTEL_AOT=pvc`, device against the
+host variant within the GPU tolerance rule, serial and with 2 ranks: the whole-run cases that `restart-philox-device`
+registers for this backend (Hubbard Mz and SU(2), Spin_Peierls; sequential sweeps, projector, `Propose_S0`, global and
+global-tau moves, delayed and submatrix, Langevin, HMC and the MALA kinds; fresh start and restart; an import and a
+changed `Nwrap` with Hubbard Mz sequential sweeps only).
+- Production build, job 580879: 32 serial and 31 MPI cases, 3 and 4 import and `Nwrap` cases, 25 device and host pairs
+  in each layout.
+- `DEBUG` build, job 580878: the same cases, also with the host decisions replayed on the device (no decision changed),
+  the kernel checks and six fault controls. Of the 671 tests of the complete serial ctest set 2 failed (1 skipped):
+  a registration (`walker-replay-contract` ran two walkers with global moves, which this backend refuses) and a time
+  limit (`gpu-state-e2e`, cut at 1200 s with every finished case correct). Both are corrected: the first test now
+  requires that refusal here, the second has 2400 s on this backend.
+- Job 580863 before that: Hubbard Mz and SU(2) on a 4-site ladder and a 4x4 square lattice and Langevin on the ladder,
+  serial, `DEBUG` and production build (agreement 5e-14).
+
+Not refused and not run on the card: models other than Hubbard and Spin_Peierls, `Sequential_scheme = "auto"`, an
+import or a changed `Nwrap` with anything but Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with
+one walker, a build without `ALF_INTEL_AOT=pvc`, other Intel cards.
 
 - `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label, limits and settings, and fills the kernel table from `sycl_kernels_mod` (`Backend_start`).
 - `linalg_onemkl_mod.F90`: oneMKL implementations of the `la_*` routines, including device scratch, pivots and per-member status for grouped calls.
