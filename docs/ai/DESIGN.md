@@ -363,6 +363,13 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with one walker, a build that
   is not compiled ahead of time for the card and other Intel cards are open without a run; no
   NVIDIA card was run.
+  Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
+  `walkers_builds` (only serial builds with plain files and the default stabilisation) and
+  `walkers_plain` (without resident groups only plain sequential sweeps at finite temperature with the
+  scheme `standard` and discrete fields on single sites, `plain_sweeps`; the resident route refuses everything
+  else itself). Every start asks them in `Setup_walker_fields`, before the generator is selected and the
+  start is accepted, and the device set-up asks again. `GPU=intel` declares the last two (#402),
+  run on the Max 1550 with `DEBUG` and `REPLAY` builds and the Hubbard model (Mz and SU(2)) only.
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - Bind this payload to validated fields, caches and identity, with separate file format,
