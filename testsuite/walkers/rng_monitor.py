@@ -105,8 +105,10 @@ def by_owner(load, shares):
     users_percent, the judged value: the shares of the processes whose uid is that of a user (UID_MIN or above). A
     process of our own account outside the session of the stage counts here too: it is no service of the node, and a
     stray process of ours must still invalidate.
-    services_percent, recorded: all the rest of the load, never below 0. That is root and the system accounts, kernel
-    work outside a process, and processes that have ended or whose owner cannot be read.
+    services_percent, recorded: all the rest of the load, never below 0. That is root and the system accounts, and the
+    load that has no readable owner: kernel work outside a process, a process that began and ended between two
+    readings, the last partial interval of a process that has ended, and a process that ended before its owner was read.
+    A process that still runs is booked to its owner from its first reading.
     foreign_uid: PID -> uid, null if unknown, so that a reader can redo the split. Without a load both are null."""
     first = uid_min()
     uids = {pid: owner(pid) for pid in shares}
@@ -125,7 +127,8 @@ def command(pid):
 
 def require_idle(limit):
     """Refuse with a ValueError if the machine is in use. On a node that the job has alone only the load of users
-    refuses. If its services alone reach the limit, the answer is a line that says so, for the caller to print."""
+    refuses. If its services alone reach the limit, the answer is a line that says so. The two callers in rng_guard.py
+    print it; the idle checks inside a declaration, at the start of a stage and of B14 do not."""
     sid = os.getsid(0)
     exclusive = m4_machine.exclusive_node()
     text = "foreign CPU load, GPU busy or unreadable"
@@ -282,6 +285,10 @@ def main(out, session, rehearsal, exclusive=False):
                 for pid, (sid, total) in table.items():
                     if sid != session and pid in previous and total > previous[pid][1]:
                         active[pid] = 100. * (total-previous[pid][1]) / hz / (now-then)
+                    elif exclusive and sid != session and pid not in previous and old is not None and total > 0:
+                        # It began in this interval, so all its time is new. Where the owner of a process decides, it is
+                        # listed from its first sample (as the idle check does); elsewhere it is in the total as before.
+                        active[pid] = 100. * total / hz / (now-then)
             split = by_owner(percent, active) if exclusive else {}
             previous = table
             old, then = ticks, now

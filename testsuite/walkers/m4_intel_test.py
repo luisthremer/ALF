@@ -1368,17 +1368,17 @@ class Exclusive(unittest.TestCase):
                 runpy.run_path(rng.guard.__file__, run_name="__main__")
             self.assertEqual(err.getvalue(), 2 * (self.TRACE + "\n"))
 
-    def monitor(self, *more):
+    def monitor(self, *more, table=None, after=None, busy=None):
         """Two samples of the real sampler loop at fixed clock readings: 40 % in all, 10 % of a user, 25 % of root."""
         hz = os.sysconf("SC_CLK_TCK")
-        table = {7: (7, 0), 314: (314, 0), 11: (11, 0)}
-        after = {7: (7, hz), 314: (314, hz * 2 // 5), 11: (11, hz)}
-        log = self.root / f"monitor{len(more)}.jsonl"
+        table = table or {7: (7, 0), 314: (314, 0), 11: (11, 0)}
+        after = after or {7: (7, hz), 314: (314, hz * 2 // 5), 11: (11, hz)}
+        log = self.root / f"monitor{len(more)}{len(after)}.jsonl"
         with patch.dict(os.environ, M4_MACHINE=json.dumps(MAX)), \
                 patch.object(rng.monitor, "Stream", return_value=SimpleNamespace(latest=lambda: None)), \
                 patch.object(rng.monitor, "card_pids", return_value=([], [])), \
                 patch.object(rng.monitor, "owner", side_effect=self.OWNERS.get), \
-                patch.object(rng.monitor, "reading", side_effect=[(0, table), (hz * 8 // 5, after)]), \
+                patch.object(rng.monitor, "reading", side_effect=[(0, table), (busy or hz * 8 // 5, after)]), \
                 patch.object(rng.monitor.time, "monotonic", side_effect=itertools.count()), \
                 patch.object(rng.monitor.time, "sleep", side_effect=[None, KeyboardInterrupt]), \
                 self.assertRaises(KeyboardInterrupt):
@@ -1398,6 +1398,30 @@ class Exclusive(unittest.TestCase):
         self.assertEqual((new[0]["users_percent"], new[0]["services_percent"]), (None, None))
         self.assertEqual((new[1]["cpu_percent"], new[1]["users_percent"], new[1]["services_percent"]), (40., 10., 30.))
         self.assertEqual(new[1]["foreign_uid"], {"7": 0, "314": OTHER})
+
+    def test_new_process(self):
+        """A process that began in the interval is booked to its owner from its first sample: its owner can be read
+        and all its time is new. Review of PR 439: a user process at 7500 % of one core that was in one sample only was
+        booked as a service and left the window valid. Only load without a readable owner stays with the services."""
+        hz = os.sysconf("SC_CLK_TCK")
+        table = {7: (7, 5 * hz), 11: (11, 0)}  # root's process has run before: it is not new in the first sample
+        # In the second reading: 314 a user, 42 a system account, 99 a process whose owner cannot be read, all new.
+        # The planted clock gives the interval 4 s: 300 s of CPU time are 7500 % of one core.
+        after = {7: (7, 6 * hz), 11: (11, hz), 314: (314, 300 * hz), 42: (42, 2 * hz), 99: (99, hz)}
+        busy = hz + 300 * hz + 2 * hz + hz
+        old = self.monitor(table=table, after=after, busy=busy)
+        new = self.monitor(True, table=table, after=after, busy=busy)
+        self.assertEqual(new[1]["cpu_percent"], old[1]["cpu_percent"])
+        self.assertEqual(new[1]["users_percent"], 7500.)
+        self.assertEqual((new[1]["cpu_percent"], new[1]["services_percent"]), (7600., 100.))  # root 25, system 50, no owner 25
+        self.assertEqual(new[1]["foreign_uid"], {"7": 0, "314": OTHER, "42": SYSTEM, "99": None})
+        self.assertEqual(new[1]["foreign_percent"]["314"], 7500.)
+        self.assertEqual(rng.k.busy(new, new[0]["ns"] + 1, new[1]["ns"]), "foreign CPU load")
+        # Elsewhere the samples are as they were: a new process is in the total, which is judged, and not in the list.
+        self.assertEqual(old[1]["foreign_percent"], {"7": 25.})
+        self.assertEqual(rng.k.busy(old, old[0]["ns"] + 1, old[1]["ns"]), "foreign CPU load")
+        # The first sample has no interval before it: nothing is "new" there.
+        self.assertEqual((new[0]["users_percent"], new[0]["foreign_percent"]), (None, {}))
 
     def test_stage(self):
         """The stage asks once, records the proof and tells every sampler that it starts."""
