@@ -229,6 +229,39 @@ class Intel(unittest.TestCase):
         self.assertEqual(samples[10]["gpu"], stream.latest())
         self.assertEqual(self.calls, [])
 
+    def test_watcher_and_check(self):
+        """The trial's board watcher asks `ps` from its own thread. None of its queries may run while a check reads the
+        utilisation: together they make an idle card read above 0 (job 580994; trial 581101 stopped at its first check)."""
+        real = subprocess.run.side_effect
+        spans, done = [], threading.Event()
+
+        def slow(cmd, **kwargs):
+            start = time.monotonic()
+            time.sleep(0.05)
+            out = real(cmd, **kwargs)
+            spans.append((cmd[1], threading.get_ident(), start, time.monotonic()))
+            return out
+
+        def watch():
+            while not done.is_set():
+                machine.xpu_own(os.getpid())
+
+        with patch.object(subprocess, "run", side_effect=slow):
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            try:
+                for _ in range(5):
+                    self.assertEqual(suite.rtx(expected=IDLE), IDLE)  # F3 itself: declared card, empty list, exactly 0
+            finally:
+                done.set()
+                watcher.join(10)
+        stats = [span for span in spans if span[0] == "stats"]
+        self.assertEqual(len(stats), 5)
+        for _, _, begin, end in stats:
+            self.assertFalse([span for span in spans if span[0] != "stats" and span[2] < end and span[3] > begin],
+                             "another query ran while the utilisation was read")
+        self.assertTrue([span for span in spans if span[0] == "ps" and span[1] == watcher.ident])  # the watcher did ask
+
     def test_stream(self):
         # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
         lines = ("Timestamp, DeviceId, GPU Utilization (%), GPU Power (W), GPU Frequency (MHz), GPU Core Temperature "

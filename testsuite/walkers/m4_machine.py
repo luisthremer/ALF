@@ -10,6 +10,7 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 
 from science_plan import require
 
@@ -30,6 +31,10 @@ HDF5 = {"supermuc-ng2": "hdf5/1.14.5-intel25"}  # configure.sh links this module
 ABSENT = "not available on this machine"
 NOT_TESTED = "not tested (no tool on this machine)"
 CC = {"a30": "cc80", "rtx 4060": "cc89", "l40": "cc89", "l40s": "cc89", "h100": "cc90"}
+
+# One asker at a time where the utilisation is read. The card counts the query tool itself (job 580994), and the
+# trial's board watcher asks from its own thread: trial 581101 stopped at its first check with a utilisation of 1.
+ASKING = threading.Lock()
 
 
 UUID = re.compile(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -209,7 +214,8 @@ def own(pids, ancestor):
 
 def xpu_own(ancestor, timeout=10):
     """Processes of `ancestor` in the process list of the job's board. None if unreadable."""
-    pids = xpu_pids(timeout)
+    with ASKING:
+        pids = xpu_pids(timeout)
     return None if pids is None else own(pids, ancestor)
 
 
@@ -243,10 +249,10 @@ def xpu_line(timeout=15):
     # A call costs 0.5 to 1.6 s on the node (jobs 580752, 580988). The card counts the query tool itself: with the three
     # calls at the same time an idle card read above 0 in 12 of 15 checks, with the utilisation asked after the two
     # others in 0 of 15 (job 580994). So name and process list are asked together and the utilisation alone after them.
-    with ThreadPoolExecutor(2) as pool:
+    with ASKING, ThreadPoolExecutor(2) as pool:
         calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_pids)]
         card, pids = [call.result() for call in calls]
-    stats = xpu_stats(timeout)
+        stats = xpu_stats(timeout)
     card = card[:3]
     require(stats is not None and pids is not None, "unreadable xpu-smi stats or process list")
     busy = math.ceil(max(t["utilization_percent"] for t in stats["tiles"]))
