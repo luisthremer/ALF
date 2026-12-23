@@ -652,10 +652,15 @@ class Scripts(unittest.TestCase):
             pins = [] if stage in ("probe", "build") else ["b" * 40] if stage == "prepare" else ["d" * 64]
             if stage in dispatch.B14 and stage != "build":
                 pins = ["b" * 40] * 3 + ["d" * 64] * (1 if stage == "declare-device" else 2)
+            # The two ifx builds with all test programs need 26 min on this machine (jobs 581009, 581020): twice that.
+            limit = {"build": 55}.get(stage, limit)
             a = SimpleNamespace(stage=stage, pins=pins, partition="general", account="pr94vu", seconds=limit * 60,
                                 job=None, setup=None, qos=None, hdf5=None)
             with self.subTest(stage=stage):
                 script = dispatch.script(a, MAX, "a" * 40)
+                if stage == "build":
+                    self.assertIn("export M4_SECONDS=3300\n", script)
+                    self.assertIn("exec timeout 3300 bash -ec ", script)
                 subprocess.run(["bash", "-n"], input=script, text=True, check=True, timeout=5)
                 head = [line for line in script.splitlines() if line.startswith("#SBATCH")]
                 expected = ["partition=general", "account=pr94vu", "nodes=1", "ntasks=1", "cpus-per-task=112",

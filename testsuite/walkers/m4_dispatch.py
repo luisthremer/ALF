@@ -15,6 +15,9 @@ from science_plan import require
 
 B14 = {"build": 30, "declare-device": 15, "trial": 20, "device": 180}
 MINUTES = dict(rng_guard.MINUTES, **B14, probe=5)
+# Limits of an xpu-smi machine that follow a time measured there (#376 addendum of 2026-12-23: twice the measured
+# time). Build: one ifx build with all test programs took 13 min, the two of the stage 26 min (jobs 581009, 581020).
+XPU = {"build": 55}
 B13 = "ddd7fa9a187dd9daa2e1aa6260f4c8764d7d886a"
 SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh",
          # The modules of the SuperMUCNG2 case of configure.sh: a job's default MKL is another release than the build's.
@@ -65,10 +68,10 @@ def job_folder(a, m):
 
 def script(a, m, sha):
     stage = a.stage
-    minutes = MINUTES[stage]
+    intel = machine.query(m) == "xpu-smi"
+    minutes = XPU.get(stage, MINUTES[stage]) if intel else MINUTES[stage]
     seconds = 60 * minutes
     batch = m["access"] == "batch"
-    intel = machine.query(m) == "xpu-smi"
     if stage == "profile":
         machine.profile_tool(m)
     lines = ["#!/bin/bash"]
