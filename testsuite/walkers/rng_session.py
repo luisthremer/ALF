@@ -46,6 +46,7 @@ NO_TOOL = {"A3": "100 ms memory sample of own PIDs (the resident budget from inf
            "M24": "separate trace runs (no profiler exists, so none is in a timed argv)",
            "M25": "kernel proof from the untimed trace", "V7": "nsys kernel and copy tables",
            "R": "traces for the reviewer"}
+UNTRACED = f"profile {machine.NOT_TESTED}: ranked without a trace, owner's directive 2026-12-23"
 RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
 ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")
 
@@ -917,17 +918,24 @@ def assess(root, d, digest, a):
     selected = verify_inventory(root, d, digest, a)
     windows = attempts(root, d, selected, a)
     incomplete = missing_profile(root, a.pins)
-    # A machine without nsys has no profile stage. Its rows say so. Section 5 still withholds what needs them.
+    # A machine without nsys has no profile stage. Its rows say so, and the absent tool alone withholds no ranking
+    # (owner's directive 2026-12-23). A claimed profile, by pin or folder, is judged as on every other machine.
     absent = d["data"] and machine.query(d["machine"]) == "xpu-smi"
     lost = machine.NOT_TESTED if absent else "missing"
+    untraced = absent and incomplete and "profile" not in a.pins and not (root / "profile").exists()
     # Kernel and production share attempt markers but use different row schemas.
     report = k.kernel_report(root / "declared.json", root / "run", root / "repeat" if "repeat" in windows else None, windows)
     for i, cell in enumerate(d["cells"]):
         entry = report["cells"][cell["id"]]
         try:
-            if incomplete and cell["target"] == "device":
+            if untraced and cell["target"] == "device":
+                entry["profile"] = dict(status=lost)
+                if entry["status"] == "valid":
+                    entry["profile_note"] = UNTRACED
+            elif incomplete and cell["target"] == "device":
                 raise FileNotFoundError(lost if absent else "missing profile completion")
-            entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
+            else:
+                entry["profile"] = profile_kernel(d, a, root / "profile", cell, i, None)
         except prod.ERRORS as exc:
             entry["reasons"].append(f"profile: {exc}")
             for key in ("rates", "speed_P_over_F", "verdict", "F", "P"):
@@ -970,13 +978,18 @@ def assess(root, d, digest, a):
                     bad[route].append(str(exc))
         final_attempt = history[-1]
         profile, profile_errors = {}, {}
+        unrepeated = cid in selected and "repeat" not in windows
+        excused = untraced and not unrepeated
         try:
-            if cid in selected and "repeat" not in windows:
+            if unrepeated:
                 raise FileNotFoundError("incomplete repeat")
-            if incomplete:
+            if excused:
+                profile_errors = {r: [] for r in bad}
+            elif incomplete:
                 raise FileNotFoundError(lost if absent else "missing profile completion")
-            profile, profile_errors = profile_production(d, a, root / "profile", cell,
-                                                          root / final_attempt["stage"], None)
+            else:
+                profile, profile_errors = profile_production(d, a, root / "profile", cell,
+                                                              root / final_attempt["stage"], None)
         except prod.ERRORS as exc:
             profile_errors = {r: [f"profile: {exc}"] for r in bad}
         for kind in ("trace", "memory"):
@@ -993,7 +1006,7 @@ def assess(root, d, digest, a):
             if final_attempt["load"]:
                 reasons.append(final_attempt["load"])
                 status = "missing"
-            if any(row.get("status") == lost and key.endswith("-"+route) for key, row in profile.items()):
+            if not excused and any(row.get("status") == lost and key.endswith("-"+route) for key, row in profile.items()):
                 reasons.append("profile " + lost if absent else "missing profile")
                 status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
@@ -1005,6 +1018,8 @@ def assess(root, d, digest, a):
                 entry["unranked_seconds"] = [prod.unranked(t.get("records", []), route) for t in history]
             if status == "valid":
                 entry.update(prod.summary(final_attempt["records"], route, valid))
+                if excused:
+                    entry["profile_note"] = UNTRACED
     cards = {}
     if d["data"]:
         cards["prepare"] = d["allocation"]
