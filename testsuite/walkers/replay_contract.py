@@ -60,7 +60,10 @@ def check_harness(root):
     require(not gate.completed(0, replay, 0), "missing completion escaped")
 
 
-def check_ranks(root, exe, start, device, launcher):
+REFUSAL = "N_walkers > 1 is not supported"   # the backend's limit on several walkers (argument walkers-refused)
+
+
+def check_ranks(root, exe, start, device, launcher, refused):
     """Match rank suffixes to local logical IDs, including the legacy one-walker suffix."""
     e2e.DEBUG_BUILD = True
     options = dict(NSweep="1", NBin="2", Ltau="0", Beta="2.d0", Sequential_scheme='"standard"')
@@ -80,6 +83,11 @@ def check_ranks(root, exe, start, device, launcher):
             switches["ALF_REPLAY"] = mode
             rc = e2e.run(exe, str(path), switches, launcher)
             log = (path / "stdout").read_text(errors="replace")
+            if refused and count > 1:
+                require(rc != 0 and not gate.completed(rc, path, 0) and REFUSAL in log,
+                        f"{path.name} returned {rc}, several walkers not refused: {log[-750:]}")
+                print("PASS two ranks, several walkers refused")
+                return
             require(gate.completed(rc, path, 0), f"{path.name} returned {rc}: {log[-750:]}")
             require({f.name for f in path.glob("replay_decisions*.txt")} == expected, "rank suffixes")
             paths.append(path)
@@ -95,11 +103,11 @@ def check_ranks(root, exe, start, device, launcher):
 
 def main():
     exe, start = (str(Path(x).resolve()) for x in sys.argv[1:3])
-    enabled, device = ("enabled" in sys.argv, "device" in sys.argv)
+    enabled, device, refused = ("enabled" in sys.argv, "device" in sys.argv, "walkers-refused" in sys.argv)
     e2e.DEBUG_BUILD = True  # write the debug file even when it must be refused
     with tempfile.TemporaryDirectory(prefix="decisions-") as root:
         if "--mpi" in sys.argv:
-            return check_ranks(root, exe, start, device, " ".join(sys.argv[sys.argv.index("--mpi") + 1:]))
+            return check_ranks(root, exe, start, device, " ".join(sys.argv[sys.argv.index("--mpi") + 1:]), refused)
 
         def run(name, mode, files=None, nw=1, seed_index=None, refuse=False, grouped=False):
             path = Path(root) / name
@@ -124,7 +132,8 @@ def main():
             log = (path / "stdout").read_text(errors="replace")
             if refuse:
                 require(rc != 0 and not gate.completed(rc, path, 0), f"{name} returned {rc}, accepted invalid input")
-                require(("replay" in log.lower() if enabled else "debug" in log.lower()), f"{name} {log[-750:]}")
+                expected = refuse if isinstance(refuse, str) else "replay" if enabled else "debug"
+                require(expected.lower() in log.lower(), f"{name} {log[-750:]}")
             else:
                 require(gate.completed(rc, path, 0), f"{name} returned {rc}: {log[-750:]}")
             return path
@@ -199,6 +208,11 @@ def main():
         for name, damaged in bad.items():
             run(name, "replay", {records: damaged}, refuse=True)
 
+        if refused:
+            # This build runs one walker only: the single-walker contract above holds, two walkers must stop.
+            run("multi", "record", nw=2, refuse=REFUSAL)
+            print(f"PASS two bins, {len(rows)} single-walker decisions, {len(bad)} refusals, several walkers refused")
+            return
         multi = run("multi", "record", nw=2)
         require(not (multi / records).exists(), "walkers shared one cursor")
         inputs = {}

@@ -29,7 +29,7 @@ Possible STABs are:
  * STAB3 (newest)
  * LOG (increases accessible scales, e.g. in beta or interaction strength by solving NaN issues)
 Further optional arguments: 
-  Devel: Compile with additional flags for development and debugging
+  Devel: Compile with additional flags for development and debugging (not with GPU=intel)
   REPLAY: production build that reads the debug namelist for its key replay only (-DALF_REPLAY_BUILD): a device run can take the
          accept/reject decisions of a host run (record/replay) with optimised binaries. No banner, every other debug key is refused.
          DEBUG includes it.
@@ -254,6 +254,7 @@ NO_FALLBACK=""
 GPU_TARGET="none"
 DEBUG_BUILD=""
 REPLAY_BUILD=""
+DEVEL_BUILD=""
 
 while [ "$#" -gt "0" ]; do
   ARG="$(echo "$1" | tr '[:lower:]' '[:upper:]')"
@@ -277,7 +278,7 @@ while [ "$#" -gt "0" ]; do
       HDF5_ENABLED="1"
     ;;
     DEVEL|DEVELOPMENT)
-      #DEVEL="1"
+      DEVEL_BUILD="1"
       GNUOPTFLAGS="$GNUOPTFLAGS $GNUDEVFLAGS"
       INTELOPTFLAGS="$INTELOPTFLAGS $INTELDEVFLAGS"
       INTELLLVMOPTFLAGS="$INTELLLVMOPTFLAGS $INTELLLVMDEVFLAGS"
@@ -312,6 +313,13 @@ while [ "$#" -gt "0" ]; do
     ;;
   esac
 done
+
+# KNOWN_ISSUES MG16: the ifx run-time checks of Devel give wrong results in code offloaded to the Max 1550, without a message
+if [ "$GPU_TARGET" = "intel" ] && [ "$DEVEL_BUILD" = "1" ]; then
+  printf "${RED}Error: GPU=intel does not allow Devel: the ifx run-time checks give wrong results on the device (job 580863, KNOWN_ISSUES MG16).${NC}\n" 1>&2
+  rm -r "$tmpdir"
+  return 1
+fi
 
 printf "\n"
 

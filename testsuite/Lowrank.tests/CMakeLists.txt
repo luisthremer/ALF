@@ -82,6 +82,11 @@ endif()
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   list(APPEND replay_args device)
 endif()
+if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
+  # these backends refuse the runs of the replay contract with several walkers (two walkers with global moves, two
+  # ranks with two walkers each): one walker is checked, and the second walker must be refused
+  list(APPEND replay_args walkers-refused)
+endif()
 
 add_executable(walkers-saved-seed ../walkers/saved_seed.F90)
 target_link_libraries(walkers-saved-seed ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})

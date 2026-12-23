@@ -353,11 +353,15 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
   `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
   builds. On the Intel Max 1550 (#421) a build with `Devel` gives wrong results on the device with
   either generator (ifx run-time checks in offloaded code; jobs 580743 and 580863), so the device
-  evidence has to come from `DEBUG` and production builds. Job 580863 ran Hubbard Mz and SU(2) with
-  sequential sweeps and one Langevin case there, serial, device against the host variant (agreement
-  5e-14). The limit sees the build options, not the model or the kind of start: the other update
-  kinds, other models and field types, restarts, an import, a changed `Nwrap` and MPI builds are open
-  without a passing run on the card; no other Intel card or
+  evidence has to come from `DEBUG` and production builds. That evidence is the whole-run cases
+  `restart-philox-device` registers for this backend (Hubbard and Spin_Peierls; sequential sweeps,
+  projector, `Propose_S0`, global moves, Langevin, HMC and the MALA kinds; fresh start and restart;
+  serial and 2 ranks), device against the host variant: job 580879 in the production build, job
+  580878 in the `DEBUG` build with the host decisions replayed, after job 580863 (three cases). The
+  limit sees the build options, not the model or the kind of start, so it is wider than what ran:
+  other models, `Sequential_scheme = "auto"`, an import or a changed `Nwrap` with anything but
+  Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with one walker, a build that
+  is not compiled ahead of time for the card and other Intel cards are open without a run; no
   NVIDIA card was run.
   Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
   `walkers_builds` (only serial builds with plain files and the default stabilisation) and

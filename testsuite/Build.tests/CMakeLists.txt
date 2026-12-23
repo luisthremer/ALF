@@ -42,6 +42,8 @@ add_test(NAME flag-list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR
 add_test(NAME audit-table COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_table_test.py)
 # configure.sh on macOS: FI_PROVIDER=tcp with MPI (TU98-1), reference BLAS with -ffpe-trap (MAC2); #112
 add_test(NAME macos-env COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/macos_env_test.py)
+# configure.sh refuses Devel with GPU=intel before any compiler runs; every other GPU target keeps Devel (KNOWN_ISSUES MG16)
+add_test(NAME intel-devel-guard COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/intel_devel_guard_test.py)
 add_test(NAME operator-flags COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/operator_flags_test.py)
 # The job templates and Sims driver must stop before launching with unprepared restart files (#373).
 add_test(NAME restart-jobs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/restart_jobs_test.py)

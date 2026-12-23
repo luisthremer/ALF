@@ -1037,6 +1037,10 @@ else()
     endif()
     add_test(NAME gpu-state-e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_e2e.py ${gpu_e2e_args})
     set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)   # 77: a case was skipped
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
+      # about 100 cases in a DEBUG build, each with two or more runs on the device: at least 82 were done after 1200 s
+      set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 2400)
+    endif()
     # replay test (seam S2, ticket #16): host run records its accept/reject decisions (replay = record in the debug namelist), the GPU path replays
     # them from the same stored configuration and must agree sweep by sweep within the tolerance rule; negative controls inside
     set(gpu_replay_args --exe ${PROG_DIR}/ALF.out --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
