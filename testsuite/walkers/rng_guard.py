@@ -17,18 +17,25 @@ from rng_bench import CPU_LIMIT
 
 # Fixed bounds, or caps on the sealed calibration formula (PLAN section 6).
 MINUTES = dict(prepare=60, correctness=40, calibrate=30, run=960, repeat=960, profile=600, analyze=180, pack=180)
+# Caps of an xpu-smi machine. The L12 and L16 times measured there (job 581164) alone need a run limit of 35 h; 48 h is
+# the limit of its batch partition. "Infrastructure time limits follow times measured on this machine" (owner's directive
+# of 2026-12-23).
+XPU = dict(run=2880, repeat=2880)
 
 
 def budgets(inputs):
-    """Seconds. Same declared matrix for run and its worst-case repeat. Rehearsal has L4 only."""
+    """Seconds. Same declared matrix for run and its worst-case repeat. Rehearsal has L4 only.
+
+    An xpu-smi machine is calibrated at all four sizes, and each prices its own four cases. Elsewhere L12 also stands
+    for L4 and L8. Which sizes a machine must have is checked by rng_session.calibration_record."""
     run = profile = 0.
-    if set(inputs) not in ({12, 16}, {4}):
+    if set(inputs) not in ({4, 8, 12, 16}, {12, 16}, {4}):
         raise ValueError("incomplete calibration")
     for side, routes in inputs.items():
         if set(routes) != {"host", "1", "2", "4"} or not all(
                 math.isfinite(t) and t > 0 for t in routes.values()):
             raise ValueError("invalid calibration")
-        cases = {4: 4, 12: 12, 16: 4}[side]
+        cases = 12 if side == 12 and 8 not in inputs else 4
         weight = cases * (2 if side == 16 else 1)
         run += weight * (22 * routes["host"] + 8 * sum(routes.values()))
         profile += weight * (4 * sum(routes.values()) + 2 * routes["1"])
@@ -36,9 +43,13 @@ def budgets(inputs):
             for stage, estimate in (("run", run), ("repeat", run), ("profile", profile))}
 
 
-def bound(stage, limits):
+def bound(stage, limits, m=None):
+    """The limit of a stage, refused above the cap of the declared machine m. Without m: the general cap."""
     seconds = limits[stage]
-    cap = 60 * MINUTES[stage]
+    minutes = MINUTES[stage]
+    if m is not None and machine.query(m) == "xpu-smi":
+        minutes = XPU.get(stage, minutes)
+    cap = 60 * minutes
     if type(seconds) is not int or not 0 < seconds <= cap:
         raise ValueError(f"{stage} calibrated limit {seconds} s outside cap {cap} s, owner decision required")
     return seconds
@@ -161,7 +172,9 @@ def launch(folder, stage, cmd, seconds, declared=None):
             if declared:
                 os.environ["M4_ALLOCATION"] = json.dumps(machine.bind(declared))
                 os.environ["M4_ROOT"] = str(folder)
-            monitor.require_idle(CPU_LIMIT)
+            trace = monitor.require_idle(CPU_LIMIT)
+            if trace:
+                print(trace, file=sys.stderr)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(f"B15 refused before {stage}: {exc}", file=sys.stderr)
             return 4
@@ -173,7 +186,9 @@ if __name__ == "__main__":
         print(60 * MINUTES[sys.argv[2]])
     elif sys.argv[1] == "--idle":
         try:
-            monitor.require_idle(CPU_LIMIT)
+            trace = monitor.require_idle(CPU_LIMIT)
+            if trace:
+                print(trace, file=sys.stderr)
         except (OSError, ValueError) as exc:
             print(f"B15 refused: {exc}", file=sys.stderr)
             sys.exit(4)

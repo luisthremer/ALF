@@ -111,6 +111,17 @@ def arguments(declared):
                            **executable_paths())
 
 
+def calibration_sizes(real, m):
+    """An xpu-smi machine measures every size: L4 and L8 priced like L12 gave a run limit of 53 h (job 581164)."""
+    if not real:
+        return (4,)
+    return (4, 8, 12, 16) if machine.query(m) == "xpu-smi" else (12, 16)
+
+
+def calibration_cells(args, real, m):
+    return [prod.specification(args, side, "su2_0", "calibration") for side in calibration_sizes(real, m)]
+
+
 def declare(root, a):
     require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
     real = not a.rehearsal
@@ -147,8 +158,7 @@ def declare(root, a):
                 monitor.require_idle(k.CPU_LIMIT)  # specification executes the intrinsic demand probe
             declared["production"].append(prod.specification(args, side, name))
     declared["control"] = prod.specification(args, 4, "mz1", "correctness")
-    declared["calibration"] = [prod.specification(args, side, "su2_0", "calibration")
-                               for side in ((12, 16) if real else (4,))]
+    declared["calibration"] = calibration_cells(args, real, declared.get("machine"))
     root.mkdir()
     declared["schedules"] = k.write_schedules(root / "schedules")
     write(root / "declared.json", declared)
@@ -191,7 +201,17 @@ def listing(root, digest):
 
 
 class Busy(Exception):
-    pass
+    """The message is compared by other code. What refused, with process names, is beside it (xpu-smi machine only)."""
+    def __init__(self, reason, sample=None):
+        super().__init__(reason)
+        self.sample = sample
+
+
+def stop_record(watch, exc):
+    record = dict(ns=time.time_ns(), stop=str(exc))
+    if getattr(watch, "xpu", False):
+        record["sample"] = exc.sample
+    return record
 
 
 def graphics_clients(path):
@@ -207,8 +227,9 @@ def graphics_clients(path):
 
 class Watch:
     """One persistent sampler on other cores. Poll only outside measured intervals."""
-    def __init__(self, path, d, lock=None):
+    def __init__(self, path, d, lock=None, exclusive=None):
         self.path, self.d = path, d
+        self.exclusive = exclusive  # machine.exclusive_node(), asked once per stage: every sampler of it is told
         self.sid = os.getsid(0)
         self.samples = []
         self.segment = 0
@@ -218,6 +239,28 @@ class Watch:
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
+
+    def busy(self, reason, sample=None):
+        """The exception for this reason with the sample that refused. The names are read now, while the processes may
+        still run. Without a given sample it is the latest one that shows the reason, else the latest of all."""
+        if not self.xpu:
+            return Busy(reason)
+        if sample is None:
+            def shows(s):
+                return (k.judged(s) or 0) >= k.CPU_LIMIT if reason == "foreign CPU load" else s["gpu_pids"] != []
+
+            sample = next(filter(shows, reversed(self.samples)), self.samples[-1] if self.samples else {})
+        pids = [*(sample.get("foreign_percent") or ()), *(sample.get("gpu_pids") or ())]
+        return Busy(reason, dict(sample, names={str(pid): monitor.command(pid) for pid in pids}))
+
+    def launched(self, pid, start_ns, end_ns):
+        """Record a process that this stage has run, after its end and after the clocks of the launch are read: no
+        write of this file lies inside a timed interval. While the process lives the sampler knows it by its session
+        id; on an xpu-smi machine it takes a process that is gone at its lookup from this file, and a PID that is
+        not in it stays foreign. start_ns and end_ns are the wall readings that the launch has taken anyway."""
+        if self.xpu:
+            with self.path.with_name(monitor.OWN).open("a") as log:
+                print(json.dumps(dict(pid=pid, start_ns=start_ns, end_ns=end_ns)), file=log, flush=True)
 
     def __enter__(self):
         parent = os.getpid()
@@ -246,6 +289,8 @@ class Watch:
         self.log = self.path if not self.segment else self.path.with_suffix(f".{self.segment}.jsonl")
         cmd = self.cmd.copy()
         cmd[-3] = str(self.log)
+        if self.exclusive:
+            cmd.append("exclusive")
         self.child = subprocess.Popen(cmd, preexec_fn=self.watch_parent)
         self.offset = 0
         self.first = len(self.samples)
@@ -271,7 +316,7 @@ class Watch:
                             self.offset += len(line.encode())
             if self.child.poll() is not None or time.monotonic() > until:
                 if not self.shared or restarted:
-                    raise Busy("monitor unavailable")
+                    raise self.busy("monitor unavailable", self.samples[-1] if self.samples else {})
                 if self.child.poll() is None:
                     self.child.kill()
                     self.child.wait(timeout=15)
@@ -289,7 +334,7 @@ class Watch:
                 self.seen += 1
                 self.streak = self.streak + 1 if sample["gpu_pids"] else 0
                 if self.streak == 3:
-                    raise Busy("stopped for another user")
+                    raise self.busy("stopped for another user", sample)
 
     def before(self):
         self.update(time.time_ns() - 1_500_000_000)
@@ -298,19 +343,28 @@ class Watch:
             # On an xpu-smi machine a query costs 1.5 s, more than a whole launch may. update() has just waited for
             # a sampler query that began inside the last 1.5 s: that answer is the check before this process.
             if (self.samples[-1].get("gpu_pids") if self.xpu else monitor.foreign_gpu(self.sid)) != []:
-                raise Busy("foreign GPU process or unreadable query")
+                raise self.busy("foreign GPU process or unreadable query", self.samples[-1])
             # Only latch work inside the current whole-cell window, including between its processes.
             last = self.samples[-1]
             if self.window is not None and last["ns"] > self.window:
                 reason = k.busy(self.samples, self.window, last["ns"])
                 if reason and reason != "gap in the monitor log":
-                    raise Busy(reason)
-                if reason and last["cpu_percent"] >= k.CPU_LIMIT:
-                    raise Busy("foreign CPU load")
-            elif last["cpu_percent"] >= k.CPU_LIMIT:
+                    raise self.busy(reason)
+                if reason and k.judged(last) >= k.CPU_LIMIT:
+                    raise self.busy("foreign CPU load", last)
+            elif k.judged(last) >= k.CPU_LIMIT:
                 # The last interval ended before this window. Check current use once, never wait for idle.
-                if monitor.cpu_load(self.sid) >= k.CPU_LIMIT or monitor.foreign_gpu(self.sid) != []:
-                    raise Busy("machine busy before launch")
+                sample = dict(ns=time.time_ns())
+                if self.xpu or self.exclusive:
+                    sample["cpu_percent"], sample["foreign_percent"] = monitor.cpu_shares(self.sid)
+                    if self.exclusive:
+                        sample.update(monitor.by_owner(sample["cpu_percent"], sample["foreign_percent"]))
+                else:
+                    sample["cpu_percent"] = monitor.cpu_load(self.sid)
+                if k.judged(sample) < k.CPU_LIMIT:
+                    sample["gpu_pids"] = monitor.foreign_gpu(self.sid)
+                if sample.get("gpu_pids") != []:
+                    raise self.busy("machine busy before launch", sample)
 
     def after(self, start, end):
         if not self.d["data"]:
@@ -319,7 +373,7 @@ class Watch:
         self.check_streak()
         why = k.busy(self.samples, start, end)
         if why and why != "gap in the monitor log":
-            raise Busy(why)
+            raise self.busy(why)
 
 
 def card_watched(watch):
@@ -349,6 +403,8 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
             rc = str(exc)
         done = time.perf_counter_ns()
         end = time.time_ns()
+    if getattr(watch, "xpu", False):
+        watch.launched(child.pid, start, end)  # after all four clock readings, never between them
     if kind == "timed":
         # Capture at process exit, before checks or the next launch. Never rebuild this map from logs.
         subject = path / ("out" if out == "out" else "info")
@@ -377,7 +433,8 @@ def execute_alf(watch, kind):
 
 def control(d, a, dest, watch):
     with (dest / "check.out").open("x") as f, contextlib.redirect_stdout(f):
-        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before, pass_fds=watch.lock_fds)
+        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before, pass_fds=watch.lock_fds,
+                     own=watch if getattr(watch, "xpu", False) else None)
     require(rc == 0, "kernel correctness failed")
     prod.acquire(a, d["control"], dest / "production", a.layout, execute_alf(watch, "correctness"))
     check_control(d, a, dest)
@@ -417,7 +474,7 @@ def calibration_record(d, digest, dest):
         require([r["key"] for r in rows] == ["F-" + route for route in prod.ROUTES] and
                 all(r["rc"] == 0 and r["binary"] == d["exe"] for r in rows), "invalid calibration runs")
         inputs[cell["side"]] = {r["route"]: r["process_s"] for r in rows}
-    require(set(inputs) == ({12, 16} if d["data"] else {4}), "wrong calibration sizes")
+    require(set(inputs) == set(calibration_sizes(d["data"], d.get("machine"))), "wrong calibration sizes")
     gpu = read(dest / "session.json")["gpu"] if d["data"] else None
     return dict(data=False, declared=digest, commit=d["commit"], gpu=gpu, exe=d["exe"],
                 binary=d["binary"], seconds=guard.budgets(inputs))
@@ -438,7 +495,7 @@ def calibrated_seconds(root, digest, pins, stage):
     validate_session(root, d, digest, "calibrate")
     limits = read(dest / "limits.json")
     require(limits == calibration_record(d, digest, dest), "changed calibration limits or identity")
-    return guard.bound(stage, limits["seconds"])
+    return guard.bound(stage, limits["seconds"], d.get("machine"))
 
 
 def all_ids(d):
@@ -505,7 +562,7 @@ def seal_path(root, d, digest, stage):
 
 def load_record(dest):
     names = {"session.json", "windows.jsonl", "stops.jsonl", "limits.json", "runs.jsonl", "record.json",
-             "exit", "err", "stderr", "profiler.err", "monitor.pmon", "monitor.err"}
+             "exit", "err", "stderr", "profiler.err", "monitor.pmon", "monitor.err", monitor.OWN}
     logs = {}
     for folder, _, files in os.walk(dest):
         for name in files:
@@ -597,12 +654,13 @@ def session(root, d, digest, a, stage):
         claim(folder, digest, stage, dest)
         dest.mkdir()
         record = session_record(d, digest, stage)
-        write(dest / "session.json", dict(record, check="passed" if gate else "pending", gate=gate,
+        exclusive = machine.exclusive_node() if d["data"] else None
+        write(dest / "session.json", dict(record, check="passed" if gate else "pending", gate=gate, exclusive=exclusive,
                                           started=time.time_ns(), argv=sys.argv, selected=selected,
                                           users=subprocess.run(["who"], capture_output=True, timeout=10,
                                                                text=True).stdout if d["data"] else None))
         require(k.write_schedules(dest / "schedules") == d["schedules"], "wrong schedules")
-        with Watch(dest / "monitor.jsonl", d, lock) as watch:
+        with Watch(dest / "monitor.jsonl", d, lock, exclusive) as watch:
             begin = time.time_ns()
             stop = None
             try:
@@ -620,7 +678,7 @@ def session(root, d, digest, a, stage):
                 else:
                     profiles(root, d, a, dest, watch, selected)
             except Busy as exc:
-                stop = dict(ns=time.time_ns(), stop=str(exc))
+                stop = stop_record(watch, exc)
             finally:
                 end = time.time_ns()
                 try:
@@ -630,7 +688,7 @@ def session(root, d, digest, a, stage):
                     if not watch.shared:
                         raise
                     if stop is None or str(exc) == "stopped for another user":
-                        stop = dict(ns=time.time_ns(), stop=str(exc))
+                        stop = stop_record(watch, exc)
         stopped = stop is not None
         if stopped:
             write(dest / "stops.jsonl", stop)
@@ -642,6 +700,9 @@ def session(root, d, digest, a, stage):
         if stage == "correctness" and not stopped:
             write(dest / "passed.json", dict(record, check="passed", end=end, evidence=check_control(d, a, dest)))
         if stage == "run":
+            samples = k.monitor_samples(dest)
+            print(k.services_line(k.services_flagged([k.services(samples, w["start_ns"], w["end_ns"])
+                                                      for w in k.jsonl(dest / "windows.jsonl")])))
             print(f"Cells requiring one repeat: {len(repeats(d, dest))}")
         if stage == "calibrate":
             print("Sealed limits in seconds", read(dest / "limits.json")["seconds"])
@@ -821,7 +882,8 @@ def load_windows(dest, selected):
         start = w["end_ns"]
         require(not w["partial"] or (stop and i == len(windows)-1), "unexplained partial cell")
         result[cid] = dict(w, load=k.busy(samples, w["start_ns"], w["end_ns"]) or
-                           ("stopped during cell" if w["partial"] else None))
+                           ("stopped during cell" if w["partial"] else None),
+                           **k.services(samples, w["start_ns"], w["end_ns"]))
     return result
 
 
@@ -1014,6 +1076,7 @@ def assess(root, d, digest, a):
                 reasons.append("profile " + lost if absent else "missing profile")
                 status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
+            entry.update({key: final_attempt[key] for key in k.SERVICES if key in final_attempt})
             if route == "1":
                 entry["note"] = "individual width 1, #357 fused risk"
             elif route in ("2", "4"):
@@ -1024,6 +1087,9 @@ def assess(root, d, digest, a):
                 entry.update(prod.summary(final_attempt["records"], route, valid))
                 if excused:
                     entry["profile_note"] = UNTRACED
+    # A production cell has one window for its four routes and counts once.
+    report["services_flagged"] = k.services_flagged(report["cells"].values())
+    full["services_flagged"] = k.services_flagged([history[-1] for history in full.get("attempts", {}).values()])
     cards = {}
     if d["data"]:
         cards["prepare"] = d["allocation"]
@@ -1067,5 +1133,8 @@ def final(root, d, digest, args):
         tables = assess(root, d, digest, args)
     for table in tables:
         print(json.dumps(table, allow_nan=False))
+    counts = [t["services_flagged"] for t in tables if t["services_flagged"]]
+    total = {key: sum(count[key] for count in counts) for key in ("cells", "of")} if counts else None
+    print(k.services_line(total), file=sys.stderr)  # the script reads the two tables from stdout by line number
     return int(any(t["errors"] or any(x["status"] not in ("valid", "checked", "unavailable")
                                      for x in t["cells"].values()) for t in tables))

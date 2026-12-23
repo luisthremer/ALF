@@ -95,6 +95,21 @@ def slurm_node():
             and env.get("SLURM_JOB_PARTITION", "").strip(), "need the allocated Slurm compute node")
 
 
+def exclusive_node():
+    """The partition and the scontrol token that prove that this batch job has its whole node alone, else None: no
+    batch job, no scontrol, an error, a timeout or another token. The CPUs of the job prove nothing: on the Max 1550
+    nodes a job that is alone is given 112 of 224."""
+    partition = os.environ.get("SLURM_JOB_PARTITION")
+    if not partition or not os.environ.get("SLURM_JOB_ID"):
+        return None
+    try:
+        done = subprocess.run(["scontrol", "show", "partition", partition], capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    token = "OverSubscribe=EXCLUSIVE"
+    return dict(partition=partition, proof=token) if token in done.stdout.split() and done.returncode == 0 else None
+
+
 def node(m):
     model(m)
     if m["access"] == "batch":
