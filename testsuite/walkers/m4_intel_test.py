@@ -4,6 +4,7 @@ xpu-smi printed on a Max 1550 node (job 580701), trimmed. No GPU, no Slurm, no s
 from contextlib import ExitStack, redirect_stdout
 import io
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -261,6 +262,23 @@ class Intel(unittest.TestCase):
             self.assertFalse([span for span in spans if span[0] != "stats" and span[2] < end and span[3] > begin],
                              "another query ran while the utilisation was read")
         self.assertTrue([span for span in spans if span[0] == "ps" and span[1] == watcher.ident])  # the watcher did ask
+
+    def test_step_limits(self):
+        """#376 addendum of 2026-12-23: a step limit of this machine is twice its planned launches times the measured
+        time per launch with its card checks, never below the declared limit. Trial rehearsal 581116: 147 launches in
+        896.1 s, 6.1 s per launch. Other machines keep the declared limits."""
+        per_launch, launches = 6.1, {1: 36, 2: 16, 3: 376, 4: 128, 5: 864}
+        self.assertLessEqual(896.1 / 147, per_launch)
+        declared = {1: 900, 2: 3600, 3: 1800, 4: 1800, 5: 900, 6: 600}
+        self.assertEqual(suite.LIMITS, declared)
+        expected = {**declared, **{step: max(declared[step], math.ceil(2 * n * per_launch)) for step, n in launches.items()}}
+        self.assertEqual(expected, {1: 900, 2: 3600, 3: 4588, 4: 1800, 5: 10541, 6: 600})
+        self.assertEqual(suite.limits(), expected)
+        self.assertEqual(dispatch.XPU["trial"], math.ceil((expected[5] + 300) / 60))
+        self.assertEqual(dispatch.XPU["device"], math.ceil((sum(expected.values()) + 1200) / 60))
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(nvidia)):
+            self.assertEqual(suite.limits(), declared)
 
     def test_stream(self):
         # The lines that `xpu-smi dump` printed in job 580701, from a stand-in that keeps running like the tool.
@@ -686,7 +704,8 @@ class Scripts(unittest.TestCase):
             if stage in dispatch.B14 and stage != "build":
                 pins = ["b" * 40] * 3 + ["d" * 64] * (1 if stage == "declare-device" else 2)
             # The two ifx builds with all test programs need 26 min on this machine (jobs 581009, 581020): twice that.
-            limit = {"build": 55}.get(stage, limit)
+            # Trial and device follow the step limits of this machine (test_step_limits): S5 + 300 s, the sum + 1200 s.
+            limit = {"build": 55, "trial": 181, "device": 388}.get(stage, limit)
             a = SimpleNamespace(stage=stage, pins=pins, partition="general", account="pr94vu", seconds=limit * 60,
                                 job=None, setup=None, qos=None, hdf5=None)
             with self.subTest(stage=stage):
