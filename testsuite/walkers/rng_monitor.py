@@ -7,11 +7,16 @@ of the machine (/proc/stat) minus the time of the session's processes, their rea
 processes count. So do kernel threads, also those working for our own GPU calls. null in the first sample.
 gpu_pids: foreign GPU compute processes, null if the query failed. A GPU process that starts and ends between two
 queries is not seen. ns and gpu_end_ns bracket each query. Clocks and memory are recorded every tenth sample, not judged."""
+import ctypes
 import json
 import os
+import pty
 import subprocess
 import sys
+import threading
 import time
+
+import m4_machine
 
 SMI = "nvidia-smi"
 PROC = "/proc"
@@ -49,7 +54,7 @@ def reading(session):
 
 def smi(*args):
     try:
-        done = subprocess.run([SMI, *args], capture_output=True, text=True, timeout=10)
+        done = subprocess.run([SMI, *m4_machine.selector(), *args], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -70,18 +75,68 @@ def require_idle(limit):
 
 
 def foreign_gpu(session):
-    text = smi("--query-compute-apps=pid", "--format=csv,noheader")
-    if text is None:
-        return None
-    try:
-        pids = [int(x) for x in text.split()]
-    except ValueError:
-        return None
+    if m4_machine.query() == "xpu-smi":
+        pids = m4_machine.xpu_pids()
+        if pids is None:
+            return None
+    else:
+        text = smi("--query-compute-apps=pid", "--format=csv,noheader")
+        if text is None:
+            return None
+        try:
+            pids = [int(x) for x in text.split()]
+        except ValueError:
+            return None
     table = processes()
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
 
+def card_pids(session):
+    """(foreign, own) PIDs on the board of an xpu-smi machine from one call, (None, None) if unreadable.
+    Own are the descendants of the stage process, which is the parent of this sampler."""
+    listed = m4_machine.xpu_pids()
+    if listed is None:
+        return None, None
+    table = processes()
+    return [p for p in listed if table.get(p, (None,))[0] != session], m4_machine.own(listed, os.getppid())
+
+
+class Stream:
+    """Utilisation, clock, temperature, power and memory of an xpu-smi machine for every tenth sample. A `stats` call
+    costs 1.5 s there and would open a hole of more than 3 s in the log. One persistent `xpu-smi dump` prints a line
+    every ten seconds instead, and the sample takes the latest line with its age. Recorded, never judged."""
+    def __init__(self, cmd):
+        self.header = self.row = self.then = None
+        master, slave = pty.openpty()  # a terminal, so that the tool writes line by line
+        try:
+            self.child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=subprocess.DEVNULL,
+                                          preexec_fn=lambda: ctypes.CDLL(None).prctl(1, 9, 0, 0, 0))  # ends with us
+        except OSError:
+            self.child = None
+        os.close(slave)
+        threading.Thread(target=self.read, args=(master,), daemon=True).start()
+
+    def read(self, master):
+        try:
+            with os.fdopen(master, errors="replace") as lines:
+                for line in lines:
+                    line = line.strip()
+                    if line.startswith("Timestamp"):
+                        self.header = line
+                    elif "," in line:
+                        self.row, self.then = line, time.monotonic()
+        except OSError:
+            pass  # the tool ended
+
+    def latest(self):
+        if self.row is None:
+            return None
+        return dict(header=self.header, row=self.row, age_s=round(time.monotonic() - self.then, 3))
+
+
 def main(out, session, rehearsal):
+    xpu = not rehearsal and m4_machine.query() == "xpu-smi"
+    stream = Stream(m4_machine.xpu_dump(10)) if xpu else None
     hz = os.sysconf("SC_CLK_TCK")
     old, then, n = None, None, 0
     previous = {}
@@ -99,12 +154,17 @@ def main(out, session, rehearsal):
             previous = table
             old, then = ticks, now
             ns = time.time_ns()
-            pids = [] if rehearsal else foreign_gpu(session)
+            if xpu:
+                pids, mine = card_pids(session)
+            else:
+                pids = [] if rehearsal else foreign_gpu(session)
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
                           cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
+            if xpu:
+                sample["own_gpu_pids"] = mine  # positive control of the correctness stage
             if n % 10 == 0 and not rehearsal:
-                sample["gpu"] = smi("--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used",
-                                    "--format=csv,noheader")
+                sample["gpu"] = stream.latest() if xpu else smi(
+                    "--query-gpu=utilization.gpu,clocks.sm,temperature.gpu,power.draw,memory.used", "--format=csv,noheader")
             sample["cost_s"] = time.monotonic() - start
             print(json.dumps(sample), file=log, flush=True)
             n += 1
