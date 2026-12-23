@@ -39,13 +39,17 @@ SOURCES = ("testsuite/Prog.tests/philox_reference.py",
            "Scripts_and_Parameters_files/Start/parameters", "Scripts_and_Parameters_files/Start/seeds")
 STAGES = ("correctness", "calibrate", "run", "repeat", "profile")
 BATCH_FIELDS = ("host", "allocation", "gpu", "lscpu")
-# PLAN rows whose value comes only from nsys or from the per-process memory of nvidia-smi (section 9, 2026-12-22).
+# PLAN rows whose value comes only from nsys or from the per-process memory of nvidia-smi (section 9, 2026-12-22), and
+# what else the profile stage does.
 NO_TOOL = {"A3": "100 ms memory sample of own PIDs (the resident budget from info stays)",
            "A4": "launches and synchronisations from nsys (the info transfer table stays)",
            "M11": "nsys kernel durations", "M22": "memory peak, launch and synchronisation counts",
            "M24": "separate trace runs (no profiler exists, so none is in a timed argv)",
            "M25": "kernel proof from the untimed trace", "V7": "nsys kernel and copy tables",
-           "R": "traces for the reviewer"}
+           "R": "traces for the reviewer",
+           # These two need no nsys, but they are steps of the profile stage and are lost with it.
+           "V14": "unfused width-one diagnostic of failed default cells (a step of the profile stage)",
+           "profile against timed": "comparison of every profile run with its timed production run at tolerance 0"}
 UNTRACED = f"profile {machine.NOT_TESTED}: ranked without a trace, owner's directive 2026-12-23"
 RULE = "all and only load-flagged or load-stopped whole cells once; other faults persist"
 ENV = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_PROC_BIND="true", PYTHONDONTWRITEBYTECODE="1")

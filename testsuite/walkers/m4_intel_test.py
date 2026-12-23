@@ -334,7 +334,12 @@ class Intel(unittest.TestCase):
         tables = self.tables()
         for table in tables:
             self.assertEqual(table["monitor"]["profile"]["status"], NT)
-            self.assertEqual(set(table["plan_rows"]), {"A3", "A4", "M11", "M22", "M24", "M25", "V7", "R"})
+            # V14 and the comparison at tolerance 0 need no nsys, but they are part of the profile stage and are lost
+            # with it on this machine: the tables must say so (review of PR 435).
+            self.assertEqual(set(table["plan_rows"]),
+                             {"A3", "A4", "M11", "M22", "M24", "M25", "V7", "V14", "R", "profile against timed"})
+            self.assertIn("unfused width-one diagnostic", table["plan_rows"]["V14"]["value"])
+            self.assertIn("tolerance 0", table["plan_rows"]["profile against timed"]["value"])
             self.assertTrue(all(row["status"] == NT for row in table["plan_rows"].values()))
             self.assertIn(ABSENT, table["monitor"]["run"]["graphics_pids_advisory"])
         # Owner's directive of 2026-12-23: the absent tool is on record and does not withhold the ranking.
