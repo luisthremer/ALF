@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -443,71 +444,152 @@ class Control(unittest.TestCase):
     def test_own_record(self):
         """B15, "a process not of this session" is foreign: a process that the stage started itself is of this session
         also after it has ended. Job 581158: a kernel check of the stage lived 0.5 s, the card query that listed it took
-        0.9 s, the process was gone at the lookup and counted as foreign. The stage now records what it starts."""
-        with tempfile.TemporaryDirectory() as work:
+        0.9 s, the process was gone at the lookup and counted as foreign. The stage records every process it has run."""
+        with tempfile.TemporaryDirectory() as work, patch.object(rng.monitor, "RECORD_WAIT", 0.):
             log = Path(work) / "own.jsonl"
-            lines = [dict(pid=4242, born=777, ns=100), dict(pid=4242, born=777, end_ns=150)]
-            log.write_text("".join(json.dumps(line) + "\n" for line in lines))
-            listed, alive, table = [4242], {}, {}
+            good = json.dumps(dict(pid=4242, start_ns=100, end_ns=150)) + "\n"
+            log.write_text(good)
+            listed, table = [4242], {}
 
             def card(since, session=11):
                 with patch.object(machine, "xpu_pids", return_value=list(listed)), \
                         patch.object(rng.monitor, "processes", return_value=dict(table)), \
-                        patch.object(rng.monitor, "born", side_effect=alive.get), \
                         patch.object(machine, "own", return_value=[]):  # the lookup by parents finds nothing
                     return rng.monitor.card_pids(session, log, since)
 
-            # 1 The case of job 581158: recorded by the stage, ended while the query ran (end 150 >= query start 120).
+            # 1 The case of job 581158: gone at the lookup, recorded, ended after this query began (150 >= 120).
             self.assertEqual(card(120), ([], [4242]))
-            # ... and still running, or not yet reaped: the same process by its start time.
-            alive[4242] = 777
-            self.assertEqual(card(120), ([], [4242]))
-            alive.clear()
+            self.assertEqual(card(150), ([], [4242]))
             # 2 A PID that the stage did not record is foreign as before, with or without a recorded one beside it.
             listed[:] = [4242, 999]
             self.assertEqual(card(120), ([999], [4242]))
             listed[:] = [999]
             self.assertEqual(card(120), ([999], []))
-            # 3 A recorded PID used again by another process is foreign: the recorded one had ended before this query
-            # began (gone at the lookup), or the process under that PID has another start time (alive at the lookup).
+            # 3 A recorded PID used again by another process is foreign: the recorded process had ended before this
+            # query began (the other one gone at the lookup), or the PID is alive in another session (the record is
+            # never asked for a live process).
             listed[:] = [4242]
+            self.assertEqual(card(151), ([4242], []))
             self.assertEqual(card(300), ([4242], []))
-            alive[4242], table[4242] = 888, (55, 0)
+            table[4242] = (55, 0)
             self.assertEqual(card(120), ([4242], []))
-            self.assertEqual(card(300), ([4242], []))
             # A live process of this session is not foreign, recorded or not, as before.
-            listed[:], table[999] = [999], (11, 0)
-            self.assertEqual(card(120), ([], []))
-            # No record file, a damaged line, an unreadable query: nothing is excused.
+            table[4242] = (11, 0)
+            self.assertEqual(card(300), ([], []))
+            table.clear()
+            # 4 An unreadable complete line voids the whole record, wherever it stands and whatever it was: nothing is
+            # excused then. (Review of PR 439: a damaged end of a record must not leave a PID excused for ever.)
+            for bad in ('{"pid": 4242, "start_ns": 100, "end_ns"\n', "\n", '{"pid": 4242, "start_ns": 100}\n',
+                        '{"pid": "4242", "start_ns": 100, "end_ns": 150}\n', '{"pid": 7, "start_ns": 9, "end_ns": 5}\n',
+                        "[1, 2, 3]\n"):
+                for text in (bad + good, good + bad, good + bad + good):
+                    log.write_text(text)
+                    with self.subTest(text=text):
+                        self.assertEqual(card(120), ([4242], []))
+            # A last line without its end is still being written: it alone does not count, the lines before it do.
+            log.write_text(good + '{"pid": 999, "start_ns": 100, "end')
+            listed[:] = [4242, 999]
+            self.assertEqual(card(120), ([999], [4242]))
+            # A record that begins in the future is not of this stage's clock.
+            log.write_text(json.dumps(dict(pid=4242, start_ns=2**62, end_ns=2**62 + 5)) + "\n")
             listed[:] = [4242]
-            alive.clear(), table.clear()
-            log.write_text('{"pid": 4242, "born": 777, "ns"')
             self.assertEqual(card(120), ([4242], []))
+            # 5 The stage writes the line right after it has reaped the process and read its clocks: the sampler looks
+            # once more after a short wait before it calls a gone PID foreign. Without a line it stays foreign.
             log.unlink()
-            self.assertEqual(card(120), ([4242], []))
+            with patch.object(rng.monitor.time, "sleep", side_effect=lambda seconds: log.write_text(good)) as wait:
+                self.assertEqual(card(120), ([], [4242]))
+            self.assertEqual(wait.call_count, 1)
+            log.unlink()
+            with patch.object(rng.monitor.time, "sleep") as wait:
+                self.assertEqual(card(120), ([4242], []))
+            self.assertEqual(wait.call_count, 1)
+            # No wait when nothing is in doubt, and an unreadable query is still no answer.
+            log.write_text(good)
+            with patch.object(rng.monitor.time, "sleep") as wait:
+                self.assertEqual(card(120), ([], [4242]))
+                table[999] = (11, 0)
+                listed[:] = [999]
+                self.assertEqual(card(120), ([], []))
+            self.assertEqual(wait.call_count, 0)
             with patch.object(machine, "xpu_pids", return_value=None):
                 self.assertEqual(rng.monitor.card_pids(11, log, 120), (None, None))
 
     def test_own_record_written(self):
-        """The stage writes the record itself, right after the spawn, and the file is sealed with the stage's logs."""
+        """The stage writes the record itself, one line per process, and the file is sealed with the stage's logs."""
         with tempfile.TemporaryDirectory() as work:
             dest = Path(work)
             watch = rng.Watch(dest / "monitor.jsonl", dict(data=True, machine=MAX, cpu=None))
-            with patch.object(rng.monitor, "born", return_value=777):
-                watch.started(4242)
-                watch.ended(4242)
-            rows = [json.loads(line) for line in (dest / "own.jsonl").read_text().splitlines()]
-            self.assertEqual([(r["pid"], r["born"]) for r in rows], [(4242, 777), (4242, 777)])
-            self.assertIn("ns", rows[0])
-            self.assertGreaterEqual(rows[1]["end_ns"], rows[0]["ns"])
-            self.assertEqual(rng.monitor.recorded(dest / "own.jsonl"), {4242: [777, rows[1]["end_ns"]]})
+            watch.launched(4242, 100, 150)
+            watch.launched(4243, 160, 170)
+            self.assertEqual([json.loads(line) for line in (dest / "own.jsonl").read_text().splitlines()],
+                             [dict(pid=4242, start_ns=100, end_ns=150), dict(pid=4243, start_ns=160, end_ns=170)])
+            self.assertEqual(rng.monitor.recorded(dest / "own.jsonl"), {4242: [(100, 150)], 4243: [(160, 170)]})
             self.assertIn("own.jsonl", rng.load_record(dest))
             # Another machine keeps its files as they were.
             nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
             other = rng.Watch(dest / "other" / "monitor.jsonl", dict(data=True, machine=nvidia, cpu=None))
-            other.started(4242)
-            other.ended(4242)
+            other.launched(4242, 100, 150)
             self.assertFalse((dest / "other").exists())
+
+    def test_record_outside_the_clocks(self):
+        """No write of the record may lie between the clock readings of a launch: process_s, monotonic_ns, start_ns and
+        end_ns are judged or sealed quantities (review of PR 439). The record is written after the last reading, with
+        the two wall readings that the launch has taken anyway."""
+        with tempfile.TemporaryDirectory() as work:
+            dest = Path(work)
+            (dest / "run").mkdir()
+            watch = rng.Watch(dest / "monitor.jsonl", dict(data=True, machine=MAX, cpu=None))
+            watch.before = lambda: None
+            events = []
+            real = dict(wall=time.time_ns, mono=time.perf_counter_ns, launched=watch.launched)
+
+            def note(name):
+                def call(*args):
+                    events.append(name)
+                    return real[name](*args)
+                return call
+
+            with patch.object(rng.time, "time_ns", side_effect=note("wall")), \
+                    patch.object(rng.time, "perf_counter_ns", side_effect=note("mono")), \
+                    patch.object(watch, "launched", side_effect=note("launched")), \
+                    patch.object(rng.rng_profile, "command", side_effect=lambda argv, *_: argv):
+                row = rng.process(watch, [sys.executable, "-c", "pass"], dest / "run", "timed", 60)
+            self.assertEqual(row["rc"], 0)
+            self.assertEqual(events, ["wall", "mono", "mono", "wall", "launched"])
+            line = json.loads((dest / "own.jsonl").read_text())
+            self.assertEqual(line, dict(pid=row["pid"], start_ns=row["start_ns"], end_ns=row["end_ns"]))
+            timing = watch.timings["run"]
+            self.assertEqual((timing["start_ns"], timing["end_ns"]), (row["start_ns"], row["end_ns"]))
+
+    def test_time_bound_reaches_the_sampler(self):
+        """Every sample passes its own beginning as the time bound: without it an old record would excuse a PID for
+        the rest of the stage."""
+        calls = []
+        ticks = iter(range(3))
+
+        def tick(seconds):
+            if next(ticks, None) is None:
+                raise KeyboardInterrupt
+
+        def card(session, own, since):
+            calls.append((session, own, since))
+            return [], []
+
+        stream = SimpleNamespace(latest=lambda: None)
+        with tempfile.TemporaryDirectory() as work, patch.object(rng.monitor, "Stream", return_value=stream), \
+                patch.object(rng.monitor, "card_pids", side_effect=card), \
+                patch.object(rng.monitor, "reading", return_value=(0, {})), \
+                patch.object(rng.monitor.time, "sleep", side_effect=tick), self.assertRaises(KeyboardInterrupt):
+            log = Path(work) / "monitor.jsonl"
+            try:
+                rng.monitor.main(str(log), 11, False)
+            finally:
+                samples = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertGreaterEqual(len(samples), 2)
+        self.assertEqual([c[:2] for c in calls], [(11, log.parent / "own.jsonl")] * len(calls))
+        self.assertEqual([c[2] for c in calls][:len(samples)], [sample["ns"] for sample in samples])
+        self.assertTrue(all(c[2] > 10**18 for c in calls))
 
     def test_correctness(self):
         # B15: the sampler is a child of the stage process, and so is every ALF run of the stage.

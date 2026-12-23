@@ -218,24 +218,15 @@ class Watch:
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
-        self.born = {}
 
-    def started(self, pid):
-        """Right after a spawn, before the child can open the card: record the process as one of this stage, with its
-        start time against a reused PID. On an xpu-smi machine the sampler takes own processes that have ended before
-        its lookup from this file; a PID that is not in it stays foreign."""
+    def launched(self, pid, start_ns, end_ns):
+        """Record a process that this stage has run, after its end and after the clocks of the launch are read: no
+        write of this file lies inside a timed interval. While the process lives the sampler knows it by its session
+        id; on an xpu-smi machine it takes a process that is gone at its lookup from this file, and a PID that is
+        not in it stays foreign. start_ns and end_ns are the wall readings that the launch has taken anyway."""
         if self.xpu:
-            self.born[pid] = monitor.born(pid)
-            self.record(pid, ns=time.time_ns())
-
-    def ended(self, pid):
-        if self.xpu and pid in self.born:
-            self.record(pid, end_ns=time.time_ns())
-
-    def record(self, pid, **when):
-        if self.born[pid] is not None:
             with self.path.with_name(monitor.OWN).open("a") as log:
-                print(json.dumps(dict(pid=pid, born=self.born[pid], **when)), file=log, flush=True)
+                print(json.dumps(dict(pid=pid, start_ns=start_ns, end_ns=end_ns)), file=log, flush=True)
 
     def __enter__(self):
         parent = os.getpid()
@@ -357,9 +348,6 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
         start = time.time_ns()
         then = time.perf_counter_ns()
         child = subprocess.Popen(cmd, cwd=path, stdout=so, stderr=se, pass_fds=watch.lock_fds)
-        own = watch if getattr(watch, "xpu", False) else None
-        if own:
-            own.started(child.pid)
         try:
             if real and kind == "memory":
                 rng_profile.sample(child, path / "memory.jsonl", timeout)
@@ -368,10 +356,10 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
             child.kill()
             child.wait(timeout=20)
             rc = str(exc)
-        if own:
-            own.ended(child.pid)
         done = time.perf_counter_ns()
         end = time.time_ns()
+    if getattr(watch, "xpu", False):
+        watch.launched(child.pid, start, end)  # after all four clock readings, never between them
     if kind == "timed":
         # Capture at process exit, before checks or the next launch. Never rebuild this map from logs.
         subject = path / ("out" if out == "out" else "info")

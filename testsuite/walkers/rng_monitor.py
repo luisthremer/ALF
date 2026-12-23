@@ -20,7 +20,8 @@ import time
 import m4_machine
 
 SMI = "nvidia-smi"
-OWN = "own.jsonl"  # beside the monitor log: the processes that the stage itself started (xpu-smi machine)
+OWN = "own.jsonl"  # beside the monitor log: the processes that the stage itself has run (xpu-smi machine)
+RECORD_WAIT = 0.1  # s, once, before a listed PID that is gone and not in that file is called foreign
 PROC = "/proc"
 PERIOD = 1.0
 
@@ -93,60 +94,50 @@ def foreign_gpu(session):
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
 
-def born(pid):
-    """Start time of a process in clock ticks since boot, None once it is gone. PID and start time name one process."""
-    try:
-        with open(f"{PROC}/{pid}/stat") as f:
-            return int(f.read().rpartition(")")[2].split()[19])
-    except (OSError, ValueError, IndexError):
-        return None
-
-
 def recorded(path):
-    """pid -> [start time, end in ns or None] of the last process that the stage recorded under that PID. The stage
-    writes one line right after it has started a process and one after that process has ended (rng_session.Watch)."""
+    """pid -> [(start ns, end ns), ...] of the processes that the stage has run and recorded (rng_session.Watch.launched:
+    one line per process, written after its end). No file, or any complete line that cannot be read as such a record:
+    an empty answer, so that nothing is excused. A last line without its end is still being written and is left out."""
     found = {}
     try:
         lines = Path(path).read_bytes().splitlines(keepends=True)
     except OSError:
         return found
     for line in lines:
+        if not line.endswith(b"\n"):
+            continue
         try:
-            row = json.loads(line) if line.endswith(b"\n") else {}
-            pid, start = row["pid"], row["born"]
+            row = json.loads(line)
+            pid, start, end = row["pid"], row["start_ns"], row["end_ns"]
         except (ValueError, KeyError, TypeError):
-            continue  # an incomplete or damaged line excuses nothing
-        if "end_ns" not in row:
-            found[pid] = [start, None]
-        elif pid in found and found[pid][0] == start:
-            found[pid][1] = row["end_ns"]
+            return {}
+        if set(row) != {"pid", "start_ns", "end_ns"} or not all(type(x) is int for x in (pid, start, end)) or start > end:
+            return {}
+        found.setdefault(pid, []).append((start, end))
     return found
-
-
-def stage_own(pid, record, since):
-    """A listed PID is a process of the stage if the stage recorded it when it started it and it is still that process
-    (same start time), or, once it is gone, if it had not ended before this card query began at `since` (ns)."""
-    if pid not in record:
-        return False
-    start, end = record[pid]
-    now = born(pid)
-    if now is not None:
-        return now == start
-    return end is None or end >= since
 
 
 def card_pids(session, own=None, since=0):
     """(foreign, own) PIDs on the board of an xpu-smi machine from one call, (None, None) if unreadable.
-    Foreign is a process that is not of this session. A process of the session is one whose session id says so at
-    the lookup, as before, or one that the stage recorded in the file `own` when it started it: a card query takes
-    0.5 to 0.9 s here, and a short process of the stage has ended before /proc is read (job 581158).
+    Foreign is a process that is not of this session. A live process is of the session if its session id says so, as
+    before. A card query takes 0.5 to 0.9 s here, so a short process of the stage has ended before /proc is read
+    (job 581158): a listed PID that is gone at the lookup is of the session only if the stage recorded it in the file
+    `own` and it had not ended before this query began at `since` (ns). The stage writes its line right after it has
+    reaped the process and read its clocks, so a gone PID without a line is looked up once more after RECORD_WAIT.
     Own are the descendants of the stage process, which is the parent of this sampler, and the recorded ones."""
     listed = m4_machine.xpu_pids()
     if listed is None:
         return None, None
     table = processes()
-    record = recorded(own) if own else {}
-    mine = [p for p in listed if stage_own(p, record, since)]
+    gone = [p for p in listed if p not in table]
+    mine = []
+    if own and gone:
+        record = recorded(own)
+        if any(p not in record for p in gone):
+            time.sleep(RECORD_WAIT)
+            record = recorded(own)
+        now = time.time_ns()
+        mine = [p for p in gone if any(start <= now and end >= since for start, end in record.get(p, ()))]
     foreign = [p for p in listed if table.get(p, (None,))[0] != session and p not in mine]
     children = m4_machine.own(listed, os.getppid())
     return foreign, [p for p in listed if p in children or p in mine]

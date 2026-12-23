@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from statistics import median
 
@@ -640,9 +641,9 @@ def command(exe, schedule_file, cell, reps=WARMUPS + PAIRS, output="sum", fault=
 
 
 def recorded_run(own, cmd, work, pass_fds):
-    """subprocess.run of a check, with the PID given to `own` between the spawn and the wait."""
+    """subprocess.run of a check; afterwards `own` is told the PID with the wall time before the spawn and after the end."""
+    start = time.time_ns()
     with subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=pass_fds) as child:
-        own.started(child.pid)
         try:
             out, err = child.communicate(timeout=120)
         except subprocess.TimeoutExpired:
@@ -650,13 +651,14 @@ def recorded_run(own, cmd, work, pass_fds):
             child.communicate()
             raise
         finally:
-            own.ended(child.pid)
+            child.wait()
+            own.launched(child.pid, start, time.time_ns())
     return subprocess.CompletedProcess(cmd, child.returncode, out, err)
 
 
 def check(exe, work, require_offload=False, before=None, replay=False, pass_fds=(), own=None):
     """The short correctness matrix is checked from raw streams both at acquisition and at final review.
-    `own`, if given, is told the PID of every process right after its start and again after its end."""
+    `own`, if given, is told every process that was run, after its end (PID, wall time of start and end)."""
     work = Path(work)
     if not replay:
         write_schedules(work)
