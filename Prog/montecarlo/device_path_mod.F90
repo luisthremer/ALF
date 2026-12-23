@@ -63,7 +63,7 @@ module device_path_mod
   Use device_memory_mod, only: nsigma_d, Sync_to_device, residence
   Use gpu_execution_mod, only: Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, &
        & Execution_finish, Execution_observed
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings, gpu_walkers_refused
   Use debug_config_mod, only: Debug_is
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize
@@ -82,7 +82,8 @@ module device_path_mod
   Implicit none
   private
   public :: Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
-  public :: Device_group_begin, Device_group_end, Device_group_tau, Device_finalize_walkers, Device_resident_requested, Device_gpu_build
+  public :: Device_group_begin, Device_group_end, Device_group_tau, Device_finalize_walkers, Device_resident_requested, Device_gpu_build, &
+       &    Device_walkers_refused
   public :: Device_setup, Device_setup_stack, Device_retire, Device_finalize, Device_walker_store, Device_walker_load, Device_obs_flush
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_SYNCG, ST_MEAS, ST_TAUM, ST_TAUP
 #ifndef ALF_GPU
@@ -208,6 +209,16 @@ contains
     Device_resident_requested=Accel_get_log('gpu_resident')
 #endif
   End Function
+
+  !> @brief Whether the backend refuses this run's N_walkers > 1 (its walker limits); then \p reason is its text.
+  !> @details For checks that must stop a run before its start is accepted; the device set-up asks again.
+  Logical Function Device_walkers_refused(reason)
+    Character(*), intent(inout) :: reason
+    Device_walkers_refused=.false.
+#ifdef ALF_GPU
+    Device_walkers_refused=gpu_walkers_refused(reason)
+#endif
+  End Function Device_walkers_refused
 
 #ifdef ALF_GPU
   Subroutine report_plan(file_info)

@@ -338,9 +338,9 @@ SETUPS['type_4'] = Model(ham_name='"Spin_Peierls"', Model='"Spin_Peierls"', Ltau
 def splits(*names):
     return lambda: sum((split(n, SETUPS[n]) for n in names), [])
 
-def imported(d, source, name, seeds):
+def imported(d, source, name, seeds, walkers=2):
     """A new folder d that imports the configuration of the set in source; returns its parameters' owner files."""
-    setup = Setup(var='N_walkers = 2')
+    setup = WALKERS(walkers)
     setup.write(d, 1)
     edit = (d / 'parameters').read_text().replace('NBin = 1', 'NBin = 1, Restart_import_configuration = .true.')
     (d / 'parameters').write_text(edit)
@@ -356,21 +356,21 @@ def refused_import(d, name):
     if snapshot(d) != before: bad.append(f'import: {name}: the refused run changed files')
     return bad
 
-def t_import():
+def t_import(walkers=2):
     """An import takes the fields and nothing else: new streams from seeds, and never the imported ones again (C2)."""
-    source = WALKERS(2).write(TMP / 'import_source', 2); ok(source)
+    source = WALKERS(walkers).write(TMP / 'import_source', 2); ok(source)
     fields = [read_field(f) for f in named(source)] if not a.h5tool else None
     shift(source)
-    d = TMP / 'import_same'; imported(d, source, 'same', SEEDS)
+    d = TMP / 'import_same'; imported(d, source, 'same', SEEDS, walkers)
     bad = refused_import(d, 'same seeds')
     # walker c reads line n - c: only line 1 is the source's, so the second walker (of the last rank) repeats
-    d = TMP / 'import_second'; imported(d, source, 'second', [SEEDS[0]] + [s + 1 for s in SEEDS[1:]])
+    d = TMP / 'import_second'; imported(d, source, 'second', [SEEDS[0]] + [s + 1 for s in SEEDS[1:]], walkers)
     bad += refused_import(d, 'second walker')
-    negative = WALKERS(2).write(TMP / 'import_negative_source', 1)
+    negative = WALKERS(walkers).write(TMP / 'import_negative_source', 1)
     (negative / 'seeds').write_text(''.join(f'{-s}\n' for s in SEEDS)); ok(negative); shift(negative)
-    d = TMP / 'import_negative'; imported(d, negative, 'negative', [-s for s in SEEDS])
+    d = TMP / 'import_negative'; imported(d, negative, 'negative', [-s for s in SEEDS], walkers)
     bad += refused_import(d, 'negative seeds')
-    d = TMP / 'import_new'; imported(d, source, 'new', [s + 1 for s in SEEDS])
+    d = TMP / 'import_new'; imported(d, source, 'new', [s + 1 for s in SEEDS], walkers)
     rc, out = run(d, exe=SEED_TOOL)
     if rc != 0: raise Failed(f'import: rc={rc}: ' + out[-600:])
     # A published set supersedes the plain input of this import, even if a script runs.
@@ -386,7 +386,7 @@ def t_import():
     shutil.copytree(d, clean)
     for f in clean.glob('confin_*'): f.unlink()
     for part in (clean, continued):
-        setup = WALKERS(2)
+        setup = WALKERS(walkers)
         setup.rng = 'rng = "auto"\n'
         setup.write(part, 1)
         (part / 'seeds').unlink()
@@ -575,6 +575,25 @@ def t_plain_import():
     (d / 'seeds').unlink()
     shift(d); ok(d)
     return compare(d, whole, 'plain import')
+
+def on_device(test, *folders):
+    """A test of the host suite in a device build. Its runs in these folders must have been on the device path."""
+    bad = test()
+    if not bad:
+        for folder in folders: require_path(TMP / folder)
+    return bad
+
+def t_device_plain_import():
+    """Also the same import on the host variant: same fields, streams and counts."""
+    bad = on_device(t_plain_import, 'plain_part', 'plain_whole')
+    if bad: return bad
+    whole = TMP / 'plain_whole'
+    host = Setup(var='Restart_import_configuration = .true.', accel='gpu_disable = .true.\n').write(TMP / 'plain_host', 2)
+    for f in (TMP / 'plain_source').glob('confin_*'): shutil.copy(f, host)
+    shutil.copy(whole / 'seeds', host)
+    ok(host)
+    require_path(host, False)
+    return compare(whole, host, 'plain import against host')
 
 def t_redistribute():
     """Four streams keep their identities when the walker count per rank changes."""
@@ -1000,6 +1019,15 @@ if not a.backend_refusal and not (a.device and a.mpiexec):
         TESTS += [('nwrap_' + n, lambda n=n: t_nwrap(n)) for n in
                   ('walkers2', 'projector', 'global_moves', 'global_tau', 'langevin', 'hmc', 'mala', 'hmc_mala')]
         TESTS.append(('nwrap_refused', t_nwrap_refused))
+
+# Individual walkers, one per rank. Only with --only, so that the lists of the registered tests do not change.
+if a.only and a.device and a.host_target and not a.sets and not a.backend_refusal:
+    TESTS += [('import', lambda: on_device(lambda: t_import(1), 'import_source', 'import_clean', 'import_continue')),
+              ('plain_import', t_device_plain_import),
+              ('set_import', lambda: on_device(t_set_import, 'in_place', 'via_plain'))]
+    if a.mpiexec:
+        TESTS.append(('nwrap_sequential', lambda: on_device(lambda: t_nwrap('sequential'),
+                      'nwrap_sequential', 'fixed_sequential', 'whole_sequential')))
 
 if a.only is not None:
     missing = set(a.only) - {name for name, _ in TESTS}
