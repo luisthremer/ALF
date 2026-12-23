@@ -215,6 +215,18 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   the Intel Max 1550 only: four walkers in groups of 1, 2 and 4, the Hubbard model (Mz and
   SU(2)) on 4×4 and 8×8 sites, `DEBUG` and `REPLAY` builds. No other model, no import of a
   configuration with several walkers, no production build and no other Intel card was run.
+  In that comparison (job 580697) the weights of single updates of the 8×8 Mz case with Philox
+  and a fresh start missed the raw weight bound used until then: 1.21 of it with groups of 1
+  and 1.26 with groups of 2 and 4, where the host run against itself reached 0.99. Host runs
+  alone miss that bound in 22 to 28 % of seed sets. Weights of single updates are now judged
+  by their own rule (owner's decision of 2026-12-23, section "Weights of single updates" of
+  [`docs/gpu-tolerance-rule.md`](docs/gpu-tolerance-rule.md)): all 192 trajectories of job
+  580697 are within it, the missed case at 0.04 of the limit. Unchanged in all 192: no
+  decision differs, the checkpoints are equal and the observables are within the tolerance
+  rule. Four new seed sets of the 8×8 Mz case, fresh start, both generators, groups of 1, 2
+  and 4 (job 581018, same card model): 48 of 48 trajectories within the rule, largest value
+  at most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10.
+  12×12 and 16×16 sites were not run with that rule.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)
 

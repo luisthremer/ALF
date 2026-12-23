@@ -22,6 +22,62 @@ $$\mathrm{tol} = \max\bigl(10^{-11},\; 100\,\overline{\mathrm{PG}},\; 30\,\mathr
 - Cases without a numeric comparison (device path inactive, run stops) run no null pair. The maximum of Precision Green
   and the device run's own Precision Green are not used: they would hide a worse device path.
 
+## Weights of single updates
+
+The rule above is for the numbers of output files. A replay also records the weight (acceptance ratio) of every single
+update, for the host run and for the device run of the same decisions. These weights are judged by their own rule,
+decided by the owner on 2026-12-23 (issue #402). For every recorded update of every walker, with host weight $w_h$ and
+device weight $w_d$, the raw error is $|w_h-w_d|/\max(1,|w_h|)$ and the clipped error is $|\min(1,w_h)-\min(1,w_d)|$
+(the acceptance probability). The host pair is the pair of the null: the host run and the host run with `Nwrap` halved,
+same decisions.
+
+1. Largest value: the largest raw error must not exceed
+   $\max\bigl(10^{-11},\; 100\,\overline{\mathrm{PG}},\; 30\,\mathrm{null}_w\bigr)$, where $\mathrm{null}_w$ is the
+   largest raw error of the host pair. The largest clipped error has the same limit with the largest clipped error of
+   the host pair.
+2. Bulk: the 99 % quantile of the raw error must not exceed 10 times the 99 % quantile of the host pair. The quantile
+   is taken over all recorded updates of all walkers of the run in one sorted list of $n$ values: the value at position
+   $\lfloor 0.99\,n\rfloor$ counted from 0, without interpolation.
+
+Unchanged next to it: no decision differs, the checkpoints are equal and the output files are within the rule above.
+
+Why. Weights were first judged with the limit of the output files. That compared the largest of 20480 single values
+(8x8 sites, 4 walkers, 2 sweeps) with 100 times a mean, and with the null of the observable files instead of the null
+of the weights. The weight error grows by a factor 2 to 3 per time slice after a stabilisation and is reset by the next
+one, so its largest value sits in the last slice before a stabilisation and is a rare tail value: in the case below the
+host run has a mean Precision Green of $1.8\cdot10^{-11}$ and a maximum of $4.2\cdot10^{-8}$. Measured:
+
+- Job 580697 (Intel Max 1550, 4x4 and 8x8, Hubbard Mz and SU(2), both generators, fresh and warmed starts, four walkers
+  in groups of 1, 2 and 4): the 8x8 Mz case with Philox and a fresh start missed the former limit, 1.21 of it at width 1
+  and 1.26 at widths 2 and 4, in 1 or 2 of 20480 updates; the host pair reached 0.99. A second host build (GNU, another
+  CPU) differs from the host of the job by 1.45 of that limit on the same trajectory, with identical decisions.
+- Host runs alone (GNU, `GPU=host` build, the same 8x8 Mz case, 32 seed sets per generator): the host pair crossed the
+  former limit in 7 of 32 sets with the Fortran generator and 9 of 32 with Philox (22 to 28 %).
+- With the rule above, job 580697 has 192 of 192 trajectories within it: largest value at most 0.083 (raw) and 0.092
+  (clipped) of the limit, bulk at most 1.69 of the allowed 10. A wrong device update (`gpu_fault = "upd"`, same 8x8 case
+  on `GPU=host`) gives a raw error of 0.16 against a limit of $1.3\cdot10^{-7}$.
+
+- Seeds not seen before the rule was fixed (job 581018, Max 1550, the 8x8 Mz case, fresh start, four new seed sets, both
+  generators, widths 1, 2 and 4, forced and natural decisions): 48 of 48 trajectories within the rule, largest value at
+  most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10; no decision differs.
+
+What it costs. For the Mz cases of job 580697 the limit of the largest value is 4 to 30 times wider than the former one,
+and it varies between seed sets, because the largest value of a host pair varies (by a factor of about 50 over 32 seed
+sets). Condition 2 is there for that reason: the bulk is stable, so a general loss of accuracy of the device variant
+stays visible. The constants 30 and 10 were chosen after the data of job 580697 had been seen; they are the owner's.
+
+The test suite does not judge weights: `gpu_replay.py` prints the largest weight difference only. The rule is applied
+to the kept weight records of the device comparisons of walker groups (issue #402).
+
+Open:
+
+- 12x12 and 16x16 were not run with this rule.
+- In the host-only runs Philox walkers crossed the former limit 1.4 to 1.75 times as often as walkers of the Fortran
+  generator. It shows in host pairs too, so it is not the device arithmetic; it is not explained.
+- The device variant is less accurate than the host variant: run on a CPU (`GPU=host`, GNU) its error alone is 1.7
+  (width 1) to 2.2 (width 2) times the host's in the median of the last slice before a stabilisation; on the Max 1550
+  the 99 % value is 0.95 to 1.26 times the host's at 8x8.
+
 ## Negative controls
 
 Every check is shown to reject a wrong device path: the fault injections of the debug namelist (`gpu_fault = "upd"`,
