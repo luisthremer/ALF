@@ -227,8 +227,9 @@ def graphics_clients(path):
 
 class Watch:
     """One persistent sampler on other cores. Poll only outside measured intervals."""
-    def __init__(self, path, d, lock=None):
+    def __init__(self, path, d, lock=None, exclusive=None):
         self.path, self.d = path, d
+        self.exclusive = exclusive  # machine.exclusive_node(), asked once per stage: every sampler of it is told
         self.sid = os.getsid(0)
         self.samples = []
         self.segment = 0
@@ -246,7 +247,7 @@ class Watch:
             return Busy(reason)
         if sample is None:
             def shows(s):
-                return (s["cpu_percent"] or 0) >= k.CPU_LIMIT if reason == "foreign CPU load" else s["gpu_pids"] != []
+                return (k.judged(s) or 0) >= k.CPU_LIMIT if reason == "foreign CPU load" else s["gpu_pids"] != []
 
             sample = next(filter(shows, reversed(self.samples)), self.samples[-1] if self.samples else {})
         pids = [*(sample.get("foreign_percent") or ()), *(sample.get("gpu_pids") or ())]
@@ -288,6 +289,8 @@ class Watch:
         self.log = self.path if not self.segment else self.path.with_suffix(f".{self.segment}.jsonl")
         cmd = self.cmd.copy()
         cmd[-3] = str(self.log)
+        if self.exclusive:
+            cmd.append("exclusive")
         self.child = subprocess.Popen(cmd, preexec_fn=self.watch_parent)
         self.offset = 0
         self.first = len(self.samples)
@@ -347,16 +350,18 @@ class Watch:
                 reason = k.busy(self.samples, self.window, last["ns"])
                 if reason and reason != "gap in the monitor log":
                     raise self.busy(reason)
-                if reason and last["cpu_percent"] >= k.CPU_LIMIT:
+                if reason and k.judged(last) >= k.CPU_LIMIT:
                     raise self.busy("foreign CPU load", last)
-            elif last["cpu_percent"] >= k.CPU_LIMIT:
+            elif k.judged(last) >= k.CPU_LIMIT:
                 # The last interval ended before this window. Check current use once, never wait for idle.
                 sample = dict(ns=time.time_ns())
-                if self.xpu:
+                if self.xpu or self.exclusive:
                     sample["cpu_percent"], sample["foreign_percent"] = monitor.cpu_shares(self.sid)
+                    if self.exclusive:
+                        sample.update(monitor.by_owner(sample["cpu_percent"], sample["foreign_percent"]))
                 else:
                     sample["cpu_percent"] = monitor.cpu_load(self.sid)
-                if sample["cpu_percent"] < k.CPU_LIMIT:
+                if k.judged(sample) < k.CPU_LIMIT:
                     sample["gpu_pids"] = monitor.foreign_gpu(self.sid)
                 if sample.get("gpu_pids") != []:
                     raise self.busy("machine busy before launch", sample)
@@ -649,12 +654,13 @@ def session(root, d, digest, a, stage):
         claim(folder, digest, stage, dest)
         dest.mkdir()
         record = session_record(d, digest, stage)
-        write(dest / "session.json", dict(record, check="passed" if gate else "pending", gate=gate,
+        exclusive = machine.exclusive_node() if d["data"] else None
+        write(dest / "session.json", dict(record, check="passed" if gate else "pending", gate=gate, exclusive=exclusive,
                                           started=time.time_ns(), argv=sys.argv, selected=selected,
                                           users=subprocess.run(["who"], capture_output=True, timeout=10,
                                                                text=True).stdout if d["data"] else None))
         require(k.write_schedules(dest / "schedules") == d["schedules"], "wrong schedules")
-        with Watch(dest / "monitor.jsonl", d, lock) as watch:
+        with Watch(dest / "monitor.jsonl", d, lock, exclusive) as watch:
             begin = time.time_ns()
             stop = None
             try:
@@ -694,6 +700,9 @@ def session(root, d, digest, a, stage):
         if stage == "correctness" and not stopped:
             write(dest / "passed.json", dict(record, check="passed", end=end, evidence=check_control(d, a, dest)))
         if stage == "run":
+            samples = k.monitor_samples(dest)
+            print(k.services_line(k.services_flagged([k.services(samples, w["start_ns"], w["end_ns"])
+                                                      for w in k.jsonl(dest / "windows.jsonl")])))
             print(f"Cells requiring one repeat: {len(repeats(d, dest))}")
         if stage == "calibrate":
             print("Sealed limits in seconds", read(dest / "limits.json")["seconds"])
@@ -873,7 +882,8 @@ def load_windows(dest, selected):
         start = w["end_ns"]
         require(not w["partial"] or (stop and i == len(windows)-1), "unexplained partial cell")
         result[cid] = dict(w, load=k.busy(samples, w["start_ns"], w["end_ns"]) or
-                           ("stopped during cell" if w["partial"] else None))
+                           ("stopped during cell" if w["partial"] else None),
+                           **k.services(samples, w["start_ns"], w["end_ns"]))
     return result
 
 
@@ -1066,6 +1076,7 @@ def assess(root, d, digest, a):
                 reasons.append("profile " + lost if absent else "missing profile")
                 status = "missing"
             entry = full["cells"][cid+"/"+route] = dict(status=status, reasons=reasons)
+            entry.update({key: final_attempt[key] for key in k.SERVICES if key in final_attempt})
             if route == "1":
                 entry["note"] = "individual width 1, #357 fused risk"
             elif route in ("2", "4"):
@@ -1076,6 +1087,9 @@ def assess(root, d, digest, a):
                 entry.update(prod.summary(final_attempt["records"], route, valid))
                 if excused:
                     entry["profile_note"] = UNTRACED
+    # A production cell has one window for its four routes and counts once.
+    report["services_flagged"] = k.services_flagged(report["cells"].values())
+    full["services_flagged"] = k.services_flagged([history[-1] for history in full.get("attempts", {}).values()])
     cards = {}
     if d["data"]:
         cards["prepare"] = d["allocation"]
@@ -1119,5 +1133,8 @@ def final(root, d, digest, args):
         tables = assess(root, d, digest, args)
     for table in tables:
         print(json.dumps(table, allow_nan=False))
+    counts = [t["services_flagged"] for t in tables if t["services_flagged"]]
+    total = {key: sum(count[key] for count in counts) for key in ("cells", "of")} if counts else None
+    print(k.services_line(total), file=sys.stderr)  # the script reads the two tables from stdout by line number
     return int(any(t["errors"] or any(x["status"] not in ("valid", "checked", "unavailable")
                                      for x in t["cells"].values()) for t in tables))

@@ -315,20 +315,51 @@ def process_faults(cell, out, require_offload, reps=WARMUPS + PAIRS):
     return sorted(set(faults)), times
 
 
+def judged(sample):
+    """The CPU load of a sample that the limit applies to: on a node that the job has alone the load of users, whose
+    services are recorded beside it (rng_monitor.by_owner), on every other node the whole foreign load."""
+    return sample.get("users_percent" if sample.get("exclusive") is True else "cpu_percent")
+
+
+def bracketed(samples, start, end):
+    """The samples of the window with the last one before and the first one after it, empty without one of these."""
+    ordered = sorted(samples, key=lambda s: s["ns"])
+    before = [s for s in ordered if s["ns"] <= start]
+    after = [s for s in ordered if s["ns"] >= end]
+    return [before[-1]] + [s for s in ordered if start < s["ns"] < end] + [after[0]] if before and after else []
+
+
+def services(samples, start, end):
+    """Marks of a window on a node that the job has alone, {} on every other: the largest load of the node's services in
+    the samples that busy() judges, and whether it reached the limit. They change no validity, status or number."""
+    inside = [s for s in bracketed(samples, start, end) if s["ns"] >= start and s.get("exclusive") is True]
+    loads = [s["services_percent"] for s in inside if s.get("services_percent") is not None]
+    return dict(services_spike=max(loads) >= CPU_LIMIT, services_percent_max=max(loads)) if loads else {}
+
+
+def services_flagged(marks):
+    """How many of the cells with marks have a services sample at the limit, None if no cell has marks."""
+    spikes = [m["services_spike"] for m in marks if "services_spike" in m]
+    return dict(cells=sum(spikes), of=len(spikes)) if spikes else None
+
+
+def services_line(count):
+    return f"Cells with a services sample at or above {CPU_LIMIT:g} %: " + (
+        f"{count['cells']} of {count['of']}" if count else "not applicable (node not exclusive)")
+
+
 def busy(samples, start, end):
     """Reason why the window [start,end] was not idle, or None. Never looks at a run time.
 
     CPU covers the preceding interval. GPU includes overlapping queries and the right bracket."""
     ordered = sorted(samples, key=lambda s: s["ns"])
-    before = [s for s in ordered if s["ns"] <= start]
-    after = [s for s in ordered if s["ns"] >= end]
-    if not before or not after:
+    bracket = bracketed(samples, start, end)
+    if not bracket:
         return "gap in the monitor log"
-    bracket = [before[-1]] + [s for s in ordered if start < s["ns"] < end] + [after[0]]
     if any(b["ns"] - a["ns"] > GAP_NS for a, b in zip(bracket, bracket[1:])):
         return "gap in the monitor log"
     # A query starting before the window can still see a PID inside it, even at equality.
-    gpu = [s for s in ordered if s["ns"] <= after[0]["ns"] and
+    gpu = [s for s in ordered if s["ns"] <= bracket[-1]["ns"] and
            (not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or s["gpu_end_ns"] >= start)]
     if any(not isinstance(s.get("gpu_end_ns"), int) or s["gpu_end_ns"] < s["ns"] or
            not isinstance(s.get("gpu_pids"), list) for s in gpu):
@@ -336,10 +367,10 @@ def busy(samples, start, end):
     if any(s["gpu_pids"] for s in gpu):
         return "foreign GPU process"
     inside = [s for s in bracket if s["ns"] >= start]
-    if any(not isinstance(s.get("cpu_percent"), (int, float)) or not math.isfinite(s["cpu_percent"])
-           or s["cpu_percent"] < 0 for s in inside):
+    loads = [judged(s) for s in inside]
+    if any(not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0 for x in loads):
         return "gap in the monitor log"
-    if any(s["cpu_percent"] >= CPU_LIMIT for s in inside):
+    if any(x >= CPU_LIMIT for x in loads):
         return "foreign CPU load"
     return None
 
@@ -417,6 +448,7 @@ def repeat_list(declared, evidence):
     return out
 
 
+SERVICES = ("services_spike", "services_percent_max")
 FIELDS = {"cell", "attempt", "exe_sha256", "rc", "out", "err", "argv", "start_ns", "end_ns"}
 
 
@@ -492,10 +524,13 @@ def kernel_report(declared_path, first, second=None, windows=None):
             tries.append(cell_attempt(cell, runs[1], declared, 2))
         if windows is not None:
             for stage, attempt in zip(windows, tries):
-                why = windows[stage][cell["id"]]["load"]
+                w = windows[stage][cell["id"]]
+                attempt.update({key: w[key] for key in SERVICES if key in w})
+                why = w["load"]
                 if why and why not in attempt["load"]:
                     attempt["load"].append(why)
         head, last = tries[0], tries[-1]
+        entry.update({key: last[key] for key in SERVICES if key in last})
         if head["faults"]:  # final: a repeat cannot remove a fault that is not load
             entry["reasons"] = head["faults"] + head["load"]
         elif head["load"] and len(tries) == 1:

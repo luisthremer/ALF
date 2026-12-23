@@ -172,7 +172,9 @@ def launch(folder, stage, cmd, seconds, declared=None):
             if declared:
                 os.environ["M4_ALLOCATION"] = json.dumps(machine.bind(declared))
                 os.environ["M4_ROOT"] = str(folder)
-            monitor.require_idle(CPU_LIMIT)
+            trace = monitor.require_idle(CPU_LIMIT)
+            if trace:
+                print(trace, file=sys.stderr)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(f"B15 refused before {stage}: {exc}", file=sys.stderr)
             return 4
@@ -184,7 +186,9 @@ if __name__ == "__main__":
         print(60 * MINUTES[sys.argv[2]])
     elif sys.argv[1] == "--idle":
         try:
-            monitor.require_idle(CPU_LIMIT)
+            trace = monitor.require_idle(CPU_LIMIT)
+            if trace:
+                print(trace, file=sys.stderr)
         except (OSError, ValueError) as exc:
             print(f"B15 refused: {exc}", file=sys.stderr)
             sys.exit(4)

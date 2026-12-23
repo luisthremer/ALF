@@ -1,12 +1,15 @@
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 """B14/B15 on a machine whose card query is xpu-smi. The fixture xpu-580701.json is the JSON that
 xpu-smi printed on a Max 1550 node (job 580701), trimmed. No GPU, no Slurm, no ssh."""
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
+import itertools
 import json
 import math
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1150,13 +1153,13 @@ class Refusal(unittest.TestCase):
                 stack.enter_context(patch.object(rng, name, return_value=value))
             stack.enter_context(patch.object(rng.Watch, "__enter__", return_value=watch))
             stack.enter_context(patch.object(rng.Watch, "__exit__", return_value=False))
-            stack.enter_context(patch.object(rng, "Watch", side_effect=lambda *_: watch))
+            stack.enter_context(patch.object(rng, "Watch", side_effect=lambda *given: setattr(self, "given", given) or watch))
             stack.enter_context(patch.object(rng.monitor, "require_idle"))
             stack.enter_context(patch.object(rng.monitor, "foreign_gpu", return_value=[314]))
             stack.enter_context(patch.object(rng.k, "write_schedules", return_value="s"))
             stack.enter_context(patch.object(rng.k, "sha", return_value="0" * 64))
             stack.enter_context(patch.object(subprocess, "run", return_value=SimpleNamespace(stdout="")))
-            stack.enter_context(redirect_stdout(io.StringIO()))
+            self.out = stack.enter_context(redirect_stdout(io.StringIO()))
             self.assertEqual(rng.session(root, d, "d" * 64, SimpleNamespace(pins={}), "run"), 3)
         row, = rng.k.jsonl(root / "run/stops.jsonl")
         self.assertEqual(row["stop"], "foreign GPU process or unreadable query")
@@ -1170,6 +1173,354 @@ class Refusal(unittest.TestCase):
     def test_stop_record_elsewhere(self):
         row, _ = self.stop_record(dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42"))
         self.assertEqual(set(row), {"ns", "stop"})  # as before
+
+
+PROOF = dict(partition="test", proof="OverSubscribe=EXCLUSIVE")
+US, OTHER, SYSTEM = 4344195, 4344196, 472  # users of the cluster and the account of its monitoring service
+
+
+class Exclusive(unittest.TestCase):
+    """A node that the job has alone: only processes of users count for the 10 % limit, never the services of the node,
+    whose share is recorded and flagged (decision of 2026-12-23). Everywhere else the old rule."""
+    setUp, second, watch, stop_record = Refusal.setUp, staticmethod(Refusal.second), Refusal.watch, Refusal.stop_record
+    OLD = Refusal.OLD
+    # The processes of the planted PROC folder: 7 root, 42 a system account, 314 a user, 99 has ended.
+    OWNERS = {7: 0, 42: SYSTEM, 314: OTHER}
+
+    @staticmethod
+    def sample(users, services, **more):
+        return dict(dict(exclusive=True, users_percent=users, services_percent=services, cpu_percent=users + services,
+                         foreign_percent={}, foreign_uid={}), **more)
+
+    def test_partition(self):
+        text = ("PartitionName=test\n   AllowGroups=ALL AllowAccounts=ALL\n   PriorityTier=1 RootOnly=NO {} \n"
+                "   State=UP TotalCPUs=4480 TotalNodes=20\n")
+        asked = []
+
+        def tool(cmd, **kwargs):
+            asked.append((cmd, kwargs["timeout"]))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def done(token, rc=0):
+            return SimpleNamespace(returncode=rc, stdout=text.format(token))
+
+        with patch.object(subprocess, "run", side_effect=tool):
+            answer = done("OverSubscribe=EXCLUSIVE")
+            self.assertEqual(machine.exclusive_node(), PROOF)
+            self.assertEqual(asked, [(["scontrol", "show", "partition", "test"], 10)])
+            for answer in (done("OverSubscribe=NO"), done("OverSubscribe=FORCE:4"), done("OverSubscribe=YES:4"), done(""),
+                           done("OverSubscribe=EXCLUSIVE_NOT"), done("OverSubscribe=EXCLUSIVE", rc=1),
+                           FileNotFoundError("scontrol"), subprocess.TimeoutExpired("scontrol", 10)):
+                with self.subTest(answer=answer):
+                    self.assertFalse(machine.exclusive_node())
+            answer = done("OverSubscribe=EXCLUSIVE")
+            for name in ("SLURM_JOB_ID", "SLURM_JOB_PARTITION"):
+                with self.subTest(gone=name), patch.dict(os.environ):
+                    del os.environ[name]
+                    self.assertFalse(machine.exclusive_node())
+
+    def test_split(self):
+        split = rng.monitor.by_owner
+        shares = {7: 20., 42: 15., 314: 3., 315: 4., 99: 2.}
+        owners = {**self.OWNERS, 315: US}  # 315: ours, but outside the session of the stage
+        with patch.object(rng.monitor, "owner", side_effect=owners.get), \
+                patch.object(rng.monitor, "uid_min", return_value=1000):
+            self.assertEqual(split(50., shares), dict(exclusive=True, users_percent=7., services_percent=43.,
+                                                      foreign_uid={7: 0, 42: SYSTEM, 314: OTHER, 315: US, 99: None}))
+            self.assertEqual(split(5., shares)["services_percent"], 0.)  # tick rounding: never negative
+            self.assertEqual(split(48.7, {})["services_percent"], 48.7)  # no living process explains it
+            first = split(None, {})
+            self.assertEqual((first["users_percent"], first["services_percent"]), (None, None))
+        # The owner is that of /proc/<pid>, the bound that of login.defs.
+        self.assertEqual(rng.monitor.owner(314), os.getuid())
+        self.assertIsNone(rng.monitor.owner(99))
+        defs = self.root / "login.defs"
+        with patch.object(rng.monitor, "LOGIN_DEFS", str(defs)):
+            self.assertEqual(rng.monitor.uid_min(), 1000)  # no file
+            for line, bound in (("UID_MIN\t\t 500", 500), ("#UID_MIN 500\nSYS_UID_MIN 101", 1000), ("UID_MIN x", 1000)):
+                defs.write_text("# comment\n" + line + "\nUID_MAX 60000\n")
+                self.assertEqual(rng.monitor.uid_min(), bound)
+
+    def test_window(self):
+        def why(**load):
+            samples = [dict(dict(ns=10**9 * i, gpu_end_ns=10**9 * i, gpu_pids=[]), **self.sample(0., 0.)) for i in range(5)]
+            samples[2].update(load)
+            return rng.k.busy(samples, 10**9, 3 * 10**9)
+
+        self.assertIsNone(why(cpu_percent=48.7, services_percent=48.7))
+        self.assertEqual(why(cpu_percent=10., users_percent=10.), "foreign CPU load")
+        self.assertIsNone(why(users_percent=9.99))
+        for bad in (None, math.nan, math.inf, -1., "0"):
+            with self.subTest(bad=bad):
+                self.assertEqual(why(users_percent=bad), "gap in the monitor log")
+        self.assertEqual(why(gpu_pids=[314]), "foreign GPU process")
+        # Without the mark the total is judged, whatever else the sample says.
+        for mark in (False, None, 1, "true"):
+            with self.subTest(mark=mark):
+                self.assertEqual(why(exclusive=mark, cpu_percent=48.7), "foreign CPU load")
+                self.assertIsNone(why(exclusive=mark, cpu_percent=0., users_percent=48.7))
+                self.assertEqual(why(exclusive=mark, cpu_percent=math.nan), "gap in the monitor log")
+        lost = [dict(dict(ns=10**9 * i, gpu_end_ns=10**9 * i, gpu_pids=[]), **self.sample(0., 0.)) for i in range(5)]
+        del lost[2]["users_percent"]
+        self.assertEqual(rng.k.busy(lost, 10**9, 3 * 10**9), "gap in the monitor log")
+
+    def test_before(self):
+        spike = self.sample(0., 48.7, foreign_percent={"7": 30.})
+        user = self.sample(10., 1., foreign_percent={"314": 10., "7": 1.}, foreign_uid={"314": OTHER, "7": 0})
+        for window in (None, 10**9):
+            watch = self.watch([{}, self.sample(0., 0.), spike])
+            watch.window, watch.exclusive = window, PROOF
+            with patch.object(rng.monitor, "cpu_shares", side_effect=AssertionError("measured again")):
+                watch.before()
+            watch.after(10**9, 2 * 10**9)
+        watch = self.watch([{}, self.sample(0., 0.), user, spike])
+        watch.exclusive, watch.window = PROOF, 10**9
+        with self.assertRaises(rng.Busy) as caught:
+            watch.before()
+        self.assertEqual(str(caught.exception), "foreign CPU load")
+        # The sample of the user is on record, not the later one of the services.
+        self.assertEqual(caught.exception.sample, dict(watch.samples[2], names={"314": "python3", "7": "kworker/0:1"}))
+        # A gap in the window does not hide a user in the last sample.
+        watch = self.watch([{}, self.sample(0., 0., users_percent=None, cpu_percent=None), user])
+        watch.exclusive, watch.window = PROOF, 1
+        with self.assertRaisesRegex(rng.Busy, "foreign CPU load"):
+            watch.before()
+        watch = self.watch([{}, self.sample(0., 0., users_percent=None, cpu_percent=None), spike])
+        watch.exclusive, watch.window = PROOF, 1
+        watch.before()  # the gap and a spike of the services together stop nothing either
+        # Between windows the present use is measured once more, with the same split.
+        for shares, refused in (({7: 40., 314: 2.}, False), ({314: 12.}, True)):
+            watch = self.watch([self.sample(0., 0.), user])
+            watch.exclusive = PROOF
+            with patch.object(rng.monitor, "cpu_shares", return_value=(48.7, shares)), \
+                    patch.object(rng.monitor, "owner", side_effect=self.OWNERS.get), \
+                    patch.object(rng.monitor, "foreign_gpu", return_value=[]):
+                if not refused:
+                    watch.before()
+                    continue
+                with self.assertRaises(rng.Busy) as caught:
+                    watch.before()
+            self.assertEqual(str(caught.exception), "machine busy before launch")
+            sample = caught.exception.sample
+            self.assertEqual((sample["cpu_percent"], sample["users_percent"], sample["foreign_uid"]), (48.7, 12., {314: OTHER}))
+        # Not exclusive: the same total refuses.
+        old = dict(cpu_percent=48.7, foreign_percent={"7": 30.})
+        watch = self.watch([{}, {}, old])
+        watch.window = 10**9
+        with self.assertRaisesRegex(rng.Busy, "foreign CPU load"):
+            watch.before()
+        watch = self.watch([{}, old])
+        with patch.object(rng.monitor, "cpu_shares", return_value=(48.7, {7: 30.})), \
+                self.assertRaisesRegex(rng.Busy, "machine busy before launch") as caught:
+            watch.before()
+        self.assertNotIn("exclusive", caught.exception.sample)
+
+    def idle(self, load, shares, proof=PROOF, cards=([], []), m=MAX, owners=None):
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(m)), patch.object(os, "getsid", return_value=11), \
+                patch.object(machine, "exclusive_node", return_value=proof), \
+                patch.object(rng.monitor, "foreign_gpu", side_effect=list(cards)), \
+                patch.object(rng.monitor, "owner", side_effect=(owners or self.OWNERS).get), \
+                patch.object(rng.monitor, "cpu_shares", return_value=(load, shares)):
+            return rng.monitor.require_idle(10.)
+
+    TRACE = ("idle check: services 48.7 % of one core, other users 0.0 %, limit 10 % "
+             "(exclusive node: services do not refuse)")
+
+    def test_idle(self):
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        services = {7: 30., 42: 18.}
+        for m in (MAX, nvidia):
+            with self.subTest(m=m):
+                self.assertEqual(self.idle(48.7, services, m=m), self.TRACE)
+                self.assertIsNone(self.idle(9., services, m=m))  # nothing to report below the limit
+                with self.assertRaises(ValueError) as caught:
+                    self.idle(60.7, {**services, 314: 12.}, m=m)
+                self.assertEqual(str(caught.exception), self.OLD + ": CPU load of other users 12.0 % of one core, limit 10 %, "
+                                 f"by python3 (PID 314, uid {OTHER}) 12.0 %; services 48.7 % (exclusive node, not judged)")
+                for proof in (PROOF, None):
+                    for cards in ([[314]], [None], [[], [314]], [[], None]):
+                        with self.subTest(proof=proof, cards=cards), self.assertRaisesRegex(ValueError, self.OLD):
+                            self.idle(0., {}, proof=proof, cards=cards, m=m)
+        with self.assertRaises(ValueError) as caught:
+            self.idle(48.7, services, proof=None)
+        self.assertEqual(str(caught.exception), self.OLD + ": CPU load 48.7 % of one core, limit 10 %, by "
+                                                           "kworker/0:1 (PID 7) 30.0 %, ALF.out (PID 42) 18.0 %")
+        with self.assertRaises(ValueError) as caught:
+            self.idle(48.7, services, proof=None, m=nvidia)
+        self.assertEqual(str(caught.exception), self.OLD)
+
+    def test_own_stray(self):
+        """A process of our own account outside the session of the stage is no service of the node. The test runs as
+        that account, so that code which let its own uid pass would be caught."""
+        with patch.object(os, "getuid", return_value=US), \
+                self.assertRaisesRegex(ValueError, rf"python3 \(PID 314, uid {US}\) 12.0 %"):
+            self.idle(12., {314: 12.}, owners={314: US})
+
+    def test_trace(self):
+        """The two callers that print a refusal print the trace as well."""
+        with patch.object(rng.monitor, "require_idle", return_value=self.TRACE), \
+                patch.object(rng.guard, "supervise", return_value=0), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(rng.guard.launch(self.root, "prepare", ["false"], 5), 0)
+            self.assertEqual(err.getvalue(), self.TRACE + "\n")
+            with patch.object(sys, "argv", ["rng_guard.py", "--idle"]):
+                runpy.run_path(rng.guard.__file__, run_name="__main__")
+            self.assertEqual(err.getvalue(), 2 * (self.TRACE + "\n"))
+
+    def monitor(self, *more):
+        """Two samples of the real sampler loop at fixed clock readings: 40 % in all, 10 % of a user, 25 % of root."""
+        hz = os.sysconf("SC_CLK_TCK")
+        table = {7: (7, 0), 314: (314, 0), 11: (11, 0)}
+        after = {7: (7, hz), 314: (314, hz * 2 // 5), 11: (11, hz)}
+        log = self.root / f"monitor{len(more)}.jsonl"
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(MAX)), \
+                patch.object(rng.monitor, "Stream", return_value=SimpleNamespace(latest=lambda: None)), \
+                patch.object(rng.monitor, "card_pids", return_value=([], [])), \
+                patch.object(rng.monitor, "owner", side_effect=self.OWNERS.get), \
+                patch.object(rng.monitor, "reading", side_effect=[(0, table), (hz * 8 // 5, after)]), \
+                patch.object(rng.monitor.time, "monotonic", side_effect=itertools.count()), \
+                patch.object(rng.monitor.time, "sleep", side_effect=[None, KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            rng.monitor.main(str(log), 11, False, *more)
+        return rng.k.jsonl(log)
+
+    def test_sampler(self):
+        old, new = self.monitor(), self.monitor(True)
+        keys = {"ns", "gpu_end_ns", "gpu_pids", "cpu_percent", "foreign_percent", "loadavg", "own_gpu_pids", "cost_s"}
+        self.assertEqual([set(s) for s in old], [keys | {"gpu"}, keys])
+        self.assertEqual([set(s) - set(o) for s, o in zip(new, old)],
+                         2 * [{"exclusive", "users_percent", "services_percent", "foreign_uid"}])
+        for s, o in zip(new, old):
+            self.assertEqual([s[key] for key in ("cpu_percent", "foreign_percent")],
+                             [o[key] for key in ("cpu_percent", "foreign_percent")])
+            self.assertIs(s["exclusive"], True)
+        self.assertEqual((new[0]["users_percent"], new[0]["services_percent"]), (None, None))
+        self.assertEqual((new[1]["cpu_percent"], new[1]["users_percent"], new[1]["services_percent"]), (40., 10., 30.))
+        self.assertEqual(new[1]["foreign_uid"], {"7": 0, "314": OTHER})
+
+    def test_stage(self):
+        """The stage asks once, records the proof and tells every sampler that it starts."""
+        for proof in (PROOF, None):
+            with self.subTest(proof=proof), patch.object(machine, "exclusive_node", return_value=proof) as asked:
+                self.stop_record(MAX)
+                self.assertEqual(asked.call_count, 1)
+                self.assertEqual(rng.read(self.root / "run/session.json")["exclusive"], proof)
+                self.assertEqual(self.given[-1], proof)
+                # No cell had a window in this stage. The operator reads the line before the number of repeats.
+                self.assertIn("Cells with a services sample at or above 10 %: not applicable (node not exclusive)\n"
+                              "Cells requiring one repeat: 0\n", self.out.getvalue())
+                shutil.rmtree(self.root / "run")
+                next(self.root.glob("*.sha")).unlink()
+            watch = rng.Watch(self.root / "run/monitor.jsonl", dict(data=True, machine=MAX, cpu=None), None, proof)
+            with patch.object(subprocess, "Popen") as start:
+                start.return_value.poll.return_value = 0
+                with watch:
+                    watch.segment = 1
+                    watch.start_sampler()
+            for call, name in zip(start.call_args_list, ("monitor.jsonl", "monitor.1.jsonl"), strict=True):
+                self.assertEqual(call.args[0][3:], [str(self.root / "run" / name), str(os.getsid(0)), "real"]
+                                 + ["exclusive"] * bool(proof))
+
+    def analyze(self, spike=None, exclusive=True):
+        """The analysis of two kernel cells and one production cell. `spike` is the cell with one services sample at 35 %."""
+        root = Path(tempfile.mkdtemp(dir=self.root))
+        data = rng.k.clean_evidence(root, (rng.k.IDS[1], "kernel/uni-L4/e2e/device/w4"))
+        rng.write(root / "declared.json", data["declared"])
+        dest = root / "run"
+        dest.mkdir()
+        ids = [cell["id"] for cell in data["declared"]["cells"]] + ["p"]
+        begin = data["rows"][-1]["end_ns"] + 10**9
+        windows = [dict(id=cid, start_ns=start, end_ns=end, partial=False) for cid, start, end in zip(
+            ids, [r["start_ns"] for r in data["rows"]] + [begin], [r["end_ns"] for r in data["rows"]] + [begin + 10**9])]
+        samples = [dict(ns=windows[0]["start_ns"] + (i - 1) * 10**9 // 2, gpu_pids=[], cpu_percent=1., cost_s=0.)
+                   for i in range(16)]
+        for s in samples:
+            s["gpu_end_ns"] = s["ns"]
+            if exclusive:
+                s.update(self.sample(0., 1.))
+        if spike is not None:
+            inside = next(s for s in samples if s["ns"] > windows[spike]["start_ns"])
+            inside.update(cpu_percent=35., services_percent=35.)
+        for name, rows in (("runs", data["rows"]), ("monitor", samples), ("windows", windows)):
+            (dest / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        for name, text in data["outs"].items():
+            (dest / name).write_text(text)
+        (root / "schedules").rename(dest / "schedules")
+        rng.write(dest / "session.json", dict(declared=rng.k.sha(root / "declared.json"), binary=data["declared"]["binary"],
+                                              tools=data["declared"]["tools"], check="passed", attempt=1, allocation={},
+                                              started=windows[0]["start_ns"] - 1))
+        rng.write(dest / "finished.json", dict(end=windows[-1]["end_ns"], stopped=False))
+        (root / "correctness").mkdir()
+        (root / "calibrate").mkdir()
+        for stage in ("correctness", "calibrate"):
+            (root / stage / "session.json").write_text(json.dumps(dict(allocation={})))
+            (root / stage / "monitor.jsonl").write_text((dest / "monitor.jsonl").read_text())
+        rows = [dict(key=f"{g}-{i}-{route}", process_s=2., sweeps_s=1., demand=dict(proposals=8))
+                for i in range(4) for g in "FP" for route in rng.prod.ROUTES]
+        rows = [dict(row, start_ns=begin + 2 * n + 1, end_ns=begin + 2 * n + 2) for n, row in enumerate(rows)]
+        d = dict(data["declared"], machine=MAX, data=True, allocation={}, commit="a",
+                 production=[dict(id="p", generators="FP", phase="production",
+                                  order=[dict(key="P-0-" + route) for route in rng.prod.ROUTES])])
+        with patch.object(rng, "verify_inventory", return_value=[]), \
+                patch.object(rng, "attempts", return_value=dict(run=rng.load_windows(dest, ids))), \
+                patch.object(rng, "production_attempt", return_value=(rows, {}, {})), \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(rng.final(root, d, "D", SimpleNamespace(pins={})), 0)
+        tables = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(len(tables), 2)  # the script reads the two tables by line number
+        return tables, err.getvalue(), ids
+
+    def test_analysis(self):
+        def marks(entry):
+            return {key: entry.pop(key) for key in ("services_spike", "services_percent_max") if key in entry}
+
+        def strip(table):
+            table.pop("services_flagged")
+            table.pop("declaration")
+            for entry in table["cells"].values():
+                marks(entry)
+                for attempt in entry.get("attempts", ()):
+                    marks(attempt)
+            for history in table.get("attempts", {}).values():
+                for attempt in history:
+                    marks(attempt)
+            return table
+
+        quiet, flagged = dict(services_spike=False, services_percent_max=1.), dict(services_spike=True, services_percent_max=35.)
+        plain, line, ids = self.analyze(exclusive=False)
+        self.assertEqual([t["services_flagged"] for t in plain], [None, None])
+        self.assertFalse(any("services_spike" in json.dumps(t) for t in plain))
+        self.assertIn("Cells with a services sample at or above 10 %: not applicable (node not exclusive)\n", line)
+        reference = [strip(t) for t in plain]
+        for spike in (None, 0, 2):
+            with self.subTest(spike=spike):
+                tables, line, _ = self.analyze(spike)
+                self.assertEqual([t["services_flagged"] for t in tables],
+                                 [dict(cells=int(spike == 0), of=2), dict(cells=int(spike == 2), of=1)])
+                self.assertIn(f"Cells with a services sample at or above 10 %: {int(spike is not None)} of 3\n", line)
+                for i, cid in enumerate(ids[:2]):
+                    entry = tables[0]["cells"][cid]
+                    self.assertEqual(entry["status"], "valid")
+                    self.assertIn("speed_P_over_F", entry)
+                    self.assertEqual({key: entry[key] for key in quiet}, flagged if spike == i else quiet)
+                for route in rng.prod.ROUTES:
+                    entry = tables[1]["cells"]["p/" + route]
+                    self.assertEqual(entry["status"], "valid")
+                    self.assertIn("speed_P_over_F", entry["process_s"])
+                    self.assertEqual({key: entry[key] for key in quiet}, flagged if spike == 2 else quiet)
+                # Nothing but the marks differs from the record of the quiet node: no status, reason, time or ratio.
+                self.assertEqual([strip(t) for t in tables], reference)
+
+    def test_mark(self):
+        """The same samples as the CPU rule of the window: from its start to the first one at or after its end."""
+        samples = [dict(self.sample(0., 1.), ns=10 * i, gpu_end_ns=10 * i, gpu_pids=[]) for i in range(6)]
+        for i, spike in ((0, False), (1, False), (2, True), (3, True), (4, True), (5, False)):
+            changed = [dict(s, services_percent=10. if n == i else 1.) for n, s in enumerate(samples)]
+            with self.subTest(i=i):
+                self.assertEqual(rng.k.services(changed, 15, 35),
+                                 dict(services_spike=spike, services_percent_max=10. if spike else 1.))
+        self.assertEqual(rng.k.services([dict(s, exclusive=False) for s in samples], 15, 35), {})
 
 
 if __name__ == "__main__":

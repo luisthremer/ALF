@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 #  Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
-"""B15 load log: one JSON line per second. rng_monitor.py <out file> <session id> <mode>
+"""B15 load log: one JSON line per second. rng_monitor.py <out file> <session id> <mode> [exclusive]
 
 cpu_percent: CPU time of everything outside the session since the last sample, in percent of one core: busy time
 of the machine (/proc/stat) minus the time of the session's processes, their reaped children included. Short
 processes count. So do kernel threads, also those working for our own GPU calls. null in the first sample.
 gpu_pids: foreign GPU compute processes, null if the query failed. A GPU process that starts and ends between two
-queries is not seen. ns and gpu_end_ns bracket each query. Clocks and memory are recorded every tenth sample, not judged."""
+queries is not seen. On a node that the job has alone the stage passes "exclusive" and each sample also has the fields
+of by_owner: there users_percent is judged, elsewhere cpu_percent.
+ns and gpu_end_ns bracket each query. Clocks and memory are recorded every tenth sample, not judged."""
 import ctypes
 import json
 import os
@@ -23,6 +25,7 @@ SMI = "nvidia-smi"
 OWN = "own.jsonl"  # beside the monitor log: the processes that the stage itself has run (xpu-smi machine)
 RECORD_WAIT = 0.1  # s, once, before a listed PID that is gone and not in that file is called foreign
 PROC = "/proc"
+LOGIN_DEFS = "/etc/login.defs"
 PERIOD = 1.0
 
 
@@ -79,6 +82,39 @@ def cpu_load(session):
     return cpu_shares(session)[0]
 
 
+def uid_min():
+    """The first uid of a user on this machine. Below it are root and the system accounts."""
+    try:
+        with open(LOGIN_DEFS) as f:
+            return next((int(line.split()[1]) for line in f if line.split()[:1] == ["UID_MIN"]), 1000)
+    except (OSError, ValueError, IndexError):
+        return 1000
+
+
+def owner(pid):
+    """uid of a process, None if it has ended or cannot be read."""
+    try:
+        return os.stat(f"{PROC}/{pid}").st_uid
+    except OSError:
+        return None
+
+
+def by_owner(load, shares):
+    """The foreign CPU load of one second on a node that the job has alone, split by the owner of each process.
+
+    users_percent, the judged value: the shares of the processes whose uid is that of a user (UID_MIN or above). A
+    process of our own account outside the session of the stage counts here too: it is no service of the node, and a
+    stray process of ours must still invalidate.
+    services_percent, recorded: all the rest of the load, never below 0. That is root and the system accounts, kernel
+    work outside a process, and processes that have ended or whose owner cannot be read.
+    foreign_uid: PID -> uid, null if unknown, so that a reader can redo the split. Without a load both are null."""
+    first = uid_min()
+    uids = {pid: owner(pid) for pid in shares}
+    users = None if load is None else sum((shares[pid] for pid, uid in uids.items() if uid is not None and uid >= first), 0.)
+    return dict(exclusive=True, users_percent=users, services_percent=None if load is None else max(0., load - users),
+                foreign_uid=uids)
+
+
 def command(pid):
     """Name of a process, "gone" if it has ended."""
     try:
@@ -88,12 +124,15 @@ def command(pid):
 
 
 def require_idle(limit):
+    """Refuse with a ValueError if the machine is in use. On a node that the job has alone only the load of users
+    refuses. If its services alone reach the limit, the answer is a line that says so, for the caller to print."""
     sid = os.getsid(0)
+    exclusive = m4_machine.exclusive_node()
     text = "foreign CPU load, GPU busy or unreadable"
-    if m4_machine.query() != "xpu-smi":
+    if m4_machine.query() != "xpu-smi" and not exclusive:
         if foreign_gpu(sid) != [] or cpu_load(sid) >= limit or foreign_gpu(sid) != []:
             raise ValueError(text)
-        return
+        return None
 
     # The same three checks in the same order. The refusal says which one it was and what it saw.
     def card(when):
@@ -104,12 +143,27 @@ def require_idle(limit):
 
     card("before")
     load, shares = cpu_shares(sid)
-    if load >= limit:
+    trace = None
+    if exclusive:
+        split = by_owner(load, shares)
+        users, services, uids = split["users_percent"], split["services_percent"], split["foreign_uid"]
+        if users >= limit:
+            first = uid_min()
+            largest = sorted(((pid, share) for pid, share in shares.items() if uids[pid] is not None and uids[pid] >= first),
+                             key=lambda item: -item[1])[:8]
+            who = ", ".join(f"{command(pid)} (PID {pid}, uid {uids[pid]}) {share:.1f} %" for pid, share in largest)
+            raise ValueError(f"{text}: CPU load of other users {users:.1f} % of one core, limit {limit:g} %, by {who}; "
+                             f"services {services:.1f} % (exclusive node, not judged)")
+        if load >= limit:
+            trace = (f"idle check: services {services:.1f} % of one core, other users {users:.1f} %, limit {limit:g} % "
+                     "(exclusive node: services do not refuse)")
+    elif load >= limit:
         largest = sorted(shares.items(), key=lambda item: -item[1])[:8]
         who = ", ".join(f"{command(pid)} (PID {pid}) {share:.1f} %" for pid, share in largest)
         raise ValueError(f"{text}: CPU load {load:.1f} % of one core, limit {limit:g} %, by " +
                          (who or "no process that still runs"))
     card("after")
+    return trace
 
 
 def foreign_gpu(session):
@@ -211,7 +265,7 @@ class Stream:
         return dict(header=self.header, row=self.row, age_s=round(time.monotonic() - self.then, 3))
 
 
-def main(out, session, rehearsal):
+def main(out, session, rehearsal, exclusive=False):
     xpu = not rehearsal and m4_machine.query() == "xpu-smi"
     stream = Stream(m4_machine.xpu_dump(10)) if xpu else None
     hz = os.sysconf("SC_CLK_TCK")
@@ -228,6 +282,7 @@ def main(out, session, rehearsal):
                 for pid, (sid, total) in table.items():
                     if sid != session and pid in previous and total > previous[pid][1]:
                         active[pid] = 100. * (total-previous[pid][1]) / hz / (now-then)
+            split = by_owner(percent, active) if exclusive else {}
             previous = table
             old, then = ticks, now
             ns = time.time_ns()
@@ -236,7 +291,7 @@ def main(out, session, rehearsal):
             else:
                 pids = [] if rehearsal else foreign_gpu(session)
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,
-                          cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg())
+                          cpu_percent=percent, foreign_percent=active, loadavg=os.getloadavg(), **split)
             if xpu:
                 sample["own_gpu_pids"] = mine  # positive control of the correctness stage
             if n % 10 == 0 and not rehearsal:
@@ -249,4 +304,4 @@ def main(out, session, rehearsal):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]), sys.argv[3] == "rehearsal")
+    main(sys.argv[1], int(sys.argv[2]), sys.argv[3] == "rehearsal", sys.argv[4:] == ["exclusive"])
