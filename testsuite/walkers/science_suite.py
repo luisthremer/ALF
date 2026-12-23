@@ -694,8 +694,8 @@ def reduced_failure(root, row, reason):
 def table(root, rows, rehearsal, diagnostics, cards, refused):
     """B16 uses the complete inventory. Diagnostic successes never enter the default totals. The rows refused on the
     declared machine are listed as unsupported, one by one, and are in no other count. Every item that lost such rows
-    says NOT_TESTED with their number: in its file, behind its verdict in the table and in limits.json. The verdict
-    itself is the one of the rows that ran."""
+    says NOT_TESTED with their number in its file and behind its verdict in the table. limits.json says it once, with
+    the number of all such rows and the list of these items. The verdict itself is the one of the rows that ran."""
     unsupported_items = {**LIMITATIONS, **{f"device/{k}: {HDF5_REASON}": v["items"] for k, v in refused.items()}}
     lost = {i: sum(i in v["items"] for v in refused.values()) for i in range(1, len(ITEMS) + 1)}
     untested = ["declared machine"] if rehearsal else []
