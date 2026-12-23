@@ -27,7 +27,6 @@ def exact(args, root, rng, name):
     program, *flags = PROGRAMS[name]
     if rng == "philox" and name == "mala-bias":
         flags[0] = "global"
-    refusal = rng == "philox" and name in ("mala-sequential", "mala-tau")
     start = args.repo / "Scripts_and_Parameters_files/Start"
     code = args.repo / "testsuite/Exact.tests" / (program + ".py")
     argv = [sys.executable, code, args.cpu / "Prog/ALF.out", start, *flags, "--rng", rng, "--keep", root]
@@ -35,12 +34,7 @@ def exact(args, root, rng, name):
         argv.append("--rehearse")
     rc = runner.command(argv, root, 1800)
     print("Exact command", list(map(str, argv)), "exit", rc)
-    if refusal:
-        require(rc == 1 and (root / "stderr").read_text().splitlines() ==
-                ["expected refusal: sequential or global-tau MALA"],
-                "missing specific Philox MALA refusal")
-    else:
-        require(rc == 0, f"{name} exited {rc}, see stdout and stderr")
+    require(rc == 0, f"{name} exited {rc}, see stdout and stderr")
 
 
 def verify(path, rng, seed, edits):

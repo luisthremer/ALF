@@ -69,11 +69,9 @@ def catalog(phase):
         if phase == "cpu":
             for case in ref.CASES:
                 items = (2,) if case == "projector" else (3,) if case == "mixed" else (1,)
-                refused = rng == "philox" and case == "fields"
-                add("a1-" + case, "a1", (case,), (10, 15) if refused else (*items, 4, 6, 7, 15))
+                add("a1-" + case, "a1", (case,), (*items, 4, 6, 7, 15))
             for name in exact.PROGRAMS:
-                refused = rng == "philox" and name in ("mala-sequential", "mala-tau")
-                add("exact-" + name, "exact", (name,), (10, 15) if refused else (1, 5, 12, 15))
+                add("exact-" + name, "exact", (name,), (1, 5, 12, 15))
         if phase != "device":
             for fmt in matrix.FORMATS:
                 for case in matrix.HOST:
@@ -616,9 +614,7 @@ def score(root, key, digest, diagnostic=False):
 
 
 LIMITATIONS = {
-    "Philox type 4 fields (refusal tested)": [1, 4],
-    "Philox sequential MALA (refusal tested)": [3, 12],
-    "Philox global-tau MALA (refusal tested)": [3, 12],
+    "Type 4 fields with Fortran or Philox (SELF only, no exact reference)": [1, 4, 12],
     "MPI resident execution": [8, 13],
     "Device projector": [2, 13],
     "Device mixed and continuous updates": [3, 13],
@@ -661,7 +657,7 @@ def reduced_failure(root, row, reason):
         return reason.startswith("ValueError: ring outside predeclared band ")
     if row["driver"] == "cohort":
         return reason == "ValueError: NOT-DATA INSUFFICIENT PRECISION"
-    if row["driver"] != "exact" or row["items"] == [10, 15] or row["args"][0] in ("free", "mu", "beta"):
+    if row["driver"] != "exact" or row["args"][0] in ("free", "mu", "beta"):
         return False
     if reason != f'ValueError: {row["args"][0]} exited 1, see stdout and stderr':
         return False

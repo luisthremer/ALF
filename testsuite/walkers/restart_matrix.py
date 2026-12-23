@@ -491,10 +491,6 @@ def tolerance(host, null):
 
 
 def a1(run):
-    if run.case.spin and run.rng == "philox":
-        run("type4", 2, refusal="fields of type 4")
-        return
-
     def reference(label, ids, previous=None, bins=2):
         if run.rng == "philox":
             return run(label, ranks=4, ids=ids, previous=previous, edits=dict(NBin=bins), words=True)

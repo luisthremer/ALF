@@ -50,13 +50,9 @@ def run_alf(exe, start, edits, label, keep=False):
         path = Path(d)
         seed = int((path / "seeds").read_text().split()[1260 if rehearsal else 160])
         (path / "seeds").write_text(str(seed) + "\n")
-        refusal = selected == "philox" and label in ("mala_sequential", "mala_global_tau")
         try:
             matrix.checked([exe], path, timeout=1500, empty_range=edits.get("ham_U") == "0.d0" or label == "mala_global_tau",
-                           hmc_alone=label.startswith("hmc_alone"),
-                           refusal="sequential or global-tau MALA" if refusal else None)
-            if refusal:
-                sys.exit("expected refusal: sequential or global-tau MALA")
+                           hmc_alone=label.startswith("hmc_alone"))
             science_exact.verify(path, selected, seed, edits)
         finally:
             shutil.copytree(path, target / "run")
