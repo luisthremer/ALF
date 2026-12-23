@@ -107,7 +107,9 @@ else()
     resident_device_test(gpu-resident-${mode})
   endforeach()
   # B15 (#377): kernel-only RNG comparison. The test checks answers and planted faults; it reports no time.
-  if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_LA_(HIP|ONEMKL)|MPI)")
+  # GPU=intel: as the resident sections above, the serial build with plain files and the default stabilisation only
+  if(NOT "${FLAG_LIST}" MATCHES "-D(ALF_LA_HIP|MPI)" AND
+     NOT ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(HDF5|STAB)"))
     add_executable(rng-demand ../walkers/rng_demand.F90)
     target_compile_options(rng-demand PRIVATE ${FLAG_LIST})
     target_link_libraries(rng-demand ${LIB_LIST})
@@ -116,12 +118,16 @@ else()
     target_include_directories(91-rng-bench PRIVATE "${PROG_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
     target_link_libraries(91-rng-bench gpu_test_debug ${prog_objects} ${LIB_LIST})
     set(rng_bench_offload)
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_CUDA")
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|ONEMKL)")
       set(rng_bench_offload --require-offload)
     endif()
     add_test(NAME rng-bench-check COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/rng_bench.py check
       $<TARGET_FILE:91-rng-bench> ${CMAKE_CURRENT_BINARY_DIR}/rng_bench ${rng_bench_offload})
     set_tests_properties(rng-bench-check PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 600)
+    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
+      # The end-to-end cells map groups: the free-memory query needs this before the runtime selects its device.
+      set_property(TEST rng-bench-check APPEND PROPERTY ENVIRONMENT "ZES_ENABLE_SYSMAN=1" "OMP_TARGET_OFFLOAD=MANDATORY")
+    endif()
     add_test(NAME rng-bench-selftest COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/rng_bench.py selftest)
     add_test(NAME rng-bench-machine COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/m4_machine_test.py)
     add_test(NAME rng-bench-machine-intel COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/m4_intel_test.py)
