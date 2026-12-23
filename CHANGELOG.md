@@ -184,14 +184,16 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   production build there. What ran on that card with Philox and one walker per process,
   compiled ahead of time for the card, device against the host variant within the GPU
   tolerance rule: the whole-run cases that `restart-philox-device` registers for this backend,
-  in a serial build and with 2 ranks. They are Hubbard Mz and SU(2) and Spin_Peierls (fields
-  of type 4) with sequential sweeps, the projector, `Propose_S0`, global and global-tau moves,
-  the delayed and submatrix schemes, Langevin, HMC and the MALA kinds, as fresh starts
-  and restarts; an import of a configuration and a changed `Nwrap` ran with Hubbard Mz
-  sequential sweeps only. Production build, job 580879: 32 serial and 31 MPI cases, 3 and 4
-  import and `Nwrap` cases, 25 pairs of a device and a host run in each layout. `DEBUG`
-  build, job 580878: the same cases, also with the host decisions replayed on the device (no
-  decision changed), the kernel checks and six fault controls; of the 671 tests of the
+  in a serial build and with 2 ranks. They are Hubbard Mz with sequential sweeps, the
+  projector, `Propose_S0`, global and global-tau moves, the delayed and submatrix schemes,
+  Langevin, HMC and the MALA kinds, as fresh starts and restarts; Hubbard SU(2) and
+  Spin_Peierls (fields of type 4) ran with plain sequential sweeps only, no other update
+  kind; an import of a configuration and a changed `Nwrap` ran with Hubbard Mz sequential
+  sweeps only. Production build, job 580879: 32 serial and 31 MPI cases, 3 and 4 import and
+  `Nwrap` cases, 25 pairs of a device and a host run in each layout. `DEBUG` build, job
+  580878: the same 32 and 31 whole-run cases (no import case, and no changed `Nwrap` with 2
+  ranks), also with the host decisions replayed on the device (no decision changed), the
+  kernel checks and six fault controls; of the 671 tests of the
   complete serial ctest set 2 failed there (1 skipped). The two were no wrong result:
   `walker-replay-contract` ran two walkers with global moves, which this backend refuses,
   and `gpu-state-e2e` was cut at its 1200 s with every finished case correct; this change
