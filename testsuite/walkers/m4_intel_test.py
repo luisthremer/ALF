@@ -53,7 +53,7 @@ class Intel(unittest.TestCase):
 
         for p in (patch.dict(os.environ, JOB, clear=True), patch("platform.node", return_value=NODE),
                   patch.object(subprocess, "run", side_effect=tool), patch.object(rng.monitor, "processes", return_value={}),
-                  patch.object(rng.monitor, "cpu_load", return_value=0.)):
+                  patch.object(rng.monitor, "cpu_shares", return_value=(0., {}))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -916,6 +916,260 @@ class Scripts(unittest.TestCase):
             self.assertEqual(machine.BUILD[machine.query()], ("SuperMUCNG2", "GPU=intel", "ifx", "-DALF_LA_ONEMKL"))
         with patch.dict(os.environ, clear=True):
             self.assertEqual(machine.BUILD[machine.query()], ("PGI", "GPU=nvidia", "nvfortran", "-DALF_LA_CUDA"))
+
+
+class Limits(unittest.TestCase):
+    """B15 run-time estimate and cap of this machine: every size at its own measured time, 48 h (PLAN 377 section 6)."""
+    NVIDIA = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+    TIMES = {4: dict(host=5., **{"1": 6., "2": 6., "4": 6.}), 8: dict(host=7., **{"1": 8., "2": 8., "4": 8.}),
+             # Process seconds of the calibration rehearsal, job 581164.
+             12: dict(host=80.1, **{"1": 67.5, "2": 64.7, "4": 59.5}),
+             16: dict(host=105.2, **{"1": 104.6, "2": 116.5, "4": 106.7})}
+
+    def test_estimate(self):
+        guard = rng.guard
+        run = sum(4 * (2 if side == 16 else 1) * (22 * t["host"] + 8 * sum(t.values())) for side, t in self.TIMES.items())
+        profile = sum(4 * (2 if side == 16 else 1) * (4 * sum(t.values()) + 2 * t["1"]) for side, t in self.TIMES.items())
+        limits = guard.budgets(self.TIMES)
+        self.assertEqual(limits, dict(run=math.ceil(2 * run + 3600), repeat=math.ceil(2 * run + 3600),
+                                      profile=math.ceil(2 * profile + 3600)))
+        old = guard.budgets({side: self.TIMES[side] for side in (12, 16)})
+        # The sealed limit of that job, L4 and L8 at the L12 times. The times above are rounded to 0.1 s.
+        self.assertAlmostEqual(old["run"], 190524, delta=100)
+        self.assertLess(limits["run"], 140000)
+        self.assertEqual(guard.bound("run", limits, MAX), limits["run"])
+        for sides in ((4, 12, 16), (8, 12, 16), (4, 8), ()):
+            with self.subTest(sides=sides), self.assertRaisesRegex(ValueError, "incomplete calibration"):
+                guard.budgets({side: self.TIMES[side] for side in sides})
+
+    def test_cap(self):
+        bound = rng.guard.bound
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(MAX)):  # the machine is an argument, never the environment
+            for m, stage, cap in ((MAX, "run", 172800), (MAX, "repeat", 172800), (MAX, "profile", 36000),
+                                  (self.NVIDIA, "run", 57600), (self.NVIDIA, "repeat", 57600), (self.NVIDIA, "profile", 36000),
+                                  (None, "run", 57600), (None, "repeat", 57600), (None, "profile", 36000)):
+                with self.subTest(m=m, stage=stage):
+                    self.assertEqual(bound(stage, {stage: cap}, m), cap)
+                    with self.assertRaisesRegex(ValueError, f"outside cap {cap} s, owner decision required"):
+                        bound(stage, {stage: cap + 1}, m)
+
+    def test_sealed_limit(self):
+        """The limit that the supervisor reads from the sealed calibration has the cap of the declared machine."""
+        for m, ok in ((MAX, True), (self.NVIDIA, False)):
+            with self.subTest(m=m), tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+                root = Path(work)
+                (root / "calibrate").mkdir()
+                record = dict(seconds=dict(run=172800))
+                rng.write(root / "declared.json", dict(data=True, machine=m))
+                rng.write(root / "calibrate/limits.json", record)
+                for name, value in (("check_pins", None), ("validate_session", None), ("calibration_record", record)):
+                    stack.enter_context(patch.object(rng, name, return_value=value))
+                digest = rng.k.sha(root / "declared.json")
+                if ok:
+                    self.assertEqual(rng.calibrated_seconds(root, digest, {}, "run"), 172800)
+                else:
+                    with self.assertRaisesRegex(ValueError, "owner decision required"):
+                        rng.calibrated_seconds(root, digest, {}, "run")
+
+    def test_sizes(self):
+        def cell(args, side, name, phase):
+            return dict(id=f"L{side}-{name}", side=side, phase=phase)
+
+        with patch.object(rng.prod, "specification", side_effect=cell):
+            for real, m, sides in ((True, MAX, [4, 8, 12, 16]), (True, self.NVIDIA, [12, 16]), (False, {}, [4])):
+                cells = rng.calibration_cells(None, real, m)
+                self.assertEqual(cells, [cell(None, side, "su2_0", "calibration") for side in sides])
+
+        def record(data, m, sides):
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                rng.write(root / "session.json", dict(gpu="card"))
+                for side in sides:
+                    (root / f"L{side}").mkdir()
+                    (root / f"L{side}/runs.jsonl").write_text("".join(json.dumps(dict(
+                        key="F-" + route, route=route, rc=0, binary="exe", process_s=self.TIMES[side][route])) + "\n"
+                        for route in rng.prod.ROUTES))
+                d = dict(data=data, commit="c", exe="exe", binary="b",
+                         calibration=[dict(id=f"L{side}", side=side) for side in sides])
+                return rng.calibration_record(dict(d, machine=m) if data else d, "digest", root)["seconds"]
+
+        for data, m, sides in ((True, MAX, (4, 8, 12, 16)), (True, self.NVIDIA, (12, 16)), (False, None, (4,))):
+            self.assertEqual(record(data, m, sides), rng.guard.budgets({side: self.TIMES[side] for side in sides}))
+        for data, m, sides in ((True, MAX, (12, 16)), (True, self.NVIDIA, (4, 8, 12, 16)), (True, MAX, (4,)),
+                               (False, None, (4, 8, 12, 16))):
+            with self.subTest(m=m, sides=sides), self.assertRaisesRegex(ValueError, "wrong calibration sizes"):
+                record(data, m, sides)
+
+    def test_batch_time(self):
+        a = SimpleNamespace(stage="run", pins=["d" * 64], partition="general", account="pr94vu", seconds=133596,
+                            job=None, setup=None, qos=None, hdf5=None)
+        for stage in ("run", "repeat"):
+            a.stage = stage
+            for a.seconds, limit in ((133596, "37:06:36"), (172800, "48:00:00")):
+                script = dispatch.script(a, MAX, "a" * 40)
+                self.assertIn(f"#SBATCH --time={limit}\n", script)
+                self.assertIn(f"export M4_SECONDS={a.seconds}\n", script)
+            a.seconds = 172801
+            with self.assertRaisesRegex(ValueError, "owner decision required"):
+                dispatch.script(a, MAX, "a" * 40)
+        nvidia = SimpleNamespace(**dict(vars(a), setup="module load x", qos="normal", seconds=57601))
+        with self.assertRaisesRegex(ValueError, "outside cap 57600 s"):
+            dispatch.script(nvidia, self.NVIDIA, "a" * 40)
+
+
+class Refusal(unittest.TestCase):
+    """What an idle or busy check records when it refuses (seven stages of 2026-12-23 left no reason)."""
+    OLD = "foreign CPU load, GPU busy or unreadable"
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        for pid, name in ((314, "python3"), (42, "ALF.out"), (7, "kworker/0:1")):
+            (self.root / f"proc/{pid}").mkdir(parents=True)
+            (self.root / f"proc/{pid}/comm").write_text(name + "\n")
+        for p in (patch.dict(os.environ, JOB, clear=True), patch.object(rng.monitor, "PROC", str(self.root / "proc"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    @staticmethod
+    def second(before, after, busy):
+        """One second of the CPU sample with `busy` foreign ticks between two process tables."""
+        stack = ExitStack()
+        stack.enter_context(patch.object(rng.monitor, "reading", side_effect=[(0, before), (busy, after)]))
+        stack.enter_context(patch.object(rng.monitor.time, "sleep"))
+        stack.enter_context(patch.object(rng.monitor.time, "monotonic", side_effect=[0., 1.]))
+        return stack
+
+    def refused(self, cards, before, after, busy, m=MAX):
+        with patch.dict(os.environ, M4_MACHINE=json.dumps(m)), patch.object(os, "getsid", return_value=11), \
+                patch.object(rng.monitor, "foreign_gpu", side_effect=cards), self.second(before, after, busy), \
+                self.assertRaises(ValueError) as caught:
+            rng.monitor.require_idle(10.)
+        return str(caught.exception)
+
+    def test_idle_message(self):
+        hz = os.sysconf("SC_CLK_TCK")
+        for cards, words in (([[314]], ("card list before the CPU sample", "[314]")),
+                             ([None], ("card list before the CPU sample", "unreadable")),
+                             ([[], [314, 42]], ("card list after the CPU sample", "[314, 42]")),
+                             ([[], None], ("card list after the CPU sample", "unreadable"))):
+            with self.subTest(cards=cards):
+                text = self.refused(cards, {}, {}, 0)
+                self.assertTrue(text.startswith(self.OLD + ": "), text)
+                for word in words:
+                    self.assertIn(word, text[len(self.OLD):])
+                self.assertNotIn("one core", text)
+        # 42 grew by a quarter, 314 by a tenth, 99 started inside the second and has ended by the time of its name;
+        # 11 is of our session and 7 did nothing.
+        before = {42: (5, hz), 314: (6, 0), 11: (11, 0), 7: (0, 9)}
+        after = {42: (5, hz + hz // 4), 314: (6, hz // 10), 11: (11, hz), 7: (0, 9), 99: (99, hz // 20)}
+        text = self.refused([[]], before, after, hz * 2 // 5)
+        self.assertEqual(text, self.OLD + ": CPU load 40.0 % of one core, limit 10 %, by ALF.out (PID 42) 25.0 %, "
+                                          "python3 (PID 314) 10.0 %, gone (PID 99) 5.0 %")
+        # At most eight, the largest first.
+        many = {pid: (5, pid - 1000) for pid in range(1001, 1013)}
+        text = self.refused([[]], {pid: (5, 0) for pid in many}, many, hz)
+        self.assertEqual([int(part.split(")")[0]) for part in text.split("(PID ")[1:]], list(range(1012, 1004, -1)))
+        # Load that no living process explains (short processes, kernel) refuses as before and says so.
+        self.assertIn("by no process that still runs", self.refused([[]], {}, {}, hz))
+        nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+        self.assertEqual(self.refused([[]], before, after, hz, nvidia), self.OLD)  # every other machine as before
+
+    def test_load(self):
+        hz = os.sysconf("SC_CLK_TCK")
+        before, after = {42: (5, 0), 11: (11, 0)}, {42: (5, hz // 4), 11: (11, hz)}
+        with self.second(before, after, hz // 2):
+            self.assertEqual(rng.monitor.cpu_load(11), 50.)
+        with self.second(before, after, hz // 2):
+            self.assertEqual(rng.monitor.cpu_shares(11), (50., {42: 25.}))
+        with patch.object(rng.monitor, "foreign_gpu", return_value=[]), self.second(before, before, hz // 20):
+            rng.monitor.require_idle(10.)  # 5 %: idle
+
+    def watch(self, samples, m=MAX):
+        base = dict(gpu_pids=[], cpu_percent=0., foreign_percent={})
+        watch = rng.Watch(self.root / "run/monitor.jsonl", dict(data=True, machine=m, cpu=None))
+        watch.samples = [dict(base, ns=10**9 * i, gpu_end_ns=10**9 * i, **s) for i, s in enumerate(samples)]
+        watch.update = lambda end: None
+        return watch
+
+    def test_busy_sample(self):
+        load = dict(cpu_percent=30., foreign_percent={"42": 25., "99": 5.})
+
+        def stopped(call, message):
+            with self.assertRaises(rng.Busy) as caught:
+                call()
+            self.assertEqual(str(caught.exception), message)  # other code compares these
+            return caught.exception.sample
+
+        # Card list of the latest sample, readable or not.
+        watch = self.watch([{}, dict(gpu_pids=[314])])
+        self.assertEqual(stopped(watch.before, "foreign GPU process or unreadable query"),
+                         dict(watch.samples[1], names={"314": "python3"}))
+        watch = self.watch([{}, dict(gpu_pids=None)])
+        self.assertEqual(stopped(watch.before, "foreign GPU process or unreadable query"), dict(watch.samples[1], names={}))
+        # Inside a window, before a launch and after the cell.
+        names = {"42": "ALF.out", "99": "gone"}
+        watch = self.watch([{}, {}, load])
+        watch.window = 10**9
+        self.assertEqual(stopped(watch.before, "foreign CPU load"), dict(watch.samples[2], names=names))
+        # The window can be lost by an earlier sample than the last one: that one is recorded.
+        watch = self.watch([{}, {}, load, {}])
+        self.assertEqual(stopped(lambda: watch.after(10**9, 3 * 10**9), "foreign CPU load"),
+                         dict(watch.samples[2], names=names))
+        # Three samples in a row for another user.
+        watch = self.watch([dict(gpu_pids=[42]), dict(gpu_pids=[42]), dict(gpu_pids=[314]), {}])
+        self.assertEqual(stopped(watch.check_streak, "stopped for another user"),
+                         dict(watch.samples[2], names={"314": "python3"}))
+        # Between windows the present use is measured once more, and that measurement refuses.
+        watch = self.watch([{}, load])
+        with patch.object(rng.monitor, "cpu_shares", return_value=(20., {314: 20.})), \
+                patch.object(rng.monitor, "foreign_gpu") as card:
+            sample = stopped(watch.before, "machine busy before launch")
+        self.assertEqual(card.call_count, 0)  # the order and cost of the two checks are as before
+        self.assertEqual({k: sample[k] for k in sample if k != "ns"},
+                         dict(cpu_percent=20., foreign_percent={314: 20.}, names={"314": "python3"}))
+        with patch.object(rng.monitor, "cpu_shares", return_value=(0., {})), \
+                patch.object(rng.monitor, "foreign_gpu", return_value=[42]):
+            sample = stopped(watch.before, "machine busy before launch")
+        self.assertEqual((sample["gpu_pids"], sample["names"]), ([42], {"42": "ALF.out"}))
+        with patch.object(rng.monitor, "cpu_shares", return_value=(0., {})), \
+                patch.object(rng.monitor, "foreign_gpu", return_value=[]):
+            watch.before()
+
+    def stop_record(self, m):
+        """The run stage of session() with stand-ins; the watch is the real one without its sampler process."""
+        watch = self.watch([{}, dict(gpu_pids=[314])], m)
+        root = self.root
+        d = dict(data=True, machine=m, cpu=min(os.sched_getaffinity(0)), schedules="s")
+        with ExitStack() as stack, (root / "gpu.lock").open("a") as lock:
+            stack.enter_context(patch.dict(os.environ, B15_LOCK_FD=str(lock.fileno()), B15_LIMIT_S="60"))
+            for name, value in (("lock_dir", root), ("check_pins", None), ("all_ids", []), ("claim", None),
+                                ("session_record", dict(attempt=1)), ("verify_gate", None), ("calibrated_seconds", 60),
+                                ("validate_session", None), ("repeats", [])):
+                stack.enter_context(patch.object(rng, name, return_value=value))
+            stack.enter_context(patch.object(rng.Watch, "__enter__", return_value=watch))
+            stack.enter_context(patch.object(rng.Watch, "__exit__", return_value=False))
+            stack.enter_context(patch.object(rng, "Watch", side_effect=lambda *_: watch))
+            stack.enter_context(patch.object(rng.monitor, "require_idle"))
+            stack.enter_context(patch.object(rng.monitor, "foreign_gpu", return_value=[314]))
+            stack.enter_context(patch.object(rng.k, "write_schedules", return_value="s"))
+            stack.enter_context(patch.object(rng.k, "sha", return_value="0" * 64))
+            stack.enter_context(patch.object(subprocess, "run", return_value=SimpleNamespace(stdout="")))
+            stack.enter_context(redirect_stdout(io.StringIO()))
+            self.assertEqual(rng.session(root, d, "d" * 64, SimpleNamespace(pins={}), "run"), 3)
+        row, = rng.k.jsonl(root / "run/stops.jsonl")
+        self.assertEqual(row["stop"], "foreign GPU process or unreadable query")
+        return row, watch.samples[1]
+
+    def test_stop_record(self):
+        row, sample = self.stop_record(MAX)
+        self.assertEqual(set(row), {"ns", "stop", "sample"})
+        self.assertEqual(row["sample"], dict(sample, names={"314": "python3"}))
+
+    def test_stop_record_elsewhere(self):
+        row, _ = self.stop_record(dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42"))
+        self.assertEqual(set(row), {"ns", "stop"})  # as before
 
 
 if __name__ == "__main__":

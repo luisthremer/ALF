@@ -63,18 +63,53 @@ def smi(*args):
     return done.stdout if done.returncode == 0 else None
 
 
-def cpu_load(session):
-    before, _ = reading(session)
+def cpu_shares(session):
+    """(foreign CPU load, pid -> share) of one second, both in percent of one core. The shares are those of the foreign
+    processes that still run at the end. Processes that ended and kernel work outside a process are only in the load."""
+    before, old = reading(session)
     then = time.monotonic()
     time.sleep(PERIOD)
-    after, _ = reading(session)
-    return 100*(after-before) / os.sysconf("SC_CLK_TCK") / (time.monotonic()-then)
+    after, table = reading(session)
+    hz, passed = os.sysconf("SC_CLK_TCK"), time.monotonic()-then
+    used = {pid: total - old.get(pid, (None, 0))[1] for pid, (sid, total) in table.items() if sid != session}
+    return 100*(after-before) / hz / passed, {pid: 100*ticks / hz / passed for pid, ticks in used.items() if ticks > 0}
+
+
+def cpu_load(session):
+    return cpu_shares(session)[0]
+
+
+def command(pid):
+    """Name of a process, "gone" if it has ended."""
+    try:
+        return Path(PROC, str(pid), "comm").read_text(errors="replace").strip()
+    except OSError:
+        return "gone"
 
 
 def require_idle(limit):
     sid = os.getsid(0)
-    if foreign_gpu(sid) != [] or cpu_load(sid) >= limit or foreign_gpu(sid) != []:
-        raise ValueError("foreign CPU load, GPU busy or unreadable")
+    text = "foreign CPU load, GPU busy or unreadable"
+    if m4_machine.query() != "xpu-smi":
+        if foreign_gpu(sid) != [] or cpu_load(sid) >= limit or foreign_gpu(sid) != []:
+            raise ValueError(text)
+        return
+
+    # The same three checks in the same order. The refusal says which one it was and what it saw.
+    def card(when):
+        pids = foreign_gpu(sid)
+        if pids != []:
+            raise ValueError(f"{text}: card list {when} the CPU sample " +
+                             ("unreadable" if pids is None else f"has foreign PIDs {pids}"))
+
+    card("before")
+    load, shares = cpu_shares(sid)
+    if load >= limit:
+        largest = sorted(shares.items(), key=lambda item: -item[1])[:8]
+        who = ", ".join(f"{command(pid)} (PID {pid}) {share:.1f} %" for pid, share in largest)
+        raise ValueError(f"{text}: CPU load {load:.1f} % of one core, limit {limit:g} %, by " +
+                         (who or "no process that still runs"))
+    card("after")
 
 
 def foreign_gpu(session):

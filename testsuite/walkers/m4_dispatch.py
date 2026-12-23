@@ -87,7 +87,7 @@ def script(a, m, sha):
             lines.append(f"#SBATCH --{key}={value}")
         if stage in ("run", "repeat", "profile"):
             require(a.seconds is not None, "pass the published calibration seconds")
-            seconds = rng_guard.bound(stage, {stage: a.seconds})
+            seconds = rng_guard.bound(stage, {stage: a.seconds}, m)
         cpus = 3 if stage == "prepare" else 2 if stage in ("build", "correctness", "calibrate", "run", "repeat", "profile") else 1
         cpus, extra = (112, ["#SBATCH --export=NONE", "#SBATCH --get-user-env", "#SBATCH --no-requeue"]) if intel else (cpus, [])
         limit = minutes if seconds == 60 * minutes else f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}"

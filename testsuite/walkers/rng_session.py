@@ -111,6 +111,17 @@ def arguments(declared):
                            **executable_paths())
 
 
+def calibration_sizes(real, m):
+    """An xpu-smi machine measures every size: L4 and L8 priced like L12 gave a run limit of 53 h (job 581164)."""
+    if not real:
+        return (4,)
+    return (4, 8, 12, 16) if machine.query(m) == "xpu-smi" else (12, 16)
+
+
+def calibration_cells(args, real, m):
+    return [prod.specification(args, side, "su2_0", "calibration") for side in calibration_sizes(real, m)]
+
+
 def declare(root, a):
     require(re.fullmatch("[a-f0-9]{40}", a.commit), "full integrated commit required")
     real = not a.rehearsal
@@ -147,8 +158,7 @@ def declare(root, a):
                 monitor.require_idle(k.CPU_LIMIT)  # specification executes the intrinsic demand probe
             declared["production"].append(prod.specification(args, side, name))
     declared["control"] = prod.specification(args, 4, "mz1", "correctness")
-    declared["calibration"] = [prod.specification(args, side, "su2_0", "calibration")
-                               for side in ((12, 16) if real else (4,))]
+    declared["calibration"] = calibration_cells(args, real, declared.get("machine"))
     root.mkdir()
     declared["schedules"] = k.write_schedules(root / "schedules")
     write(root / "declared.json", declared)
@@ -191,7 +201,17 @@ def listing(root, digest):
 
 
 class Busy(Exception):
-    pass
+    """The message is compared by other code. What refused, with process names, is beside it (xpu-smi machine only)."""
+    def __init__(self, reason, sample=None):
+        super().__init__(reason)
+        self.sample = sample
+
+
+def stop_record(watch, exc):
+    record = dict(ns=time.time_ns(), stop=str(exc))
+    if getattr(watch, "xpu", False):
+        record["sample"] = exc.sample
+    return record
 
 
 def graphics_clients(path):
@@ -218,6 +238,19 @@ class Watch:
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
+
+    def busy(self, reason, sample=None):
+        """The exception for this reason with the sample that refused. The names are read now, while the processes may
+        still run. Without a given sample it is the latest one that shows the reason, else the latest of all."""
+        if not self.xpu:
+            return Busy(reason)
+        if sample is None:
+            def shows(s):
+                return (s["cpu_percent"] or 0) >= k.CPU_LIMIT if reason == "foreign CPU load" else s["gpu_pids"] != []
+
+            sample = next(filter(shows, reversed(self.samples)), self.samples[-1] if self.samples else {})
+        pids = [*(sample.get("foreign_percent") or ()), *(sample.get("gpu_pids") or ())]
+        return Busy(reason, dict(sample, names={str(pid): monitor.command(pid) for pid in pids}))
 
     def launched(self, pid, start_ns, end_ns):
         """Record a process that this stage has run, after its end and after the clocks of the launch are read: no
@@ -280,7 +313,7 @@ class Watch:
                             self.offset += len(line.encode())
             if self.child.poll() is not None or time.monotonic() > until:
                 if not self.shared or restarted:
-                    raise Busy("monitor unavailable")
+                    raise self.busy("monitor unavailable", self.samples[-1] if self.samples else {})
                 if self.child.poll() is None:
                     self.child.kill()
                     self.child.wait(timeout=15)
@@ -298,7 +331,7 @@ class Watch:
                 self.seen += 1
                 self.streak = self.streak + 1 if sample["gpu_pids"] else 0
                 if self.streak == 3:
-                    raise Busy("stopped for another user")
+                    raise self.busy("stopped for another user", sample)
 
     def before(self):
         self.update(time.time_ns() - 1_500_000_000)
@@ -307,19 +340,26 @@ class Watch:
             # On an xpu-smi machine a query costs 1.5 s, more than a whole launch may. update() has just waited for
             # a sampler query that began inside the last 1.5 s: that answer is the check before this process.
             if (self.samples[-1].get("gpu_pids") if self.xpu else monitor.foreign_gpu(self.sid)) != []:
-                raise Busy("foreign GPU process or unreadable query")
+                raise self.busy("foreign GPU process or unreadable query", self.samples[-1])
             # Only latch work inside the current whole-cell window, including between its processes.
             last = self.samples[-1]
             if self.window is not None and last["ns"] > self.window:
                 reason = k.busy(self.samples, self.window, last["ns"])
                 if reason and reason != "gap in the monitor log":
-                    raise Busy(reason)
+                    raise self.busy(reason)
                 if reason and last["cpu_percent"] >= k.CPU_LIMIT:
-                    raise Busy("foreign CPU load")
+                    raise self.busy("foreign CPU load", last)
             elif last["cpu_percent"] >= k.CPU_LIMIT:
                 # The last interval ended before this window. Check current use once, never wait for idle.
-                if monitor.cpu_load(self.sid) >= k.CPU_LIMIT or monitor.foreign_gpu(self.sid) != []:
-                    raise Busy("machine busy before launch")
+                sample = dict(ns=time.time_ns())
+                if self.xpu:
+                    sample["cpu_percent"], sample["foreign_percent"] = monitor.cpu_shares(self.sid)
+                else:
+                    sample["cpu_percent"] = monitor.cpu_load(self.sid)
+                if sample["cpu_percent"] < k.CPU_LIMIT:
+                    sample["gpu_pids"] = monitor.foreign_gpu(self.sid)
+                if sample.get("gpu_pids") != []:
+                    raise self.busy("machine busy before launch", sample)
 
     def after(self, start, end):
         if not self.d["data"]:
@@ -328,7 +368,7 @@ class Watch:
         self.check_streak()
         why = k.busy(self.samples, start, end)
         if why and why != "gap in the monitor log":
-            raise Busy(why)
+            raise self.busy(why)
 
 
 def card_watched(watch):
@@ -429,7 +469,7 @@ def calibration_record(d, digest, dest):
         require([r["key"] for r in rows] == ["F-" + route for route in prod.ROUTES] and
                 all(r["rc"] == 0 and r["binary"] == d["exe"] for r in rows), "invalid calibration runs")
         inputs[cell["side"]] = {r["route"]: r["process_s"] for r in rows}
-    require(set(inputs) == ({12, 16} if d["data"] else {4}), "wrong calibration sizes")
+    require(set(inputs) == set(calibration_sizes(d["data"], d.get("machine"))), "wrong calibration sizes")
     gpu = read(dest / "session.json")["gpu"] if d["data"] else None
     return dict(data=False, declared=digest, commit=d["commit"], gpu=gpu, exe=d["exe"],
                 binary=d["binary"], seconds=guard.budgets(inputs))
@@ -450,7 +490,7 @@ def calibrated_seconds(root, digest, pins, stage):
     validate_session(root, d, digest, "calibrate")
     limits = read(dest / "limits.json")
     require(limits == calibration_record(d, digest, dest), "changed calibration limits or identity")
-    return guard.bound(stage, limits["seconds"])
+    return guard.bound(stage, limits["seconds"], d.get("machine"))
 
 
 def all_ids(d):
@@ -632,7 +672,7 @@ def session(root, d, digest, a, stage):
                 else:
                     profiles(root, d, a, dest, watch, selected)
             except Busy as exc:
-                stop = dict(ns=time.time_ns(), stop=str(exc))
+                stop = stop_record(watch, exc)
             finally:
                 end = time.time_ns()
                 try:
@@ -642,7 +682,7 @@ def session(root, d, digest, a, stage):
                     if not watch.shared:
                         raise
                     if stop is None or str(exc) == "stopped for another user":
-                        stop = dict(ns=time.time_ns(), stop=str(exc))
+                        stop = stop_record(watch, exc)
         stopped = stop is not None
         if stopped:
             write(dest / "stops.jsonl", stop)
