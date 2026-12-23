@@ -240,11 +240,13 @@ def xpu_stats(timeout=10):
 
 def xpu_line(timeout=15):
     """Card line and PID list of B14 F3: name, UUID, driver, utilisation of the busier tile rounded up."""
-    # A call costs 1.0 to 1.6 s on the node (job 580752). The three run at the same time: the check costs the slowest
-    # one, and its three answers are of one moment.
-    with ThreadPoolExecutor(3) as pool:
-        calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_stats, xpu_pids)]
-        card, stats, pids = [call.result() for call in calls]
+    # A call costs 0.5 to 1.6 s on the node (jobs 580752, 580988). The card counts the query tool itself: with the three
+    # calls at the same time an idle card read above 0 in 12 of 15 checks, with the utilisation asked after the two
+    # others in 0 of 15 (job 580994). So name and process list are asked together and the utilisation alone after them.
+    with ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(call, timeout) for call in (xpu_card, xpu_pids)]
+        card, pids = [call.result() for call in calls]
+    stats = xpu_stats(timeout)
     card = card[:3]
     require(stats is not None and pids is not None, "unreadable xpu-smi stats or process list")
     busy = math.ceil(max(t["utilization_percent"] for t in stats["tiles"]))

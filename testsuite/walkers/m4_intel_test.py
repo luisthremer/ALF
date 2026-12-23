@@ -167,16 +167,24 @@ class Intel(unittest.TestCase):
         """A call takes 1.0 to 1.6 s on the node (job 580752). What each guard may spend on it."""
         real = subprocess.run.side_effect
 
+        spans = {}
+
         def slow(cmd, **kwargs):
+            start = time.monotonic()
             time.sleep(0.3)
+            spans[cmd[1]] = (start, time.monotonic())
             return real(cmd, **kwargs)
 
-        # B14 F3: one check asks its three questions at the same time.
+        # B14 F3: name and process list are asked at the same time, the utilisation alone after them. The card counts
+        # the query tool: with all three at once an idle card read above 0 in 12 of 15 checks (job 580994).
         with patch.object(subprocess, "run", side_effect=slow):
             start = time.monotonic()
             self.assertEqual(suite.rtx(expected=IDLE), IDLE)
             self.assertLess(time.monotonic() - start, 0.75)  # one after the other: 0.9 s
         self.assertEqual(sorted(self.calls), ["xpu-smi"] * 3)
+        self.assertEqual(sorted(spans), ["discovery", "ps", "stats"])
+        for other in ("discovery", "ps"):
+            self.assertLessEqual(spans[other][1], spans["stats"][0])  # no other query while the utilisation is read
         # B15 before a process: the answer of the sampler, which update() has just waited for, and no call of its own.
         del self.calls[:]
         watch = rng.Watch(Path("absent/run/monitor.jsonl"), dict(data=True, machine=MAX, cpu=None))
