@@ -227,8 +227,8 @@ and stored forces where needed. See [the restart format](docs/ai/DESIGN.md#versi
   and 4 (job 581018, same card model): 48 of 48 trajectories within the rule, largest value
   at most 0.32 (raw) and 0.49 (clipped) of the limit, bulk at most 1.77 of the allowed 10.
   One of these sets, with the Fortran generator, is above the former bound again (2.16 and
-  2.26 of it). The test `gpu-resident-replay` still uses the former, stricter bound for its
-  own small case and passed on the card.
+  2.26 of it). The test `gpu-resident-replay` still uses the former bound for its own small
+  cases and passed on the card.
   12×12 and 16×16 sites were not run with that rule.
 
 ### 2026-12-22 Failed measurement writes and restart limits (#266, #417)

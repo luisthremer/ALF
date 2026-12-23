@@ -44,7 +44,7 @@ Unchanged next to it: no decision differs, the checkpoints are equal and the out
 Why. Weights were first judged with the limit of the output files. That compared the largest of 20480 single values
 (8x8 sites, 4 walkers, 2 sweeps) with 100 times a mean, and with the null of the observable files instead of the null
 of the weights. The weight error grows by a factor 2 to 3 per time slice after a stabilisation and is reset by the next
-one, so its largest value sits in the last slices before a stabilisation (on the card always the last one) and is a
+one, so its largest value sits in the last slices before a stabilisation (in the 8x8 Mz cases on the card always the last one) and is a
 rare tail value: in the case below the host run has a mean Precision Green of $1.8\cdot10^{-11}$ and a maximum of $4.2\cdot10^{-8}$. Measured:
 
 - Job 580697 (Intel Max 1550, 4x4 and 8x8, Hubbard Mz and SU(2), both generators, fresh and warmed starts, four walkers
@@ -74,8 +74,8 @@ stays visible. The constants 30 and 10 were chosen after the data of job 580697 
 Where it is applied. To the kept weight records of the device comparisons of walker groups (issue #402), with a
 scorer of that job package. In the test suite `gpu_replay.py` prints the largest weight difference only, and one test,
 `gpu-resident-replay` (`testsuite/walkers/resident_science.py`, `check_forcing`), still judges the largest raw weight
-error of its own small fixed-seed case with the limit of the output files. That is the stricter, former limit; the test
-passed on the Max 1550 (job 580697). It is kept as it is until it is moved to the rule of this section.
+error of its own small fixed-seed cases (4x4, Mz and SU(2)) with the limit of the output files. That is the former limit,
+for the Mz cases the stricter one; the test passed on the Max 1550 (job 580697). It is kept as it is until it is moved to the rule of this section.
 
 Open:
 
