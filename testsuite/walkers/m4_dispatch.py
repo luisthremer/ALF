@@ -18,8 +18,8 @@ MINUTES = dict(rng_guard.MINUTES, **B14, probe=5)
 # Limits of an xpu-smi machine that follow a time measured there (#376 addendum of 2026-12-23: twice the measured
 # time). Build: one ifx build with all test programs took 13 min, the two of the stage 26 min (jobs 581009, 581020).
 # Trial and device: the step limits of this machine (science_suite.limits): S5 + 300 s, and their sum + 1200 s, the
-# margins the declared 20 and 180 min have over the declared step limits.
-XPU = {"build": 55, "trial": 181, "device": 388}
+# margins the declared 20 and 180 min have over the declared step limits. S5 has only its 432 text launches there.
+XPU = {"build": 55, "trial": 93, "device": 300}
 B13 = "ddd7fa9a187dd9daa2e1aa6260f4c8764d7d886a"
 SETUP = {"nividia": ". ~/alf-gpu/env/nvhpc26_11.sh", "maksim": ". ~/alf-gpu-check/env/nvhpc.sh",
          # The modules of the SuperMUCNG2 case of configure.sh: a job's default MKL is another release than the build's.
