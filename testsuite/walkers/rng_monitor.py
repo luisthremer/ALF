@@ -10,6 +10,7 @@ queries is not seen. ns and gpu_end_ns bracket each query. Clocks and memory are
 import ctypes
 import json
 import os
+from pathlib import Path
 import pty
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import time
 import m4_machine
 
 SMI = "nvidia-smi"
+OWN = "own.jsonl"  # beside the monitor log: the processes that the stage itself started (xpu-smi machine)
 PROC = "/proc"
 PERIOD = 1.0
 
@@ -91,14 +93,63 @@ def foreign_gpu(session):
     return [p for p in pids if table.get(p, (None,))[0] != session]
 
 
-def card_pids(session):
+def born(pid):
+    """Start time of a process in clock ticks since boot, None once it is gone. PID and start time name one process."""
+    try:
+        with open(f"{PROC}/{pid}/stat") as f:
+            return int(f.read().rpartition(")")[2].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def recorded(path):
+    """pid -> [start time, end in ns or None] of the last process that the stage recorded under that PID. The stage
+    writes one line right after it has started a process and one after that process has ended (rng_session.Watch)."""
+    found = {}
+    try:
+        lines = Path(path).read_bytes().splitlines(keepends=True)
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            row = json.loads(line) if line.endswith(b"\n") else {}
+            pid, start = row["pid"], row["born"]
+        except (ValueError, KeyError, TypeError):
+            continue  # an incomplete or damaged line excuses nothing
+        if "end_ns" not in row:
+            found[pid] = [start, None]
+        elif pid in found and found[pid][0] == start:
+            found[pid][1] = row["end_ns"]
+    return found
+
+
+def stage_own(pid, record, since):
+    """A listed PID is a process of the stage if the stage recorded it when it started it and it is still that process
+    (same start time), or, once it is gone, if it had not ended before this card query began at `since` (ns)."""
+    if pid not in record:
+        return False
+    start, end = record[pid]
+    now = born(pid)
+    if now is not None:
+        return now == start
+    return end is None or end >= since
+
+
+def card_pids(session, own=None, since=0):
     """(foreign, own) PIDs on the board of an xpu-smi machine from one call, (None, None) if unreadable.
-    Own are the descendants of the stage process, which is the parent of this sampler."""
+    Foreign is a process that is not of this session. A process of the session is one whose session id says so at
+    the lookup, as before, or one that the stage recorded in the file `own` when it started it: a card query takes
+    0.5 to 0.9 s here, and a short process of the stage has ended before /proc is read (job 581158).
+    Own are the descendants of the stage process, which is the parent of this sampler, and the recorded ones."""
     listed = m4_machine.xpu_pids()
     if listed is None:
         return None, None
     table = processes()
-    return [p for p in listed if table.get(p, (None,))[0] != session], m4_machine.own(listed, os.getppid())
+    record = recorded(own) if own else {}
+    mine = [p for p in listed if stage_own(p, record, since)]
+    foreign = [p for p in listed if table.get(p, (None,))[0] != session and p not in mine]
+    children = m4_machine.own(listed, os.getppid())
+    return foreign, [p for p in listed if p in children or p in mine]
 
 
 class Stream:
@@ -155,7 +206,7 @@ def main(out, session, rehearsal):
             old, then = ticks, now
             ns = time.time_ns()
             if xpu:
-                pids, mine = card_pids(session)
+                pids, mine = card_pids(session, Path(out).parent / OWN, ns)
             else:
                 pids = [] if rehearsal else foreign_gpu(session)
             sample = dict(ns=ns, gpu_end_ns=time.time_ns(), gpu_pids=pids,

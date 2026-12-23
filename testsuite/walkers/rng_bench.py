@@ -639,8 +639,24 @@ def command(exe, schedule_file, cell, reps=WARMUPS + PAIRS, output="sum", fault=
             output, fault]
 
 
-def check(exe, work, require_offload=False, before=None, replay=False, pass_fds=()):
-    """The short correctness matrix is checked from raw streams both at acquisition and at final review."""
+def recorded_run(own, cmd, work, pass_fds):
+    """subprocess.run of a check, with the PID given to `own` between the spawn and the wait."""
+    with subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=pass_fds) as child:
+        own.started(child.pid)
+        try:
+            out, err = child.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise
+        finally:
+            own.ended(child.pid)
+    return subprocess.CompletedProcess(cmd, child.returncode, out, err)
+
+
+def check(exe, work, require_offload=False, before=None, replay=False, pass_fds=(), own=None):
+    """The short correctness matrix is checked from raw streams both at acquisition and at final review.
+    `own`, if given, is told the PID of every process right after its start and again after its end."""
     work = Path(work)
     if not replay:
         write_schedules(work)
@@ -654,7 +670,10 @@ def check(exe, work, require_offload=False, before=None, replay=False, pass_fds=
         if not replay:
             if before:
                 before()
-            done = subprocess.run(cmd, cwd=work, capture_output=True, timeout=120, pass_fds=pass_fds)
+            if own:
+                done = recorded_run(own, cmd, work, pass_fds)
+            else:
+                done = subprocess.run(cmd, cwd=work, capture_output=True, timeout=120, pass_fds=pass_fds)
             prefix.with_suffix(".out").write_bytes(done.stdout)
             prefix.with_suffix(".err").write_bytes(done.stderr)
             prefix.with_suffix(".json").write_text(json.dumps(dict(argv=cmd, rc=done.returncode, exe=sha(exe))))

@@ -440,6 +440,75 @@ class Control(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, refusal):
                 machine.seen(machine.xpu_own(39482), "trial")
 
+    def test_own_record(self):
+        """B15, "a process not of this session" is foreign: a process that the stage started itself is of this session
+        also after it has ended. Job 581158: a kernel check of the stage lived 0.5 s, the card query that listed it took
+        0.9 s, the process was gone at the lookup and counted as foreign. The stage now records what it starts."""
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "own.jsonl"
+            lines = [dict(pid=4242, born=777, ns=100), dict(pid=4242, born=777, end_ns=150)]
+            log.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            listed, alive, table = [4242], {}, {}
+
+            def card(since, session=11):
+                with patch.object(machine, "xpu_pids", return_value=list(listed)), \
+                        patch.object(rng.monitor, "processes", return_value=dict(table)), \
+                        patch.object(rng.monitor, "born", side_effect=alive.get), \
+                        patch.object(machine, "own", return_value=[]):  # the lookup by parents finds nothing
+                    return rng.monitor.card_pids(session, log, since)
+
+            # 1 The case of job 581158: recorded by the stage, ended while the query ran (end 150 >= query start 120).
+            self.assertEqual(card(120), ([], [4242]))
+            # ... and still running, or not yet reaped: the same process by its start time.
+            alive[4242] = 777
+            self.assertEqual(card(120), ([], [4242]))
+            alive.clear()
+            # 2 A PID that the stage did not record is foreign as before, with or without a recorded one beside it.
+            listed[:] = [4242, 999]
+            self.assertEqual(card(120), ([999], [4242]))
+            listed[:] = [999]
+            self.assertEqual(card(120), ([999], []))
+            # 3 A recorded PID used again by another process is foreign: the recorded one had ended before this query
+            # began (gone at the lookup), or the process under that PID has another start time (alive at the lookup).
+            listed[:] = [4242]
+            self.assertEqual(card(300), ([4242], []))
+            alive[4242], table[4242] = 888, (55, 0)
+            self.assertEqual(card(120), ([4242], []))
+            self.assertEqual(card(300), ([4242], []))
+            # A live process of this session is not foreign, recorded or not, as before.
+            listed[:], table[999] = [999], (11, 0)
+            self.assertEqual(card(120), ([], []))
+            # No record file, a damaged line, an unreadable query: nothing is excused.
+            listed[:] = [4242]
+            alive.clear(), table.clear()
+            log.write_text('{"pid": 4242, "born": 777, "ns"')
+            self.assertEqual(card(120), ([4242], []))
+            log.unlink()
+            self.assertEqual(card(120), ([4242], []))
+            with patch.object(machine, "xpu_pids", return_value=None):
+                self.assertEqual(rng.monitor.card_pids(11, log, 120), (None, None))
+
+    def test_own_record_written(self):
+        """The stage writes the record itself, right after the spawn, and the file is sealed with the stage's logs."""
+        with tempfile.TemporaryDirectory() as work:
+            dest = Path(work)
+            watch = rng.Watch(dest / "monitor.jsonl", dict(data=True, machine=MAX, cpu=None))
+            with patch.object(rng.monitor, "born", return_value=777):
+                watch.started(4242)
+                watch.ended(4242)
+            rows = [json.loads(line) for line in (dest / "own.jsonl").read_text().splitlines()]
+            self.assertEqual([(r["pid"], r["born"]) for r in rows], [(4242, 777), (4242, 777)])
+            self.assertIn("ns", rows[0])
+            self.assertGreaterEqual(rows[1]["end_ns"], rows[0]["ns"])
+            self.assertEqual(rng.monitor.recorded(dest / "own.jsonl"), {4242: [777, rows[1]["end_ns"]]})
+            self.assertIn("own.jsonl", rng.load_record(dest))
+            # Another machine keeps its files as they were.
+            nvidia = dict(host="julia2", access="batch", card="NVIDIA L40", driver="555.42")
+            other = rng.Watch(dest / "other" / "monitor.jsonl", dict(data=True, machine=nvidia, cpu=None))
+            other.started(4242)
+            other.ended(4242)
+            self.assertFalse((dest / "other").exists())
+
     def test_correctness(self):
         # B15: the sampler is a child of the stage process, and so is every ALF run of the stage.
         with patch.object(os, "getppid", return_value=39482), \

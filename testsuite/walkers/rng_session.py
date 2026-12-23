@@ -218,6 +218,24 @@ class Watch:
         self.window = None
         self.timings = {}
         self.lock_fds = (lock.fileno(),) if lock else ()
+        self.born = {}
+
+    def started(self, pid):
+        """Right after a spawn, before the child can open the card: record the process as one of this stage, with its
+        start time against a reused PID. On an xpu-smi machine the sampler takes own processes that have ended before
+        its lookup from this file; a PID that is not in it stays foreign."""
+        if self.xpu:
+            self.born[pid] = monitor.born(pid)
+            self.record(pid, ns=time.time_ns())
+
+    def ended(self, pid):
+        if self.xpu and pid in self.born:
+            self.record(pid, end_ns=time.time_ns())
+
+    def record(self, pid, **when):
+        if self.born[pid] is not None:
+            with self.path.with_name(monitor.OWN).open("a") as log:
+                print(json.dumps(dict(pid=pid, born=self.born[pid], **when)), file=log, flush=True)
 
     def __enter__(self):
         parent = os.getpid()
@@ -339,6 +357,9 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
         start = time.time_ns()
         then = time.perf_counter_ns()
         child = subprocess.Popen(cmd, cwd=path, stdout=so, stderr=se, pass_fds=watch.lock_fds)
+        own = watch if getattr(watch, "xpu", False) else None
+        if own:
+            own.started(child.pid)
         try:
             if real and kind == "memory":
                 rng_profile.sample(child, path / "memory.jsonl", timeout)
@@ -347,6 +368,8 @@ def process(watch, argv, path, kind, timeout, out="stdout", err="stderr"):
             child.kill()
             child.wait(timeout=20)
             rc = str(exc)
+        if own:
+            own.ended(child.pid)
         done = time.perf_counter_ns()
         end = time.time_ns()
     if kind == "timed":
@@ -377,7 +400,8 @@ def execute_alf(watch, kind):
 
 def control(d, a, dest, watch):
     with (dest / "check.out").open("x") as f, contextlib.redirect_stdout(f):
-        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before, pass_fds=watch.lock_fds)
+        rc = k.check(a.binary, dest / "check", d["require_offload"], before=watch.before, pass_fds=watch.lock_fds,
+                     own=watch if getattr(watch, "xpu", False) else None)
     require(rc == 0, "kernel correctness failed")
     prod.acquire(a, d["control"], dest / "production", a.layout, execute_alf(watch, "correctness"))
     check_control(d, a, dest)
@@ -505,7 +529,7 @@ def seal_path(root, d, digest, stage):
 
 def load_record(dest):
     names = {"session.json", "windows.jsonl", "stops.jsonl", "limits.json", "runs.jsonl", "record.json",
-             "exit", "err", "stderr", "profiler.err", "monitor.pmon", "monitor.err"}
+             "exit", "err", "stderr", "profiler.err", "monitor.pmon", "monitor.err", monitor.OWN}
     logs = {}
     for folder, _, files in os.walk(dest):
         for name in files:
