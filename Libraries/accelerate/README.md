@@ -97,7 +97,9 @@ The raw verification probe downloads another 64 bytes per lane. The host still o
 the cursor, field proposal, integer choice, Gaussian conversion, tickets and replay.
 No window crosses a vertex in this variant. A window or unretired decision prevents
 snapshot, restore and reuse. The resident operator restrictions still apply. See the [generator settings](config/README.md)
-for restart requirements. Whole runs with Philox on a real GPU have yet to be tested.
+for restart requirements. Whole runs with Philox on a real GPU are tested on the Intel Max 1550 only: four
+walkers in groups of one, two and four, Hubbard, finite temperature, serial, text files (M4). Other cards are
+untested, and the [known issues](../../docs/KNOWN_ISSUES.md) list what is outside the tested range.
 
 Every array the device path keeps on the device is declared in `device_memory_mod.F90` and mapped and unmapped only
 there (`Dev_map_<group>` / `Dev_unmap_<group>`, one pair per group of arrays; the module that fills the host array

@@ -28,8 +28,9 @@ during model setup. Use the same Fortran runtime for native random state. A lega
 cannot identify the runtime that wrote it.
 
 Philox requires a supported model and update scheme and writes a restart set. Whole runs with
-Philox on a real GPU have yet to be tested. Update the restart script in **every existing run
-directory**. See the [restart instructions and Philox limits](../../../CHANGELOG.md) for supported
+Philox on a real GPU are tested on the Intel Max 1550 only (four walkers in groups of one, two
+and four, Hubbard, finite temperature, serial, text files); other cards are untested. Update the
+restart script in **every existing run directory**. See the [restart instructions and Philox limits](../../../CHANGELOG.md) for supported
 combinations and how to start new statistics from saved fields. The import switch belongs in
 `&VAR_QMC`. There is no format setting. See [ADR 0014](../../../docs/adr/0014-random-stream-continuity.md).
 
