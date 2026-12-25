@@ -201,6 +201,8 @@
                   enddo
 #ifdef PartHole
                   Z = Z*cmplx(2.d0,0.d0,Kind(0.d0))
+                  ! Odd Ltrot: beta/2 lies in the interval [Lt_eff, Lt_eff+1], which is its own mirror image (AN5)
+                  if (mod(Lt,2) == 0) Z = Z + cmplx(0.5d0,0.d0,Kind(0.d0)) * ( sum(OneBin(Lt_eff,:,:)) + sum(OneBin(Lt_eff+1,:,:)) )
 #endif
                   Bins_chi(N,Nb-n_skip)   = Z
                enddo
