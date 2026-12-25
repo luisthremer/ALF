@@ -240,10 +240,12 @@
           ! Setup the trival wave function, in case of a projector approach
           if (Projector) Call Ham_Trial()
 
-          ! Particle-hole  symmetry   for repulsive  U  only if  chemical potential vanishes
+          ! Particle-hole symmetry c_i -> (-1)^i c^dag_i for repulsive U: the sign (-1)^i must fit on the lattice (even L1, and
+          ! even L2 in two dimensions), the chemical potential must vanish (also for the projector, where it enters the displaced
+          ! Green functions as exp(mu tau)), and the trial wave function must fill half of the orbitals (#476).
           ! Time  reversal  symmetry  for  attractive U
-          Half_filling = .false.
-          If ( (Projector .and. N_part == Latt%N/2) .or. (.not. Projector .and. Ham_chem == 0.d0) ) Half_filling=.true.
+          Half_filling = mod(L1,2) == 0 .and. (L2 == 1 .or. mod(L2,2) == 0) .and. Ham_chem == 0.d0
+          If (Projector) Half_filling = Half_filling .and. 2*N_part == Latt%N
           If ( Half_filling .or.  Ham_U < 0.d0  )    then
              allocate(Calc_Fl(N_FL))
              nf_calc=2
