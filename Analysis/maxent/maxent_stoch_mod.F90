@@ -173,6 +173,7 @@ Module MaxEnt_stoch_mod
            If (io_error == 0 .and. io_error1 == 0 ) then
               Nwarm = 0
               read(41,*) (Iseed_vec(I), I = 1,size(Iseed_vec,1))
+              Call Ranset(Iseed_vec)   ! go on with the random numbers of the run that wrote the dump
               do ns = 1,Nsims
                  do ng = 1,Ngamma
                     read(41,*) Xn_tot(ng,1,ns), Xn_tot(ng,2,ns)

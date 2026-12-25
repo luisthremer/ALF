@@ -196,6 +196,7 @@ Program MaxEnt_Wrapper
           write(error_unit,*) 'Not enough data!'
           CALL Terminate_on_error(ERROR_MAXENT,__FILE__,__LINE__)
        Endif
+       Call Check_covariance(XCOV, nbin_qmc)
        If (  nbin_qmc > 2*Ntau .and. N_cov == 0  )   Write(50,"(A72)") 'Consider using the covariance. You seem to have enough bins'
        If (  nbin_qmc < 2*Ntau .and. N_cov == 1  )   Write(50,"(A72)") 'Not enough bins for a reliable estimate of the covariance '
 

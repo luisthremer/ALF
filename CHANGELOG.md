@@ -16,6 +16,13 @@ The file `Green` (`Green_cl`) of channel `PH` was wrong: the part from negative 
 $e^{-\beta\omega}$ of the output frequency instead of $e^{-\beta\omega'}$. The spectra (`Aom*`) are correct and other
 channels are not affected. Run `Max_SAC.out` again, or recompute the function from the spectrum.
 
+### 2026-12-25 `Max_SAC`: classic spectra were shifted, continued runs repeated random numbers (#296)
+
+- `Stochastic = .false.`: spectra were written one frequency step $(\Omega_{en}-\Omega_{st})/N_{dis}$ too low.
+- `Checkpoint = .true.`: a continued stochastic run started again from the first random seed, so its bins were not
+  independent of the earlier ones. It now continues the sequence and gives the numbers of one long run.
+- `N_Cov = 1` with fewer bins than time slices gave NaN or meaningless spectra. The program now stops with a message.
+
 ### 2026-12-22 Changing `Nwrap` on continuation (#340)
 
 When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the

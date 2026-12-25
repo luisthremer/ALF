@@ -55,7 +55,7 @@ foreach(case one-bin no-bin)
 endforeach()
 # Max_SAC.out on synthetic data, each case in its own folder
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-foreach(case green)
+foreach(case green grid restart covariance)
   add_test(NAME 7-maxent-${case} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/maxent_checks.py
     ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Max_SAC.out ${case} ${CMAKE_CURRENT_BINARY_DIR}/7-maxent-${case}.run)
   set_tests_properties(7-maxent-${case} PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")

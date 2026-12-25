@@ -430,6 +430,37 @@ contains
        
     end Subroutine Rescale
 
+    !> @brief Stops if the covariance matrix cannot be inverted (#296).
+    !> @details Both methods divide by its eigenvalues. N bins give a matrix of rank N-1 at most, so with N <= Ntau some
+    !> eigenvalues are only rounding, of either sign. They would dominate chi-squared, or give NaN.
+    Subroutine Check_covariance(XCOV, Nbins)
+       use runtime_error_mod
+       use iso_fortran_env, only: error_unit
+       Implicit none
+       Real (Kind=Kind(0.d0)), INTENT(IN) :: XCOV(:,:)
+       Integer, INTENT(IN) :: Nbins
+
+       Real (Kind=Kind(0.d0)), allocatable :: U(:,:), W(:)
+       Real (Kind=Kind(0.d0)) :: Smallest
+       Integer :: n, nt
+
+       n = size(XCOV,1)
+       allocate (U(n,n), W(n))
+       Smallest = 0.d0
+       if (count(XCOV /= 0.d0) > n) then   ! with N_Cov = 0 the matrix is diagonal and any positive entry is exact
+          Call Diag(XCOV, U, W)
+          Smallest = dble(n)*epsilon(1.d0)*maxval(W)
+       else
+          W = [(XCOV(nt,nt), nt=1,n)]
+       endif
+       if (minval(W) > Smallest) return
+       write(error_unit,'(A,I0,A,I0,A)') 'Error: the covariance matrix of the ', n, ' time slices is singular (', Nbins, ' bins).'
+       write(error_unit,'(A)') 'Use more bins than time slices, or N_Cov = 0 and points with an error bar above zero.'
+       CALL Terminate_on_error(ERROR_MAXENT,__FILE__,__LINE__)
+    end Subroutine Check_covariance
+
+    !> @brief Kernel of the classic MaxEnt, Xker_classic(nt,nw) = Xker(xtau(nt), Om_st + (nw-1)*Dom).
+    !> @details The frequency of point nw is the one Max_SAC writes to its output (xom).
     Subroutine  Set_Ker_classic(Xker, Xker_classic, Om_ST,  Om_en, beta,xtau)
        Implicit  none  
 
@@ -445,7 +476,7 @@ contains
        Ndis =  size(Xker_classic,2)
        DOM  =  (OM_En -  OM_St)/dble(Ndis)
        do  nw  = 1,Ndis
-          om =  OM_St +  dble(nw)*dom
+          om =  OM_St +  dble(nw-1)*dom
           Do nt  = 1,Ntau
                Xker_classic(nt,nw)  =  XKER(xtau(nt),om, beta)
           Enddo
@@ -471,12 +502,15 @@ contains
        Real (Kind=Kind(0.d0)), INTENT(IN) ::  beta, xmom1,  Om_st,  Om_en
        Character (Len=*), INTENT(IN)      :: Channel
        Logical,  INTENT(IN)               :: Default_model_exists, Stochastic
-       Integer :: Ndis, Nw
+       Integer :: Ndis, Nw, First
        Real (Kind = Kind(0.d0)) ::   Dom, X, Om
        Real (Kind = Kind(0.d0)), parameter :: Zero = Eps_small
 
        Ndis = size(Default,1)
        Dom = (OM_en - Om_st)/dble(Ndis)
+       ! Point nw of the default is Om_st + nw*Dom for the stochastic method (Set_default_table) and
+       ! Om_st + (nw-1)*Dom for the classic one (Set_Ker_classic).
+       First = merge(0, 1, Stochastic)
        Select Case (str_to_upper(Channel))
        case("P", "P_PH")
          If (.not. Default_model_exists ) Default = Xmom1/(Om_en - Om_st)
@@ -488,7 +522,7 @@ contains
          ! so om > 0 always holds here and the beta*om < -600 branch is never reached.
          X  = 0.d0
          Do  nw = 1, Ndis
-             Om = Om_st + dble(nw)*dom
+             Om = Om_st + dble(nw-First)*dom
              if ( beta*om > 600 ) then
                Default(nw) = Default(nw)
              else
@@ -512,7 +546,7 @@ contains
             ! Default(om) : sigma'(om) -> A_c(om)
             ! See Back_trans_ph_c/Back_trans_pp
             ! Default(om) = (1 - exp(-beta*om))/(1 + exp(-beta*om))*A(om)/om 
-               Om = Om_st + dble(nw)*dom
+               Om = Om_st + dble(nw-First)*dom
                if ( abs(om) < Zero ) then
                   Default(nw) = Default(nw)*2.d0/ beta 
                elseif ( beta*om > 600 ) then
@@ -541,7 +575,7 @@ contains
             !Compute   sum rule  for  A(om)
             X  = 0.d0
             Do nw = 1, Ndis
-               Om = Om_st + dble(nw)*dom
+               Om = Om_st + dble(nw-First)*dom
                if ( abs(om) < Zero ) then
                   Default(nw) = Default(nw)*2.d0/ beta 
                elseif ( beta*om > 600 ) then
@@ -565,7 +599,7 @@ contains
        Open (Unit=10,File="Default_used", status="Unknown")
        X = 0.d0
        Do  nw = 1, Ndis
-          Om = Om_st + dble(nw)*Dom
+          Om = Om_st + dble(nw-First)*Dom
           X = X + Default(nw)
           Write(10,"(F14.7,2x,F14.7)") Om, Default(nw)/dom
        enddo
