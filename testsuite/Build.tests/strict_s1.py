@@ -8,11 +8,12 @@ The production-like build proves that the output files of the program that is sh
 proves in addition that every traced decision (move, slice, vertex, ratio, weight, random number, decision and phase,
 17 digits) is identical to the last bit, also where a changed weight flips no decision; its other outputs are compared
 too. Traced: local, sequential MALA, global-tau, global-tau MALA, global, HMC and global MALA decisions
-(Prog/debug/Trace_updates_mod.F90). The trace rows must have the columns of that file (pull request #492 or later).
+(Prog/debug/Trace_updates_mod.F90). The trace rows must have the columns of that file (pull request #492 or later): with a
+parent commit older than that the tool stops with exit 2 and says so.
 
 One short run per case of CASES: the variants of the local update (standard, delayed, submatrix, auto) on Start
 (Hubbard) and Kondo (complex phase), and one case per further route of the sweep: time-displaced walks (finite
-temperature, projector, Nwrap > Thtrot+1, Langevin and HMC), projector, every other model of the CPU build, proposals
+temperature, projector, Nwrap > Thtrot+1, the fallback of the projector walk, Langevin and HMC), projector, every other model of the CPU build, proposals
 with S0, global moves in space-time and on one time slice, sequential / global / global-tau MALA, HMC, Langevin, and
 four walkers (as one group of width 4 and as a loop over the walkers).
 
@@ -149,6 +150,11 @@ S0_DROPS = ("Effective Acceptance < Acceptance (proposals dropped by T0)",
 # A projector walk that only the end of the sweep reaches: no stabilisation slice up to Thtrot+1.
 LATE_STAB = ("Ltrot/Nstm > Thtrot+1 (Ltrot from the trace)", lambda r: bool(r.rows) and r.number("Nstm") > 0 and (
     lambda ltrot: ltrot / r.number("Nstm") > (ltrot - BETA_SLICES) / 2 + 1)(max(row[2] for row in r.rows)))
+# The fallback of the projector walk (tau_p_mod, NCHECK = 0): the walk starts on the stabilisation slice Thtrot+1 and the
+# next one lies beyond the measurement interval, so a tau precision comparison in info can only come from the fallback.
+FALLBACK = ("Nwrap = Thtrot+1 and 2 Nwrap > Ltrot-Thtrot (Ltrot from the trace): no other tau precision comparison",
+            lambda r: bool(r.rows) and (lambda w, ltrot: w == (ltrot - BETA_SLICES) / 2 + 1 and 2 * w > (ltrot + BETA_SLICES) / 2)(
+                r.number("Stabilization,Wrap"), max(row[2] for row in r.rows)))
 FOUR = ("four checkpoints", lambda r: all(r.file(f"confout_{i}") for i in range(4)))
 WIDE = ("four walkers side by side in the trace", side_by_side)
 GROUP = ("trace rows = 4 walkers x grouped slices x vertices", lambda r: bool(r.rows) and len(r.rows) == 4 * r.number(
@@ -173,7 +179,9 @@ def case(*pars, scheme=None, n_delay=None, accel=(), guards=(), base=NEW):
 KONDO_PAR = dict(ham_name='"Kondo"', Lattice_type='"Bilayer_square"', L1=4, L2=4, Beta="2.d0")
 LANGEVIN = dict(Sequential=".F.", Langevin=".T.", Delta_t_Langevin_HMC="0.02d0", Max_Force="5.d0")
 HMC = dict(Sequential=".F.", HMC=".T.", Leapfrog_steps=3, N_HMC_sweeps=5, Delta_t_Langevin_HMC="0.2d0")
-MOVED = above("Langevin Mean, Max")
+# The force average is computed without any move; equal bins of the kinetic energy mean that no field moved.
+MOVED = ("the two bins of Kin_scal differ (the Langevin steps moved the fields)",
+         lambda r: len(set(r.file("Kin_scal").splitlines()[-2:])) == 2)
 KONDO_OBS = written("Constraint_scal")
 
 
@@ -195,6 +203,7 @@ CASES = {
     "projector": case(PROJ, guards=(PROJECTION, ACCEPT)),
     "projector-ltau": case(PROJ, dict(Ltau=1), guards=(PROJECTION, *TAU)),
     "projector-nwrap": case(PROJ, dict(Ltau=1, Nwrap=15), guards=(PROJECTION, LATE_STAB, *TAU)),
+    "projector-fallback": case(PROJ, dict(Ltau=1, Nwrap=11), guards=(PROJECTION, FALLBACK, *TAU)),
     "plain-vanilla": case(model("Hubbard_Plain_Vanilla"),
                           guards=(LOCAL, ACCEPT, says("Model is      : Hubbard_Plain_Vanilla"))),
     "tv": case(model("tV", N_SUN=1, ham_V="-1.d0"), guards=(ACCEPT, says("Model is      : tV"), vertices(56))),
