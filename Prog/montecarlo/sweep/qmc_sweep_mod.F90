@@ -59,7 +59,7 @@ Module qmc_sweep_mod
   !> The steps are in slice_update_mod, slice_stabilise_mod, slice_measure_mod and tau_walk_mod (same folder).
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
+  Use qmc_walker_mod, only: qmc_walker_t
   Use measure_schedule_mod, only: measure_walk_t, Measure_schedule_build, Measure_walk, LOCAL_UP, LOCAL_DOWN, LOCAL_TAU, &
        &                         WALK_TAU_M, WALK_TAU_P
   Use Hamiltonian_main, only: Ltrot, Thtrot, Projector, Ndim, N_FL
@@ -69,11 +69,11 @@ Module qmc_sweep_mod
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, Walker_sync_on_device
   Use device_memory_mod, only: residence
-  Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_STAB
+  Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
        &                     get_N_Global_tau, get_Sequential_MALA, get_N_Global_tau_MALA
   Use slice_update_mod, only: Wrap_slice
-  Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_default
+  Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group, host_workers
   Use slice_measure_mod, only: Measure_slice
   Use tau_walk_mod, only: Tau_p_group, Tau_m_group
 
@@ -81,8 +81,6 @@ Module qmc_sweep_mod
   private
 
   public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, Sweep_parallel_setup
-
-  Integer :: host_workers = 0  ! immutable after setup, zero when walker_parallel is off
 
   contains
 
@@ -296,24 +294,5 @@ Module qmc_sweep_mod
       IF ( tau%kind == WALK_TAU_P .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_down
-
-    !> @brief Select host concurrency only for groups with more than one worker.
-    !> @details All other groups follow the usual stabilisation schedule.
-    Subroutine Stabilise_group(group, nst, dir)
-      Use stabilisation_mod, only: Stabilise_parallel
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer,             intent(in)    :: nst, dir
-      Integer :: iw
-      If (host_workers <= 1 .or. size(group) <= 1) then
-         Call Stabilise_default(group, nst, dir)
-         return
-      Endif
-      Call Slot_timer_start(ST_STAB)
-      Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
-      Call Slot_timer_stop(ST_STAB)
-      Do iw = 1, size(group)
-         Call Walker_assert_ready(group(iw))
-      Enddo
-    end Subroutine Stabilise_group
 
 end Module qmc_sweep_mod

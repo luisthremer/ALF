@@ -58,6 +58,7 @@ Module slice_update_mod
   contains
 
     !> @brief Credit one batched slot call to its smallest logical ID, independent of lane order.
+    ! Moves into the group context with S4 (luisthremer/ALF#501).
     Subroutine Count_group_call(group, measurement)
       Type(qmc_walker_t), intent(inout) :: group(:)
       Logical, intent(in) :: measurement

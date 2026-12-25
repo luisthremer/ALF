@@ -33,8 +33,8 @@ Module slice_stabilise_mod
 
   !--------------------------------------------------------------------
   !> @brief The stabilisation steps of a sweep for a walker group: start of a sweep and recomputation at Stab_nt.
-  !> @details Called by qmc_sweep_mod. The choice of host concurrency (Stabilise_group) stays there, next to the
-  !> plan it reads.
+  !> @details Called by qmc_sweep_mod. Stabilise_group selects host concurrency by host_workers, which
+  !> Sweep_parallel_setup of qmc_sweep_mod sets; all other groups take Stabilise_default.
   !--------------------------------------------------------------------
 
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
@@ -46,7 +46,10 @@ Module slice_stabilise_mod
   Implicit none
   private
 
-  public :: Stab_begin_group, Stabilise_default
+  public :: Stab_begin_group, Stabilise_group, host_workers
+
+  ! Set by Sweep_parallel_setup of qmc_sweep_mod (hence not protected).
+  Integer :: host_workers = 0  ! immutable after setup, zero when walker_parallel is off
 
   contains
 
@@ -67,6 +70,25 @@ Module slice_stabilise_mod
          Call Walker_assert_ready(group(iw))
       Enddo
     end Subroutine Stab_begin_group
+
+    !> @brief Select host concurrency only for groups with more than one worker.
+    !> @details All other groups follow the usual stabilisation schedule.
+    Subroutine Stabilise_group(group, nst, dir)
+      Use stabilisation_mod, only: Stabilise_parallel
+      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Integer,             intent(in)    :: nst, dir
+      Integer :: iw
+      If (host_workers <= 1 .or. size(group) <= 1) then
+         Call Stabilise_default(group, nst, dir)
+         return
+      Endif
+      Call Slot_timer_start(ST_STAB)
+      Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
+      Call Slot_timer_stop(ST_STAB)
+      Do iw = 1, size(group)
+         Call Walker_assert_ready(group(iw))
+      Enddo
+    end Subroutine Stabilise_group
 
     !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
     Subroutine Stabilise_default(group, nst, dir)
