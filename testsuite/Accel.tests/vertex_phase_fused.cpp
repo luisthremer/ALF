@@ -2,8 +2,9 @@
 // multiply-add (#550). A compiler may round either product of a*b + c*d, or both; which one it takes depends on the compiler and
 // the device. Here the rule file is compiled for a number type that keeps a product unrounded until it is used, and the program
 // chooses the contraction: none, the first product, the second. So any CPU shows what a device compiler may do.
-// Demand: for |R| from 1e-300 to 1e300, every tenth R with one part smaller by up to ten decades, the phase is right to 1e-14 (reference: R scaled first), the same for every contraction to
-// that limit, and phase_ok is true. Control: the zero of the phase rule written as im*re - re*im must miss the limit.
+// Demand: for |R| from 1e-300 to 1e300, every tenth R with one part smaller by up to ten decades, the phase is right to 1e-14
+// (reference: R scaled first), the same for every contraction to that limit, and phase_ok is true. Control: the zero of the
+// phase rule written as im*re - re*im must miss the limit.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

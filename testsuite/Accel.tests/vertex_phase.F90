@@ -9,7 +9,8 @@
 !>  3. Special values: decision, phase_ok and an untouched phase after a rejection, against a table written by hand. Some of them
 !>     raise floating-point exceptions on purpose (Inf, NaN, 0/0), so CMakeLists.txt switches traps off for this program.
 !> With the argument "decades" the largest error is printed for every decade, otherwise for ten decades together.
-!> With the argument "finite" point 3 is left out: nothing may raise an exception then (test vertex-phase-traps).
+!> With the argument "finite" the rows of point 3 that raise one are left out: a ratio or weight that is Inf or NaN, Re(phase) = 0,
+!> a forced zero ratio. Nothing may raise an exception then (test vertex-phase-traps).
 Program vertex_phase
   Use, intrinsic :: iso_fortran_env, only: int64
   Use vertex_rules_mod, only: Rule_visit, Rule_ratio_total
@@ -86,7 +87,7 @@ Program vertex_phase
   Write(*,'(2(A,ES10.1),A)') "vertex-phase: error of the reference ", of_reference, " (negative: not measured), bound ", &
        & REF_ERROR, ", taken off the limit 1e-14"
   Write(*,'(A,I0)') "vertex-phase: total ratios checked: ", n_total
-  If (arg /= "finite") Call special_values()
+  Call special_values(arg == "finite")
   If (bad > 0) then
      Write(*,'(A)') "vertex-phase: FAILED"
      Stop 1
@@ -143,8 +144,9 @@ Contains
     deviation = sqrt((ph(1,row,place) - ref(1))**2 + (ph(2,row,place) - ref(2))**2)
   End Function deviation
 
-  Subroutine special_values()
-    Integer, parameter :: M = 18
+  Subroutine special_values(finite_only)
+    Logical, intent(in) :: finite_only
+    Integer, parameter :: M = 18, RAISING(7) = [2, 3, 4, 6, 8, 17, 18]
     Logical :: want_accept(M), want_ok(M), wrong
     Real(dp) :: nan, inf
     Integer :: k, place
@@ -180,6 +182,16 @@ Contains
     rt(:,17) = [inf, 0.d0]
     rt(:,18) = [0.d0, 0.d0]; draw(18) = -1.d0                ! forced
     want_ok(17:18) = .false.
+    If (finite_only) then
+       Do k = 1, size(RAISING)                               ! an ordinary row in place of each
+          rt(:,RAISING(k)) = rt(:,12)
+          given(:,RAISING(k)) = given(:,12)
+          s0(RAISING(k)) = 1.d0
+          draw(RAISING(k)) = 0.3d0
+          want_accept(RAISING(k)) = .true.
+          want_ok(RAISING(k)) = .true.
+       Enddo
+    Endif
     Call run(M)
     Do place = 1, last_place
        Do k = 1, M
@@ -192,7 +204,7 @@ Contains
                & rt(:,k), " new phase ", ph(:,k,place), " accept ", accept(k,place), " phase_ok ", phase_ok(k,place)
        Enddo
     Enddo
-    Write(*,'(A,I0,A,I0)') "vertex-phase: special values checked ", M, ", places ", last_place
+    Write(*,'(A,I0,A,I0)') "vertex-phase: special values checked ", M - merge(size(RAISING), 0, finite_only), ", places ", last_place
   End Subroutine special_values
 
 End Program vertex_phase

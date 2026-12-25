@@ -126,8 +126,8 @@ set_tests_properties(vertex-rules-sequence PROPERTIES PASS_REGULAR_EXPRESSION
   "decision 0\n.*sequences against the single rules differ: [1-9].*vertex-rules: FAILED")
 # The new phase for |R| from 1e-300 to 1e300 (#550). vertex-phase: Rule_visit of the ALF library, with the flags of this build, in
 # GPU builds in a target region too. Its table of special values holds Inf, NaN and 0/0 on purpose, so it runs without
-# floating-point traps. vertex-phase-traps (GNU): the finite ratios of the same table with traps, in every build: neither
-# Rule_visit nor Rule_ratio_total may raise an exception. vertex-phase-fused: the rule file under every choice of a fused
+# floating-point traps. vertex-phase-traps (GNU): the finite ratios and every special row that is no exception by itself, with traps, in every
+# build: neither Rule_visit nor Rule_ratio_total may raise an exception. vertex-phase-fused: the rule file under every choice of a fused
 # multiply-add, on any CPU. The reference has strict flags in all of them.
 add_library(vertex-phase-reference STATIC vertex_phase_reference.F90)
 target_compile_options(vertex-phase-reference PRIVATE "${VERTEX_RULES_STRICT}")
