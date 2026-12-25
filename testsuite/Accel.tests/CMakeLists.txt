@@ -61,6 +61,32 @@ else()
 endif()
 set_tests_properties(accel-backend PROPERTIES PASS_REGULAR_EXPRESSION "accel-backend: OK" TIMEOUT 60)
 
+# A la_* routine without a device variant stops on mapped data instead of using the host copy (M5.07). Only GPU builds install
+# the probe; the test needs omp_lib.
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  add_executable(la-guard la-guard.F90)
+  target_compile_options(la-guard PRIVATE ${FLAG_LIST})
+  target_include_directories(la-guard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(la-guard ${LIB_LIST})
+  foreach(mode host zgemm zgemm_cr ztrsm zgetrf zgetri zgeqrf zunmqr zqrpp batch)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME la-guard-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:la-guard> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME la-guard-${mode} COMMAND la-guard ${mode})
+    endif()
+    set(regex "la_${mode}: an operand is mapped on the device")
+    if(mode STREQUAL "host")
+      set(regex "la-guard: OK")
+    elseif(mode STREQUAL "batch")
+      set(regex "la_ztrsm: an operand is mapped on the device")
+    endif()
+    # ctest: a fail expression outranks the pass expression
+    set_tests_properties(la-guard-${mode} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}"
+      FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endforeach()
+endif()
+
 # ALF.out with bad and good acceleration files (accel_startup.py). Not in tempering builds (parameters in Temp_<g>/).
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set(ACCEL_MPIEXEC "")
