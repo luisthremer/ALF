@@ -47,7 +47,7 @@ Module qmc_group_mod
   !> A slot call for a whole group stands between Group_begin and Group_end. Group_begin checks every walker, reserves it
   !> and loads the phases; Group_end checks that every decision is complete, releases the walkers and stores the phases.
   !> Both check the binding: walker%GR is still the plane of its lane, and the view of the lane still belongs to the
-  !> walker. G is not copied.
+  !> walker. G is not copied. A sweep calls Group_check, the binding part, before its first step.
   !>
   !> The walkers stay in the caller's array, which needs the TARGET attribute and must not move while the group exists.
   !> The group keeps pointers to them, so the walkers are POINTER dummies here, never TARGET dummies: for a strided or
@@ -68,7 +68,7 @@ Module qmc_group_mod
      Type (group_ctx_t) :: ctx
   End Type walker_group_t
 
-  public :: Groups_build, Groups_free, Group_make, Group_free, Group_begin, Group_end, Group_count_call
+  public :: Groups_build, Groups_free, Group_make, Group_free, Group_check, Group_begin, Group_end, Group_count_call
 
   contains
 
@@ -129,13 +129,31 @@ Module qmc_group_mod
       Nullify (group%walkers)
     End Subroutine Group_free
 
+    !> @brief Stops if a walker of the group was released or its lane belongs to another walker.
+    Subroutine Group_check(group)
+      Type (walker_group_t), intent(in) :: group
+      Integer :: iw
+
+      If (.not. associated(group%walkers)) Call Group_error("Empty group")
+      If (group%ctx%nw /= size(group%walkers)) Call Group_error("Wrong group shape")
+      Do iw = 1, group%ctx%nw
+         Call Check_binding(group, iw)
+      Enddo
+    End Subroutine Group_check
+
     ! Lane iw still belongs to walker iw: the same G and the same fields, stream, report, counters and identity.
     Subroutine Check_binding(group, iw)
       Type (walker_group_t), intent(in) :: group
       Integer, intent(in) :: iw
       Type (qmc_walker_t), pointer :: walker
+      Character (len=128) :: message
 
       walker => group%walkers(iw)
+      If (.not. associated(walker%GR)) then
+         Write (message,'(A,I0,A)') "Walker ", walker%logical_id, &
+              & " of a group was released (Walker_dealloc) and not allocated again (issue #502)"
+         Call Group_error(message)
+      Endif
       If (.not. associated(walker%GR, group%ctx%G(:,:,:,iw))) Call Group_error("Walker left the Green function of its group")
       Associate (lane => group%ctx%lanes(iw))
          If (lane%logical_id /= walker%logical_id .or. lane%parameter_group /= walker%parameter_group .or. &
@@ -151,13 +169,10 @@ Module qmc_group_mod
       Integer :: iw
 
       If (.not. associated(group%walkers)) Call Group_error("Empty group")
-      If (group%ctx%nw /= size(group%walkers)) Call Group_error("Wrong group shape")
-      Do iw = 1, group%ctx%nw
+      Do iw = 1, size(group%walkers)
          Call Walker_assert_ready(group%walkers(iw))
       Enddo
-      Do iw = 1, group%ctx%nw
-         Call Check_binding(group, iw)
-      Enddo
+      Call Group_check(group)
       group%ctx%active = .true.
       Do iw = 1, group%ctx%nw
          group%walkers(iw)%in_slot = .true.

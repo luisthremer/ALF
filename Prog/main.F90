@@ -141,7 +141,7 @@ Program Main
   ! Parameters, model, fields, observables, update schemes
   Call QMC_init(walkers, NBin_eff)
 
-  ! Walker groups of walker_group_size walkers (acceleration file; default 1)
+  ! Walker groups of walker_group_size walkers (acceleration file; default: all walkers)
   Call Groups_build(groups, walkers)
 
   ! Initial configuration: UDV storage from Ltrot down to 0, then the Green function and phase on time slice 0

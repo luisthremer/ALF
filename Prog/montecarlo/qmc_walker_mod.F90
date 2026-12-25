@@ -351,10 +351,12 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     !> @brief
     !> Declares walker_group_size (acceleration file): the number of walkers that every algorithm step advances
-    !> together. Default 1 (each walker its own group, as before walker groups).
+    !> together. Default: all walkers of the process on the host; \p single = .true. (device builds, until
+    !> luisthremer/ALF#517): each walker its own group.
     !--------------------------------------------------------------------
-    Subroutine Walker_declare_settings()
-      Call Accel_declare_number('walker_group_size', 1, 1, huge(0), ACCEL_STABLE)
+    Subroutine Walker_declare_settings(single)
+      Logical, intent(in) :: single
+      Call Accel_declare_number('walker_group_size', merge(1, get_N_walkers(), single), 1, huge(0), ACCEL_STABLE)
       ! Keep the single-walker settings and info file unchanged.
       If (get_N_walkers() > 1) Call Accel_declare_flag('walker_parallel', .false., ACCEL_EXPERIMENTAL)
     end Subroutine Walker_declare_settings

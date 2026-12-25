@@ -157,6 +157,8 @@ module lowrank_unit_harness
    complex(dp), allocatable :: std_Gwork(:,:,:)     ! standard: Upgrade2 on a work copy
 
 contains
+  include "../upgrade_one.inc"
+
 
    ! =====================================================================
    ! Candidate interface
@@ -268,7 +270,7 @@ contains
          ratio = cmplx(1.d0, 0.d0, dp)
          phase = cmplx(1.d0, 0.d0, dp)
          mode  = "Intermediate"
-         call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
+         call Upgrade_one([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], std_Gwork, n_op, nt, phase, HS_new, ratio, 1.d0, 1.d0, toggle, mode)
          return
       endif
       ! delayed or submatrix. A drop of the pending count = a flush inside Lowrank_propose
@@ -329,7 +331,7 @@ contains
       prev = cmplx(1.d0, 0.d0, dp)
       mode = "Final"
       call Local_update_pick('delayed')
-      call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
+      call Upgrade_one([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, n_op, nt, phase, hs_new, prev, 1.d0, 1.d0, toggle, mode, .false.)
       call Local_update_pick('standard')
    end subroutine upgrade_lr
 
@@ -995,10 +997,10 @@ contains
             R_ref = cmplx(1.d0, 0.d0, dp)
             phase = cmplx(1.d0, 0.d0, dp)
             if (accept) then
-               call Upgrade2(lane, Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade_one(lane, Gref, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             else
                Gtmp = Gref
-               call Upgrade2(lane, Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
+               call Upgrade_one(lane, Gtmp, n, nt, phase, hs_new, R_ref, 1.d0, 1.d0, toggle, mode)
             endif
             if (.not. toggle) error stop 'run_case: Upgrade2 Intermediate did not accept'
 
@@ -1339,7 +1341,7 @@ end module lowrank_eligibility_section
 ! and G after the final flush (and Lowrank_current_G before it) within TOL_UNIT.
 module lowrank_kernel_equiv_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, test_rng, test_report, dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
+   use lowrank_unit_harness, only: Upgrade_one, work_local, test_rng, test_report, dp, TOL_UNIT, N_SLICES, N_DELAY_LIST, N_NDELAY, CASE_MZ, &
         &                          M_ops, setup_case, random_initial_G, clear_case, upgrade_lr
    use Hamiltonian_main, only: Ndim, N_FL
    use upgrade_mod
@@ -1403,7 +1405,7 @@ contains
          phase_a = phase0
          do k = 1, N_PROP_EQ
             prev = cmplx(1.d0, 0.d0, dp)
-            call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
+            call Upgrade_one([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], Ga, n_eq(k), nt_eq(k), phase_a, hs_eq(k), prev, 1.d0, 1.d0, tog_a(k), mode)
          enddo
          next_a = test_rng%uniform()
          f_a = trial%f
@@ -1879,10 +1881,9 @@ end module lowrank_auto_section
 ! of the first slice in the wrong direction; that row must differ, else the comparison would not see a wrong variant.
 module lowrank_slot_section
   Use field_state_mod, only: field_view_t, local_update_t
-   use lowrank_unit_harness, only: work_local, test_rng, test_report, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
+   use lowrank_unit_harness, only: Upgrade_one, work_local, test_rng, test_report, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
         &                          CASE_MZ, CASE_MIXED, CASE_ASYM, CASE_TV_BOND, CASE_KONDO_J, CASE_SP_TYPE4, CASE_BIGOP
    use Hamiltonian_main, only: Ndim, N_FL
-   use upgrade_mod, only: Upgrade2
    use Random_Wrap
    use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize
    use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END
@@ -1934,7 +1935,7 @@ contains
             if (test_rng%uniform() < PROPOSE_PROB) then
                hs_new = trial%flip(n, nt,test_rng)
                prev = cmplx(1.d0, 0.d0, dp)
-               call Upgrade2([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
+               call Upgrade_one([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, mode, .false.)
                nprop = nprop + 1
                if (nprop > MAX_PROP) error stop 'slot_run: MAX_PROP too small'
                tog(nprop) = acc

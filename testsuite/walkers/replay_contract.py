@@ -141,7 +141,7 @@ def main():
             return path
 
         if "--trace" in sys.argv:
-            # Exercise the actual Upgrade2 and Upgrade_group call sites with
+            # Exercise the decision (Upgrade2) at widths 2 and 1 with
             # a single forced departure on the last comparison of the run.
             for width in (2, 1):
                 original = run(f"original-{width}", "record", nw=width, grouped=width == 2)

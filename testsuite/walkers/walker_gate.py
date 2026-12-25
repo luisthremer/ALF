@@ -23,10 +23,9 @@ of complex output (CX17), scaled by max(1, |x|, |y|) as in compare_schemes, at 1
 The short Ltau=0 case restarts groups of two as one group of four and checks both measurement counts.
 One slot call per group (luisthremer/ALF#327): the info file of G_g says whether the wrap step (hopping and local
 updates of a slice) hands the group to the slots in one call or loops over the walkers, and counts the slices done in
-one call. Gated: the scenarios of ONE_CALL (Hubbard vertices, diagonal with a discrete field, plain vertex loop) say
-"one slot call per group" and count > 0, with the count of G_2 (two groups) twice that of G_4 (one group); every other
-scenario says "loop over the walkers" and counts 0. So the confout comparison of G_g against W is, for ONE_CALL, the
-comparison of the grouped calls against the single-walker code, and a scenario cannot change sides unnoticed.
+one call. Gated: every scenario says "one slot call per group" and counts > 0, with the count of G_2 (two groups) twice
+that of G_4 (one group): all models and moves share one shell (#502). W runs four groups of one walker, so the confout
+comparison of G_g against W is the comparison of widths 2 and 4 against width 1.
 
 With --refused-build (GPU=amd builds, and GPU=intel builds with STAB1/2/3 or LOG: the backend's walker limits) only W runs and must
 stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
@@ -50,10 +49,6 @@ import json  # noqa: E402
 SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_Matter", "Spin_Peierls",
              "Hubbard_Global_moves", "Hubbard_Bilayer"]
 C = 4
-# wrap step of a walker group in one slot call per group; the others keep the loop: Kondo, tV (vertices not diagonal),
-# LRC, Spin_Peierls (continuous fields), Z2_Matter, Hubbard_Global_moves (global tau moves). Hubbard_Bilayer runs here
-# with the low-rank scheme submatrix, whose slot operations take a group too (#503)
-ONE_CALL = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Hubbard_Bilayer"]
 GROUP_LINE = "Walker groups, wrap and local update: "
 GROUP_COUNT = "Walker groups, slices done in one slot call per group: "
 REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd/intel builds"
@@ -418,7 +413,9 @@ def main():
             if not (os.path.exists(x) and os.path.exists(y) and filecmp.cmp(x, y, shallow=False)):
                 fails.append(what)
 
-        W = run("W", with_walkers(text, C), seeds, a.exe)
+        # GPU builds: groups of one walker are the default (#517), and naming the width would switch the device path off
+        four = with_walkers(text, C)
+        W = run("W", four if a.gpu_build or a.refused_build else with_group(four, 1, False), seeds, a.exe)
         if a.refused_build:
             out = open(os.path.join(W, "stdout"), errors="replace").read()
             ok = fails and REFUSED in out
@@ -450,11 +447,8 @@ def main():
         for g in (2, C):
             G = run("G%d" % g, with_group(with_walkers(text, C), g, a.gpu_build), seeds, a.exe)
             how, counts[g] = group_report(os.path.join(G, "info"))
-            if name in ONE_CALL:
-                if how != "one slot call per group" or not counts[g]:
-                    fails.append("G%d: not one slot call per group (%s, %s slices)" % (g, how, counts[g]))
-            elif how is None or not how.startswith("loop over the walkers (") or counts[g] != 0:
-                fails.append("G%d: not the loop over the walkers (%s, %s slices)" % (g, how, counts[g]))
+            if how != "one slot call per group" or not counts[g]:
+                fails.append("G%d: not one slot call per group (%s, %s slices)" % (g, how, counts[g]))
             for c in range(C):
                 same(os.path.join(W, "confout_%d" % c), os.path.join(G, "confout_%d" % c), "G%d c%d" % (g, c))
             if not close(acceptance(os.path.join(W, "info")), acceptance(os.path.join(G, "info"))):
@@ -462,12 +456,12 @@ def main():
             rel = max(rel, max_rel(W, G))
         if rel > 1e-10:
             fails.append("obs W/G %.1e" % rel)
-        if name in ONE_CALL and counts[2] != 2 * counts[C]:
+        if counts[2] != 2 * (counts[C] or 0):
             fails.append("slices in one call: G2 %s is not twice G%d %s" % (counts[2], C, counts[C]))
         if group_report(os.path.join(W, "info")) != (None, None):
             fails.append("W (groups of one) has walker-group lines in info")
-        extra = "obs max rel W/G %.1e, wrap step of a group: %s" % (
-            rel, "one slot call (%d, %d slices)" % (counts[2], counts[C]) if name in ONE_CALL else "loop")
+        extra = "obs max rel W/G %.1e, wrap step of a group: one slot call (%s, %s slices)" % (
+            rel, counts[2], counts[C])
         if a.mpi_exe:
             M = run("M", text, seeds, a.mpi_exe, C, a.mpiexec)
             M2 = run("M2", with_walkers(text, 2), seeds, a.mpi_exe, 2, a.mpiexec)

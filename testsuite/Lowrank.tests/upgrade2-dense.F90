@@ -51,7 +51,7 @@ program upgrade2_dense
    use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Op_V, N_FL, N_SUN
    use Operator_mod, only: Operator, Op_make, Op_set
    use Fields_mod, only: Fields_init
-   use upgrade_mod, only: Upgrade2, Upgrade_wrap_host, Upgrade_accept_host, Upgrade_flush_host
+   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_accept_host, Upgrade_flush_host
    use Lowrank_update_mod, only: Lowrank_declare_settings, Lowrank_init, Lowrank_finalize
    use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_add, LOCAL_SLICE_BEGIN, &
         &                    LOCAL_SLICE_END
@@ -146,6 +146,8 @@ program upgrade2_dense
 #endif
 
 contains
+  include "../upgrade_one.inc"
+
 
    !> One slice: the vertex loop of WRAPGRUP (dir = +1) or WRAPGRDO (dir = -1) through the slot, every vertex proposed.
    subroutine run_slice(variant, dir, mode_s, max_r, max_p, gerr)
@@ -210,7 +212,7 @@ contains
          prev = (1.d0, 0.d0)
          if (mode_s == 'Intermediate') then
             plan = .true.
-            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
+            call Upgrade_one([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, 1.d0, 1.d0, toggle, md, .false.)
             err_r = abs(prev - Rd) / abs(Rd)
             max_r = max(max_r, err_r)
             if (.not. (err_r <= TOL_R) .or. .not. toggle) then
@@ -220,7 +222,7 @@ contains
             plan = mod(i, 2) == 1
             w = abs(real(phase * Rd, dp) / real(phase, dp))
             s0 = r / w * merge(1.d0 + EPS_DEC, 1.d0 - EPS_DEC, plan)
-            call Upgrade2([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
+            call Upgrade_one([field_view_t(trial,test_rng,lane_id,updates=work_local,report=test_report)], G, n, NT, phase, hs_new, prev, s0, 1.d0, toggle, md, .false.)
             if (toggle .neqv. plan) then
                n_fail = n_fail + 1; n_fail_dec = n_fail_dec + 1
             endif

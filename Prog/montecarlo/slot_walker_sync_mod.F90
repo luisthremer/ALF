@@ -112,7 +112,7 @@ module slot_walker_sync_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -142,7 +142,7 @@ contains
 
   !> @brief Offers variant \p name with its \p to_host, \p to_device, \p host_sweep and \p sync_g, status ACCEL_STABLE or
   !> ACCEL_EXPERIMENTAL, \p on_device = .true. if it works on device-resident walker data.
-  subroutine Walker_sync_add(name, to_host, to_device, host_sweep, sync_g, status, on_device, sync_group)
+  subroutine Walker_sync_add(name, to_host, to_device, host_sweep, sync_g, status, on_device, sync_group, kind)
     character(len=*), intent(in) :: name
     procedure(walker_sync_if) :: to_host, to_device
     procedure(walker_host_sweep_if) :: host_sweep
@@ -150,8 +150,11 @@ contains
     procedure(walker_sync_group_if), optional :: sync_group
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
-    i = variants%add('walker_sync', name, status, on_device)
+    i = variants%add('walker_sync', name, status, on_device, grows=.true., kind=kind)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%to_host => to_host
     procs(i)%to_device => to_device
     procs(i)%host_sweep => host_sweep

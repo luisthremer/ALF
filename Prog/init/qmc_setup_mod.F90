@@ -154,7 +154,7 @@ Module qmc_setup_mod
       Call Tau_step_declare()
       Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
       Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)
-      Call Walker_declare_settings()           ! walker_group_size
+      Call Walker_declare_settings(single=Device_gpu_build())   ! walker_group_size
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
       Call Device_declare_other()              ! device path settings, device variants of langevin_forces and walker_sync
       Call Forces_declare()

@@ -37,7 +37,7 @@
 !> Slot local_update (acceleration key Sequential_scheme): the hardware side of the local update of one vertex.
 !>
 !> @details
-!> The algorithm (Wrapgr_mod: the vertex loop, the proposal; upgrade_mod: Upgrade2, the Metropolis decision) exists
+!> The algorithm (slice_update_mod and visit_mod: the visits, the proposal; upgrade_mod: Upgrade2, the decision) exists
 !> once; a variant supplies four operations on the Green functions G of a walker group (G(n,n,nfl,nw), a single walker
 !> is a group of one), chosen together:
 !>   Local_wrap  (lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
@@ -55,14 +55,14 @@
 !>   Local_flush (lanes, G, n, nfl, nw, point)
 !>        point = LOCAL_FLUSH_NOW: G becomes the explicit Green function (no pending state); LOCAL_SLICE_BEGIN /
 !>        LOCAL_SLICE_END / LOCAL_SWEEP_END bracket the vertex loop of a slice (the end also flushes; LOCAL_SWEEP_END
-!>        after the last slice of a sweep, WRAPGRDO with NTAU = 1); LOCAL_SLICE_ENTER (before the hopping of
-!>        WRAPGRUP / WRAPGRDO), LOCAL_G_SAVE, then LOCAL_G_RESTORE on rejection or LOCAL_G_COMMIT on acceptance.
+!>        after the last slice of a sweep, slice 1 on the way down); LOCAL_SLICE_ENTER (first call of
+!>        a slice), LOCAL_G_SAVE, then LOCAL_G_RESTORE on rejection or LOCAL_G_COMMIT on acceptance.
 !>   Local_pass (optional, lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
 !>        the whole vertex loop of a slice in one go (device vertex blocks); a variant without it reports done = .false.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
-!> A variant whose operations serve nw > 1 walkers in one call says so in Local_update_add (takes_group; today the
-!> host variant standard); the vertex loop of a group (Wrapgr_group) is used only then (Local_update_takes_group).
+!> A variant whose operations serve nw > 1 walkers in one call says so in Local_update_add (takes_group); for another
+!> one the shell of the update step runs walker by walker (Update_takes_group of slice_update_mod).
 !> Variants: standard (host, upgrade_mod), delayed, submatrix, auto (host, lowrank_update_mod), offered by
 !> Lowrank_declare_settings. A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------
@@ -79,7 +79,7 @@ module slot_local_update_mod
 
   !> points of Local_flush
   integer, parameter, public :: LOCAL_FLUSH_NOW = 0, LOCAL_SLICE_BEGIN = 1, LOCAL_SLICE_END = 2, LOCAL_SWEEP_END = 3
-  !> LOCAL_SLICE_ENTER: first call of WRAPGRUP / WRAPGRDO, before the hopping (a device variant makes G resident);
+  !> LOCAL_SLICE_ENTER: first call of a slice (Update_slice), before the hopping (a device variant makes G resident);
   !> LOCAL_G_SAVE opens a multi-flip move. LOCAL_G_RESTORE rolls it back, LOCAL_G_COMMIT discards its snapshot.
   integer, parameter, public :: LOCAL_SLICE_ENTER = 4, LOCAL_G_SAVE = 5, LOCAL_G_RESTORE = 6, LOCAL_G_COMMIT = 7
 

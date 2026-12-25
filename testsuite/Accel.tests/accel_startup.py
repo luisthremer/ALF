@@ -86,7 +86,8 @@ CASES = [
     # Even at the default group width, reject empty walker arrays before setup uses walker 1.
     ("walkers-zero", "N_walkers = 0", None, "stop", r"Error: N_walkers must be >= 1, got\s+0\b"),
     ("walkers-negative", "N_walkers = -1", None, "stop", r"Error: N_walkers must be >= 1, got\s+-1\b"),
-    # walker groups (ticket #31): walker_group_size (default 1) must divide N_walkers
+    # walker groups (ticket #31): walker_group_size must divide N_walkers. Default: all walkers of the
+    # process on the host (cpu-walker-group-default), 1 in a GPU build (walker-group-gpu-default) until #517
     ("walker-group-default", None, None, "run", r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
     ("walker-group-not-divisor", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 3\n/\n', "stop",
      r"walker_group_size = +3 \(acceleration file\) must divide N_walkers = +2"),
@@ -219,6 +220,8 @@ GPU_CASES = [
     # walker groups (ticket #31): a group of two needs the resident schedule or the device path off
     ("walker-group-gpu-on", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
      r"walker_group_size > 1 requires experimental gpu_resident or gpu_disable = \.true\.|N_walkers > 1 is not supported \(yet\) in GPU"),
+    ("walker-group-gpu-default", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\n/\n', "run",
+     r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
     ("walker-group-gpu-off", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
     # device coverage (ticket #40, ADR 0011): the report is in the info file; the strict setting stops a device run that has a host variant
@@ -285,6 +288,8 @@ CPU_CASES = [
     ("cpu-time-displaced-default", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= host\s+\(untuned default\)"),
     ("cpu-time-displaced-unknown", ACCEL, '&ACCEL\ntime_displaced = "openmp_offload"\n/\n', "stop",
      r'time_displaced = "openmp_offload" is not a variant; choose one of: host'),
+    ("cpu-walker-group-default", "N_walkers = 3", None, "run",
+     r"(?s)Walker groups, wrap and local update: one slot call per group.*GPU INFO.*walker_group_size\s*= 3\s+\(untuned default\)"),
     ("cpu-walker-group", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
     ("cpu-coverage-host", None, None, "run", r"(?s)DEVICE COVERAGE.*Host build: every slot is a host variant.*measure\s+host\s+host variant"),

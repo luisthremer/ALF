@@ -15,7 +15,7 @@ One short run per case of CASES: the variants of the local update (standard, del
 (Hubbard) and Kondo (complex phase), and one case per further route of the sweep: time-displaced walks (finite
 temperature, projector, Nwrap > Thtrot+1, the fallback of the projector walk, Langevin and HMC), projector, every other model of the CPU build, proposals
 with S0, global moves in space-time and on one time slice, sequential / global / global-tau MALA, HMC, Langevin, and
-four walkers (as one group of width 4 and as a loop over the walkers).
+four walkers (as one group of width 4; Kondo at width 4 was a loop over the walkers before #502).
 
 Every case has guards that are evaluated on what its own runs produced, in both commits and both builds: acceptance
 values, force averages, device-path counters, group counters, observable and time-displaced files, trace rows, or an
@@ -24,8 +24,8 @@ that the route named by the case was entered at least once; it does not say that
 function ran it. The model guards of tV and Hubbard_Plain_Vanilla rest on the model name the run reports (beside the
 vertex numbers of the trace).
 
-Every output file must be byte-identical; in the info files lines with
-times, git data and the timed N_delay are ignored, and so are the two report boxes DEVICE COVERAGE (accel_coverage_mod,
+Every output file must be byte-identical (a trace of several walkers: the rows of each walker, rows_by_walker); in the
+info files lines with times, git data and the timed N_delay are ignored, and so are the two report boxes DEVICE COVERAGE (accel_coverage_mod,
 ADR 0011) and SLOT KINDS (slot registry): each box is the lines from its own first line (dashes, its name, dashes) to its
 own closing line (dashes only); a first line without a closing line is no box, nothing after it is dropped. A box is an
 account of the build, not a result; a reference commit without it and a head with it must not differ because of it.
@@ -66,6 +66,10 @@ import tempfile
 STRICT = "-fno-fast-math -ffp-contract=off"
 SKIP = {"stdout.txt", "stderr.txt", "parameters", "accel", "seeds", "RUNNING", "info_git"}
 VARY = re.compile(r"Auto N_delay: candidates|TIME|CPU Time|[Gg]it|[Bb]ranch|[Ss]tatus|commit|ALF.out|[Dd]ir")
+# The two info lines that say how the wrap step treated a group: an account of the route, like the report boxes. Kondo at
+# width 4 changed its route with #502, not its numbers. The guards GROUP and ROUTE read these lines in both commits.
+ROUTE_LINE = r"Walker groups, (wrap and local update|slices done in one slot call per group):"
+VARY = re.compile(VARY.pattern + "|" + ROUTE_LINE)
 KONDO = ('&VAR_Kondo\nham_T = 1.d0\nHam_chem = 0.d0\nHam_Uc = 0.d0\nham_Uf = 2.d0\nHam_JK = 2.d0\n/\n')
 OLD = dict(NSweep=4, NBin=2)  # the Start parameters otherwise (6x6, Beta 5, Ltau 1)
 NEW = dict(OLD, L1=4, L2=4, Beta="1.d0", Nwrap=5, Ltau=0)
@@ -159,7 +163,7 @@ FOUR = ("four checkpoints", lambda r: all(r.file(f"confout_{i}") for i in range(
 WIDE = ("four walkers side by side in the trace", side_by_side)
 GROUP = ("trace rows = 4 walkers x grouped slices x vertices", lambda r: bool(r.rows) and len(r.rows) == 4 * r.number(
     "Walker groups, slices done in one slot call per group") * max(row[3] for row in r.rows))
-LOOP = (FOUR, WIDE, says("Walker groups, wrap and local update: loop over the walkers"))
+ROUTE = ("info names the route of the wrap step", lambda r: re.search(ROUTE_LINE, r.info) is not None)
 
 
 def vertices(n):
@@ -239,7 +243,7 @@ CASES = {
     "walkers4-submatrix": case(W4, scheme="submatrix", n_delay=4, accel=G4,
                                guards=(FOUR, WIDE, GROUP, lowrank(), differs("trace_updates.txt", "walkers4-delayed"))),
     "walkers4-loop": case(W4, model("Kondo", Lattice_type='"Bilayer_square"'), accel=G4,
-                          guards=(*LOOP, KONDO_OBS, LOCAL)),
+                          guards=(FOUR, WIDE, ROUTE, KONDO_OBS, LOCAL)),
 }
 
 MARKER = "[results change]"
@@ -334,6 +338,14 @@ def default_rng_info(lines):
             + lines[end + 1:])
 
 
+def rows_by_walker(path):
+    """The rows of a trace, those of each walker in the order written. The walkers draw from separate streams and share
+    nothing, so how the program interleaves them (walker after walker in a slice, or vertex after vertex, #502) is no
+    result; every row, its text and its place in the sequence of its walker are."""
+    with open(path) as src:
+        return sorted(src, key=lambda line: line.split()[:1])
+
+
 def differ(a, b, *, expect_rng=False):
     out = []
     for root, _, files in os.walk(a):
@@ -349,6 +361,9 @@ def differ(a, b, *, expect_rng=False):
                 if expect_rng:
                     expected = default_rng_info(expected)
                 if expected != info_lines(fb):
+                    out.append(f)
+            elif f.startswith("trace_updates"):
+                if rows_by_walker(fa) != rows_by_walker(fb):
                     out.append(f)
             elif not filecmp.cmp(fa, fb, shallow=False):
                 out.append(f)
