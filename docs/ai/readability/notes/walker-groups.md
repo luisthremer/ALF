@@ -9,7 +9,8 @@ ID identify the walker through bin output and restart.
 ## Passing state
 
 - `qmc_driver_mod` sends the owner directly to exchanges, global moves or continuous updates.
-  `qmc_sweep_mod` loops over individual owners or calls a group-capable slot once. Existing
+  The sweep's step modules (`slice_update_mod`, `slice_stabilise_mod`, `slice_measure_mod`, `tau_walk_mod`) loop over
+  individual owners or call a group-capable slot once. Existing
   refusals for multiple walkers with tempering and continuous updates still apply.
 - Bind `Walker_view` to a live target. `Walker_gather` reserves every member of a group and uses
   the first member's preallocated Green functions, phases and views. Keep the enclosing target
