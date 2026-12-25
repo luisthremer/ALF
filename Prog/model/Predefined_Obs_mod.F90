@@ -44,6 +44,7 @@
 
     Module Predefined_Obs
 
+      Use Predefined_Obs_common, only: Obs_weights, Obs_count_sign
       Use Predefined_Obs_Green, only: Predefined_Obs_eq_Green_measure, &
            & Predefined_Obs_tau_Green_measure
       Use Predefined_Obs_SpinSUN, only: Predefined_Obs_eq_SpinSUN_measure, &
