@@ -62,15 +62,16 @@ Program Test_slot_group_guards
   Type(Measure_workspace) :: measure
   Type(Fields), allocatable, target :: trial(:)
   Integer, parameter :: dp = kind(0.d0), N = 2, NFL = 1, NW = 2
-  Type(local_update_t), target :: updates(NW)
-  Type(field_view_t) :: views(NW)
+  Type(local_update_t), allocatable, target :: updates(:)
+  Type(field_view_t), allocatable :: views(:)
   Character (len=32) :: mode
   Complex (dp) :: G(N,N,NFL,NW), G2(N,N,NFL,NW), G3(N,N,NFL,NW), G4(N,N,NFL,NW), hs(NW), prev(NW), ratio(NW)
   Logical :: acc(NW)
   Type (Operator), allocatable :: opt(:,:), opv(:,:)
   Logical, allocatable :: calc(:)
 
-  allocate(trial(NW))
+  ! Allocate all view targets together (checked nvfortran builds, KNOWN_ISSUES T343-4).
+  allocate(trial(NW), updates(NW), views(NW))
   views = [field_view_t(trial(1),updates=updates(1)),field_view_t(trial(2),updates=updates(2))]
   Call get_command_argument(1, mode)
   G = cmplx(0.5d0, 0.d0, dp)
@@ -177,14 +178,14 @@ Contains
     Endif
     Call Local_accept(views, G, N, NFL, NW, 1, 1, hs, acc, .false.)
     Call check(trial(1)%f(1,1) == phi(1) .and. trial(2)%f(1,1) == -phi(2), 'fields after the accept')
-    Call check(all(updates%pending%n_pend == [0, 1]) .and. all(G == G2), 'pending update of walker 2 only')
+    Call check(updates(1)%pending%n_pend == 0 .and. updates(2)%pending%n_pend == 1 .and. all(G == G2), 'pending update of walker 2 only')
     If (mode == 'lowrank-accept') then
        views(2)%updates => null()
        Call Local_accept(views, G, N, NFL, NW, 1, 1, hs, acc, .false.)
        return
     Endif
     Call Local_flush(views, G, N, NFL, NW, LOCAL_FLUSH_NOW)
-    Call check(all(updates%pending%n_pend == 0) .and. all(abs(G - Gn) < 1.d-14), 'flushed G')
+    Call check(updates(1)%pending%n_pend == 0 .and. updates(2)%pending%n_pend == 0 .and. all(abs(G - Gn) < 1.d-14), 'flushed G')
     views(2)%updates => updates(1)
     Call Local_flush(views, G, N, NFL, NW, LOCAL_SLICE_ENTER)
   End Subroutine lowrank_case

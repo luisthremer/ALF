@@ -2061,9 +2061,10 @@ module lowrank_group_section
    public :: run_group_section
 
    integer, parameter :: NW = 4
-   type(Fields),         target :: sig(NW)
-   type(local_update_t), target :: work(NW)
-   type(legacy_rng_t),   target :: rng(NW)
+   ! Allocated together in run_group_section (checked nvfortran builds, KNOWN_ISSUES T343-4)
+   type(Fields),         allocatable, target :: sig(:)
+   type(local_update_t), allocatable, target :: work(:)
+   type(legacy_rng_t),   allocatable, target :: rng(:)
    complex(dp), allocatable     :: G(:,:,:,:)
 
 contains
@@ -2209,6 +2210,7 @@ contains
       logical  :: ok, tune
       character(len=4) :: flag
 
+      allocate(sig(NW), work(NW), rng(NW))
       write(6,'(A)') '36-lowrank-unit slot: walker groups against every walker alone, bit for bit'
       write(6,'(A13,1X,A9,1X,A7,1X,A5,1X,A8,1X,A8,1X,A4)') 'case', 'variant', 'N_delay', 'width', 'accepted', 'flushes', ''
       do ic = 1, size(CASES)
@@ -2298,6 +2300,7 @@ contains
          deallocate(G0, Aex)
          call clear_case(trial)
       enddo
+      deallocate(sig, work, rng)
 
    contains
       subroutine report(good, width)      ! width 0: the reference itself
