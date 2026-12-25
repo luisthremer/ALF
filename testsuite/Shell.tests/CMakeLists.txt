@@ -115,3 +115,21 @@ if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   set_tests_properties(shell-tile-flush-idle PROPERTIES
     PASS_REGULAR_EXPRESSION "a walker without sites cannot be active" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 endif()
+
+# One time-displaced walk (luisthremer/ALF#506): finite temperature and projector against the two routines it replaced.
+add_executable(tau_walk tau_walk.F90)
+target_compile_options(tau_walk PRIVATE ${FLAG_LIST})
+target_include_directories(tau_walk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(tau_walk ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case finite projector finite:late finite:swapped projector:late projector:swapped projector:repaired)
+  string(REPLACE ":" ";" args ${case})
+  string(REPLACE ":" "-" name ${case})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-tau-walk-${name} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:tau_walk> ${MPIEXEC_POSTFLAGS} ${args})
+  else()
+    add_test(NAME shell-tau-walk-${name} COMMAND tau_walk ${args})
+  endif()
+  set_tests_properties(shell-tau-walk-${name} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
