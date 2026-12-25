@@ -74,9 +74,11 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
 - `Sweep_up(group)`: τ = 0→Ltrot; see §2. Equal-time measurement on the slices of the entry `LOCAL_UP` (down: `LOCAL_DOWN`).
 - `Sweep_down(group)`: τ = Ltrot→1; stabilisation, Tau_p mid-sweep (projector), final G on slice 0,
   Tau_m (finite T, Ltau=1) at the end, Tau_p fallback.
-- One slice loop for the whole group; each step of a slice takes the group and holds its walker loop (private):
-  `Stab_begin_group`, `Wrap_slice` (WRAPGRUP/WRAPGRDO), `Stabilise_group`, `Measure_slice` (sync_g + slot measure),
-  `Tau_p_group`, `Tau_m_group`. W1: the walkers of a group share `Stab_nt` (read from `group(1)`).
+- One slice loop for the whole group; each step of a slice takes the group and holds its walker loop. The steps sit in
+  `slice_update_mod` (`Wrap_slice`, WRAPGRUP/WRAPGRDO), `slice_stabilise_mod` (`Stab_begin_group`,
+  `Stabilise_default`), `slice_measure_mod` (`Measure_slice`: sync_g + slot measure) and `tau_walk_mod`
+  (`Tau_p_group`, `Tau_m_group`); `Stabilise_group` (choice of host concurrency) stays in `qmc_sweep_mod`.
+  W1: the walkers of a group share `Stab_nt` (read from `group(1)`).
 - To enable host concurrency (#349), use an OpenMP noMPI host build, set `N_walkers` to a multiple of
   `walker_group_size > 1`, and set both `allow_experimental = .true.` and `walker_parallel = .true.` in
   the acceleration file. `Sweep_parallel_setup` requires the standard grouped host variants, finite
