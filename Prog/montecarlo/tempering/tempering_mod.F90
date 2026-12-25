@@ -54,6 +54,7 @@ module tempering_mod
   Use comm_mod, only: mpi_enabled, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_bcast, &
        &              comm_send, comm_recv, comm_sendrecv_replace
   Use qmc_walker_mod, only: qmc_walker_t
+  Use accel_coverage_mod, only: Coverage_untraced
   Use iso_fortran_env, only: error_unit
 #if defined(TEMPERING)
   Use runtime_error_mod, only: ERROR_GLOBAL_UPDATES
@@ -185,6 +186,7 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+    Call Coverage_untraced('tempering_exchange', 466)
     CALL Exchange_Step(walker%cgr, walker%sigma, walker%rng, walker%report, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
          &             get_N_exchange_steps(), get_Tempering_calc_det())
 #endif

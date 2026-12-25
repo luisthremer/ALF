@@ -52,6 +52,7 @@
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
         Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
         Use accel_config_mod, only: ACCEL_STABLE
+        Use accel_coverage_mod, only: Coverage_untraced
 
         
         Implicit none
@@ -614,6 +615,7 @@
         Integer,      allocatable :: Flip_list(:,:)
         Complex (Kind=Kind(0.d0))  :: Phase_array(N_FL)
 
+        Call Coverage_untraced(trim(this%Update_scheme), 465)
         If (.not. this%matches(lanes(1)%sigma%f)) Call this%invalidate()
         select case (this%scheme)
         case(Scheme_Langevin)

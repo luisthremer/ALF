@@ -54,6 +54,7 @@ Module Wrapgr_mod
   Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   use upgrade_mod, only: Upgrade2, Upgrade_group
+  use accel_coverage_mod, only: Coverage_untraced
   use Langevin_HMC_mod, only: Calculate_Force
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 
@@ -170,6 +171,7 @@ Contains
           Call Local_wrap(lanes, lanes(1)%updates%Gr_st, Ndim, N_FL, 1, n, ntau1, HS_Field, 2, +1, .true.)
           force_old = calculate_force(lanes(1)%sigma, n,ntau1,lanes(1)%updates%Gr_st)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, ntau1)
+          Call Coverage_untraced('sequential_MALA', 521)
           call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
@@ -505,6 +507,7 @@ Contains
        if (L_MALA)  then
           Call Save_mala_green(lanes(1), GR)
           Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old, n,ntau)
+          Call Coverage_untraced('sequential_MALA', 521)
           call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
           Xmax = abs(dble(force_old))
           if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
@@ -694,6 +697,7 @@ Contains
 
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
 
+    Call Coverage_untraced('global_tau_moves', 521)
     Do ng_c = 1,N_Global_tau
        ! New configuration
        Call ham%Global_move_tau(lanes(1)%sigma, lanes(1)%rng, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
@@ -812,6 +816,7 @@ Contains
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
     Allocate ( Forces_old(Size(Op_V,1)), Forces_new(Size(Op_V,1)), Forces_0_old(Size(Op_V,1)), Forces_0_new(Size(Op_V,1)))
 
+    Call Coverage_untraced('global_tau_MALA', 521)
     Do ng_c = 1,N_Global_tau_MALA
        Phase_st = Phase
        ! New configuration

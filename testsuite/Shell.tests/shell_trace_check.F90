@@ -29,48 +29,73 @@
 !     - If you make substantial changes to the program we require you to either consider contributing
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
-! The rule behind the check column of the shell trace (Coverage_check_variant, luisthremer/ALF#516), on a small registry:
-! a variant of another slot, an unknown variant, and a kind that this build cannot have must be named.
+! The rule behind the check column of the shell trace (Coverage_picked, Coverage_running, luisthremer/ALF#516), on a small
+! registry: a variant of another slot, an unknown one, one picked behind the settings and a kind this build cannot have must
+! be named.
 Program shell_trace_check
-  Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, ACCEL_STABLE, VK_VENDOR, VLEN, Accel_backend_tag
-  Use accel_coverage_mod, only: Coverage_check_variant, Coverage_set_path
+  Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_check, ACCEL_STABLE, VK_VENDOR, VLEN, &
+       &                      NLEN, Accel_backend_tag
+  Use accel_coverage_mod, only: Coverage_picked, Coverage_running, Coverage_set_path
   Implicit none
   Logical :: failed = .false.
+  Character (len=NLEN) :: variant
+  Character (len=20) :: kind
+  Character (len=VLEN) :: problem
 
   Call Accel_declare_slot('measure', 'host')
   Call Accel_declare_variant('measure', 'host', ACCEL_STABLE, .false.)
-  Call Accel_declare_variant('measure', 'device', ACCEL_STABLE, .true.)
+  Call Accel_declare_variant('measure', 'other', ACCEL_STABLE, .false.)
   Call Accel_declare_variant('measure', 'library', ACCEL_STABLE, .true., kind=VK_VENDOR)
   Call Accel_declare_slot('stab_scheme', 'householder_qr')
   Call Accel_declare_variant('stab_scheme', 'householder_qr', ACCEL_STABLE, .false.)
+  Call Accel_declare_slot('Sequential_scheme', 'auto')
+  Call Accel_declare_variant('Sequential_scheme', 'auto', ACCEL_STABLE, .false.)
+  Call Accel_declare_variant('Sequential_scheme', 'submatrix', ACCEL_STABLE, .false.)
+  Call Accel_check()
 
-  Call expect('host', 'cpu', '')
-  Call expect('householder_qr', '?', 'variant householder_qr is not registered for slot measure, it belongs to slot stab_scheme')
-  Call expect('nobody', '?', 'variant nobody is not registered for slot measure')
+  Call Coverage_running('measure', variant, kind, problem)
+  If (index(problem, 'did not say which variant') == 0) Call report('measure', 'a slot without a variant')
+
+  Call expect('measure', 'host', .false., 0, .false., 'cpu', '')
+  Call expect('measure', 'other', .false., 0, .false., 'cpu', 'variant other of slot measure runs, but it was picked behind the setting host')
+  Call expect('measure', 'householder_qr', .false., 0, .false., 'cpu', &
+       & 'variant householder_qr is not registered for slot measure, it belongs to slot stab_scheme')
+  Call expect('measure', 'nobody', .false., 0, .false., 'cpu', 'variant nobody is not registered for slot measure')
+  Call expect('stab_scheme', 'householder_qr/host', .false., 0, .false., 'cpu', '')
+  Call expect('stab_scheme', 'householder_qr/other', .false., 0, .true., 'cpu', &
+       & 'variant householder_qr/other of slot stab_scheme runs, but it was picked behind the setting householder_qr')
+  Call expect('Sequential_scheme', 'submatrix', .false., 0, .false., 'cpu', '')   ! auto may pick any registered variant
 #ifdef ALF_GPU
-  Call expect('device', 'offload', '')
+  Call expect('stab_scheme', 'householder_qr/device', .true., 0, .false., 'offload', '')
   Call Coverage_set_path(.false.)
-  Call expect('device', 'offload(inactive)', '')
+  Call expect('stab_scheme', 'householder_qr/device', .true., 0, .false., 'offload(inactive)', '')
   Call Coverage_set_path(.true.)
-  If (Accel_backend_tag() == 'HOST') &
-       & Call expect('library', 'vendor', 'variant library of slot measure has kind vendor, but this build has no vendor library')
+  If (Accel_backend_tag() == 'HOST') Call expect('measure', 'library', .true., VK_VENDOR, .false., 'vendor', &
+       & 'variant library of slot measure has kind vendor, but this build has no vendor library')
 #else
-  Call expect('device', 'offload', 'variant device of slot measure has kind offload, but a build without a device path has cpu variants only')
-  Call expect('library', 'vendor', 'variant library of slot measure has kind vendor, but a build without a device path has cpu variants only')
+  Call expect('stab_scheme', 'householder_qr/device', .true., 0, .false., 'offload', &
+       & 'variant householder_qr/device of slot stab_scheme has kind offload, but a build without a device path has cpu variants only')
+  Call expect('measure', 'library', .true., VK_VENDOR, .false., 'vendor', &
+       & 'variant library of slot measure has kind vendor, but a build without a device path has cpu variants only')
 #endif
   If (failed) Error stop 1
   Write(*,'(A)') 'PASS'
 
 contains
 
-  Subroutine expect(variant, kind, problem)
-    Character (len=*), intent(in) :: variant, kind, problem
-    Character (len=20) :: got_kind
-    Character (len=VLEN) :: got
-    Call Coverage_check_variant('measure', variant, got_kind, got)
-    If (got_kind == kind .and. got == problem) return
-    failed = .true.
-    Write(*,'(9A)') 'FAIL ', variant, ': kind "', trim(got_kind), '", problem "', trim(got), '", expected "', kind, '", "'//problem//'"'
+  Subroutine expect(slot, picked, on_device, vk, by_name, want_kind, want)
+    Character (len=*), intent(in) :: slot, picked, want_kind, want
+    Logical, intent(in) :: on_device, by_name
+    Integer, intent(in) :: vk
+    Call Coverage_picked(slot, picked, on_device, vk, by_name)
+    Call Coverage_running(slot, variant, kind, problem)
+    If (variant /= picked .or. kind /= want_kind .or. problem /= want) Call report(slot, picked)
   end Subroutine expect
+
+  Subroutine report(slot, what)
+    Character (len=*), intent(in) :: slot, what
+    failed = .true.
+    Write(*,'(9A)') 'FAIL ', slot, ' ', what, ': "', trim(variant), '" "', trim(kind), '" "'//trim(problem)//'"'
+  end Subroutine report
 
 end Program shell_trace_check

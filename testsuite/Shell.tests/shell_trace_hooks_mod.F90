@@ -30,25 +30,32 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
 !--------------------------------------------------------------------
-!> @brief Hooks of the traced main program (luisthremer/ALF#516): they turn the trace of the sweep shell on and plant a
-!> wrong variant.
+!> @brief Hooks of the traced main program (luisthremer/ALF#516): they plant a wrong variant and turn the trace of the
+!> sweep shell on.
 !>
 !> @details CMakeLists.txt inserts the two calls into a copy of Prog/main.F90, before and after QMC_init. The word after
 !> the program name selects a fault:
 !>  * planted-kind    slot measure gets a variant of kind vendor, which the acceleration file then chooses
-!>  * planted-picked  slot measure gets a device variant; the acceleration file chooses host, but the dispatcher is
+!>  * planted-picked  slot measure gets a second host variant; the acceleration file chooses host, but the dispatcher is
 !>                    pointed at the planted one behind the back of the registry
-!> The planted variant calls the host variant, so the run itself is right and only the trace can tell.
+!>  * planted-stab    the same for stab_scheme with a variant of kind vendor
+!> The planted variants call the host variants, so the run itself is right and only the trace can tell.
 !--------------------------------------------------------------------
 module shell_trace_hooks_mod
   Use shell_trace_mod, only: Shell_trace_open
   Use slot_measure_mod, only: Measure_add, Measure_pick, Measure_workspace
   Use measure_mod, only: Measure_eq_host, Measure_tau_host
+  Use stabilisation_mod, only: g_check_t, stab_begin_if, stab_step_if, Stab_variant_add, Stab_pick, Stab_begin, Stab_step
+  Use qmc_walker_mod, only: qmc_walker_t
   Use field_state_mod, only: field_view_t
+  Use comm_mod, only: comm_world_rank
   Use accel_config_mod, only: ACCEL_STABLE, VK_VENDOR
   Implicit none
   private
   public :: Hook_before_init, Hook_after_init
+
+  procedure(stab_begin_if), pointer :: real_begin => null()
+  procedure(stab_step_if), pointer :: real_step => null()
 
 contains
 
@@ -59,18 +66,43 @@ contains
   end Function fault
 
   Subroutine Hook_before_init()
-    Call Shell_trace_open('shell_trace.txt')
     Select case (fault())
     Case ('planted-kind')
        Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false., takes_group=.true., kind=VK_VENDOR)
     Case ('planted-picked')
-       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .true., takes_group=.true.)
+       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false., takes_group=.true.)
     End select
   end Subroutine Hook_before_init
 
   Subroutine Hook_after_init()
-    If (fault() == 'planted-picked') Call Measure_pick('planted')
+    Character (len=32) :: file
+    Select case (fault())
+    Case ('planted-picked')
+       Call Measure_pick('planted')
+    Case ('planted-stab')
+       real_begin => Stab_begin
+       real_step => Stab_step
+       Call Stab_variant_add('householder_qr', 'planted', planted_begin, planted_step, .false., kind=VK_VENDOR)
+       Call Stab_pick('householder_qr', 'planted')
+    End select
+    ! one file per process
+    file = 'shell_trace.txt'
+    If (comm_world_rank() > 0) Write(file,'(A,I0,A)') 'shell_trace_', comm_world_rank(), '.txt'
+    Call Shell_trace_open(trim(file))
   end Subroutine Hook_after_init
+
+  Subroutine planted_begin(walker, dir)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Integer, intent(in) :: dir
+    Call real_begin(walker, dir)
+  end Subroutine planted_begin
+
+  Subroutine planted_step(walker, nst, dir, chk)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Integer, intent(in) :: nst, dir
+    Type (g_check_t), intent(inout) :: chk(:)
+    Call real_step(walker, nst, dir, chk)
+  end Subroutine planted_step
 
   Subroutine planted_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Type(Measure_workspace), intent(inout) :: measure

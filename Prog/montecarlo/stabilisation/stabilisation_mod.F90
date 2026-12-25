@@ -59,6 +59,7 @@ module stabilisation_mod
   Use Operator_mod, only: Op_phase
   Use Control, only: Control_PrecisionG_vals, Control_PrecisionP
   Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str, VK_VENDOR
+  Use accel_coverage_mod, only: Coverage_picked
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
@@ -299,6 +300,7 @@ contains
     Stabilise_resident => var(k)%group_step
     Stab_resident_tau_reset => var(k)%tau_reset
     Stab_resident_tau_wrap => var(k)%tau_wrap
+    call Coverage_picked('stab_scheme', trim(s)//'/'//trim(var(k)%name), var(k)%on_device, var(k)%kind, present(variant))
   end subroutine Stab_pick
 
   !> @brief Recompute independent walkers concurrently, then check them in sweep order.
