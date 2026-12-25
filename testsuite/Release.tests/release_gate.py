@@ -73,9 +73,19 @@ P3SIGMA = math.erfc(3.0 / math.sqrt(2.0))                 # 0.0027: two-sided pr
 EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-control-beta", "exact-enum-vs-qmc",
                "exact-enum-control-U", "exact-fixed-config", "exact-fixed-config-control-field",
                "exact-fixed-config-control-ratio", "exact-global-move", "exact-global-move-control",
-               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias")
-# exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2)
-HOST_ONLY_EXACT = ("exact-mala-global",)
+               "exact-mala-sequential", "exact-mala-global-tau", "exact-mala-global", "exact-mala-control-bias",
+               "exact-fock-vs-enum", "exact-hmc-vs-exact", "exact-hmc-control-U", "exact-z2-matter-s0-gauge",
+               "exact-z2-matter-s0-matter", "exact-z2-matter-s0-control", "exact-bond-phonon-config",
+               "exact-bond-phonon-config-control-field", "exact-bond-phonon-config-control-product",
+               "exact-bond-phonon-sampling", "exact-bond-phonon-control-lambda")
+# exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2),
+# the test model Bond_Phonon has not been run there (Model.tests)
+HOST_ONLY_EXACT = ("exact-mala-global",) + tuple(n for n in EXACT_TESTS if n.startswith("exact-bond-phonon-"))
+# what the machine of a release label implies (CX20): the MACHINE words of configure.sh, its GPU= and the backend that the
+# binary writes into info
+IDENTITY = {"gnu-cpu": (("GNU",), "none", None), "intel-cpu": (("INTEL", "INTELLLVM", "INTELX"), "none", None),
+            "max1550": (("INTELLLVM", "INTELX", "SUPERMUCNG2", "PVC"), "intel", "ONEMKL"),
+            "a30": (("PGI", "HELMAGPU"), "nvidia", "CUDA")}
 # pipeline configurations (.github/workflows/tests.yml, tests-broad.yml) the machine gate cannot reproduce on our machines
 # (ticket #91; checked 2026-12-08): only GitHub builds them. The gate names them in every verdict.
 NOT_LOCAL = ("classic ifort (MACHINE Intel; CI images bookworm-intel-2024.2, bullseye-intel): oneAPI 2025.3 (melmac) and "
@@ -215,7 +225,9 @@ def binned(values, signs, k):
         big = [max(b, cj[i][i]) for i, b in enumerate(big)]
         j *= 2
     f = [math.sqrt(b / cov[i][i]) if cov[i][i] > 0 else 1.0 for i, b in enumerate(big)]
-    return mean, [[cov[i][j] * f[i] * f[j] for j in range(len(f))] for i in range(len(f))], len(vb)
+    # blocks of k bins can cancel exactly (bins 1, -1, 1, ...): the error then comes from the other block sizes alone
+    return mean, [[big[i] if i == j and cov[i][i] <= 0 else cov[i][j] * f[i] * f[j] for j in range(len(f))]
+                  for i in range(len(f))], len(vb)
 
 
 def _betacf(a, b, x):
@@ -296,7 +308,8 @@ def finite(x):
 def compare_means(a, b):
     """two measurements {names, mean, cov, nbins}: per quantity z, Hotelling T2 over the quantities with variance, its
     p-value (F-corrected for the estimated covariance), and the decision p >= P3SIGMA; a quantity with no variance in
-    either run must agree to 1e-10 relative"""
+    either run must agree to 1e-10 relative. T2 leaves out a quantity that depends linearly on the others. Its own z**2 is
+    never above the T2 of the others if its mean obeys the same relation, so it is held to the same limit (CX19)"""
     if a["names"] != b["names"]:
         return {"passed": False, "why": "different quantities %s / %s" % (a["names"], b["names"]), "p": 0.0, "z": []}
     if not all(finite(x) for m in (a, b) for x in list(m["mean"]) + [y for row in m["cov"] for y in row]):
@@ -328,6 +341,8 @@ def compare_means(a, b):
         t2 = sum(x * y for x, y in zip(ds, _solve(cs, ds)))
         if t2 < 0:
             return {"passed": False, "why": "covariance not positive (T2 %.3g)" % t2, "p": 0.0, "z": out}
+        for i in dropped:
+            t2 = max(t2, d[i] ** 2 / c[i][i])
         f = (nu - p_dim + 1.0) / (nu * p_dim) * t2
         p = 1.0 - f_cdf(f, p_dim, nu - p_dim + 1)
     if not (finite(t2) and finite(p)):
@@ -763,9 +778,35 @@ def variant_problems(label, ranks, facts):
 
 def config_misfit(label, config):
     """the variant words (MPI, STAB3, LOG) of a configure line that do not fit a release label: a variant label needs
-    its word, the other labels none of them; [] for a label the report does not require"""
+    its word, the other labels none of them; the compiler and GPU= that are not those of its machine (IDENTITY); [] for
+    a label the report does not require"""
     want, words = release_variant(label), (config or "").split()
-    return [] if want is None else [w for w in VARIANT.values() if (w in words) != (want == w)]
+    if want is None:
+        return []
+    why = [w for w in VARIANT.values() if (w in words) != (want == w)]
+    known = identity(label)
+    if known:
+        upper = [w.upper() for w in words]
+        gpu = ([w[4:].lower() for w in upper if w.startswith("GPU=")] or ["none"])[-1]
+        if not any(w in known[0] for w in upper):
+            why.append("MACHINE not " + " or ".join(known[0]))
+        if gpu != known[1]:
+            why.append("GPU=%s, not GPU=%s" % (gpu, known[1]))
+    return why
+
+
+def identity(label):
+    """the IDENTITY of a release label (its variant and model do not matter), None for another label"""
+    label = label.split("/")[0]
+    return next((v for k, v in IDENTITY.items() if label == k or label.startswith(k + "-")), None)
+
+
+def backend_misfit(label, line):
+    """[] or why the backend line of the DEVICE COVERAGE box is not that of the label's machine"""
+    known = identity(label)
+    if not known or not known[2] or re.match(r"Backend\s+%s\b" % known[2], line or ""):
+        return []
+    return ["backend '%s', not %s" % (line or "not recorded", known[2])]
 
 
 def build_of(exe):
@@ -878,13 +919,13 @@ def refused(r):
         if misfit:
             why.append("configure line %r does not fit the label (%s)" % (r.get("config"), ", ".join(misfit)))
     if r["check"] == "coverage":
-        why += build_problems(r.get("build"), (r["label"],), commit)
+        why += build_problems(r.get("build"), (r["label"],), commit) + backend_misfit(r["label"], r.get("backend"))
     if r["check"] == "stats":
         gl, gr, cr = r["label"].split("/")[0], r.get("gpu_run") or {}, r.get("cpu_run") or {}
         cl = cr.get("label") or ""
         cpu_builds = tuple(b for b in CPU_BUILDS if cl == b or cl.startswith(b + "-")) or CPU_BUILDS
         why += ["GPU side: " + w for w in build_problems(gr.get("build"), (gl,), commit) +
-                variant_problems(gl, gr.get("ranks"), gr)]
+                variant_problems(gl, gr.get("ranks"), gr) + backend_misfit(gl, gr.get("backend"))]
         why += ["CPU side: " + w for w in build_problems(cr.get("build"), cpu_builds, commit) +
                 variant_problems(cl, cr.get("ranks"), cr)]
     if r["check"] == "ed":   # the ED runs of a GPU may use its -mpi build
@@ -892,6 +933,7 @@ def refused(r):
         bl = (r.get("build") or {}).get("label")
         why += build_problems(r.get("build"), labels, commit)
         why += variant_problems(bl if bl in labels else r["label"], r.get("ranks"), r)
+        why += backend_misfit(r["label"], r.get("backend"))
     if r["check"] in ("coverage", "stats") and not r.get("device"):
         why.append("not a device run")
     return why
@@ -1403,7 +1445,7 @@ def part_remote(a):
 
 def part_coverage(a):
     commit = commit_of(a.src)
-    t0, bad, n, dev = time.time(), [], 0, True
+    t0, bad, n, dev, lines = time.time(), [], 0, True, set()
     for model in SUPPORTED:
         for ltau in (1, 0):
             d = os.path.join(a.work, "coverage-%s-%s-ltau%d" % (a.label, model, ltau))
@@ -1414,6 +1456,7 @@ def part_coverage(a):
             rc, info, _ = run_alf(a.exe, d, a.mpiexec, a.timeout)
             n += 1
             kind, line = backend(info)
+            lines.add(line)
             box = parse_box(info)
             hosts = [i for b in (box or {}).values() for s, i, _ in b if s == "HOST VARIANT"]
             m = re.search(r"Host variants: (\d+)", info)
@@ -1434,7 +1477,7 @@ def part_coverage(a):
                 bad.append("%s Ltau %d: %s" % (model, ltau, "; ".join(why)))
     return write_result(a, "coverage", a.label, commit, not bad, "%d runs (7 models x Ltau 1, 0, coverage_strict), %d with a "
                  "problem%s" % (n, len(bad), ": " + bad[0] if bad else ""), bad, time.time() - t0, device=dev,
-                 build=build_of(a.exe), mpiexec=a.mpiexec, ranks=ranks_of(a.mpiexec))
+                 backend="; ".join(sorted(lines)), build=build_of(a.exe), mpiexec=a.mpiexec, ranks=ranks_of(a.mpiexec))
 
 
 def part_measure(a):
@@ -1514,7 +1557,7 @@ def part_compare(a):
         summary += "; CPU side: host path (gpu_disable) of the same binary"
     go, co = g.get("options") or {}, c.get("options") or {}   # a measurement without options: recorded as None
     run = lambda x: {k: x.get(k) for k in ("label", "machine", "job", "mpiexec", "ranks", "info_ranks", "defines",
-                                           "build", "seeds_sha")}   # noqa: E731
+                                           "build", "backend", "seeds_sha")}   # noqa: E731
     opts = {"skip": go.get("skip"), "rebin": go.get("rebin"), "nbin": go.get("nbin"), "cpu_skip": co.get("skip"),
             "cpu_rebin": co.get("rebin"), "cpu_nbin": co.get("nbin")}
     return write_result(a, getattr(a, "check", "stats"), "%s/%s" % (g["label"], g["model"]), g["commit"], passed, summary,
@@ -1570,6 +1613,7 @@ def part_ed(a):
         done = {d: pool.submit(run_alf, a.exe, d, a.mpiexec, a.timeout) for r in runs.values() for _, d in r}
         done = {d: f.result() for d, f in done.items()}
     dev = all(device_run(info) for _, info, _ in done.values()) if done else False
+    line = "; ".join(sorted({backend(info)[1] for _, info, _ in done.values()}))
     # what the binary wrote into info, over the runs that finished (item 5); runs that disagree are recorded as such
     fs = [run_facts(info) for rc, info, _ in done.values() if rc == 0]
     facts = fs[0] if fs and all(f == fs[0] for f in fs) else {"info_ranks": "differ" if fs else None,
@@ -1620,7 +1664,7 @@ def part_ed(a):
         ran, "cpu" if cpu else "device", len(skipped), a.nbin_scale, " | ".join(
             l for l in lines if "sigma" in l or "rc" in l or "device" in l or "skipped" in l or "fit the label" in l)),
         lines,
-        time.time() - t0, ran=complete, device=dev and not cpu, skipped=skipped, scope="cpu" if cpu else "device",
+        time.time() - t0, ran=complete, device=dev and not cpu, backend=line, skipped=skipped, scope="cpu" if cpu else "device",
         options={"nbin_scale": a.nbin_scale, "only": a.only, "allow_host": a.allow_host,
                  "scope": "cpu" if cpu else "device"}, build=build, mpiexec=a.mpiexec, ranks=ranks, **facts)
 

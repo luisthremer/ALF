@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,14 @@ c = g.compare_means(a2, dict(a2))
 check("compare: dependent quantity dropped", c["passed"] and c["dof"] == 2, str(c["z"]))
 c = g.compare_means(a2, dict(a2, mean=[1.0, 0.5 + 5 * 0.0283, 1.0 + 10 * 0.0283]))
 check("compare: shift in a dependent pair fails", not c["passed"], "p=%g" % c["p"])
+# CX19: only the dropped quantity is wrong; bins that cancel in blocks of rebin have an error all the same
+one = {"names": ["n", "s"], "mean": [1.0, 2.0], "cov": [[1.0, 2.0], [2.0, 4.0]], "nbins": 40}
+c = g.compare_means(one, dict(one, mean=[1.0, 100.0]))
+check("compare: shift of the dropped quantity alone fails", not c["passed"] and c["dof"] == 1, str(c))
+check("compare: 1 sigma shift of the dropped quantity passes", g.compare_means(one, dict(one, mean=[1.0, 4.0]))["passed"])
+alternating = [[float((-1) ** i), 1.0 + i % 3] for i in range(40)]
+_, cov, _ = g.binned(alternating, [[1.0, 1.0]] * 40, 2)
+check("binned: alternating bins keep the error of the single bins", abs(cov[0][0] - 1.0 / 39) < 1e-12 and cov[0][1] == 0.0, str(cov))
 
 # NaN / Inf never pass the statistics check; a token that is not a number, or a wrong number of bins, makes a data file
 # unreadable (BadData): the gate must not read a NaN bin as 0.0 or drop it (review of PR 78, items 1 and 2)
@@ -254,9 +263,10 @@ def nominal(model):
 def built(label):
     """GATE_BUILD.json of the build part for a label (configure line with the variant's word)"""
     v = label.rsplit("-", 1)[-1] if "-" in label and not label.startswith(("gnu-cpu", "intel-cpu")) else ""
-    return {"label": label, "commit": "abc", "plant": None, "config": "PGI %s%s GPU=nvidia" % (
-        "MPI" if v == "mpi" else "noMPI", {"stab3": " STAB3", "log": " LOG"}.get(v, ""))
-        if not label.startswith(("gnu-cpu", "intel-cpu")) else "GNU noMPI"}
+    machine, gpu = ("PGI", " GPU=nvidia") if label.startswith("a30") else ("IntelLLVM", " GPU=intel")
+    return {"label": label, "commit": "abc", "plant": None, "config": "%s %s%s%s" % (
+        machine, "MPI" if v == "mpi" else "noMPI", {"stab3": " STAB3", "log": " LOG"}.get(v, ""), gpu)
+        if not label.startswith(("gnu-cpu", "intel-cpu")) else "GNU noMPI" if label.startswith("gnu") else "Intel noMPI"}
 
 
 def launched(label):
@@ -264,6 +274,7 @@ def launched(label):
     v = label.rsplit("-", 1)[-1]
     n = 2 if v == "mpi" else 1
     return {"label": label, "build": built(label), "ranks": n, "info_ranks": n,
+            "backend": {"a30": "Backend CUDA", "max": "Backend ONEMKL"}.get(label[:3], ""),
             "defines": {"stab3": ["STAB3"], "log": ["LOG"]}.get(v, [])}
 
 
@@ -280,6 +291,8 @@ def results():
             out[-1].update({k: v for k, v in launched(label).items() if k != "label"}, device=True)
         if kind in REG:
             out[-1]["options"] = dict(REG[kind])
+        if kind in ("build", "ctest"):
+            out[-1]["config"] = built(label)["config"]
         if kind == "ctest":
             out[-1].update(total=400, listed=400)
     for kind, plant in g.REQUIRED_PLANTS:
@@ -469,7 +482,15 @@ check("variant: machine gate label not checked against a label", safe(lambda: g.
 check("configure: fits label", safe(lambda: g.config_misfit("a30-mpi", "PGI MPI GPU=nvidia") == [] and
                                     g.config_misfit("a30", "PGI noMPI GPU=nvidia") == []))
 check("configure: noMPI line under the mpi label", safe(lambda: g.config_misfit("a30-mpi", "PGI noMPI GPU=nvidia") == ["MPI"]))
-check("configure: STAB3 line under the plain label", safe(lambda: g.config_misfit("a30", "PGI noMPI STAB3") == ["STAB3"]))
+check("configure: STAB3 line under the plain label", safe(lambda: g.config_misfit("a30", "PGI noMPI STAB3 GPU=nvidia") == ["STAB3"]))
+# the required exact tests are those that the CMake files register: a name that is not in the list would not be missed (CX20)
+exact_dirs = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", x, "CMakeLists.txt") for x in ("Exact.tests", "Model.tests")]
+registered = [n for f in exact_dirs for n in re.findall(r"add_test\(NAME\s+(exact-\S+)", open(f).read())]
+patterns = [re.sub(r"\$\{\w+\}", "[a-z0-9-]+", n) for n in registered]
+check("exact tests: every registered name is required", len(registered) > 15 and
+      not [p for p in patterns if not any(re.fullmatch(p, n) for n in g.EXACT_TESTS)], str(registered))
+check("exact tests: every required name is registered", not [
+    n for n in g.EXACT_TESTS if not n.startswith("exact-bond-phonon-config") and not any(re.fullmatch(p, n) for p in patterns)])
 check("plant nompi-binary is a stats plant", g.PLANTS.get("nompi-binary", ("",))[0] == "stats")
 
 # the report refuses a required result whose binary is not the claimed build or whose runs do not fit the label
@@ -490,7 +511,19 @@ for kind, label, change, what in (
         ("ed", "max1550", {"ranks": 8, "info_ranks": 1}, "ed with 8 launched, 1 in info"),
         ("ed", "a30", {"build": built("a30-mpi"), "ranks": 1}, "ed with the mpi build on one process"),
         ("coverage", "a30", {"build": None}, "coverage of a loose binary"),
-        ("build", "a30", {"config": "PGI MPI GPU=nvidia"}, "build: configure line does not fit")):
+        ("build", "a30", {"config": "PGI MPI GPU=nvidia"}, "build: configure line does not fit"),
+        # CX20: compiler, GPU= and backend of another machine
+        ("build", "a30", {"config": "IntelLLVM noMPI GPU=intel"}, "build of the a30 with ifx and GPU=intel"),
+        ("ctest", "max1550", {"config": "PGI noMPI GPU=nvidia"}, "ctest of the max1550 with nvfortran"),
+        ("build", "gnu-cpu", {"config": "GNU noMPI GPU=host"}, "CPU build with GPU=host"),
+        ("build", "intel-cpu", {"config": "GNU noMPI"}, "Intel build with gfortran"),
+        ("coverage", "a30", {"build": dict(built("a30"), config="IntelLLVM noMPI GPU=intel"), "backend": "Backend ONEMKL"},
+         "coverage of the a30 with ifx, GPU=intel, ONEMKL"),
+        ("coverage", "a30", {"backend": "Backend ONEMKL"}, "coverage of the a30 with backend ONEMKL"),
+        ("ed", "max1550", {"backend": "Backend CUDA"}, "ed of the max1550 with backend CUDA"),
+        ("ed", "max1550", {"backend": None}, "ed without a recorded backend"),
+        ("stats", "max1550/Hubbard", {"gpu_run": dict(launched("max1550"), backend="Backend CUDA")},
+         "stats of the max1550 with backend CUDA")):
     r = results()
     find(r, kind, label).update(change)
     ok, lines = g.decide(r)
