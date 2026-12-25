@@ -36,9 +36,12 @@
 !>
 !> @brief
 !> This File is a template for defining new models. 
-!> One can define a new model class by copying this file, replacing alle occurences
-!> of ##NAME## by the Hamiltonian name, populating the subroutines below as needed
-!> adding the Hamiltonian name to the file Prog/Hamiltonians.list.
+!> One can define a new model class by copying this file, replacing all occurrences
+!> of ##NAME## (also in the file name) by the Hamiltonian name, populating the subroutines below as needed
+!> and adding the Hamiltonian name to the file Prog/Hamiltonians.list.
+!> The input parameters are declared between the "PARAMETERS START" and "PARAMETERS END" lines, one namelist per
+!> block: add, change or remove parameters there, the code that reads them is generated.
+!> The test testsuite/Model.tests/template_builds.py builds a copy made this way.
 
 !> @details
 !> The public variables of this module are the following
@@ -150,7 +153,27 @@
         procedure, nopass :: model_identity
       end type ham_##NAME##
 
-      !#PARAMETERS START# VAR_##XYZ##
+      !#PARAMETERS START# VAR_lattice
+      Character (len=64) :: Model = '##NAME##'  ! Value not relevant
+      Character (len=64) :: Lattice_type = 'Square'
+      Integer            :: L1 = 6   ! Length in direction a_1
+      Integer            :: L2 = 6   ! Length in direction a_2
+      !#PARAMETERS END#
+
+      ! A line that starts with "!" names a variable of Hamiltonian_main: it is read, but not declared here.
+      !#PARAMETERS START# VAR_Model_Generic
+      !Integer              :: N_SUN        = 2        ! Number of colors
+      !Integer              :: N_FL         = 1        ! Number of flavors
+      real(Kind=Kind(0.d0)) :: Dtau         = 0.1d0    ! Thereby Ltrot=Beta/dtau
+      real(Kind=Kind(0.d0)) :: Beta         = 5.d0     ! Inverse temperature
+      logical               :: Checkerboard = .true.   ! Whether checkerboard decomposition is used
+      !logical              :: Symm         = .true.   ! Whether symmetrization takes place
+      !logical              :: Projector    = .false.  ! Whether the projective algorithm is used
+      real(Kind=Kind(0.d0)) :: Theta        = 10.d0    ! Projection parameter
+      !#PARAMETERS END#
+
+      !#PARAMETERS START# VAR_##NAME##
+      real(Kind=Kind(0.d0)) :: Ham_T        = 1.d0     ! Hopping parameter
       !#PARAMETERS END#
 
       Type (Lattice),       target :: Latt
@@ -192,6 +215,7 @@
 !           call read_parameters()
 ! 
 !           Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
+!           Thtrot = 0
 !           if (Projector) Thtrot = Ham_Trotter_slices(theta, dtau, "Theta")
 !           Ltrot = Ltrot+2*Thtrot
 ! 

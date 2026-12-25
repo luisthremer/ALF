@@ -72,7 +72,8 @@ def parse(filename):
             par = parse_line(line)
             par_name = par.pop('name')
             namelist[par_name] = par
-    return parameters
+    # A block without parameters has no namelist (Fortran does not allow an empty one)
+    return {name: namelist for name, namelist in parameters.items() if namelist}
 
 
 def parse_line(line):
