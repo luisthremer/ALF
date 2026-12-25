@@ -1084,6 +1084,8 @@ else()
     else()
       list(APPEND gpu_e2e_args --no-debug-cases) # not registered here (like the debug-only tests above), not "skipped" and passed
     endif()
+    # The scripts below read text bins and a text confout, so they are not registered in HDF5 builds (KNOWN_ISSUES CX23)
+    if(NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     add_test(NAME gpu-state-e2e COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_e2e.py ${gpu_e2e_args})
     set_tests_properties(gpu-state-e2e PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)   # 77: a case was skipped
     if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
@@ -1134,6 +1136,7 @@ else()
       add_test(NAME gpu-omp-threads COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gpu_threads.py ${PROG_DIR}/ALF.out
         ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
       set_tests_properties(gpu-omp-threads PROPERTIES TIMEOUT 900 PASS_REGULAR_EXPRESSION "PASS:")
+    endif()
     endif()
   endif()
   # CUDA backend of linalg_mod (GPU=nvidia, needs the GPU): device wrappers vs host (55) and the stream-order canary (56)
