@@ -21,9 +21,8 @@ Module restart_set_mod
   Use program_variant_mod, only: Tempering_folder, parallel_params_enabled
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
-  Use QMC_runtime_var, only: get_Langevin, get_HMC, get_sequential, get_Global_MALA_moves, get_N_HMC_sweeps, &
-       &                     get_N_Global_MALA_sweeps, get_NSweep, get_Ltau, get_LOBS_ST, get_LOBS_EN
-  Use Hamiltonian_main, only: Ltrot
+  Use QMC_runtime_var, only: get_NSweep, get_Langevin
+  Use measure_schedule_mod, only: Measure_per_sweep
   Use Random_Wrap, only: RNG_FORTRAN, RNG_PHILOX
   Use accel_config_mod, only: Accel_get_text
   Use restart_preflight_mod, only: Restart_refuse_unless_agreed, Restart_check_import_names
@@ -360,73 +359,17 @@ Contains
     generation = input_generation
   End Subroutine Set_start
 
-  ! Number of the slices first..last at which equal-time observables are measured.
-  Integer(int64) Function Measured(first, last)
-    Integer, intent(in) :: first, last
-    Measured = max(0, min(last,get_LOBS_EN()) - max(first,get_LOBS_ST()) + 1)
-  End Function Measured
-
-  !> @brief Equal-time measurements and time-displaced passes of one walker per sweep, from the settings alone.
-  !> @details One line per place that measures (Sweep_up/down, the forces pass, Tau_m/Tau_p), in the order of
-  !> the sweep in main. A schedule change that is not repeated here stops the next publication.
-  Subroutine Sweep_schedule(equal, tau)
-    Integer(int64), intent(out) :: equal, tau
-    Integer(int64) :: forces
-    Logical :: continuous
-
-    forces = Measured(1,Ltrot)
-    continuous = get_Langevin() .or. get_HMC()
-    equal = 0
-    tau = 0
-    If (get_Langevin()) then
-       If (get_Ltau()==1) then
-          Call Pass()
-       Else
-          equal = equal+forces
-       Endif
-    Endif
-    If (get_HMC()) then
-       ! Between the trajectories of a sweep, and after the last one unless the sequential sweep follows.
-       equal = equal+max(get_N_HMC_sweeps()-1,0)*forces
-       If (.not.get_sequential()) then
-          If (get_Ltau()==1) then
-             Call Pass()
-          Else
-             equal = equal+forces
-          Endif
-       Endif
-    Endif
-    If (get_Global_MALA_moves()) then
-       equal = equal+max(get_N_Global_MALA_sweeps()-1,0)*forces
-       If (.not.get_sequential()) then
-          If (get_Ltau()/=1 .or. .not.get_HMC()) equal = equal+forces
-          If (get_Ltau()==1) Call Pass()
-       Endif
-    Endif
-    If (get_sequential()) then
-       equal = equal+forces+Measured(0,Ltrot-1)
-       If (get_Ltau()==1) Call Pass()
-    Endif
-
-  Contains
-
-    ! A time-displaced pass; with continuous fields it also measures the equal-time observables.
-    Subroutine Pass()
-      tau = tau+1
-      If (continuous) equal = equal+forces
-    End Subroutine Pass
-
-  End Subroutine Sweep_schedule
-
   !> @brief Stop before anything is written if a counter is not what the schedule of this run gives after
   !> bins_done bins. Collective over the world.
+  !> @details The counters count the measurement calls that ran, the schedule (measure_schedule_mod) says how many should
+  !> have. A wrong schedule is not seen here; ctest 88-measure-schedule holds the literal counts.
   Subroutine Check_counters(walkers, bins_done)
     Type(qmc_walker_t), intent(in) :: walkers(:)
     Integer, intent(in) :: bins_done
     Integer(int64) :: per_equal, per_tau, sweeps, expected(4)
     Integer :: iw, wrong, n_wrong
 
-    Call Sweep_schedule(per_equal,per_tau)
+    Call Measure_per_sweep(per_equal,per_tau)
     sweeps = int(bins_done,int64)*get_NSweep()
     wrong = 0
     Do iw = 1, size(walkers)

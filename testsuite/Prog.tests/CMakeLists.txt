@@ -542,6 +542,15 @@ else()
   add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
   set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
 
+  # The measurement schedule against counts and slices worked out by hand (luisthremer/ALF#458)
+  add_executable(88-measure-schedule 88-measure-schedule.F90)
+  target_compile_options(88-measure-schedule PRIVATE ${FLAG_LIST})
+  target_include_directories(88-measure-schedule PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(88-measure-schedule ${prog_objects} ${LIB_LIST})
+  add_test(NAME 88-measure-schedule COMMAND 88-measure-schedule)
+  set_tests_properties(88-measure-schedule PROPERTIES PASS_REGULAR_EXPRESSION "PASS: measurement schedule")
+
   # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
   add_executable(77-spinmz-filename 77-spinmz-filename.F90)
   target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
