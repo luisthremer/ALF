@@ -58,6 +58,8 @@ module upgrade_mod
    public :: Upgrade2, Commit_slice
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
    public :: Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, Ratio_assemble
+   public :: Accept_pivoted, SMALL_PIVOT
+   Real (Kind=Kind(0.d0)), parameter :: SMALL_PIVOT = 1.d-6   ! below it the recursion loses more than about six digits
 
    contains
 
@@ -464,6 +466,7 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)) :: Z, alpha, beta
         Complex (Kind=Kind(0.D0)), Dimension(:, :), Allocatable :: Zarr, grarr
         Complex (Kind=Kind(0.D0)), Dimension(:), Allocatable :: sxv, syu
+        Real    (Kind=Kind(0.d0)) :: pivot   ! smallest denominator of the recursion
 
 
         op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
@@ -502,6 +505,7 @@ module upgrade_mod
              call la_zlaset('N', Ndim, op_dim_nf, beta, beta, x_v, size(x_v, 1))
              call la_zlaset('N', Ndim, op_dim_nf, beta, beta, y_v, size(y_v, 1))
              i = Op_V(n_op,nf)%P(1)
+             pivot = abs(1.d0 + v(i,1)*u(i,1))
              x_v(i, 1) = u(i, 1)/(1.d0 + v(i,1)*u(i,1) )
              call la_zcopy(Ndim, v(:, 1), 1, y_v(:, 1), 1)
              do k = 2,op_dim_nf
@@ -518,6 +522,7 @@ module upgrade_mod
                  do m = 1,k-1
                      Z = Z - syu(m)*sxv(m)
                  enddo
+                 pivot = min(pivot, abs(Z))
                  Z = 1.D0/Z
                  call la_zscal(Ndim, Z, x_v(:,k), 1)
                  Deallocate(syu, sxv)
@@ -530,6 +535,10 @@ module upgrade_mod
                  Allocate (zarr(op_dim_nf, op_dim_nf), grarr(NDim, op_dim_nf))
                  Zarr = x_v(Op_V(n_op,nf)%P(1:op_dim_nf), :)
                  grarr = gr(:, Op_V(n_op,nf)%P(1:op_dim_nf), nf)
+                 If (pivot < SMALL_PIVOT) then
+                    call Accept_pivoted(op_dim_nf, grarr(Op_V(n_op,nf)%P(1:op_dim_nf), :), work%std_Delta(1:op_dim_nf,nf_eff), Zarr)
+                    y_v(:, 1:op_dim_nf) = v(:, 1:op_dim_nf)
+                 Endif
                  beta  = 0.d0
                  alpha = 1.D0
                  CALL la_zgemm('N', 'N', NDim, op_dim_nf, op_dim_nf, alpha, grarr, Ndim, Zarr, op_dim_nf, beta, xp_v, Ndim)
@@ -547,6 +556,38 @@ module upgrade_mod
         nsigma%f(n_op,nt) = Hs_new
 
       end Subroutine Std_accept
+
+!--------------------------------------------------------------------
+!> @brief
+!> X = Delta M^{-1} with M = 1 + (1 - G(P,P)) Delta by elimination with pivoting (#269), for
+!> G' = G - G(:,P) X (1 - G)(P,:).
+!> @details
+!> The recursion of Std_accept and Accept_xtri divides by the leading pivots of M in turn. An accepted move has a finite
+!> det M, but one pivot can vanish, with NaN or lost digits in G'. Both routines take X from here if a pivot is below
+!> SMALL_PIVOT, else their numbers stay as they are.
+!--------------------------------------------------------------------
+      Subroutine Accept_pivoted(r, gb, Delta, X)
+        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+        Use linalg_mod, only: la_zgetrf, la_zgetrs
+        Implicit none
+        Integer, intent(in) :: r
+        Complex (Kind=Kind(0.d0)), intent(in) :: gb(r,r), Delta(r)
+        Complex (Kind=Kind(0.d0)), intent(out) :: X(r,r)
+        Complex (Kind=Kind(0.d0)) :: M(r,r)
+        Integer :: ipiv(r), info, i, k
+        X = cmplx(0.d0, 0.d0, kind(0.d0))
+        do k = 1, r
+           M(:,k) = - gb(:,k)*Delta(k)
+           M(k,k) = M(k,k) + 1.d0 + Delta(k)
+           X(k,k) = 1.d0
+        enddo
+        call la_zgetrf(r, r, M, r, ipiv, info)
+        if (info /= 0) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)   ! det M = 0 is never accepted
+        call la_zgetrs('N', r, r, M, r, ipiv, X, r, info)
+        do i = 1, r
+           X(i,:) = Delta(i)*X(i,:)
+        enddo
+      end Subroutine Accept_pivoted
 
 !--------------------------------------------------------------------
 !> @brief

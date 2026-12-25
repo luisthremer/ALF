@@ -169,7 +169,7 @@ module Lowrank_update_mod
    use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
         &                       LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, Local_gstore_host
    use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host, &
-        &                  Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host
+        &                  Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, Accept_pivoted, SMALL_PIVOT
    implicit none
    private
 
@@ -2094,6 +2094,7 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In)  :: gb(r,r), Delta(r)
       Complex (Kind=Kind(0.d0)), Intent(Out) :: X(r,r), Tri(r,r)
       Complex (Kind=Kind(0.d0)) :: Vp(r,r), syu(r), sxv(r), Z
+      Real    (Kind=Kind(0.d0)) :: pivot
       Integer :: n, m, k
       ! Vp(a,k) = v(P(a),k) = delta(a,k) - G(P(k),P(a))
       do k = 1, r
@@ -2103,6 +2104,7 @@ contains
          Vp(k,k) = 1.d0 - gb(k,k)
       enddo
       X = czero; Tri = czero
+      pivot = abs(1.d0 + Vp(1,1)*Delta(1))
       X(1,1) = Delta(1)/(1.d0 + Vp(1,1)*Delta(1))
       Tri(1,1) = cone
       do n = 2, r
@@ -2121,9 +2123,17 @@ contains
          do m = 1, n-1
             Z = Z - syu(m)*sxv(m)
          enddo
+         pivot = min(pivot, abs(Z))
          Z = 1.d0/Z                         ! as Upgrade2: reciprocal, then scale
          X(:,n) = X(:,n) * Z
       enddo
+      if (r > 1 .and. pivot < SMALL_PIVOT) then
+         call Accept_pivoted(r, gb, Delta, X)
+         Tri = czero
+         do n = 1, r
+            Tri(n,n) = cone
+         enddo
+      endif
    end subroutine Accept_xtri
 
 
