@@ -16,9 +16,12 @@
 !           reference of walker 2 (the comparison sees which walker is which).
 !   masks   the same with proposals according to S0 (three vertices of type 1), so that some walkers of a visit make
 !           no proposal, and with the sequential range 2..5 of 6 vertices.
-!   guard1, guard4  the last of four walkers has a Green function of size 1e45, so an accepted move has a ratio of about
-!           1e180 and its phase is lost (#526): Update_slice must stop, at width 1 and in a group of four whose other
-!           walkers are sound (ctest: PASS_REGULAR_EXPRESSION).
+!   guard1, guard4  the last of four walkers comes with a phase of modulus 0.1 and accepts a move, so its new phase has no
+!           unit modulus (#526): Update_slice must stop, at width 1 (after the three sound walkers) and in a group of
+!           four. Its Green function has size 1e10, so the ratio is about 1e40 and the move is accepted for every random
+!           number; no square of it overflows (builds that trap floating-point exceptions). Control: the same call with
+!           phases of modulus 1 passes. All lines go to stderr, as the message of the guard: the order of two streams is
+!           not defined (ctest: PASS_REGULAR_EXPRESSION).
 !   stop    a slot call with nw = 2 and a single view must stop in upgrade_mod (ctest: PASS_REGULAR_EXPRESSION).
 ! Model as 71-wrap-dense (4-site ring, N_FL = 2, complex hopping, four bond vertices and two on-site vertices, fields
 ! of type 2); the Green functions are well-conditioned test matrices, not Green functions of the fields: the test
@@ -563,20 +566,26 @@ contains
 
   Subroutine case_guard(width)
     Integer, intent(in) :: width
-    Integer :: v, first
+    Integer :: v, first, turn
     Type(field_view_t) :: view(NW)
     Type(update_plan_t) :: plan
-    Call prepare(NW, f0)
-    view = [(field_view_t(wk(v), streams(v), v, updates=work_group(v), report=reports(v)), v=1,NW)]
     Call Plan_make(plan, width, 5, 5, .false., .false.)     ! one vertex, on one site
-    Gg = G0
-    phg = ph0
-    Gg(:, :, :, NW) = 1.d45 * Gg(:, :, :, NW)
-    Do first = 1, NW, width
-       Call Update_slice(view(first:first+width-1), Gg(1, 1, 1, first), width, 1, -1, phg(first:first+width-1), plan)
-       If (first < NW .and. width == 1) Write(*,'(A,I0)') 'sound walker passed: ', first
+    Do turn = 1, 2
+       Call prepare(NW, f0)
+       view = [(field_view_t(wk(v), streams(v), v, updates=work_group(v), report=reports(v)), v=1,NW)]
+       Gg = G0
+       Gg(:, :, :, NW) = 1.d10 * Gg(:, :, :, NW)
+       phg = ph0
+       If (turn == 2) phg(NW) = 0.1d0 * ph0(NW)
+       Do first = 1, NW, width
+          Call Update_slice(view(first:first+width-1), Gg(1, 1, 1, first), width, 1, -1, phg(first:first+width-1), plan)
+          If (turn == 2) Write(error_unit,'(A,I0)') 'walkers passed: ', first+width-1
+       Enddo
+       If (turn == 2) exit
+       If (wk(NW)%f(5, 1) == f0(5, 1, NW)) Call fail('guard control: the last walker accepted nothing')
+       Write(error_unit,'(A)') 'control passed: phases of modulus 1'
     Enddo
-    Write(*,'(A,2ES12.3E3)') 'NOT STOPPED: guard, phase', phg(NW)
+    Write(error_unit,'(A,2ES12.3E3)') 'NOT STOPPED: guard, phase', phg(NW)
     error stop 1
   End Subroutine case_guard
 

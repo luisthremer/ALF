@@ -671,8 +671,10 @@ else()
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   set_tests_properties(walker-group-committed PROPERTIES PASS_REGULAR_EXPRESSION "no live rollback snapshot"
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
-  set_tests_properties(walker-group-guard1 PROPERTIES PASS_REGULAR_EXPRESSION "passed: 3.*issue #526" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
-  set_tests_properties(walker-group-guard4 PROPERTIES PASS_REGULAR_EXPRESSION "issue #526" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  set_tests_properties(walker-group-guard1 PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED;walkers passed: 4;FAIL"
+    PASS_REGULAR_EXPRESSION "control passed.*walkers passed: 3.*issue #526")
+  set_tests_properties(walker-group-guard4 PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED;walkers passed;FAIL"
+    PASS_REGULAR_EXPRESSION "control passed.*issue #526")
   set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 
