@@ -15,8 +15,7 @@ After every Green-function/weight evaluation the engine calls `ham%weight_recons
 `QMC_init`, initial walker set-up (Walker_alloc/init_stack/init_GR), bin/sweep/walker loops with every algorithm
 call, `QMC_finalize`. No `#if`: the calls that were guarded go through `qmc_hooks_mod`. Owns `walkers(:)`.
 USEs: QMC_runtime_var (getters), Hamiltonian_main (ham, Group_Comm), Fields_mod (Fields_out), Control, Global_mod,
-Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, slice_update_mod,
-slice_stabilise_mod, slice_measure_mod, tau_walk_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
+Langevin_HMC_mod, qmc_driver_mod, qmc_sweep_mod, qmc_walker_mod, qmc_init_mod, qmc_hooks_mod.
 
 ### init/qmc_init_mod.F90 — start and end of a run (ALF#9)
 - `QMC_init(walkers, NBin_eff)` starts MPI, checks the lock and selects the restart input.
@@ -93,7 +92,9 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
   worker a separate `Symm` matrix and selects each destination by logical ID. Wrap and local updates,
   legacy draws, replay, time-displaced measurements, pooling and output remain serial. The test
   `walkers-overlap` records actual host steps on distinct workers and checks a deliberately serial run.
-USEs: qmc_walker_mod, Wrapgr_mod(WRAPGRUP/WRAPGRDO), wrapur/wrapul, Tau_m/Tau_p, Hop_mod(Hop_mod_Symm), QMC_runtime_var.
+USEs: slice_update_mod, slice_stabilise_mod, slice_measure_mod, tau_walk_mod, qmc_walker_mod, measure_schedule_mod,
+Hamiltonian_main, Wrapgr_mod(Wrapgr_group_supported), accelerate_mod, accel_config_mod, slot_walker_sync_mod,
+device_memory_mod, device_path_mod, QMC_runtime_var; `Sweep_parallel_setup` also comm_mod, runtime_error_mod, omp_lib.
 
 ### qmc_driver_mod.F90 — tempering, global moves, continuous-field global updates, per walker group
 - `Tempering_step(group)`, `Global_step(group)`: per walker `Walker_to_host` → `Tempering_exchange` / `Global_Updates` →
@@ -396,7 +397,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 
 | Data | Owner / declaration | Written by | Read by |
 |---|---|---|---|
-| `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces, Measure_eq (reconstruction in place without Symm) | Measure_eq (via slice_measure_mod), Tau_m/Tau_p (as G00 input), calculate_Force |
+| `GR(Ndim,Ndim,N_FL)` | walker (qmc_walker:76) | Walker_init_GR, Recompute_GR_phase (CGR), WRAPGRUP/WRAPGRDO (Hop_mod, Op_Wrapup/do, Upgrade2), Wrapgr_PlaceGR, Global_Updates (622–630), Exchange_Step, Langevin_HMC_Forces/Reset_storage/Wrap_Forces, Measure_eq (reconstruction in place without Symm) | Measure_eq (via slice_measure_mod, Langevin_HMC_mod, tau_p_mod), Tau_m/Tau_p (as G00 input), calculate_Force |
 | `Test` | walker | Recompute_GR_phase, Langevin_HMC_Forces | Control_PrecisionG |
 | `updates%gr_st` | walker | WRAPGRUP/DO MALA and Wrapgr_Langevin_update | rejection restore |
 | `Phase`, `Phase_array` | walker (79–80) | Walker_init_GR, Recompute_GR_phase, Upgrade2 (Final+accept, upgrade:227), MALA paths in Wrapgr (188, 339, 720), Global_Updates, Langevin_HMC_* | ham%Obser/OBSERT, Upgrade2 weight, Control_PrecisionP |
@@ -407,7 +408,7 @@ Global_Updates, Langevin/HMC/MALA, Exchange_Step all assume and restore the "G o
 | `Op_T(N_ops,N_FL)` | Hamiltonian_main:207 | ham%Ham_set | Hop_mod_init (kinetic exponentials); engine only checks g_t size (qmc_setup:127) |
 | `WF_L/WF_R(N_FL)` (%P: Ndim×N_part) | Hamiltonian_main:208–209 | ham%Ham_set | Walker_alloc, Reset_udv, Global_mod, Langevin_HMC (projector only) |
 | `Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot, Projector, Symm, reconstruction_needed, Calc_Fl_map, Group_Comm` | Hamiltonian_main:210–221 (protected) | Ham_set / Setup_flavor_map / Set_Group_Comm | all |
-| Runtime parameters | `Module QMC_runtime_var` (QMC_runtime_var_mod.F90:32; private vars, `get_*`/`set_*`; namelists VAR_QMC 80, VAR_TEMP 77, VAR_HAM_NAME 89) | read: `read_and_broadcast_QMC_var_and_ham_name` (917); modified by `apply_CPU_MAX_policy` (322, NBin), `set_default_values_measuring_interval`, `set_default_global_tau_sampling` (353), setters in Setup_update_schemes (213–216), `apply_Langevin_overrides` (333), `check_MALA_variables`; frozen by `lock_QMC_runtime_settings` at end of `check_update_schemes_compatibility` (312); later `set_*` abort via `ensure_settings_unlocked` | main, slice_update_mod (all WRAPGR* args), qmc_driver, qmc_setup, qmc_walker (get_Ltau) |
+| Runtime parameters | `Module QMC_runtime_var` (QMC_runtime_var_mod.F90:32; private vars, `get_*`/`set_*`; namelists VAR_QMC 80, VAR_TEMP 77, VAR_HAM_NAME 89) | read: `read_and_broadcast_QMC_var_and_ham_name` (917); modified by `apply_CPU_MAX_policy` (322, NBin), `set_default_values_measuring_interval`, `set_default_global_tau_sampling` (353), setters in Setup_update_schemes (213–216), `apply_Langevin_overrides` (333), `check_MALA_variables`; frozen by `lock_QMC_runtime_settings` at end of `check_update_schemes_compatibility` (312); later `set_*` abort via `ensure_settings_unlocked` | main, qmc_sweep_mod (group plan, set-up), slice_update_mod (all WRAPGR* args), tau_walk_mod (get_Nwrap), qmc_driver, qmc_setup, qmc_walker (get_Ltau) |
 | Solver and tau scratch | `walker%cgr`, `walker%tau` | CGR, CGRP, TAU_M, Tau_p | current solve or pass |
 | Measurement scratch | `walker%measure` | Symm and reconstruction | model call before completion |
 | Group G, phases and borrowed views | leader's `batch` | Walker_gather and the selected slot | Walker_scatter |
