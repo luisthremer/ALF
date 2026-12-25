@@ -84,8 +84,8 @@ Module qmc_setup_mod
        & Restart_refuse_unless_agreed, Restart_check_import_folder
   Use fs_mod, only: Digest_start, Digest_add, Remove_path
   Use Random_Wrap, only: RNG_PHILOX
-  Use Langevin_HMC_mod, only: Langevin_history_select, Langevin_cache_layout
-  Use langevin_step_mod, only: Step_record_resolve, Step_record_import
+  Use Langevin_HMC_mod, only: Langevin_history_select, Langevin_step_select, Langevin_cache_layout
+  Use langevin_step_mod, only: Step_record_step, Step_record_given, Step_record_resolve, Step_record_import
   Use rng_selection_mod, only: rng_selection_t, Rng_declare_settings, Rng_requests_philox, Rng_startup, Rng_write_info
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
   Use measure_mod, only: Measure_declare_settings
@@ -237,13 +237,14 @@ Module qmc_setup_mod
     !> With several walkers per process, chain and n_chains select the seed
     !> line and the confin_ file of the chain (Chain_seed in Fields_mod).
     !--------------------------------------------------------------------
-    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input, algorithm)
+    Subroutine Setup_fields(nsigma, N_op, rng, chain, n_chains, input, algorithm, logical_id)
       Use Fields_mod, only: Fields
       Use Random_Wrap, only: legacy_rng_t
       Type(Fields), intent(inout) :: nsigma
       Type(legacy_rng_t), intent(inout) :: rng
       Integer, intent(in) :: N_op
-      Integer, intent(in), optional :: chain, n_chains
+      Integer, intent(in), optional :: chain, n_chains   ! seed line, counted over all parameter sets (Chain_seed)
+      Integer, intent(in), optional :: logical_id        ! number of the walker in its parameter set
       Type(field_input_t), intent(inout), optional, target :: input
       Integer, intent(in), optional :: algorithm   ! generator of the walker, native if absent
       Type(field_input_t), target :: local_input
@@ -255,7 +256,7 @@ Module qmc_setup_mod
 
       igroup = comm_world_rank()/comm_size(Group_Comm)
       id = comm_rank(Group_Comm)
-      If (present(chain)) id = chain
+      If (present(logical_id)) id = logical_id
       If (present(input)) then
          source => input
       else
@@ -286,10 +287,10 @@ Module qmc_setup_mod
               & //'but seeds is missing or unreadable: it got a fixed stream (parameter group ', igroup, ', walker ', id
       Endif
       if (allocated(Initial_field)) then
-         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
+         Call Fields_in(nsigma, Group_Comm,rng,Initial_field,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm,logical_id=id)
          deallocate(Initial_field)
       else
-         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm)
+         Call Fields_in(nsigma, Group_Comm,rng,chain=chain,n_chains=n_chains,input=source,algorithm=algorithm,logical_id=id)
       endif
     end Subroutine Setup_fields
 
@@ -310,8 +311,9 @@ Module qmc_setup_mod
       Logical :: continuation, binary
       Type(field_input_t) :: source(size(walkers))
       Integer :: iw, N_w, parameter_group, first_id, n_import, Seed_in, format_version, algorithm
-      Logical :: import, seeds_usable, has_record
-      Integer :: n_history, n_langevin
+      Logical :: import, seeds_usable, has_record, found
+      Integer :: n_history, n_langevin, first_seed, n_seeds, n_other
+      Logical :: equal_sets
       Logical :: mixed_langevin
       Real(Kind=Kind(0.d0)) :: step
       Character(256) :: fault, problem
@@ -336,12 +338,30 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
+      ! One line of the seeds file per walker of the whole run; the sets may have different numbers of walkers.
+      first_seed = comm_world_rank()*N_w
+      n_seeds = comm_world_size()*N_w
+      equal_sets = .true.
+      If (tempering_enabled) then
+         first_seed = 0
+         n_seeds = 0
+         Do i = 0, comm_world_size()-1
+            Call comm_allreduce_sum_i4(merge(N_w,0,comm_world_rank()==i), n_other, comm_world())
+            If (i<comm_world_rank()) first_seed = first_seed+n_other
+            n_seeds = n_seeds+n_other
+            equal_sets = equal_sets .and. n_other==N_w
+         Enddo
+      Endif
       ! Preflight: every check of this rank is collected, then all ranks decide together,
       ! before anything is seeded, drawn or written.
       from_set = present(inputs)
       problem = ''
+      If (.not.(equal_sets .or. parallel_params_enabled)) problem = 'tempering exchanges walkers with the same number: '// &
+           & 'N_walkers must be equal in all parameter sets'
       If (.not.from_set) then
-        Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=problem)
+        fault = ''
+        Call Validate_field_input(source(1), Group_Comm, parameter_group, first_id, skip_agreement=.false., problem=fault)
+        If (problem=='') problem = fault
         Do iw = 2, N_w
            Call Validate_field_input(source(iw), Group_Comm, parameter_group, first_id+iw-1, &
                 & skip_agreement=.true., first=source(1), problem=fault)
@@ -375,10 +395,10 @@ Module qmc_setup_mod
               & Field_input_present(source(1)), problem)
          ! The new streams come from seeds, as for any fresh start. Collective for one walker per rank.
          Do iw = 1, N_w
-            If (N_w==1) then
+            If (n_seeds==comm_world_size()) then
                Call Read_scratch_seed('seeds',Seed_in,seeds_usable)
             Else
-               Call Read_scratch_seed('seeds',Seed_in,seeds_usable,first_id+iw-1,comm_size(Group_Comm)*N_w)
+               Call Read_scratch_seed('seeds',Seed_in,seeds_usable,first_seed+iw-1,n_seeds)
             Endif
             If (problem=='' .and. .not.seeds_usable) problem = 'a configuration import needs a readable seeds file'
             seed_of(iw) = Seed_in
@@ -413,7 +433,7 @@ Module qmc_setup_mod
                exit
             Endif
             ! The last step weights the move that produced these fields, even on a new stabilisation grid.
-            If (get_Langevin() .and. iw==1) step = record%cache(length)
+            If (get_Langevin()) Call Step_record_given(first_id+iw-1, record%cache(length))
             cache = [Real(Kind=Kind(0.d0)) ::]
             If (length>0 .and. old_nwrap==get_Nwrap()) then
                cache = record%cache
@@ -468,19 +488,24 @@ Module qmc_setup_mod
       has_record = .false.
       If (problem=='' .and. get_Langevin()) then
          If (import) then
-            Call Step_record_import(parameter_group,first_id)
+            Do iw = 1, N_w
+               Call Step_record_import(parameter_group,first_id+iw-1)
+            Enddo
          Else If (from_set) then
             has_record = .true.
          Else
-            Call Step_record_resolve(parameter_group,first_id,Field_input_staged(source(1)),has_record,step,problem)
-            If (problem=='' .and. Field_input_staged(source(1)) .and. .not.has_record) then
+            has_record = .true.
+            Do iw = 1, N_w
+               Call Step_record_resolve(parameter_group,first_id+iw-1,Field_input_staged(source(iw)),found,step,problem)
+               has_record = has_record .and. found
+               If (problem/='' .or. .not.Field_input_staged(source(iw)) .or. found) cycle
                If (mixed_langevin) then
-                  Write(problem,'(3a,i0,a)') 'Missing ',Tempering_folder(parameter_group),'Langevin_step_',first_id, &
+                  Write(problem,'(3a,i0,a)') 'Missing ',Tempering_folder(parameter_group),'Langevin_step_',first_id+iw-1, &
                        & ' in mixed sets. Restore it or start new statistics with Restart_import_configuration=.true.'
                Else
                   Call Restart_check_step_history(problem)
                Endif
-            Endif
+            Enddo
          Endif
       Endif
       ! In an all-Langevin run every rank joins the read if any walker lacks a record.
@@ -488,11 +513,7 @@ Module qmc_setup_mod
       If (.not.import .and. .not.mixed_langevin .and. get_Langevin()) then
          Call comm_allreduce_sum_i4(merge(0,1,has_record), n_history, comm_world())
       Endif
-      If (has_record) then
-         Call Langevin_history_select(n_history>0, step, write_history=.not.mixed_langevin)
-      Else
-         Call Langevin_history_select(n_history>0, write_history=.not.mixed_langevin)
-      Endif
+      Call Langevin_history_select(n_history>0, write_history=.not.mixed_langevin)
       Call Restart_refuse_unless_agreed(problem)
       ! The collective selection also waits for every rank to finish validation.
       If (import) then
@@ -537,13 +558,11 @@ Module qmc_setup_mod
       Do iw = 1, N_w
          walkers(iw)%parameter_group = parameter_group
          walkers(iw)%logical_id = first_id+iw-1
-         If (N_w == 1) then
+         If (n_seeds == comm_world_size()) then
             Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, input=source(iw), algorithm=decision%algorithm)
          else
-            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, walkers(iw)%logical_id, comm_size(Group_Comm)*N_w, &
-                 & source(iw), algorithm=decision%algorithm)
-            ! Several walkers cannot resume a continuous-update cache (L4).
-            If (allocated(walkers(iw)%sigma%restart_cache)) deallocate(walkers(iw)%sigma%restart_cache)
+            Call Setup_fields(walkers(iw)%sigma, N_op, walkers(iw)%rng, first_seed+iw-1, n_seeds, &
+                 & source(iw), algorithm=decision%algorithm, logical_id=walkers(iw)%logical_id)
          endif
          ! A continuation restores the position of the stream.
          If (resume_set) then
@@ -727,8 +746,15 @@ Module qmc_setup_mod
     !> @details Mixed updates keep distinct integrators, adaptation and cache lifetimes.
     Subroutine Setup_continuous(walker)
       Type(qmc_walker_t), intent(inout) :: walker
+      Real (Kind=Kind(0.d0)) :: step
 
       If (get_Langevin() .or. get_HMC()) then
+         ! the step of this walker's own record goes before the history
+         If (Step_record_step(walker%logical_id, step)) then
+            Call Langevin_step_select(step)
+         Else
+            Call Langevin_step_select()
+         Endif
          Call walker%Langevin_HMC%make(walker%sigma, get_Langevin(), get_HMC(), .false., &
               & get_Delta_t_Langevin_HMC(), get_Max_Force(), get_Leapfrog_steps())
       Endif

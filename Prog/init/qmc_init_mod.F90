@@ -178,6 +178,8 @@ contains
        Do iw = 1, size(walkers)
           Call walkers(iw)%Langevin_HMC%clean()
           Call walkers(iw)%Metropolis_Langevin%clean()
+          ! the history file has one step per rank: that of its first walker (the records hold the step of every walker)
+          If (iw==1 .and. size(walkers)>1) Call Langevin_history_select(.false., write_history=.false.)
           Call Walker_dealloc(walkers(iw))
        Enddo
        deallocate(walkers)

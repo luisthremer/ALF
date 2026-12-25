@@ -62,7 +62,7 @@
         Logical, save :: history_wanted = .true., history_output = .true.
         Real (Kind=Kind(0.d0)), allocatable, save :: selected_step
 
-        Public :: Langevin_history_select, Langevin_cache_layout
+        Public :: Langevin_history_select, Langevin_step_select, Langevin_cache_layout
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
              &         Langevin_HMC_cache_pack, Langevin_declare_settings
         
@@ -134,19 +134,23 @@
 
 !--------------------------------------------------------------------
 !> @brief Select the world-wide history exchanges at setup and cleanup. Mixed parameter sets
-!> skip both. The step of this walker's record, if given, takes precedence over the history.
+!> skip both.
 !--------------------------------------------------------------------
-      Subroutine Langevin_history_select(read_history, step, write_history)
+      Subroutine Langevin_history_select(read_history, write_history)
         Logical, intent(in) :: read_history
-        Real (Kind=Kind(0.d0)), intent(in), optional :: step
         Logical, intent(in), optional :: write_history
 
         history_wanted = read_history
         history_output = .true.
         If (present(write_history)) history_output = write_history
+      End Subroutine Langevin_history_select
+
+!> @brief The step of the walker that is set up next, from its own record; without it the history or the parameter counts.
+      Subroutine Langevin_step_select(step)
+        Real (Kind=Kind(0.d0)), intent(in), optional :: step
         If (allocated(selected_step)) Deallocate(selected_step)
         If (present(step)) selected_step = step
-      End Subroutine Langevin_history_select
+      End Subroutine Langevin_step_select
 
 !--------------------------------------------------------------------
 !> @brief

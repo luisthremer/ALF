@@ -49,7 +49,7 @@ Module langevin_step_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
   Implicit none
   Private
-  Public :: Step_record_resolve, Step_record_import, Step_record_begin, Step_record_checkpoint
+  Public :: Step_record_step, Step_record_given, Step_record_resolve, Step_record_import, Step_record_begin, Step_record_checkpoint
 
   Character(*), parameter :: magic = 'ALF-Langevin-step 1'
 
@@ -58,11 +58,62 @@ Module langevin_step_mod
      Real(Kind=Kind(0.d0)) :: step = 0.d0
   End Type entry_t
 
-  Character(:), allocatable :: record, output
-  Type(entry_t) :: start, last
-  Logical :: write_start = .true.
+  !> The record of one walker of this process.
+  Type :: book_t
+     Integer :: walker = -1
+     Character(:), allocatable :: record, output
+     Type(entry_t) :: start, last
+     Logical :: write_start = .true.
+     Logical :: found = .false.              !< the record holds the step of the present input file
+     Real(Kind=Kind(0.d0)) :: step = 0.d0
+  End Type book_t
+
+  Type(book_t), allocatable, target :: books(:)
 
 Contains
+
+  !> @brief The book of a walker, a new one if it has none.
+  Function Book_of(walker) Result(book)
+    Integer, intent(in) :: walker
+    Type(book_t), pointer :: book
+    Type(book_t), allocatable :: more(:)
+    Integer :: i
+
+    If (.not.allocated(books)) Allocate(books(0))
+    Do i = 1, size(books)
+       If (books(i)%walker==walker) then
+          book => books(i)
+          return
+       Endif
+    Enddo
+    Allocate(more(size(books)+1))
+    more(:size(books)) = books
+    more(size(more))%walker = walker
+    Call move_alloc(more,books)
+    book => books(size(books))
+  End Function Book_of
+
+  !> @brief Whether the record of the walker holds its step, and that step.
+  Logical Function Step_record_step(walker, step)
+    Integer, intent(in) :: walker
+    Real(Kind=Kind(0.d0)), intent(out) :: step
+    Type(book_t), pointer :: book
+
+    book => Book_of(walker)
+    Step_record_step = book%found
+    step = book%step
+  End Function Step_record_step
+
+  !> @brief The step of the walker comes from the record of a checkpoint set.
+  Subroutine Step_record_given(walker, step)
+    Integer, intent(in) :: walker
+    Real(Kind=Kind(0.d0)), intent(in) :: step
+    Type(book_t), pointer :: book
+
+    book => Book_of(walker)
+    book%found = .true.
+    book%step = step
+  End Subroutine Step_record_given
 
   !> @brief Preflight of one walker: names its files and, for a continuation, looks up the step.
   !> @details found: the record holds the step of the present confin_<walker>. Without a record it is
@@ -78,13 +129,16 @@ Contains
     Character(16) :: digest
     Integer(int64) :: length
     Logical :: present, ok
+    Type(book_t), pointer :: book
 
+    book => Book_of(walker)
+    book%found = .false.
     found = .false.
     step = 0.d0
-    Call Name_files(parameter_group,walker,input)
-    start = entry_t()
-    last = entry_t()
-    write_start = .true.
+    Call Name_files(book,parameter_group,walker,input)
+    book%start = entry_t()
+    book%last = entry_t()
+    book%write_start = .true.
     If (problem/='') return
     If (continuation) then
        Call File_digest(input,digest,length,ok)
@@ -92,21 +146,25 @@ Contains
           problem = 'cannot read '//input
           return
        Endif
-       start%digest = digest
+       book%start%digest = digest
     Endif
-    Call Read_entries(record,saved,present,ok)
+    Call Read_entries(book%record,saved,present,ok)
     If (.not.present) return
     ! The entry of the last checkpoint stays valid for that file until the next one replaces it.
-    If (ok) last = saved(2)
+    If (ok) book%last = saved(2)
     If (.not.continuation) return
-    If (ok .and. saved(2)%digest==start%digest) then
+    If (ok .and. saved(2)%digest==book%start%digest) then
        step = saved(2)%step
        found = .true.
-    Else If (ok .and. saved(1)%digest==start%digest) then
+       book%found = .true.
+       book%step = step
+    Else If (ok .and. saved(1)%digest==book%start%digest) then
        step = saved(1)%step
        found = .true.
+       book%found = .true.
+       book%step = step
     Else
-       problem = record//' is damaged or does not belong to '//input//'. Before out_to_in.sh use the old confin ' &
+       problem = book%record//' is damaged or does not belong to '//input//'. Before out_to_in.sh use the old confin ' &
             & //'if available. After replacement only import into a clean run with Restart_import_configuration=.true.'
     Endif
   End Subroutine Step_record_resolve
@@ -116,46 +174,56 @@ Contains
   Subroutine Step_record_import(parameter_group, walker)
     Integer, intent(in) :: parameter_group, walker
     Character(:), allocatable :: input
+    Type(book_t), pointer :: book
 
-    Call Name_files(parameter_group,walker,input)
-    start = entry_t()
-    last = entry_t()
-    write_start = .false.
+    book => Book_of(walker)
+    book%found = .false.
+    Call Name_files(book,parameter_group,walker,input)
+    book%start = entry_t()
+    book%last = entry_t()
+    book%write_start = .false.
   End Subroutine Step_record_import
 
   !> @brief Before the first bin: record the step the run starts with beside the digest of its input.
-  Subroutine Step_record_begin(step)
+  Subroutine Step_record_begin(walker, step)
+    Integer, intent(in) :: walker
     Real(Kind=Kind(0.d0)), intent(in) :: step
+    Type(book_t), pointer :: book
 
-    start%step = step
-    If (write_start) Call Write_record()
+    book => Book_of(walker)
+    book%start%step = step
+    If (book%write_start) Call Write_record(book)
   End Subroutine Step_record_begin
 
   !> @brief After a checkpoint is in place: record its digest and the step that belongs to it.
-  Subroutine Step_record_checkpoint(step)
+  Subroutine Step_record_checkpoint(walker, step)
+    Integer, intent(in) :: walker
     Real(Kind=Kind(0.d0)), intent(in) :: step
     Integer(int64) :: length
     Logical :: ok
+    Type(book_t), pointer :: book
 
-    Call File_digest(output,last%digest,length,ok)
-    If (.not.ok) Call Stop_record('cannot read '//output)
-    last%step = step
-    Call Write_record()
+    book => Book_of(walker)
+    Call File_digest(book%output,book%last%digest,length,ok)
+    If (.not.ok) Call Stop_record('cannot read '//book%output)
+    book%last%step = step
+    Call Write_record(book)
   End Subroutine Step_record_checkpoint
 
-  Subroutine Name_files(parameter_group, walker, input)
+  Subroutine Name_files(book, parameter_group, walker, input)
     Integer, intent(in) :: parameter_group, walker
     Character(:), allocatable, intent(out) :: input
     Character(16) :: number
     Character(:), allocatable :: folder, suffix
     Logical :: found
+    Type(book_t), intent(inout) :: book
 
     Write(number,'(i0)') walker
     folder = Tempering_folder(parameter_group)
     suffix = ''
     If (hdf5_enabled) suffix = '.h5'
-    record = folder//'Langevin_step_'//trim(number)
-    output = folder//'confout_'//trim(number)//suffix
+    book%record = folder//'Langevin_step_'//trim(number)
+    book%output = folder//'confout_'//trim(number)//suffix
     ! An HDF5 build may still start from a plain text record.
     input = folder//'confin_'//trim(number)
     If (hdf5_enabled) then
@@ -211,17 +279,18 @@ Contains
     Enddo
   End Subroutine Read_entries
 
-  Subroutine Write_record()
+  Subroutine Write_record(book)
     Character(25) :: first_step, last_step
     Logical :: ok
+    Type(book_t), intent(in) :: book
 
-    Write(first_step,'(es25.17e3)') start%step
-    Write(last_step,'(es25.17e3)') last%step
+    Write(first_step,'(es25.17e3)') book%start%step
+    Write(last_step,'(es25.17e3)') book%last%step
     ! No fsync requirement: runs with plain checkpoints went through without it before; a restart set has its own.
-    Call Write_file(record//'.tmp', magic//new_line('a')//'start '//start%digest//' '//first_step//new_line('a') &
-         & //'checkpoint '//last%digest//' '//last_step//new_line('a')//'end'//new_line('a'), ok, sync_needed=.false.)
-    If (.not.ok) Call Stop_record('cannot write '//record//'.tmp')
-    If (.not.Rename_path(record//'.tmp',record)) Call Stop_record('cannot rename '//record//'.tmp to '//record)
+    Call Write_file(book%record//'.tmp', magic//new_line('a')//'start '//book%start%digest//' '//first_step//new_line('a') &
+         & //'checkpoint '//book%last%digest//' '//last_step//new_line('a')//'end'//new_line('a'), ok, sync_needed=.false.)
+    If (.not.ok) Call Stop_record('cannot write '//book%record//'.tmp')
+    If (.not.Rename_path(book%record//'.tmp',book%record)) Call Stop_record('cannot rename '//book%record//'.tmp to '//book%record)
   End Subroutine Write_record
 
   Subroutine Stop_record(message)

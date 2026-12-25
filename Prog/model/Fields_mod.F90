@@ -433,7 +433,7 @@
 !> Type Complex
 !> Initial field \endverbatim
 !--------------------------------------------------------------------
-      Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input,algorithm)
+      Subroutine Fields_in(this,Group_Comm,rng,Initial_field,chain,n_chains,input,algorithm,logical_id)
 
         Implicit none
         Type(field_input_t), Intent(inout), optional :: input
@@ -443,8 +443,9 @@
         Type(legacy_rng_t), intent(inout) :: rng
         Integer               , INTENT(IN   ) :: Group_Comm
         Complex (Kind=Kind(0.d0)), Dimension(:,:), Optional   :: Initial_field
-        ! Several walkers per process: chain index (file number confin_<chain>) and number of chains (Chain_seed)
-        Integer               , INTENT(IN   ), Optional :: chain, n_chains
+        ! Several walkers per process: the seed line (Chain_seed), counted over all parameter sets, and the number of the
+        ! walker in its set (file confin_<logical_id>)
+        Integer               , INTENT(IN   ), Optional :: chain, n_chains, logical_id
         Integer               , INTENT(IN   ), Optional :: algorithm   ! generator of a fresh stream
 
         ! LOCAL
@@ -460,7 +461,7 @@
         irank_g = comm_rank(Group_Comm)
         igroup = IRANK/comm_size(Group_Comm)
         ich = irank_g
-        If (present(chain)) ich = chain
+        If (present(logical_id)) ich = logical_id
         FILE_seeds = "seeds"
         If (present(input)) then
            If (allocated(input%words)) then

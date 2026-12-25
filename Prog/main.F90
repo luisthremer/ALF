@@ -158,9 +158,12 @@ Program Main
   Call Control_init(Group_Comm,walkers%report)
 
   ! Each Langevin walker keeps the step of its input and of its last checkpoint beside them (#373).
-  ! Continuous updates run with one walker per process.
   ! A restart set carries the step itself.
-  If (get_Langevin() .and. .not.Set_writes_v2()) Call Step_record_begin(walkers(1)%Langevin_HMC%get_Delta_t_running())
+  If (get_Langevin() .and. .not.Set_writes_v2()) then
+     Do iw = 1, size(walkers)
+        Call Step_record_begin(walkers(iw)%logical_id, walkers(iw)%Langevin_HMC%get_Delta_t_running())
+     Enddo
+  Endif
 
   bin_lost = .false.
   DO NBC = 1, get_NBin()
@@ -209,10 +212,10 @@ Program Main
      If (bin_lost) exit
 
      Call Set_plain_checkpoint(Group_Comm, writing=.true.)
-     ! Configurations for a restart (with the Langevin/HMC forces for a single walker, KNOWN_ISSUES L4)
+     ! Configurations for a restart (with the Langevin/HMC forces of each walker, KNOWN_ISSUES L4)
      Do iw = 1, size(walkers)
         Call Walker_assert_ready(walkers(iw))
-        If (size(walkers) == 1) Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
+        Call Langevin_HMC_cache_pack(walkers(iw)%Langevin_HMC, &
              &   walkers(iw)%Metropolis_Langevin, walkers(iw)%sigma%f, walkers(iw)%sigma%restart_cache, &
              &   .not. (get_sequential() .or. get_Global_moves() .or. get_Global_tau_moves() .or. get_Global_MALA_moves()), get_Ltau())
         If (.not.Set_writes_v2()) Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, &
@@ -221,7 +224,9 @@ Program Main
      If (Set_writes_v2()) then
         Call Set_publish_walkers(walkers, NBC)
      Else If (get_Langevin()) then
-        Call Step_record_checkpoint(walkers(1)%Langevin_HMC%get_Delta_t_running())
+        Do iw = 1, size(walkers)
+           Call Step_record_checkpoint(walkers(iw)%logical_id, walkers(iw)%Langevin_HMC%get_Delta_t_running())
+        Enddo
      Endif
 
      Call Set_plain_checkpoint(Group_Comm, writing=.false.)

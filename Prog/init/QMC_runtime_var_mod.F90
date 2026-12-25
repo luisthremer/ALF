@@ -404,29 +404,7 @@ Module QMC_runtime_var
                 write(error_unit,*) "Error: N_walkers must be >= 1, got ", N_walkers
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
-            ! Also called immediately after the broadcast. All parameter sets
-            ! must enter the same seed distribution and restart collectives.
-            if (tempering_enabled .and. N_walkers > 1) then
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds. (issue #466)"
-                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            endif
         end subroutine check_walker_count
-
-        !--------------------------------------------------------------------
-        !> @brief Limit Langevin, HMC and MALA runs to one walker per process.
-        !> @details Each walker owns its sampler caches. The continuous update
-        !> drivers still require N_walkers = 1.
-        !--------------------------------------------------------------------
-        subroutine check_walker_updates()
-            implicit none
-
-            if ( N_walkers <= 1 ) return
-            if ( Langevin .or. HMC .or. Global_MALA_moves .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates. (issue #465)"
-                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-            endif
-
-        end subroutine check_walker_updates
 
         ! Raise warnings for update schemes
         subroutine check_update_schemes_compatibility()
@@ -455,7 +433,6 @@ Module QMC_runtime_var
                 write(output_unit,*) "Global_moves are all .False. in the parameter file."
             endif
 
-            call check_walker_updates()
             call check_walker_count()
 
             call lock_QMC_runtime_settings()
@@ -614,7 +591,6 @@ Module QMC_runtime_var
             endif
 
             ! Refuse before force setup, without locking the settings needed for overrides.
-            call check_walker_updates()
 
         end subroutine check_Langevin_HMC_variables
 

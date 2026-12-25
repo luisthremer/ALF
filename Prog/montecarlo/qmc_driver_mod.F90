@@ -42,9 +42,8 @@ Module qmc_driver_mod
   !>
   !> @details
   !> Each step passes the owner directly to its update and checks for
-  !> unfinished work before the next step. Tempering and the
-  !> continuous-field updates run with N_walkers = 1 only (QMC_runtime_var),
-  !> so their group is a group of one.
+  !> unfinished work before the next step. In an exchange a walker meets
+  !> the one with its own number in the neighbouring parameter set.
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t
