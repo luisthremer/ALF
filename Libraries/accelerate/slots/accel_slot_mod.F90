@@ -48,6 +48,7 @@
 !--------------------------------------------------------------------
 module accel_slot_mod
   use accel_config_mod, only: Accel_declare_variant
+  use accel_coverage_mod, only: Coverage_picked
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use iso_fortran_env, only: error_unit
   implicit none
@@ -182,6 +183,7 @@ contains
     do i = 1, this%n
        if (this%name(i) == name) then
           this%chosen = i
+          call Coverage_picked(slot, trim(name), this%on_device(i), this%kind(i), .false.)
           return
        endif
     enddo

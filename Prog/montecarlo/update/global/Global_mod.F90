@@ -52,6 +52,7 @@ Module Global_mod
       Use Operator_mod, only: Op_phase
       Use Control, only: Control_upgrade_Glob, Control_PrecisionP_Glob
       Use files_mod, only: str_to_upper
+      Use accel_coverage_mod, only: Coverage_untraced
       Use Fields_mod, only: Fields
       Use walker_report_mod, only: walker_report_t
       Use Random_Wrap, only: legacy_rng_t
@@ -142,6 +143,7 @@ Module Global_mod
 
 
 
+        Call Coverage_untraced('global_moves', 465)
         n1 = size(nsigma%f,1)
         n2 = size(nsigma%f,2)
         NSTM = Size(udvst, 1)

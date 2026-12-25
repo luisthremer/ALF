@@ -55,6 +55,7 @@
 module slot_measure_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use accel_coverage_mod, only: coverage_watched, Coverage_call
   use field_state_mod, only: field_view_t
   implicit none
   private
@@ -269,6 +270,7 @@ contains
     do iw = 1, min(nw, size(lanes))
        if (associated(lanes(iw)%report)) lanes(iw)%report%equal_count = lanes(iw)%report%equal_count+1
     end do
+    if (coverage_watched) call Coverage_call('measure', ntau, nw, size(lanes), lanes%logical_id)
     call chosen_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
   end subroutine Measure_eq
 
@@ -290,6 +292,7 @@ contains
        if (nt==0) lanes(iw)%report%tau_count = lanes(iw)%report%tau_count+1
        if (with_eq) lanes(iw)%report%equal_count = lanes(iw)%report%equal_count+1
     end do
+    if (coverage_watched) call Coverage_call('measure', t, nw, size(lanes), lanes%logical_id)
     call chosen_tau(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
   end subroutine Measure_tau
 

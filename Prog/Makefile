@@ -44,7 +44,7 @@ SRCS += weight_phase_mod.F90 stack_rebuild_mod.F90
 SRCS += qmc_group_mod.F90
 #
 #
-# reserved for shell_trace_mod.F90
+SRCS += shell_trace_mod.F90
 #
 #
 ifneq ($(strip $(ALF_GPU)),)
