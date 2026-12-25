@@ -60,9 +60,10 @@ def execute(exe, directory, workers, schedule, limit=4):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
-def check_production(exe, start, replay):
-    """Match the pooled files and checkpoints of the actual bin loop. Also replay when supported."""
-    edits = dict(COMMON, Mz=True, Ltau=1, N_walkers=4, ham_h0=.25)
+def check_production(exe, start, replay, propose_s0=False):
+    """Match the pooled files and checkpoints of the actual bin loop. Also replay when supported.
+    With propose_s0 some proposals are dropped before the decision, so fewer decisions are recorded."""
+    edits = dict(COMMON, Mz=True, Ltau=1, N_walkers=4, ham_h0=.25, Propose_S0=propose_s0)
     if replay:
         edits["Debug_file"] = "debug"
     text, missing = make_text((start / "parameters").read_text(), edits)
@@ -89,10 +90,10 @@ def check_production(exe, start, replay):
         if replay:
             from replay_contract import gate
             weights, events = gate.check_events(serial, parallel)
-            require(len(events) == 5120, "missing replay decisions")
+            require(1000 < len(events) < 5120 if propose_s0 else len(events) == 5120, "wrong number of replay decisions")
             require(all(forced == natural and w == actual
                         for w, (_, forced, natural, actual) in zip(weights, events)), "replay divergence")
-        print(f"Production: {len(files)} output files matched, replay={replay}")
+        print(f"Production: {len(files)} output files matched, replay={replay}, Propose_S0={propose_s0}")
 
 
 def enable(text, experimental=True):
@@ -166,6 +167,7 @@ def main():
         return result[0], decisions, witness(steps, tuple(raw), width)
 
     check_production(args.production, start, args.replay)
+    check_production(args.production, start, args.replay, propose_s0=True)
     seeds = SEEDS_BY_ID
     mz, tau, symm = False, 0, True
     run(2, seeds, experimental=False, refusal="walker_parallel is experimental")
