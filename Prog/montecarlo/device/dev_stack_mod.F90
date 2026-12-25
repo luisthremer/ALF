@@ -225,7 +225,7 @@ Contains
     Do w = 1, nw
        If (bad(w) > 0.d0) Call Dev_error('a scale of the stack is zero or not finite')
     Enddo
-    Call copy_scales(mmax*nw, norm, L)
+    Call Ker_copy_real(mmax*nw, norm, L)
     ! Q = 1 - V S^-1 V^H
     Call Dev_stage(dd, AT_QR)
     Call Ker_reflectors(n, nw, A, tau, B)
@@ -238,18 +238,6 @@ Contains
     dd%launches = dd%launches+10
   End Subroutine decompose
 
-  Subroutine copy_scales(n, a, b)
-    Integer, intent(in) :: n
-    Real (dp), intent(in) :: a(n)
-    Real (dp), intent(inout) :: b(n)
-#include "omp_capabilities.inc"
-    Integer :: i
-    !$omp target teams distribute parallel do map(OMP_DEV_ALLOC: a,b) OMP_TARGET_TL
-    Do i = 1, n
-       b(i) = a(i)
-    Enddo
-  End Subroutine copy_scales
-
   !> The working state of one side on another one.
   Subroutine Dev_copy_side(d, w0, nw, from, to)
     Type (dev_group_t), intent(inout) :: d
@@ -257,7 +245,7 @@ Contains
     Integer :: fe
     Do fe = 1, d%nfe
        Call Ker_copy(d%n*d%m*nw, d%U(1,1,w0,fe,from), d%U(1,1,w0,fe,to))
-       Call copy_scales(d%m*nw, d%L(1,w0,fe,from), d%L(1,w0,fe,to))
+       Call Ker_copy_real(d%m*nw, d%L(1,w0,fe,from), d%L(1,w0,fe,to))
        Call Ker_copy(nw, d%det(w0,fe,from), d%det(w0,fe,to))
        If (.not. model%projector) Call Ker_copy(d%n*d%n*nw, d%V(1,1,w0,fe,from), d%V(1,1,w0,fe,to))
     Enddo
@@ -272,8 +260,8 @@ Contains
     Do fe = 1, d%nfe
        Call Ker_copy(d%n*d%m*nw, d%SU(1,1,w0,fe,nst), d%U(1,1,w0,fe,other))
        Call Ker_copy(d%n*d%m*nw, d%U(1,1,w0,fe,side), d%SU(1,1,w0,fe,nst))
-       Call copy_scales(d%m*nw, d%SL(1,w0,fe,nst), d%L(1,w0,fe,other))
-       Call copy_scales(d%m*nw, d%L(1,w0,fe,side), d%SL(1,w0,fe,nst))
+       Call Ker_copy_real(d%m*nw, d%SL(1,w0,fe,nst), d%L(1,w0,fe,other))
+       Call Ker_copy_real(d%m*nw, d%L(1,w0,fe,side), d%SL(1,w0,fe,nst))
        Call Ker_copy(nw, d%Sdet(w0,fe,nst), d%det(w0,fe,other))
        Call Ker_copy(nw, d%det(w0,fe,side), d%Sdet(w0,fe,nst))
        If (model%projector) cycle
@@ -297,7 +285,7 @@ Contains
        If (nst == 0) exit
        Do fe = 1, d%nfe
           Call Ker_copy(d%n*d%m*nw, d%U(1,1,w0,fe,SL), d%SU(1,1,w0,fe,nst))
-          Call copy_scales(d%m*nw, d%L(1,w0,fe,SL), d%SL(1,w0,fe,nst))
+          Call Ker_copy_real(d%m*nw, d%L(1,w0,fe,SL), d%SL(1,w0,fe,nst))
           Call Ker_copy(nw, d%det(w0,fe,SL), d%Sdet(w0,fe,nst))
           If (.not. model%projector) Call Ker_copy(d%n*d%n*nw, d%V(1,1,w0,fe,SL), d%SV(1,1,w0,fe,nst))
        Enddo

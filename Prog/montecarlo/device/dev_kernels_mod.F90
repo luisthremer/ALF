@@ -47,7 +47,7 @@ Module dev_kernels_mod
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_reflectors, Ker_reflector_solve_init, Ker_q_finish, Ker_det_u
   Public :: Ker_core, Ker_lu_det, Ker_scale_core, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
-  Public :: Ker_copy_flavours, Ker_shift_diagonal
+  Public :: Ker_copy_flavours, Ker_shift_diagonal, Ker_site_factors, Ker_copy_out, Ker_copy_real
   Integer, parameter :: dp = kind(0.d0)
   Integer, parameter, public :: NP_SMALL = 8      !< largest factor that a private array holds; larger ones use a scratch matrix
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
@@ -926,6 +926,58 @@ Contains
        Enddo
     Enddo
   End Subroutine Ker_force
+
+  !> d(i,w) = the factor e^(phi g E) of site i from diagonal vertices n1..n2 that share no site; 1 elsewhere. adjoint: conjugate.
+  Subroutine Ker_site_factors(adjoint, n, nw, nop, n1, n2, np, ps, es, g, ns, sites, ne, eval, phi, d)
+    Logical, intent(in) :: adjoint
+    Integer, intent(in) :: n, nw, nop, n1, n2, np(nop), ps(nop), es(nop), ns, sites(ns), ne
+    Complex (dp), intent(in) :: g(nop), phi(nop,nw)
+    Real (dp), intent(in) :: eval(ne)
+    Complex (dp), intent(inout) :: d(n,nw)
+    Complex (dp) :: z
+    Integer :: w, i, k, a
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: d) OMP_TARGET_TL
+    Do w = 1, nw
+       Do i = 1, n
+          d(i,w) = one
+       Enddo
+    Enddo
+    !$omp target teams distribute parallel do collapse(2) private(a,z) map(OMP_DEV_ALLOC: np,ps,es,g,sites,eval,phi,d) OMP_TARGET_TL
+    Do w = 1, nw
+       Do k = n1, n2
+          Do a = 1, np(k)
+             z = exp(phi(k,w)*g(k)*eval(es(k)+a))
+             If (adjoint) z = conjg(z)
+             d(sites(ps(k)+a),w) = z
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_site_factors
+
+  Subroutine Ker_copy_out(n, nc, nw, sa, Y, A)
+    Integer, intent(in) :: n, nc, nw, sa
+    Complex (dp), intent(in) :: Y(n*nc,nw)
+    Complex (dp), intent(inout) :: A(n*nc,1+(nw-1)*sa)
+    Integer :: i, w
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: Y,A) OMP_TARGET_TL
+    Do w = 1, nw
+       Do i = 1, n*nc
+          A(i,1+(w-1)*sa) = Y(i,w)
+       Enddo
+    Enddo
+  End Subroutine Ker_copy_out
+
+  Subroutine Ker_copy_real(n, a, b)
+    Integer, intent(in) :: n
+    Real (dp), intent(in) :: a(n)
+    Real (dp), intent(inout) :: b(n)
+#include "omp_capabilities.inc"
+    Integer :: i
+    !$omp target teams distribute parallel do map(OMP_DEV_ALLOC: a,b) OMP_TARGET_TL
+    Do i = 1, n
+       b(i) = a(i)
+    Enddo
+  End Subroutine Ker_copy_real
 
 End Module dev_kernels_mod
 #endif

@@ -158,11 +158,25 @@ Contains
   !> Tables to their final size.
   Subroutine Hop_plan_end(p)
     Type (hop_plan_t), intent(inout) :: p
-    p%tile = p%tile(:,:max(p%ntile,1))
-    p%blk = p%blk(:,:max(p%nblk,1))
-    p%site = p%site(:max(p%nsite,1))
-    p%rm = p%rm(:max(p%nrm,1))
-    p%cm = p%cm(:max(p%ncm,1))
+    ! the shorter copies by hand: nvfortran 26.11 loses the data in a = a(:,:n) with a new size
+    Integer, allocatable :: i2(:,:), i1(:)
+    Real (dp), allocatable :: r1(:)
+    Complex (dp), allocatable :: c1(:)
+    Allocate (i2(3,max(p%ntile,1)))
+    i2 = p%tile(:,:size(i2,2))
+    Call move_alloc(i2, p%tile)
+    Allocate (i2(3,max(p%nblk,1)))
+    i2 = p%blk(:,:size(i2,2))
+    Call move_alloc(i2, p%blk)
+    Allocate (i1(max(p%nsite,1)))
+    i1 = p%site(:size(i1))
+    Call move_alloc(i1, p%site)
+    Allocate (r1(max(p%nrm,1)))
+    r1 = p%rm(:size(r1))
+    Call move_alloc(r1, p%rm)
+    Allocate (c1(max(p%ncm,1)))
+    c1 = p%cm(:size(c1))
+    Call move_alloc(c1, p%cm)
   End Subroutine Hop_plan_end
 
   !> Passes of flavour 1 for the info file: largest block of every pass, r = real.

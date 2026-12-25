@@ -15,7 +15,8 @@
                    large part out of each side when G is large, while G M TA G would lose digits with the square of G. T0 and not the
                    recursion for T is used: an accepted ratio near zero makes T large for some visits.
    Names the including file declares: T T0 DT TA TB M_(smax,smax,nfe,nw), X Y(smax,q,nfe,nw), kb km px(smax,nfe,nw), r(nr,nw), tp(*),
-   the macro TILE_DM(x) = element x of the matrices D; s, m, o (offset of p in tp), od (offset of D), z, C(q,q), K(q,q), loop indices.
+   the macros TILE_DM(x) = element x of the matrices D, TILE_S and TILE_M = s and m as array elements (ifx 2025.3 takes a wrong
+   trip count for a collapsed parallel loop inside a team whose bound is a private scalar); s, m, o (offset of p in tp), od (offset of D), z, C(q,q), K(q,q), loop indices.
 #endif
 #if defined(TILE_BEGIN)
           r(f,w) = 0
@@ -141,8 +142,8 @@
 #ifdef TILE_DEVICE
              !$omp parallel do collapse(2)
 #endif
-             Do j = 1, s
-                Do i = 1, s
+             Do j = 1, TILE_S
+                Do i = 1, TILE_S
                    T(i,j,f,w) = T(i,j,f,w)-X(i,1,f,w)*Y(j,1,f,w)
                 Enddo
              Enddo
@@ -150,8 +151,8 @@
 #ifdef TILE_DEVICE
              !$omp parallel do collapse(2) private(c1,l)
 #endif
-             Do j = 1, m
-                Do i = 1, s
+             Do j = 1, TILE_M
+                Do i = 1, TILE_S
                    c1 = zero
                    Do l = 1, m
                       c1 = c1+T(i,tp(o+l),f,w)*C(l,j)
@@ -164,8 +165,8 @@
 #ifdef TILE_DEVICE
              !$omp parallel do collapse(2) private(c1,l)
 #endif
-             Do j = 1, s
-                Do i = 1, s
+             Do j = 1, TILE_S
+                Do i = 1, TILE_S
                    c1 = zero
                    Do l = 1, m
                       c1 = c1+X(i,l,f,w)*Y(j,l,f,w)
@@ -181,8 +182,8 @@
 #ifdef TILE_DEVICE
           !$omp parallel do collapse(2) private(l,c1)
 #endif
-          Do j = 1, n_
-             Do i = 1, n_
+          Do j = 1, r(f,w)
+             Do i = 1, r(f,w)
                 c1 = zero
                 If (i == j) c1 = one
                 TB(i,j,f,w) = c1
@@ -213,8 +214,8 @@
 #ifdef TILE_DEVICE
              !$omp parallel do collapse(2) private(c1)
 #endif
-             Do j = l+1, 2*n_
-                Do i = l+1, n_
+             Do j = l+1, 2*r(f,w)
+                Do i = l+1, r(f,w)
                    c1 = TA(kb(i,f,w),l,f,w)*c0
                    If (j <= n_) then
                       TA(kb(i,f,w),j,f,w) = TA(kb(i,f,w),j,f,w)-c1*TA(e,j,f,w)
@@ -239,8 +240,8 @@
 #ifdef TILE_DEVICE
           !$omp parallel do collapse(2)
 #endif
-          Do j = 1, n_
-             Do i = 1, n_
+          Do j = 1, r(f,w)
+             Do i = 1, r(f,w)
                 TA(i,j,f,w) = TB(kb(i,f,w),j,f,w)
              Enddo
           Enddo

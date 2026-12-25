@@ -104,6 +104,10 @@ Contains
     nv = (n2-n1)/step+1
 #define TILE_DEVICE
 #define TILE_DM(x) dm(x,f)
+#undef TILE_S
+#undef TILE_M
+#define TILE_S ns(f)
+#define TILE_M np(v,f)
     !$omp target teams distribute private(z,c0,c1,C,K,CF,x0,fr,fi,rt_re,rt_im,weight,v,vis,f,nf,m,s,o,od,i,j,l,e,n_,accept,ok) &
     !$omp& map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,T0,DT,X,Y,kb,km,px,r,TA,TB,M_,out) OMP_TARGET_TL
     Do w = 1, nw
@@ -189,7 +193,11 @@ Contains
     Enddo
 #undef TILE_DEVICE
 #undef TILE_DM
+#undef TILE_S
+#undef TILE_M
 #define TILE_DM(x) dm(x)
+#define TILE_S s
+#define TILE_M m
   End Subroutine Ker_tile_chain
 
   ! ---- the same algebra on the host, for one walker w -----------------------------------------------------------------------

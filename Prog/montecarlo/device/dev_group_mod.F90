@@ -48,7 +48,8 @@ Module dev_group_mod
   Use field_state_mod, only: field_view_t
   Use Fields_mod, only: Fields
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices
+  Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, &
+       &                     Ker_site_factors, Ker_copy_out     ! no kernel in this module: nvfortran loses the device symbols of a module with internal procedures
   Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
   Implicit none
   Private
@@ -629,11 +630,9 @@ Contains
       Integer, intent(in) :: k, m0, sx, sy
       Logical, intent(in) :: left, scaled
       Complex (dp), intent(inout) :: X(*), Z(*)
-      Associate (h => model%hops)
-      Call Ker_lines(left, h%pass(k)%is_real, scaled, merge(model%n,nc,left), merge(nc,model%n,left), model%n, nc, nw, sx, sy, &
-           & h%pass(k)%t1, h%pass(k)%nt, size(h%tile,2), h%tile, size(h%blk,2), h%blk, size(h%site), h%site, m0, size(h%rm), h%rm, &
-           & size(h%cm), h%cm, d%dv, X, Z)
-      End Associate
+      Call Ker_lines(left, model%hops%pass(k)%is_real, scaled, merge(model%n,nc,left), merge(nc,model%n,left), model%n, nc, nw, sx, sy, &
+           & model%hops%pass(k)%t1, model%hops%pass(k)%nt, size(model%hops%tile,2), model%hops%tile, size(model%hops%blk,2), model%hops%blk, &
+           & size(model%hops%site), model%hops%site, m0, size(model%hops%rm), model%hops%rm, size(model%hops%cm), model%hops%cm, d%dv, X, Z)
       d%launches = d%launches+1
     End Subroutine one_pass
   End Subroutine Dev_hop
@@ -653,48 +652,6 @@ Contains
          & size(model%sites), model%sites, size(model%eval), model%eval, d%phi(1,w0), d%dv)
     d%launches = d%launches+2
   End Subroutine Dev_site_factors
-
-  !> d(i,w) = the factor e^(phi g E) of site i from diagonal vertices n1..n2 that share no site; 1 elsewhere. adjoint: conjugate.
-  Subroutine Ker_site_factors(adjoint, n, nw, nop, n1, n2, np, ps, es, g, ns, sites, ne, eval, phi, d)
-    Logical, intent(in) :: adjoint
-    Integer, intent(in) :: n, nw, nop, n1, n2, np(nop), ps(nop), es(nop), ns, sites(ns), ne
-    Complex (dp), intent(in) :: g(nop), phi(nop,nw)
-    Real (dp), intent(in) :: eval(ne)
-    Complex (dp), intent(inout) :: d(n,nw)
-    Complex (dp) :: z
-    Real (dp) :: x
-    Integer :: w, i, k, a
-    x = 1.d0                                       ! nvfortran has no device copy of a complex constant ("No device symbol")
-    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: d) OMP_TARGET_TL
-    Do w = 1, nw
-       Do i = 1, n
-          d(i,w) = cmplx(x,0.d0,dp)
-       Enddo
-    Enddo
-    !$omp target teams distribute parallel do collapse(2) private(a,z) map(OMP_DEV_ALLOC: np,ps,es,g,sites,eval,phi,d) OMP_TARGET_TL
-    Do w = 1, nw
-       Do k = n1, n2
-          Do a = 1, np(k)
-             z = exp(phi(k,w)*g(k)*eval(es(k)+a))
-             If (adjoint) z = conjg(z)
-             d(sites(ps(k)+a),w) = z
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_site_factors
-
-  Subroutine Ker_copy_out(n, nc, nw, sa, Y, A)
-    Integer, intent(in) :: n, nc, nw, sa
-    Complex (dp), intent(in) :: Y(n*nc,nw)
-    Complex (dp), intent(inout) :: A(n*nc,1+(nw-1)*sa)
-    Integer :: i, w
-    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: Y,A) OMP_TARGET_TL
-    Do w = 1, nw
-       Do i = 1, n*nc
-          A(i,1+(w-1)*sa) = Y(i,w)
-       Enddo
-    Enddo
-  End Subroutine Ker_copy_out
 
   !> The same with the vertex matrices that Dev_vertices left in d%vm.
   Subroutine Dev_vertex_left(d, nw, fe, first, last, m, sa, A, Y)
