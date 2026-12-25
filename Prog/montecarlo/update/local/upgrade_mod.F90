@@ -179,8 +179,9 @@ module upgrade_mod
       Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         Use iso_fortran_env, only: int64
         Use walker_report_mod, only: walker_report_t
-        Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
-        Use vertex_rules_mod, only: Rule_weight, Rule_decide, Rule_phase
+        Use replay_mod, only: REPLAY_LOCAL
+        Use move_decision_mod, only: Decide_move
+        Use vertex_rules_mod, only: Rule_phase
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -191,16 +192,14 @@ module upgrade_mod
         Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
-        ph_re = real(Phase, kind=Kind(0.d0))
-        ph_im = aimag(Phase)
-        rt_re = real(Ratiotot, kind=Kind(0.d0))
-        rt_im = aimag(Ratiotot)
-        call Rule_weight(S0_ratio, T0_proposal_ratio, ph_re, ph_im, rt_re, rt_im, Weight)
-        ! Force only the comparison. The trace retains the actual uniform.
+        ! A replay forces only the comparison. The trace retains the actual uniform.
         comparison = ranf_val
-        if (replay_mode /= 0) call Replay_decision(report, REPLAY_LOCAL, Weight, comparison, position)
-        call Rule_decide(Weight, comparison, toggle)
+        call Decide_move(report, REPLAY_LOCAL, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, comparison, Weight, toggle)
         if (toggle) then
+           ph_re = real(Phase, kind=Kind(0.d0))
+           ph_im = aimag(Phase)
+           rt_re = real(Ratiotot, kind=Kind(0.d0))
+           rt_im = aimag(Ratiotot)
            call Rule_phase(rt_re, rt_im, ph_re, ph_im)
            Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
            call Check_phase(Phase, Ratiotot)

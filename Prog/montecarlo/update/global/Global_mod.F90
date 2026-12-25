@@ -56,7 +56,8 @@ Module Global_mod
       Use Fields_mod, only: Fields
       Use walker_report_mod, only: walker_report_t
       Use Random_Wrap, only: legacy_rng_t
-      Use replay_mod, only: replay_mode, Replay_decision, REPLAY_GLOBAL
+      Use replay_mod, only: REPLAY_GLOBAL
+      Use move_decision_mod, only: Decide_move
 #ifdef ALF_TRACE_UPDATES
       Use Trace_updates_mod, only: Trace_update_write, MOVE_GLOBAL
 #endif
@@ -231,17 +232,13 @@ Module Global_mod
 
               !Write(6,*) 'Ratio_global: ', Ratiotot
 
-              Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
-
               if (Predicted_phase(Phase_old, Ratiotot, Ratio, Z)) Call Control_PrecisionP_Glob(report%stats, Z,Phase_new)
               !Write(6,*) Z, Phase_new
 
 
-              TOGGLE = .false.
               ranf_val = rng%uniform()
-              if (replay_mode /= 0) call Replay_decision(report,REPLAY_GLOBAL, Weight, ranf_val,rng%position())
-              if ( Weight > ranf_val )  Then
-                 TOGGLE = .true.
+              call Decide_move(report, REPLAY_GLOBAL, rng%position(), Phase_old, Ratiotot, 1.d0, 1.d0, ranf_val, Weight, TOGGLE)
+              if ( TOGGLE )  Then
                  Phase_old     = Phase_new
                  Phase_det_old = Phase_det_new
                  nsigma_old%f    = nsigma%f

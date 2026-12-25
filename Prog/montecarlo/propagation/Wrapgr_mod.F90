@@ -46,7 +46,8 @@ Module Wrapgr_mod
   Use Hamiltonian_main, only: ham, Ndim, N_FL, Op_V
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
-  Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
+  Use replay_mod, only: REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
+  Use move_decision_mod, only: Decide_move
 #ifdef ALF_TRACE_UPDATES
   Use Trace_updates_mod, only: Trace_update_write, MOVE_MALA_SEQ, MOVE_MALA_GTAU
 #endif
@@ -178,15 +179,12 @@ Contains
          & Delta_t_running_new*(force_0_new +  real( Phase*force_new,kind(0.d0)) / Real(Phase,kind(0.d0))) )**2) + 0.25d0/delta_t_running_old * ( &
          & Abs(hs_new - nsigma_st + delta_t_running_old*(force_0_old + real( phase_st*force_old,kind(0.d0)) / Real(phase_st,kind(0.d0)))  )**2 ) )
 
-    weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
-
     ranf_val = lanes(1)%rng%uniform()
-    if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_MALA_SEQ, weight, ranf_val,lanes(1)%rng%position())
-    if (weight > ranf_val) then
-       acc = .true.
+    call Decide_move(lanes(1)%report, REPLAY_MALA_SEQ, lanes(1)%rng%position(), Phase_st, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, &
+         & ranf_val, weight, acc)
+    if (acc) then
        if (dir == -1) Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
     else
-       acc = .false.
        lanes(1)%sigma%f(n,nt) = nsigma_st
        Gr = lanes(1)%updates%Gr_st
        phase = phase_st
@@ -523,14 +521,10 @@ Contains
               & real( phase_st*forces_old(Flip_count),kind(0.d0)) / Real(phase_st,kind(0.d0)))  )**2 ) )
        enddo
       
-       weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase_st * Prev_Ratiotot, kind=Kind(0.d0))/real(Phase_st,kind=Kind(0.d0)) )
-
        ranf_val = lanes(1)%rng%uniform()
-       if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_MALA_GTAU, weight, ranf_val,lanes(1)%rng%position())
-       if (weight > ranf_val) then
-          acc = .true.
-       else
-          acc = .false.
+       call Decide_move(lanes(1)%report, REPLAY_MALA_GTAU, lanes(1)%rng%position(), Phase_st, Prev_Ratiotot, S0_ratio, &
+            & T0_proposal_ratio, ranf_val, weight, acc)
+       if (.not. acc) then
           Gr = lanes(1)%updates%Gr_st
           phase = phase_st
           m = Flip_list(1)

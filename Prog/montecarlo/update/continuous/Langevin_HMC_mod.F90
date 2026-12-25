@@ -578,7 +578,8 @@
         Use field_state_mod, only: field_view_t
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global, Predicted_phase
         use Fields_mod, only: Fields
-        use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
+        use replay_mod, only: REPLAY_HMC
+        use move_decision_mod, only: Decide_move
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_HMC, MOVE_MALA_GLOBAL
 #endif
@@ -792,8 +793,6 @@
            log_T0_Proposal_ratio= - E_kin_new + E_kin_old 
            Ratiotot = Compute_Ratio_Global(lanes(1)%sigma, Phase_Det_old, Phase_Det_new, &
                 &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
-           Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
-
            Phase_array=1.0d0
            Do nf_eff = 1,N_Fl_eff
               nf=Calc_Fl_map(nf_eff)
@@ -804,11 +803,10 @@
            Phase_new=product(Phase_array)
            Phase_new=Phase_new**N_SUN
 
-           TOGGLE = .false.
            ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_HMC, Weight, ranf_val,lanes(1)%rng%position())
-           if ( Weight > ranf_val )  Then
-              TOGGLE = .true.
+           call Decide_move(lanes(1)%report, REPLAY_HMC, lanes(1)%rng%position(), Phase_old, Ratiotot, 1.d0, 1.d0, &
+                & ranf_val, Weight, TOGGLE)
+           if ( TOGGLE )  Then
               ! store det[phi']
               this%Det_vec_old   = Det_vec_new
               this%Phase_Det_old = Phase_det_new
@@ -947,14 +945,11 @@
 
            Ratiotot = Compute_Ratio_Global(lanes(1)%sigma, Phase_Det_old, Phase_Det_new, &
                 &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
-           Weight = abs(  real( Phase_old * Ratiotot, kind=Kind(0.d0))/real(Phase_old,kind=Kind(0.d0)) )
 
-
-           TOGGLE = .false.
            ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_HMC, Weight, ranf_val,lanes(1)%rng%position())
-           if ( Weight > ranf_val )  Then
-              TOGGLE = .true.
+           call Decide_move(lanes(1)%report, REPLAY_HMC, lanes(1)%rng%position(), Phase_old, Ratiotot, 1.d0, 1.d0, &
+                & ranf_val, Weight, TOGGLE)
+           if ( TOGGLE )  Then
               this%Det_vec_old   = Det_vec_new
               this%Phase_Det_old = Phase_det_new
            else
