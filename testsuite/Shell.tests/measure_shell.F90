@@ -25,8 +25,14 @@ Contains
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(in) :: phase(nw)
     Real (dp), intent(in) :: weight
-    Call Measure_eq_host(measure, lanes, G, n, nfl, nw, merge(wrong_phase, phase, lanes(1:nw)%logical_id == VICTIM), &
-         &               ntau, weight)
+    Complex (dp), allocatable :: planted(:)     ! a named copy, see "Named copies" at the program
+    Integer :: w
+    Allocate (planted(nw))
+    Do w = 1, nw
+       planted(w) = phase(w)
+       If (lanes(w)%logical_id == VICTIM) planted(w) = wrong_phase
+    Enddo
+    Call Measure_eq_host(measure, lanes, G, n, nfl, nw, planted, ntau, weight)
   End Subroutine weight_eq
 
   Subroutine half_step_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
@@ -58,6 +64,9 @@ End Module measure_shell_faults
 !> A difference is reported with the walker, the part, the first index, both values and the largest difference, and once
 !> more read element by element: if the second reading finds none, the arrays agree and the first reading of the test was
 !> wrong. The report changes no verdict. All widths run before the test fails.
+!> Named copies: no array constructor, array-valued function result or array expression is passed directly as an actual
+!> argument in this file; each goes into a local array first (flat1, flat3, flat4, flat_count). nvfortran 24.9 can hand
+!> the callee a wrong array descriptor for such a temporary (docs/KNOWN_ISSUES.md MG8; suspected in pull request #541).
 !> Usage: measure_shell vanilla|tv|hubbard|kondo  symm|plain  compare|fault-weight|fault-half-step|no-owner
 Program measure_shell
   Use, intrinsic :: iso_fortran_env, only: error_unit, int64
@@ -117,7 +126,7 @@ Program measure_shell
      Call run(4, 4, .true., bad)
      If (bad(VICTIM+1) == 0) Call fail('the planted fault was not seen')
      bad(VICTIM+1) = 0
-     If (any(bad /= 0)) Call fail('the planted fault reached another walker')
+     If (maxval(bad) > 0) Call fail('the planted fault reached another walker')
   Case ('no-owner')
      Call run(1, 1, .true., bad(1:1))
      Call fail('NOT STOPPED')
@@ -137,7 +146,7 @@ Contains
 
   Subroutine verdict(bad)
     Integer, intent(in) :: bad(:)
-    If (all(bad == 0)) return
+    If (maxval(bad) == 0) return           ! counts, never negative
     failed = .true.
     Write (error_unit,'(3A,4(1X,I0))') 'measure_shell: ', trim(route), ': differing numbers per walker', bad
   End Subroutine verdict
@@ -236,7 +245,7 @@ Contains
     Type (qmc_walker_t), allocatable, target :: walkers(:)
     Type (walker_group_t), allocatable :: groups(:)
     Type (observable_set), allocatable :: ref(:)
-    Complex (dp), allocatable :: G(:,:,:,:)
+    Complex (dp), allocatable :: G(:,:,:,:), got(:), want(:)
     Integer, parameter :: slices(3) = [1, 4, 0]
     Integer :: w, ig, step, words
 
@@ -280,7 +289,9 @@ Contains
        Enddo
        Do w = 1, nw
           ig = (w-1)/width+1
-          words = differ([walkers(w)%GR], [G(:,:,:,w)], w, 'G', step)
+          Call flat3(walkers(w)%GR, got)
+          Call flat3(G(:,:,:,w), want)
+          words = differ(got, want, w, 'G', step)
           bad(w) = bad(w) + words
           If (words > 0) Call look_green(walkers(w), groups(ig), w-(ig-1)*width, G(:,:,:,w), w)
        Enddo
@@ -298,12 +309,18 @@ Contains
        Call Pool_observables()
        Associate (own => walkers(1)%obs%data)
           Do ig = 1, size(own%scal)
-             bad(1) = bad(1) + differ([Obs_scal(ig)%Obs_vec], [own%scal(ig)%Obs_vec], 1, 'sum of scalar', ig)
+             Call flat1(Obs_scal(ig)%Obs_vec, got)
+             Call flat1(own%scal(ig)%Obs_vec, want)
+             bad(1) = bad(1) + differ(got, want, 1, 'sum of scalar', ig)
              If (Obs_scal(ig)%N /= size(slices)) Call fail('count of a scalar observable')
           Enddo
           Do ig = 1, size(own%eq)
-             bad(1) = bad(1) + differ([Obs_eq(ig)%Obs_Latt], [own%eq(ig)%Obs_Latt], 1, 'sum of eq', ig) &
-                  &          + differ([Obs_eq(ig)%Obs_Latt0], [own%eq(ig)%Obs_Latt0], 1, 'sum of eq background', ig)
+             Call flat4(Obs_eq(ig)%Obs_Latt, got)
+             Call flat4(own%eq(ig)%Obs_Latt, want)
+             bad(1) = bad(1) + differ(got, want, 1, 'sum of eq', ig)
+             Call flat1(Obs_eq(ig)%Obs_Latt0, got)
+             Call flat1(own%eq(ig)%Obs_Latt0, want)
+             bad(1) = bad(1) + differ(got, want, 1, 'sum of eq background', ig)
              If (Obs_eq(ig)%N /= size(slices)) Call fail('count of an equal-time observable')
           Enddo
        End Associate
@@ -321,17 +338,86 @@ Contains
 
   Pure Logical Function same(x, y)
     Complex (dp), intent(in) :: x, y
-    same = all(transfer(x, [0_int64]) == transfer(y, [0_int64]))
+    Integer (int64) :: ix(2), iy(2)
+    ix = transfer(x, ix)
+    iy = transfer(y, iy)
+    same = ix(1) == iy(1) .and. ix(2) == iy(2)
   End Function same
+
+  !> Copies of an array in one dimension, element order, for differ.
+  Subroutine flat1(a, x)
+    Complex (dp), intent(in) :: a(:)
+    Complex (dp), allocatable, intent(out) :: x(:)
+    Integer :: i
+    Allocate (x(size(a)))
+    Do i = 1, size(a)
+       x(i) = a(i)
+    Enddo
+  End Subroutine flat1
+
+  Subroutine flat3(a, x)
+    Complex (dp), intent(in) :: a(:,:,:)
+    Complex (dp), allocatable, intent(out) :: x(:)
+    Integer :: i, j, k, n
+    Allocate (x(size(a)))
+    n = 0
+    Do k = 1, size(a,3)
+       Do j = 1, size(a,2)
+          Do i = 1, size(a,1)
+             n = n + 1
+             x(n) = a(i,j,k)
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine flat3
+
+  Subroutine flat4(a, x)
+    Complex (dp), intent(in) :: a(:,:,:,:)
+    Complex (dp), allocatable, intent(out) :: x(:)
+    Integer :: i, j, k, l, n
+    Allocate (x(size(a)))
+    n = 0
+    Do l = 1, size(a,4)
+       Do k = 1, size(a,3)
+          Do j = 1, size(a,2)
+             Do i = 1, size(a,1)
+                n = n + 1
+                x(n) = a(i,j,k,l)
+             Enddo
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine flat4
+
+  !> Sign and count of a channel.
+  Subroutine flat_count(sign, n, x)
+    Real (dp), intent(in) :: sign
+    Integer, intent(in) :: n
+    Complex (dp), allocatable, intent(out) :: x(:)
+    Allocate (x(1))
+    x(1) = cmplx(sign, n, dp)
+  End Subroutine flat_count
 
   !> Number of 8-byte words that differ. Reports the first and the largest difference of walker w; w = 0: no report.
   Integer Function differ(a, b, w, part, channel)
     Complex (dp), intent(in) :: a(:), b(:)
     Integer, intent(in) :: w, channel
     Character (len=*), intent(in) :: part
+    Integer (int64) :: ia(2), ib(2)
+    Real (dp) :: largest
     Integer :: i
     differ = size(a)
-    If (size(a) == size(b)) differ = count(transfer(a, [0_int64]) /= transfer(b, [0_int64]))
+    If (size(a) == size(b)) then
+       differ = 0
+       largest = 0.d0
+       Do i = 1, size(a)
+          ia = transfer(a(i), ia)
+          ib = transfer(b(i), ib)
+          If (ia(1) /= ib(1)) differ = differ + 1
+          If (ia(2) /= ib(2)) differ = differ + 1
+          largest = max(largest, abs(a(i)-b(i)))
+       Enddo
+    Endif
     If (differ == 0 .or. w == 0) return
     Write (error_unit,'(4A,I0,3A,I0,A,I0,A,2(1X,I0))') 'measure_shell: ', trim(route), ', ', 'walker ', w, ', ', part, ' ', &
          & channel, ': ', differ, ' words differ, sizes', size(a), size(b)
@@ -339,7 +425,7 @@ Contains
     Do i = 1, size(a)
        If (same(a(i), b(i))) cycle
        Write (error_unit,'(A,I0,2(A,2ES25.16E3),A,ES10.2E3)') '   first at ', i, ': shell', a(i), ' older route', b(i), &
-            & ' largest difference', maxval(abs(a-b))
+            & ' largest difference', largest
        return
     Enddo
   End Function differ
@@ -404,26 +490,39 @@ Contains
   Integer Function compare(a, b, w) result(bad)
     Type (observable_set), intent(in) :: a, b
     Integer, intent(in) :: w
+    Complex (dp), allocatable :: got(:), want(:)
     Integer :: i
     bad = 0
     If ((allocated(a%scal) .neqv. allocated(b%scal)) .or. (allocated(a%local) .neqv. allocated(b%local)) .or. &
          & (allocated(a%eq) .neqv. allocated(b%eq))) Call fail('layout of a set')
     If (.not. allocated(a%scal) .or. .not. allocated(a%eq)) Call fail('control: a model without observables')
     Do i = 1, size(a%scal)
-       bad = bad + differ([a%scal(i)%Obs_vec, cmplx(a%scal(i)%Ave_Sign, a%scal(i)%N, dp)], &
-            &             [b%scal(i)%Obs_vec, cmplx(b%scal(i)%Ave_Sign, b%scal(i)%N, dp)], w, 'scalar, last sign and count', i)
+       Call flat1(a%scal(i)%Obs_vec, got)
+       Call flat1(b%scal(i)%Obs_vec, want)
+       bad = bad + differ(got, want, w, 'scalar', i)
+       Call flat_count(a%scal(i)%Ave_Sign, a%scal(i)%N, got)
+       Call flat_count(b%scal(i)%Ave_Sign, b%scal(i)%N, want)
+       bad = bad + differ(got, want, w, 'scalar sign and count', i)
     Enddo
     Do i = 1, size(a%eq)
-       bad = bad + differ([a%eq(i)%Obs_Latt], [b%eq(i)%Obs_Latt], w, 'eq', i) &
-            &    + differ([a%eq(i)%Obs_Latt0], [b%eq(i)%Obs_Latt0], w, 'eq background', i) &
-            &    + differ([cmplx(a%eq(i)%Ave_Sign, a%eq(i)%N, dp)], [cmplx(b%eq(i)%Ave_Sign, b%eq(i)%N, dp)], &
-            &             w, 'eq sign and count', i)
+       Call flat4(a%eq(i)%Obs_Latt, got)
+       Call flat4(b%eq(i)%Obs_Latt, want)
+       bad = bad + differ(got, want, w, 'eq', i)
+       Call flat1(a%eq(i)%Obs_Latt0, got)
+       Call flat1(b%eq(i)%Obs_Latt0, want)
+       bad = bad + differ(got, want, w, 'eq background', i)
+       Call flat_count(a%eq(i)%Ave_Sign, a%eq(i)%N, got)
+       Call flat_count(b%eq(i)%Ave_Sign, b%eq(i)%N, want)
+       bad = bad + differ(got, want, w, 'eq sign and count', i)
     Enddo
     If (allocated(a%local)) then
        Do i = 1, size(a%local)
-          bad = bad + differ([a%local(i)%Obs_Latt], [b%local(i)%Obs_Latt], w, 'local', i) &
-               &    + differ([cmplx(a%local(i)%Ave_Sign, a%local(i)%N, dp)], &
-               &             [cmplx(b%local(i)%Ave_Sign, b%local(i)%N, dp)], w, 'local sign and count', i)
+          Call flat3(a%local(i)%Obs_Latt, got)
+          Call flat3(b%local(i)%Obs_Latt, want)
+          bad = bad + differ(got, want, w, 'local', i)
+          Call flat_count(a%local(i)%Ave_Sign, a%local(i)%N, got)
+          Call flat_count(b%local(i)%Ave_Sign, b%local(i)%N, want)
+          bad = bad + differ(got, want, w, 'local sign and count', i)
        Enddo
     Endif
     If (bad > 0 .and. w > 0) Call look_sets(a, b, w)
