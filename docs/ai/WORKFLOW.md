@@ -49,6 +49,11 @@ Not verified: <claims you did not check> or "none"
 
 - One manager session talks to the person. It starts one worker per issue, each in its own worktree; at most two at a
   time. The brief of a worker is the issue number plus what it must not touch.
+- The project owner may set another limit for a programme. For M5 and M6 (ADR 0018,
+  [#407](https://github.com/luisthremer/ALF/issues/407)) the limit on the number of workers is lifted. Every worker is
+  started with an explicit model, and two workers never write the same files.
+- Finish the agreed milestone first. Park new ideas as issues (label `parked`) and let the project owner prioritise them.
+  An idea for speed is also recorded as in section 1.
 - A worker reports once at the end with the handoff on its issue and one line to the manager.
   Use `SUBMITTED PR #<n> head <sha> rid <id>`, `WAITING local <rc> <log> <runner>`, `WAITING <host> <run-dir>`,
   `WAITING lock <host>`, `CONTINUE`, `BLOCKED <reason>` or `NEEDS-OWNER <question>`. No messages in between.
@@ -80,8 +85,14 @@ For anything that may run longer than about 10 minutes (simulation, full test ru
   - the workflow "Tests" is green on the last commit that started it, and "Docs check" is green on the tip. A push
     starts "Tests" unless every changed file is Markdown on the `paths-ignore` list of `.github/workflows/tests.yml`
     (Markdown under `testsuite/` is not on it: tests read it);
-  - someone who did not write the change reviewed it (section 4).
-- Merges happen one after another. At most two unmerged branches per person or manager.
+  - someone who did not write the change reviewed it (section 4). The author of a change never reviews it, and every
+    pull request gets a fresh reviewer.
+- A pull request is merged with `--match-head-commit <full sha>`, and only when the independent review has no open finding
+  and CI is green on exactly that head (a head with only ignored Markdown changes starts no "Tests"; the rule above
+  applies to it).
+- Merges happen one after another. At most two unmerged branches per person or manager. In M5 and M6 the limit on
+  workers is lifted (section 4) and each worker has its own branch, so more branches can be open at a time; they are
+  still merged one after another.
 - After a merged pull request GitHub deletes the branch. After a merge by hand, delete the branch yourself, and only
   when it is merged, no worktree has it checked out and no open pull request uses it.
 - A branch that goes away without a merged pull request (research, backup, abandoned work) gets an annotated tag first,

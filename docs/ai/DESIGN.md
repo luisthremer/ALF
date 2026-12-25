@@ -2,6 +2,7 @@
 
 Part 1 explains the design. Part 2 lists rules checked in review or CI. See [the decision records](../adr/)
 for the reasoning behind these rules. [Part 3](#part-3-architecture-decisions) links to the walker decisions.
+[Part 4](#part-4-why-alf-has-one-sweep-for-cpu-and-gpu) tells how the design with one sweep for CPU and GPU came about.
 Terms follow the [glossary](../GLOSSARY.md). Ideas for later live in
 [`OPTIMIZATION.md`](OPTIMIZATION.md).
 
@@ -13,8 +14,15 @@ Terms follow the [glossary](../GLOSSARY.md). Ideas for later live in
    calls (ADR 0008). Each algorithm step (propagate a slice, local update, stabilise, time-displaced step, measure, ...)
    reaches the hardware through a **slot**: one procedure pointer per operation of the step, filled at start-up by the dispatcher with one
    of the step's **variants**. A fused kernel may fuse work only inside one slot.
+   Every slot takes a walker group of $N \ge 1$ walkers and has a CPU default and a generic OpenMP-offload default.
+   Vendor kernels are optional replacements of numerical work (target of ADR 0018; state in
+   [#407](https://github.com/luisthremer/ALF/issues/407)).
 2. **Backends are named after technologies**, not vendors or machines (ADR 0002): `Libraries/accelerate/backends/`
-   `host`, `cuda`, `hip`, `sycl_onemkl`, plus the generic OpenMP offload code. One build compiles one backend. Vendor,
+   `host`, `cuda`, `hip`, `sycl_onemkl`, and `shared` for source that several of them compile. One build compiles one
+   backend. The device modules in `Prog/` contain generic OpenMP offload code, but no build runs on a GPU with that code
+   alone: `configure.sh` offers `GPU=none`, `host`, `intel`, `nvidia` and `amd`, `GPU=host` is a CPU test build of the
+   device path, and the other three take dense linear algebra from a vendor library. A build with the generic default
+   and vendor-free linear algebra is being built in M5 (target of ADR 0018; state in #407). Vendor,
    machine and library names and technology `#if` appear only there (CI: `check_vendor_names.py`). A backend can replace
    single device routines through the **kernel table** (`accel_kernels_mod.F90`); an empty entry runs the generic body.
 3. **Settings in one acceleration file** (ADR 0004): `parameters` says what is simulated, the acceleration file
@@ -34,9 +42,13 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
   `device_path_mod.F90` and the device modules (list `DEVICE_MODULES` in `check_vendor_names.py`); numerical variants (STAB1/2/3, STABLOG) where they were; compiler capabilities as macros in
   `Libraries/accelerate/omp_capabilities.inc`. None in `main.F90`.
 - Algorithm steps take a **walker group**; a single walker is a group of one (ADR 0005). Data that may differ per walker
-  is reached through the walker.
+  is reached through the walker. Outside a slot, no step refuses a width or loops over walkers; special handling of width
+  one is allowed only inside a slot (target of ADR 0018; state in #407).
 - GPU code names no model and knows only what the host engine knows (CI: `check_gpu_model_free.py`). A model that needs
-  special treatment declares a property instead, for example `S0_slice_local` (ADR 0010).
+  special treatment declares a property instead, for example `S0_slice_local` (ADR 0010). The sweep and the slots work
+  from properties derived from `Op_T` and `Op_V` and from optional declarations; every declaration has a default that is
+  correct and may be slow (target of ADR 0018; state in #407). One exception exists today: the setting `gpu_vxb_host`
+  is a list of model names. It is to be removed in M5.
 
 ## The device path
 
@@ -57,11 +69,23 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
 - **Measurement:** models call the `Predefined_Obs_*` helpers; on the device the measurement records a plan of helper
   calls once and replays it per measurement. An observable computed in a model's own loop is a host variant.
 
+True today and replaced in M5 (ADR 0018, #407):
+
+- One walker and a group of several walkers take two different device implementations. The one-walker route refuses a
+  group, and the group route needs at least two walkers. Replaced in M5 (ADR 0018).
+- The vertex-block kernel has its own copy of the acceptance decision, in C++. Replaced in M5 (ADR 0018).
+- Observables from a model's own loop are host variants, and device groups refuse them. Replaced in M5 (ADR 0018).
+- The group route makes three blocking host transfers per vertex and group: factors, ratios and decisions. Replaced in
+  M5 (ADR 0018).
+
 ## Correctness
 
 - **Host path bitwise identical** (ADR 0009): every change leaves the output of a host run bit for bit the same
   (same input, seeds, compiler and flags). A refactor that merges duplicated arithmetic is checked with strict flags
   (`-fno-fast-math -ffp-contract=off`, `testsuite/Build.tests/strict_s1.py`) plus identical accept/reject decisions.
+  This is the amendment of ADR 0009. It also covers the copies of the physics rules that M5 merges.
+- **The host is the reference for verification.** This does not make the CPU code the parent of the GPU code: both are
+  defaults of the same slots (ADR 0018).
 - **Other backends within the tolerance rule.** Device results cannot be bitwise (other summation orders). Per number of
   every output file except `confout`: $|x-y|/\max(1,|y|) \le \max(10^{-11},\ 100\,\overline{PG},\ 30\,\mathrm{null})$, with
   $\overline{PG}$ the mean "Precision Green" of the host run and null the largest difference between two host runs of the
@@ -72,6 +96,14 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
   the device run replays them from the same configuration, compared sweep by sweep under the tolerance rule; and a
   statistical comparison of device and host runs (means within errors, never bin by bin).
 - Every check is shown to fail on a planted defect (fault injection through the debug namelist, `gpu_fault = ...`).
+- **Mutation tests** (target of ADR 0018; state in #407): test builds break the acceptance rule, the visit order and the
+  visibility of a pending update, one at a time. Each must fail on CPU and GPU, at widths 1 and 4. The runs are not
+  forced, because a forced replay hides a wrong acceptance. They are compared with a stored decision record of the
+  unbroken CPU code, because CPU and GPU share the broken rule and still agree with each other.
+- **Interior slices** (target of ADR 0018; state in #407): the deviation of the Green function is also checked inside a
+  stabilisation block. The deviation at the stabilisation points is not taken as a bound for the slices between them.
+- **Width one on the CPU** may become at most 5 % slower. If it is slower after tuning inside the slot, the project
+  owner is told (ADR 0018).
 
 ## Adding a variant or a slot
 
@@ -84,7 +116,9 @@ The worked example is `noop`, an experimental variant of `propagate_slice` in `P
 that calls the host variant, with its cases in `58-slot-propagate.F90` and `accel_startup.py`.
 
 A new slot: copy `slot_propagate_mod.F90`, add it to `Libraries/Modules/Makefile`, the READMEs and the declare/dispatch
-lists of `accelerate_mod`; the default variant is the first one offered `on_device` in a device build, else the first.
+lists of `accelerate_mod`. Today the default variant is the first one offered `on_device` in a device build, else the
+first. The target is an explicit kind per variant: CPU default, generic offload default or vendor replacement (target of
+ADR 0018; state in #407).
 
 # Part 2: the rules
 
@@ -130,7 +164,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 16. Walker data stays on the device between algorithm steps; every copy happens at a named synchronisation point,
     and bytes moved per sweep are counted and printed. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
 17. Algorithm steps take a walker group; a single walker is a group of size one. Model data that may differ per
-    walker is reached through the walker. ([0005](../adr/0005-walker-groups.md))
+    walker is reached through the walker. ([0005](../adr/0005-walker-groups.md)) (tightened by rule 25)
 18. Every variant passes the same test against the host variant before it can be selected. New variants and schemes
     live at their final place with status `experimental`, each with a short README, and are selectable only when the
     acceleration file allows it. Alternatives that look useless stay experimental instead of being deleted.
@@ -153,6 +187,30 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 23. A speed-up goes to the lowest level that solves it: tuning, then a new variant, then algorithm research. New
     ideas are added to [`OPTIMIZATION.md`](OPTIMIZATION.md), not lost in chat.
 
+## Rules: One sweep
+
+New code follows these rules. Existing code that breaks them is brought into line in M5
+([#407](https://github.com/luisthremer/ALF/issues/407)).
+
+24. One shell holds the order of all steps. It contains no test on width, hardware, vendor or model.
+    ([0018](../adr/0018-one-universal-sweep.md))
+25. Every slot takes a group of $N \ge 1$ walkers through a group context that owns the state and scratch of that group.
+    A slot variant keeps no module-wide state. ([0018](../adr/0018-one-universal-sweep.md))
+26. Every slot has a CPU default and a generic OpenMP-offload default. Vendor kernels replace numerical work only.
+    ([0018](../adr/0018-one-universal-sweep.md))
+27. Each physics rule has one home: acceptance weight, phase, ratio assembly, visit order, measurement schedule and
+    measurement weights. A backend copies none of them. ([0018](../adr/0018-one-universal-sweep.md))
+28. No model name in the sweep, a slot, a kernel or a fast path, only properties.
+    ([0018](../adr/0018-one-universal-sweep.md))
+29. A feature that does not suit groups or a device runs through the same sweep on a slow default; the reason and the
+    cost are shown to the owner, who decides what happens to it. A refusal is temporary: it stops with a clear message
+    and an issue number. ([0018](../adr/0018-one-universal-sweep.md))
+30. Width one on the CPU becomes at most 5 % slower than before the rewrite; a larger loss that remains after tuning
+    inside the slot is reported to the owner. This is the owner's bound for M5 and narrows rule 4 for this one case.
+    ([0018](../adr/0018-one-universal-sweep.md))
+31. A speed-up is chosen automatically from a property and the size, and keeps a general route behind it.
+    ([0018](../adr/0018-one-universal-sweep.md))
+
 # Part 3: Architecture decisions
 
 - [0012 · Walker state and measurements](../adr/0012-walker-state-ownership.md)
@@ -160,6 +218,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 - [0014 · Random streams and restarts](../adr/0014-random-stream-continuity.md)
 - [0015 · Continue from the published set](../adr/0015-continue-from-the-published-set.md)
 - [0017 · Import a configuration in the same folder](../adr/0017-import-in-the-same-folder.md)
+- [0018 · One universal sweep](../adr/0018-one-universal-sweep.md)
 
 Decisions 0012–0014 define the target of
 [Phase A](https://github.com/luisthremer/ALF/issues/339) and
@@ -875,3 +934,193 @@ On continuation compare the actual input digest with `checkpoint` first, then `s
 Refuse a damaged record or a match with neither entry. The original input can still
 match `start` until the script overwrites it. Only a missing record permits use of
 `Langevin_time_steps`, with one finite positive step per world rank in ascending rank order.
+
+# Part 4: why ALF has one sweep for CPU and GPU
+
+This part explains how the design in [ADR 0018](../adr/0018-one-universal-sweep.md) came about. It is a summary, not a
+transcript. The rules themselves are in the ADR and in Part 2. Quotes are the project owner's words.
+
+## The problem
+
+Computing centres are moving to GPUs. A Monte Carlo code that runs only on CPUs will get less and less computing time.
+ALF therefore had to be ported to GPUs. The CPU version had to keep working and to keep giving the same results.
+
+The algorithm does not make this easy. Within one walker, each local update depends on the previous one. If the CPU has
+to ask the GPU for a number before every decision, the GPU mostly waits. More parallel work comes from three places:
+
+- several independent walkers can advance at the same time;
+- the matrix operations of one walker can use many GPU threads;
+- accepted updates can be collected and applied together.
+
+ALF gained walker groups, GPU kernels and a random stream for each walker. The project then asked whether the code had
+the structure it was meant to have. The answer was: only in part. The main loop passed groups to the sweep, but deeper
+down a group of one took a different route from a larger group. The NVIDIA backend ran mostly generic OpenMP kernels,
+but like every GPU build it still needed a vendor library for dense linear algebra. So no generic GPU build existed.
+Many features were refused for groups on a GPU, and some also for groups on the CPU.
+
+## What the review of the code found
+
+Every source file under `Prog/` and `Libraries/` was read at commit `26493240`.
+
+- The single shell existed only for the plain sequential sweep. Continuous updates, tempering and global moves were
+  written for one walker and looped over the group; for the first two, several walkers were refused at start-up.
+- On a device, one walker and a group had separate implementations, each with its own bookkeeping of what is resident.
+- The acceptance rule was written in `Final_decide` and again in the wrapping loops, the global moves, HMC and MALA,
+  tempering and the C++ vertex-block kernel. Tempering used a different formula.
+- The phase assembly had 14 copies, the stabilisation step 3, each Wick formula 2 to 4, and the sign and weight preamble
+  of a measurement 17.
+- A model name was tested in one place, the list `gpu_vxb_host`.
+- No dense linear algebra routine had a vendor-free device version. The vertex-block update was off without a vendor
+  kernel.
+- The group route made three blocking host transfers per vertex and group. Every OpenMP device region blocked, and module-wide
+  scratch allowed one group at a time.
+- A model written from the template did not build if one followed the header of the template, and no test covered it.
+
+## The central decision
+
+> "The algorithm is just an empty shell, and we fill it with the pointers."
+
+There is one Monte Carlo algorithm. It fixes the order of the steps, the proposals, the acceptance, the phase and the
+measurement rules. The numerical work is done in slots, and hardware-specific code fills the slots.
+
+```text
+        one Monte Carlo algorithm
+        order, proposals, acceptance, phase, measurement rules
+                        |
+              group of N >= 1 walkers
+                        |
+        slots: propagate, update, stabilise, measure, ...
+              /                         \
+        CPU default               generic GPU default
+              \                         /
+            optional vendor replacements
+```
+
+The test for this design is a question: "What would we have to change if we change the physics tomorrow?" The answer must
+be: one place.
+
+## The positions considered
+
+### Why have separate GPU functions at all?
+
+One view was that a single algorithm should need no separate GPU functions. The other was that matrix kernels need
+different code on different hardware to be fast.
+
+Both are right about different things. A GPU function may contain its own loops, memory layout and library calls. It may
+not contain its own copy of the physics. The result was: "the GPU function has to be a slot".
+
+A shared acceptance routine alone is not enough. Two implementations could call it and still visit the proposals in a
+different order. The order of the visit is therefore part of the shared algorithm too.
+
+### Is one walker a special case?
+
+A separate algorithm for one walker could avoid the overhead of groups, above all for large matrices. The owner first
+left this open as an exception, provided that a loss of speed was shown. The final decision is stricter: a single walker
+is a group of one, with no algorithm of its own.
+
+> "There should be no single worker algorithm maintained alongside the batched algorithm."
+
+A slot may still handle width one in a special way inside. It can call ordinary BLAS and skip the packing, for example.
+The sweep does not see this.
+
+### Is the CPU the main version?
+
+Earlier, the CPU code was the main code and the GPU code was an addition. This was rejected.
+
+> "CPU and GPU are now on the same level."
+
+The CPU still has a special role in testing. It is the numerical reference, and its default results stay bitwise
+identical as ADR 0009 requires. That is a rule about verification. It does not make the CPU code the parent of the GPU
+code.
+
+### Is a GPU version for each vendor enough?
+
+One sweep with only vendor-specific GPU versions would still be one algorithm. It would leave users of other cards
+without a working program. The requirement is therefore stronger:
+
+> "each slot should have a default, and the default should work on GPU and CPU."
+
+The generic GPU default uses OpenMP offload and does not ask for a vendor. It may be slow. Vendor kernels replace it
+where they help. OpenMP does not provide operations such as a QR decomposition, so these need a generic implementation.
+
+### How large should a slot be?
+
+If a slot is too small, the CPU and the GPU must synchronise too often. If it is too large, each implementation starts to
+contain its own sweep.
+
+The local update shows the solution. A slot can receive a whole block of proposals, and the GPU decides them without
+returning to the CPU. Both CPU and GPU use the same shared rule for each decision. A matrix update may be postponed, but
+the next proposal must already see its effect. Otherwise the acceptance probability is wrong.
+
+### Must all groups move together?
+
+No. Independent groups may progress at different speeds, so that the GPU stays busy. The order within a walker is physics
+and is fixed. The order between independent walkers is a matter of scheduling. Groups wait for each other only where they
+must, for example at an exchange between replicas or when results are combined.
+
+Submitting two groups does not prove that the hardware runs them at the same time. This has to be measured.
+
+### Which models and features?
+
+A design that works only for the Hubbard model does not meet the goal. The sweep must not know which model it runs. Slots
+may ask for a property, such as "single-site vertex" or "continuous field", but never for a model name.
+
+All models shipped with ALF and all features it supports today are in scope. This includes projector runs, all update
+schemes, all stabilisation schemes, MPI and HDF5. A model written from the template must run without changes to the sweep
+or to a backend. If a feature does not suit the GPU, it still runs through the same sweep with a slow default, and the
+reason is documented.
+
+### Start again from the master branch?
+
+This was considered seriously, because a clean start would avoid old compromises. It was rejected. The current branch
+already has walker ownership, random streams, restart files and comparison tests, and all of these would have to be built
+and checked again. The parts that do not fit the design are rewritten on the current branch.
+
+### Optimise first, or fix the structure first?
+
+The next milestone was first planned as a programme of GPU optimisation. The order was changed. M5 establishes the
+structure for all of ALF. M6 makes it fast. The slots are still designed for speed from the start, so that M6 does not
+have to move them again.
+
+## What was learned from the standalone GPU prototype
+
+A standalone prototype for the pinned Hubbard model showed which techniques pay off on real cards. The numbers and their
+conditions are in [`OPTIMIZATION.md`](OPTIMIZATION.md).
+
+- A block of up to 64 updates can be decided on the device, with exactly the sequential chain. This is why the update
+  slot takes a block.
+- The best block size depends on the matrix size and on the width. For one walker, and for small lattices with few
+  walkers, 32 was faster than 64.
+- The gain from a QR solve in place of LU does not carry over to ALF's equal-time Green function, which already uses a QR
+  solve. There the gain must come from a blocked QR.
+- The whole fast path broke even near $L=16$ and was slower at $L=8$. A fast path therefore needs a choice by size and a
+  general route behind it.
+- The decision kernel assumed one site per vertex, a field with four values, one stored spin and a separable hopping.
+  Multi-site vertices, continuous fields and several flavours need a more general form.
+- Errors inside a stabilisation block may be larger than the deviation at its end shows. No stored output supports this
+  finding, so ALF treats it as a hypothesis and tests it.
+- The prototype pins one site in the first time slice only. ALF's `ham_h0` is a static field in every slice. A comparison
+  of speed must use the same case or state the difference.
+
+## How the design is checked
+
+- Test builds break the acceptance rule and the update order on purpose. The tests must notice both, on CPU and GPU, for
+  one walker and for four.
+- Results are compared with independent references. If CPU and GPU share a wrong rule, they agree with each other and are
+  both wrong.
+- Two models that differ strongly from Hubbard, Kondo and Z2_Matter, are tried before the slot interfaces are extended to
+  the rest.
+- Every model gets a complete, checked run on the CPU and on a real GPU. Not every combination is run. The coverage table
+  on #407 lists what was not run.
+- Error limits are set before the data are seen.
+
+## The resulting principles
+
+1. The physics and the order of the steps are written once.
+2. Every slot takes a group of one or more walkers.
+3. Every slot has a CPU default and a generic GPU default. Vendor kernels are optional.
+4. A new backend supplies numerical operations and copies no physics.
+5. The sweep and the slots do not know model names.
+6. Independent groups can progress without waiting for each other.
+7. A missing or untested feature is named openly and has an issue.
+8. The agreed milestone is finished first. New ideas become issues, and the owner sets their priority.
