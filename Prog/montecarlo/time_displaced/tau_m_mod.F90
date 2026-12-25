@@ -127,10 +127,8 @@
 !> The order of the time-displaced walk, for both algorithms and every group: propagate to the next slice, measure,
 !> recompute at a stabilisation slice. On the reference slice the displacement starts at zero.
 !> @details
-!> An equal-time measurement (Langevin, HMC) belongs to the step that reaches a slice.
-!> Known defect, kept because a fix changes results: if the projector walk starts on the reference slice Thtrot+1 (a
-!> stabilisation slice falls there), no step reaches this slice, and its equal-time measurement with HMC and a sequential
-!> sweep is skipped (luisthremer/ALF#491).
+!> An equal-time measurement (Langevin, HMC) belongs to the step that reaches a slice: a walk has to start before the first
+!> slice of the window (Tau_p_start in qmc_sweep_mod).
 !--------------------------------------------------------------------
          Subroutine Tau_walk(passes, spec, stab_nt, collect, lo, hi)
            Type(tau_pass_t), intent(inout) :: passes(:)

@@ -180,7 +180,7 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     Subroutine Sweep_down(group)
       Type (walker_group_t), intent(inout) :: group
-      Integer :: NST, NTAU, NTAU1
+      Integer :: NST, NTAU, NTAU1, start_p
       Type (update_plan_t) :: updates
       Type (measure_walk_t) :: walk, tau
 
@@ -192,6 +192,8 @@ Module qmc_sweep_mod
 
       walk = Measure_walk(LOCAL_DOWN)
       tau  = Measure_walk(LOCAL_TAU)
+      start_p = -1
+      If (tau%kind == WALK_TAU_P) start_p = Tau_p_start(group%walkers(1)%Stab_nt, tau)
       NST = group%walkers(1)%NSTM-1
       DO NTAU = LTROT,1,-1
          NTAU1 = NTAU - 1
@@ -199,9 +201,7 @@ Module qmc_sweep_mod
          IF (walk%at(NTAU1)) Call Measure_slice(group, NTAU1)
          IF ( group%walkers(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             Call Stabilise_group(group, NST, -1)
-            IF( tau%kind == WALK_TAU_P .and. group%walkers(1)%Stab_nt(NST)<=THTROT+1 .and. &
-                 & THTROT+1<group%walkers(1)%Stab_nt(NST+1) ) &
-                 & Call Tau_p_group(group, NST)
+            IF ( NST == start_p ) Call Tau_p_group(group, NST)
             NST = NST -1
          ENDIF
       ENDDO
@@ -210,15 +210,22 @@ Module qmc_sweep_mod
       Call Stabilise_group(group, 0, -1)
 
       IF ( tau%kind == WALK_TAU_M ) Call Tau_m_group(group)
-      ! When Nwrap > Thtrot+1, the smallest Stab_nt(1)=Nwrap already exceeds
-      ! THTROT+1, so the backward-loop condition Stab_nt(NST)<=THTROT+1 was
-      ! never met and tau_p was not called above.  At this point GR has just
-      ! been recomputed at time 0 = Stab_nt(0) via CGR (line ~991), and
-      ! udvl/udvr are set up such that CGRP reproduces GR.  The storage
-      ! udvst(1..Nstm) contains fresh left propagations from the backward
-      ! sweep, so calling tau_p with NST_IN=0 is correct here.
-      IF ( tau%kind == WALK_TAU_P .and. group%walkers(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0)
+      ! No stabilisation slice in time for Tau_p: it starts here, on slice 0. The states udvst(1..Nstm) are the left propagations of
+      ! this sweep, udvl and udvr those that reproduce G.
+      IF ( start_p == 0 ) Call Tau_p_group(group, 0)
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_down
+
+    !> @brief Index of the stabilisation slice on which the projector's time-displaced walk starts: the last one that is not
+    !> after the reference slice Thtrot+1 and, if the walk measures at equal time, lies before the first of these slices. A slice is
+    !> measured on the step that reaches it, so a walk that started there would leave it out (luisthremer/ALF#491).
+    Pure Integer Function Tau_p_start(stab_nt, tau)
+      Integer, intent(in) :: stab_nt(0:)
+      Type (measure_walk_t), intent(in) :: tau
+      Integer :: limit
+      limit = Thtrot + 1
+      If (tau%last >= tau%first) limit = min(limit, tau%first - 1)
+      Tau_p_start = count(stab_nt(1:) <= limit)
+    end Function Tau_p_start
 
 end Module qmc_sweep_mod

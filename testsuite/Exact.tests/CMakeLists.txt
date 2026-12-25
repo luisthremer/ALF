@@ -101,6 +101,24 @@ add_test(NAME exact-mala-control-bias
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mala_vs_ed.py ${PROG_DIR}/ALF.out ${START_DIR} sequential --control bias)
 set_tests_properties(${mala_tests} PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 900)
 
+# Projector, Ltau = 1: start of the time-displaced walk (#491) and its output for frozen fields (#425)
+if(NOT "${build}" STREQUAL "TEMPERING")
+  foreach(mode samples frozen moving)
+    add_test(NAME exact-projector-tau-${mode}
+      COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/projector_tau.py ${PROG_DIR}/ALF.out ${START_DIR} ${mode})
+    set_tests_properties(exact-projector-tau-${mode} PROPERTIES ENVIRONMENT "${test_env}" TIMEOUT 300)
+  endforeach()
+endif()
+
+# Exchange of parameter sets with complex weights (#472)
+if("${build}" STREQUAL "TEMPERING")
+  add_test(NAME exact-tempering-vs-enum
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tempering_vs_enum.py ${PROG_DIR}/ALF.out ${START_DIR})
+  add_test(NAME exact-tempering-control-mu
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tempering_vs_enum.py ${PROG_DIR}/ALF.out ${START_DIR} --control mu)
+  set_tests_properties(exact-tempering-vs-enum exact-tempering-control-mu PROPERTIES ENVIRONMENT "${test_env}" PROCESSORS 2 TIMEOUT 1500)
+endif()
+
 # Fortran: links all Prog objects except main.o
 file(READ "${PROG_DIR}/.deps.mk" dependencies)
 string(FIND "${dependencies}" "\n\n" objects_end)
