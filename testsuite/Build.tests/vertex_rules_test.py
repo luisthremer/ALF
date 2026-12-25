@@ -8,9 +8,8 @@ DecisionCode   Final_decide and Std_ratio, compiled three ways and compared on o
                  head  the two routines cut out of Prog/montecarlo/update/local/upgrade_mod.F90 of this tree;
                  rule  the single procedures of Libraries/common/vertex_rules_mod.F90, called one after the other;
                  visit its sequences Rule_ratio_total_host and Rule_visit, one call each (#550).
-               Final_decide calls Rule_visit (#502). head and visit are also compared directly, without the old code: a change
-               that Final_decide makes around that call fails (test_a_change_in_one_user_only_is_seen), also after `old` is
-               retired. A change of the sequence in the rule file reaches both; only `old` sees it.
+               head and visit are also compared directly, without the old code: a change of the sequence in Final_decide alone,
+               or in the rule file alone, fails (test_a_change_in_one_user_only_is_seen), also after `old` is retired.
                The modules around the routines (fields, vertex, report, replay) are small stand-ins.
                Compared: total ratio, weight, decision, new phase. Table: random rows (1 to 4 flavours, N_SUN 1 to 4, rank 0
                to 2), and a grid of special values (Re(phase) = 0, zero, vanishing, huge, infinite and NaN ratio and phase).
@@ -849,6 +848,7 @@ PRODUCTION = ["-O3", "-ffast-math", "-ffree-line-length-none", "-fopenmp"]
 
 # a caller of the phase rule on its own writes the sequence of the decision (RULE_VISIT) a second time
 OWN_SEQUENCE = re.compile(r"\bcall\s+Rule_phase\b|\balfrules::phase\s*\(", re.I)
+OWN_SEQUENCE_UNTIL = {CALLER: "step S5, #502; DecisionCode compares it with Rule_visit until then"}
 
 
 def own_sequences(root):
@@ -920,8 +920,8 @@ class VertexRules(unittest.TestCase):
         self.write("Libraries/accelerate/backends/shared/k.h", "  if (ok) alfrules::phase(rr, ri, pr, pi);\n")
         self.write("Prog/good_mod.F90", "    ! call Rule_phase\n    call Rule_visit(s0, t0, draw)\n")
         self.assertEqual(own_sequences(self.root), {"Prog/k_mod.F90", "Libraries/accelerate/backends/shared/k.h"})
-        self.assertEqual(own_sequences(ROOT), set(),
-                         "call Rule_visit (vertex_rules_mod), do not repeat the sequence of the decision")
+        self.assertLessEqual(own_sequences(ROOT), set(OWN_SEQUENCE_UNTIL),
+                             "call Rule_visit (vertex_rules_mod), do not repeat the sequence of the decision")
 
     def test_rule_file_and_callers_are_clean(self):
         self.write(chk.RULE_FILE, "  RULE_LET(accept, weight > draw)\n")
@@ -1011,7 +1011,8 @@ class DecisionCode(unittest.TestCase):
         self.assertRegex(text, r"old lost, new right: \|R\| huge [1-9]\d*, \|R\| tiny [1-9]")
 
     def test_a_change_in_one_user_only_is_seen(self):
-        """Final_decide and the shared sequence are compared with each other: a change in Final_decide must show there."""
+        """Final_decide and the shared sequence are compared with each other: a change of only one of them must show there.
+        The patterns fit Final_decide as it is and as it will be when it calls Rule_visit."""
         mode = "all" if self.bitwise else "other"
         start, end = self.head.index(routine(self.head, "Final_decide")), len(routine(self.head, "Final_decide"))
         text = routine(self.head, "Final_decide")
@@ -1029,14 +1030,15 @@ class DecisionCode(unittest.TestCase):
             changed, n = re.subn(old, new, text)
             self.assertGreater(n, 0, "nothing to plant for %s" % kind)
             seen(kind, head=self.head[:start] + changed + self.head[start + end:])
-        # the other way round, in the shared sequence: Final_decide calls it, so both change and only `old` sees it
-        self.assertIn("call Rule_visit(", text)
+        # the other way round, in the shared sequence. Once Final_decide calls it, both change and only `old` sees it
         line = "  RULE_LET(phase_ok, RULE_TRUE)\n"
         self.assertEqual(self.rule_file.count(line), 1)
         rc, out = self.build_and_run(self.strict, mode, rule_file=self.rule_file.replace(
             line, "  RULE_LET(accept, weight*0.5 > draw)\n" + line))
         self.assertEqual(rc, 1, out)
         self.assertRegex(out, r"old against visit: ratio 0 weight 0 decision [1-9]")
+        if "Rule_visit" not in text:
+            self.assertRegex(out, r"head against visit: ratio 0 weight 0 decision [1-9]")
 
     def test_planted_faults_are_seen(self):
         """the demands on the new phase can fail: 1 a guard that is blind if the given phase has not modulus 1, 2 old and new

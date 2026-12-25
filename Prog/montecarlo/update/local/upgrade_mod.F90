@@ -175,16 +175,19 @@ module upgrade_mod
         Enddo
       End Subroutine Upgrade_run
 
-!> The final decision of Upgrade2 for one walker: the replay hook, then Rule_visit, the one sequence of weight, comparison with
-!> the random number, new phase and its check.
-!> Guard: an accepted move without a phase of modulus 1 (phase_ok false) stops the run (luisthremer/ALF#526). That happens for a
-!> ratio that is zero or not finite, or if the given phase had no unit modulus; every other ratio has a phase, however large (#550).
+!> The final decision of Upgrade2 for one walker, by the shared rules: the weight, the comparison with the
+!> random number, the phase of an accepted move.
+!> The sequence is that of Rule_visit (vertex_rules_mod) and written here a second time on purpose: with fused multiply-add
+!> (x86) gfortran rounds the modulus of the ratio in another way inside Rule_visit, which moves the last digit of the phase
+!> and with it the outputs of long runs (luisthremer/ALF#554). The test vertex-rules compares the two.
+!> Guard: the phase rule is right for every finite ratio but zero. A forced acceptance of a zero ratio, a ratio that is not
+!> finite, or a given phase without modulus 1 leave no unit phase, and the run stops (luisthremer/ALF#526).
       Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         Use iso_fortran_env, only: int64
         Use walker_report_mod, only: walker_report_t
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
-        Use vertex_rules_mod, only: Rule_weight, Rule_visit
-        Use Control, only: Control_Fail_Phase
+        Use vertex_rules_mod, only: Rule_weight, Rule_decide, Rule_phase
+        Use Control, only: Control_Is_Finite, Control_Fail_Phase
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -192,8 +195,8 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
-        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
-        Logical :: phase_ok
+        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im, ph_mod2
+        Logical :: no_phase
         Character (Len=140) :: cause
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
@@ -201,18 +204,23 @@ module upgrade_mod
         ph_im = aimag(Phase)
         rt_re = real(Ratiotot, kind=Kind(0.d0))
         rt_im = aimag(Ratiotot)
+        call Rule_weight(S0_ratio, T0_proposal_ratio, ph_re, ph_im, rt_re, rt_im, Weight)
+        ! Force only the comparison. The trace retains the actual uniform.
         comparison = ranf_val
-        if (replay_mode /= 0) then
-           ! A replay sees the weight and may force the comparison. The trace retains the actual uniform.
-           call Rule_weight(S0_ratio, T0_proposal_ratio, ph_re, ph_im, rt_re, rt_im, Weight)
-           call Replay_decision(report, REPLAY_LOCAL, Weight, comparison, position)
-        endif
-        call Rule_visit(S0_ratio, T0_proposal_ratio, comparison, rt_re, rt_im, ph_re, ph_im, Weight, toggle, phase_ok)
-        if (toggle) Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
-        if (.not. phase_ok) then
-           write(cause,'(A,2ES12.3E3)') &
-                & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
-           call Control_Fail_Phase(Phase, trim(cause))
+        if (replay_mode /= 0) call Replay_decision(report, REPLAY_LOCAL, Weight, comparison, position)
+        call Rule_decide(Weight, comparison, toggle)
+        if (toggle) then
+           call Rule_phase(rt_re, rt_im, ph_re, ph_im)
+           Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
+           ph_mod2 = ph_re*ph_re + ph_im*ph_im
+           ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
+           no_phase = .not. Control_Is_Finite(ph_mod2)
+           if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
+           if (no_phase) then
+              write(cause,'(A,2ES12.3E3)') &
+                   & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
+              call Control_Fail_Phase(Phase, trim(cause))
+           endif
         endif
       End Subroutine Final_decide
 
