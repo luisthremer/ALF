@@ -74,7 +74,8 @@ module slot_forces_mod
        Type(CGR_workspace), intent(inout) :: solver
        Type(field_view_t), intent(in) :: lanes(:)
        Complex (Kind=Kind(0.d0)), intent(inout) :: Forces(:,:), Phase
-       Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:), Test(:,:)
+       Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
+       Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: Test(:,:)
        Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
        Integer, intent(in), allocatable :: Stab_nt(:)
        Class (UDV_State), intent(in), allocatable :: udvst(:,:)
@@ -92,7 +93,7 @@ module slot_forces_mod
        Type(CGR_workspace), intent(inout) :: solver
        Type(Fields), intent(in) :: nsigma
        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-       Complex (Kind=Kind(0.d0)), intent(inout), allocatable :: GR(:,:,:)
+       Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
        Class (UDV_State), intent(inout), allocatable :: udvr(:), udvl(:)
        Integer, intent(in), allocatable :: Stab_nt(:)
        Class (UDV_State), intent(inout), allocatable :: udvst(:,:)

@@ -425,7 +425,7 @@ SUBROUTINE WRAPGRUP(lanes,GR,NTAU,PHASE,Propose_S0,Nt_sequential_start, Nt_seque
            &        Sequential_MALA, Delta_t_MALA_sequential, Max_Force_MALA_sequential, &
            &        N_Global_tau_MALA, Delta_t_MALA_global_tau, Max_Force_MALA_global_tau)
   Type(field_view_t), intent(in) :: lanes(:)
-  COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable ::  GR(:,:,:)
+  COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
   COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) ::  PHASE
   INTEGER, INTENT(IN) :: NTAU                       ! 0..Ltrot-1; updates slice NTAU1=NTAU+1
   LOGICAL, INTENT(IN) :: Propose_S0, Sequential_MALA
