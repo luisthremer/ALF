@@ -119,7 +119,7 @@ Contains
     
     ! Arguments
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable ::  GR(:,:,:)
+    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) ::  PHASE
     INTEGER, INTENT(IN) :: NTAU
     LOGICAL, INTENT(IN) :: Propose_S0, Sequential_MALA
@@ -438,7 +438,7 @@ Contains
     ! Upgrade NTAU  [LTROT:1]
     
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT), allocatable :: GR(:,:,:)
+    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE
     Integer, INTENT(IN) :: NTAU
     LOGICAL, INTENT(IN) :: Propose_S0, Sequential_MALA
@@ -612,7 +612,7 @@ Contains
 
     !Arguments
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
+    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
     Integer, INTENT(IN) :: m,m1, ntau
 
     !Local 
@@ -675,7 +675,7 @@ Contains
 
     ! Arguments 
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
+    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
     Integer,           INTENT(INOUT) :: m
     Integer,           INTENT(IN)    :: ntau, N_Global_tau 
     Complex  (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE
@@ -787,7 +787,7 @@ Contains
 
     ! Arguments
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
+    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
     Integer,           INTENT(INOUT) :: m
     Integer,           INTENT(IN)    :: ntau, N_Global_tau_MALA
     Complex  (Kind=Kind(0.d0)), INTENT(INOUT) :: PHASE

@@ -177,7 +177,7 @@
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
@@ -208,7 +208,7 @@
         CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
@@ -366,7 +366,7 @@
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in gpu_langevin_mod
         Call Forces_reset(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
@@ -387,7 +387,7 @@
         CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR 
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
                   
         ! Local
@@ -594,7 +594,7 @@
         CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:,:) :: GR
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in),  dimension(:), allocatable :: Stab_nt
         Integer, intent(in) :: LOBS_ST, LOBS_EN, LTAU
 

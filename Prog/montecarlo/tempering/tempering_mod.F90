@@ -343,7 +343,7 @@ contains
         Type(walker_report_t), intent(inout) :: report
         COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT)                                :: Phase
         CLASS(UDV_State), intent(inout), allocatable, Dimension(:)              :: udvl, udvr
-        COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(INOUT), allocatable :: GR
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         CLASS(UDV_State), intent(inout), allocatable, Dimension(:, :) :: udvst
         INTEGER, dimension(:),     INTENT   (IN), allocatable         :: Stab_nt
         INTEGER, INTENT(IN) :: N_exchange_steps

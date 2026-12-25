@@ -99,7 +99,7 @@ Module slice_update_mod
       Enddo
     contains
       Subroutine Wrap_one(GR)
-         Complex(Kind=Kind(0.d0)), allocatable, intent(inout) :: GR(:,:,:)
+         Complex(Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
          If (dir == +1) then
             CALL WRAPGRUP([Walker_view(group(iw))], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
