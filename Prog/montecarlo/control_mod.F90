@@ -465,14 +465,27 @@ module Control
 !--------------------------------------------------------------------
 !> @brief
 !> Books one comparison of the time-displaced pass: XMAX = max |A-B|, XMEAN = mean |A-B| over the entries, as COMPARE
-!> returns them (a NaN entry makes the mean NaN; no abort). Called by Control_Precision_tau and by TAU_M with the numbers
+!> returns them. A NaN or Inf in a time-displaced Green function makes the mean NaN or Inf: the run stops, as for the
+!> equal-time one (CX9). Called by Control_Precision_tau and by TAU_M with the numbers
 !> of the slot time_displaced (host: COMPARE, device: a device reduction).
 !--------------------------------------------------------------------
       Subroutine Control_Precision_tau_vals(stat, XMAX, XMEAN)
+        use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
         Implicit none
         Type(control_stats_t), intent(inout) :: stat
 
         Real    (Kind=Kind(0.d0)), intent(in) :: XMAX, XMEAN
+        Integer :: unit_info
+
+        if (.not. Control_Is_Finite(XMEAN)) then
+          Open (newunit=unit_info, file=Tempering_folder(igroup)//"info", status="unknown", position="append")
+          if (mpi_enabled) write(unit_info,*) "Task", Irank_g, "of group", igroup, "reports:"
+          write(unit_info,*) "Time-displaced Green function contains NaN or Inf, calculation is being aborted!"
+          close(unit_info)
+          if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
+          write(error_unit,*) "Time-displaced Green function contains NaN or Inf, calculation is being aborted!"
+          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        endif
 
         stat%NCG_tau = stat%NCG_tau + 1
         IF (XMAX  >  stat%XMAX_tau) stat%XMAX_tau = XMAX

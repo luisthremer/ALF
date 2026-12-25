@@ -1052,6 +1052,9 @@ foreach(bad abc -1 0)
   set_tests_properties(45-unstable-threshold-bad-${bad} PROPERTIES
     PASS_REGULAR_EXPRESSION "not a positive number" TIMEOUT 60)
 endforeach()
+add_test(45-unstable-threshold-nan-tau 45-unstable-threshold)
+set_tests_properties(45-unstable-threshold-nan-tau PROPERTIES ENVIRONMENT "ALF_TEST_THRESHOLD=nan-tau" TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "Time-displaced Green function contains NaN or Inf" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 
 # alf_exit (runtime_error_mod): exit status 0 / 1 / 2, and 1 for any other code.
 add_executable(46-alf-exit 46-alf-exit.F90)
