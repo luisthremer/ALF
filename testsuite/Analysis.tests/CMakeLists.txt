@@ -7,10 +7,11 @@ add_executable(2-tau-integral 2-tau-integral.F90)
 add_executable(3-skip-rebin-fail 3-skip-rebin-fail.F90)
 add_executable(4-tau-suscep-errors 4-tau-suscep-errors.F90)
 add_executable(5-eq-ezone-errors 5-eq-ezone-errors.F90)
+add_executable(6-jackknife 6-jackknife.F90)
 set(ana_objs ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/ana_mod.o ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/errors_mod.o
   ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Predefined_Latt_mod.o)
 
-set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail 4-tau-suscep-errors 5-eq-ezone-errors)
+set(analysistests 1-maxent-kernel-overflow 2-tau-integral 3-skip-rebin-fail 4-tau-suscep-errors 5-eq-ezone-errors 6-jackknife)
 
 foreach(iter ${analysistests})
   foreach(iflag ${FLAG_LIST})
@@ -42,3 +43,12 @@ set_tests_properties(4-tau-suscep-errors PROPERTIES PASS_REGULAR_EXPRESSION "PAS
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
 add_test(NAME 5-eq-ezone-errors COMMAND 5-eq-ezone-errors WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
 set_tests_properties(5-eq-ezone-errors PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 5-eq-ezone-errors" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+# cases without a jackknife result: a non-zero status and the reason, not a number
+foreach(case zero-sign zero-sign-rounded zero-replica zero-replica-cov)
+  add_test(NAME 6-jackknife-${case} COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:6-jackknife>;${case}" -DEXPECTED=nonzero
+    "-DTEXT=average sign of all bins, or of all bins but one, is zero" -P ${EXPECT_EXIT})
+endforeach()
+foreach(case one-bin no-bin)
+  add_test(NAME 6-jackknife-${case} COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:6-jackknife>;${case}" -DEXPECTED=nonzero
+    "-DTEXT=The jackknife needs at least two" -P ${EXPECT_EXIT})
+endforeach()

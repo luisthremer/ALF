@@ -923,6 +923,7 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
 
       ! Skipping and Rebinning
       Nbins_r = (Nbins-N_skip)/N_rebin
+      Call Check_jackknife(Nbins_r)
       Allocate( data_r(Nobs,Nbins_r), X(Nobs) )
       N = N_skip
       Do N_r = 1, Nbins_r

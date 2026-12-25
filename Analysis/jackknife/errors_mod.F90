@@ -94,6 +94,37 @@
        end interface
 
        CONTAINS
+
+         !> @brief Stops if the jackknife is not defined: fewer than two bins, or a sum of signs that vanishes.
+         !> @details <O s>/<s> needs a non-zero sum of the signs of all bins, and every jackknife average one of all bins
+         !> but its own. "Zero" is what rounding leaves of signs that cancel. A sum that is only smaller than twice its
+         !> error is reported once and used.
+         SUBROUTINE CHECK_JACKKNIFE(NP, SI)
+           INTEGER, INTENT(IN) :: NP
+           COMPLEX (Kind=Kind(0.d0)), DIMENSION(:), INTENT(IN), OPTIONAL :: SI
+           COMPLEX (Kind=Kind(0.d0)) :: S
+           REAL (Kind=Kind(0.d0)) :: ZERO_SUM, ERR
+           LOGICAL, SAVE :: REPORTED = .FALSE.
+
+           IF (NP < 2) THEN
+              WRITE(error_unit,'(A,I0,A)') 'Error: ', NP, ' bin(s) after skipping and rebinning. The jackknife needs at least two.'
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           ENDIF
+           IF (.NOT. PRESENT(SI)) RETURN
+           S = SUM(SI)
+           ZERO_SUM = DBLE(NP)*EPSILON(1.D0)*SUM(ABS(SI))
+           IF (ABS(S) <= ZERO_SUM .OR. ANY(ABS(S-SI) <= ZERO_SUM)) THEN
+              WRITE(error_unit,'(A)') 'Error: the average sign of all bins, or of all bins but one, is zero. <O s>/<s> is not defined.'
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           ENDIF
+           ERR = SQRT(SUM(ABS(SI-S/DBLE(NP))**2)*DBLE(NP)/DBLE(NP-1))
+           IF (ABS(S) < 2.D0*ERR .AND. .NOT. REPORTED) THEN
+              WRITE(error_unit,'(A,ES10.2,A,ES10.2,A)') 'Warning: the average sign', ABS(S)/DBLE(NP), ' is zero within twice its error', &
+                   & ERR/DBLE(NP), '; the results divided by it are not reliable.'
+              REPORTED = .TRUE.
+           ENDIF
+         END SUBROUTINE CHECK_JACKKNIFE
+
 !***********
          SUBROUTINE ERRCALC(EN,XM,XERR)
 !          Calculates error on the input vector EN.  Just the standard deviation.
@@ -169,6 +200,7 @@
            INTEGER     :: NP, N, N1
 
            NP = SIZE(EN)
+           CALL CHECK_JACKKNIFE(NP)
            ALLOCATE (EN1(NP))
 
            ! Build the jackknife averages and send to errcalc.
@@ -201,6 +233,7 @@
            INTEGER     :: NP, N, N1
 
            NP = SIZE(EN)
+           CALL CHECK_JACKKNIFE(NP)
            ALLOCATE (EN1(NP))
 
            ! Build the jackknife averages and send to errcalc.
@@ -303,6 +336,7 @@
               WRITE(error_unit,*) 'Error in Errcalc_JS'
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
+           CALL CHECK_JACKKNIFE(NP, CMPLX(SI, 0.D0, KIND(0.D0)))
            ALLOCATE (EN1(NP))
 
            ! Build the jackknife averages and send to errcalc
@@ -359,6 +393,8 @@
                Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             ENDIF
 
+            CALL CHECK_JACKKNIFE(NP, CMPLX(SI, 0.D0, KIND(0.D0)))
+
             ! Allocate memory for temporary arrays
             ALLOCATE (EN1(NP), Xhelp(nobs), X(nobs))
 
@@ -405,6 +441,7 @@
               WRITE(error_unit,*) 'Error in Errcalc_JS'
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
+           CALL CHECK_JACKKNIFE(NP, SI)
            ALLOCATE (EN1(NP))
 
            ! Build the jackknife averages and send to errcalc
@@ -452,6 +489,7 @@
               WRITE(6,*) 'Error in Errcalc_JS'
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
+           CALL CHECK_JACKKNIFE(NP, SI)
            ALLOCATE (EN1(NP),Xhelp(nobs), X(nobs))
            
            ! Build the jackknife averages and send to errcalc
@@ -656,6 +694,8 @@
            NDATA = SIZE(GR,2)
 
 
+           CALL CHECK_JACKKNIFE(NDATA, CMPLX(SIGN1, 0.D0, KIND(0.D0)))
+
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA) )
            DO NT = 1,NTDM
               Xhelp = 0.d0
@@ -809,6 +849,7 @@
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
 
+           CALL CHECK_JACKKNIFE(NDATA)
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA) )
            DO NT = 1,NTDM
               Xhelp = 0.0
@@ -832,7 +873,7 @@
                     X = X + (HLP1(NT,NB)-XMEAN(NT))*(HLP1(NT1,NB)-XMEAN(NT1))
                  ENDDO
                  X = X/DBLE(NDATA)
-                 XCOV(NT,NT1)  = X*DBLE(NDATA)! ( X - XMEAN(NT)*XMEAN(NT1) )*DBLE(NDATA)
+                 XCOV(NT,NT1)  = X*DBLE(NDATA)
               ENDDO
            ENDDO
 
@@ -865,6 +906,7 @@
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
 
+           CALL CHECK_JACKKNIFE(NDATA, CMPLX(SIGN1, 0.D0, KIND(0.D0)))
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA) )
            DO NT = 1,NTDM
               Xhelp=0.d0
@@ -933,6 +975,7 @@
 
 
 
+           CALL CHECK_JACKKNIFE(NDATA, CMPLX(SIGN1, 0.D0, KIND(0.D0)))
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA), XMEAN_R(NTDM) )
            XMEAN = CMPLX(0.d0, 0.d0, kind(0.D0))
            XCOV  = CMPLX(0.d0, 0.d0, kind(0.D0))
@@ -1060,6 +1103,7 @@
 
 
 
+           CALL CHECK_JACKKNIFE(NDATA, CMPLX(SIGN1, 0.D0, KIND(0.D0)))
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA), XMEAN_R(NTDM) )
            XMEAN = CMPLX(0.d0, 0.d0, kind(0.D0))
            XCOV  = CMPLX(0.d0, 0.d0, kind(0.D0))
@@ -1171,6 +1215,7 @@
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            ENDIF
 
+           CALL CHECK_JACKKNIFE(NDATA, CMPLX(SIGN1, 0.D0, KIND(0.D0)))
            ALLOCATE( HLP(NDATA), HLP1(NTDM,NDATA), XMEAN_R(NTDM) )
            ALLOCATE( GR(NTDM,NDATA) )
            XMEAN = CMPLX(0.d0, 0.d0, kind(0.D0))

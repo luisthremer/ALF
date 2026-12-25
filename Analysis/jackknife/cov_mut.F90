@@ -129,7 +129,7 @@
         ENDDO
         CLOSE(20)
 2100    FORMAT(I6,2X,F16.8)
-        N_auto=min(N_auto,Nbins_eff-3)
+        N_auto=min(N_auto,Nbins_eff-3,Nbins_eff/2) ! rebinning by N_auto leaves two bins
          if(Nbins_eff <= 1) then
            write (*,*) "Effective # of bins smaller then 2. Analysis impossible!"
            stop 1
