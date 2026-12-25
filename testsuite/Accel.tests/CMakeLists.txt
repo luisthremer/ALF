@@ -124,12 +124,29 @@ set_tests_properties(vertex-rules-mutant PROPERTIES PASS_REGULAR_EXPRESSION
 target_compile_definitions(vertex-rules-sequence PRIVATE PLANT_SEQUENCE)
 set_tests_properties(vertex-rules-sequence PROPERTIES PASS_REGULAR_EXPRESSION
   "decision 0\n.*sequences against the single rules differ: [1-9].*vertex-rules: FAILED")
-# The new phase for |R| from 1e-140 to 1e150 (#550). vertex-phase: Rule_visit of the ALF library, with the flags of this build, in
-# GPU builds in a target region too. vertex-phase-fused: the rule file under every choice of a fused multiply-add, on any CPU.
+# The new phase for |R| from 1e-300 to 1e300 (#550). vertex-phase: Rule_visit of the ALF library, with the flags of this build, in
+# GPU builds in a target region too. Its table of special values holds Inf, NaN and 0/0 on purpose, so it runs without
+# floating-point traps. vertex-phase-traps (GNU): the finite ratios of the same table with traps, in every build: neither
+# Rule_visit nor Rule_ratio_total may raise an exception. vertex-phase-fused: the rule file under every choice of a fused
+# multiply-add, on any CPU. The reference has strict flags in all of them.
+add_library(vertex-phase-reference STATIC vertex_phase_reference.F90)
+target_compile_options(vertex-phase-reference PRIVATE "${VERTEX_RULES_STRICT}")
 add_executable(vertex-phase vertex_phase.F90)
 target_compile_options(vertex-phase PRIVATE ${FLAG_LIST})
-target_include_directories(vertex-phase PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
-target_link_libraries(vertex-phase ${LIB_LIST})
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(vertex-phase PRIVATE -ffpe-trap=none)
+  add_executable(vertex-phase-traps vertex_phase.F90
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/common/vertex_rules_mod.F90")
+  set_target_properties(vertex-phase-traps PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/vertex-phase-traps_modules")
+  target_compile_options(vertex-phase-traps PRIVATE -O0 -fno-fast-math -ffpe-trap=invalid,zero,overflow)
+  target_include_directories(vertex-phase-traps PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(vertex-phase-traps vertex-phase-reference)
+  add_test(NAME vertex-phase-traps COMMAND vertex-phase-traps finite)
+  set_tests_properties(vertex-phase-traps PROPERTIES PASS_REGULAR_EXPRESSION "vertex-phase: OK" TIMEOUT 120)
+endif()
+target_include_directories(vertex-phase PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(vertex-phase vertex-phase-reference ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME vertex-phase COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
     $<TARGET_FILE:vertex-phase> ${MPIEXEC_POSTFLAGS})

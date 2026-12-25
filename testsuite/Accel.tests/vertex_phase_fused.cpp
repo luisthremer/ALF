@@ -2,7 +2,7 @@
 // multiply-add (#550). A compiler may round either product of a*b + c*d, or both; which one it takes depends on the compiler and
 // the device. Here the rule file is compiled for a number type that keeps a product unrounded until it is used, and the program
 // chooses the contraction: none, the first product, the second. So any CPU shows what a device compiler may do.
-// Demand: for |R| from 1e-300 to 1e300 the phase is right to 1e-14 (reference: R scaled first), the same for every contraction to
+// Demand: for |R| from 1e-300 to 1e300, every tenth R with one part smaller by up to ten decades, the phase is right to 1e-14 (reference: R scaled first), the same for every contraction to
 // that limit, and phase_ok is true. Control: the zero of the phase rule written as im*re - re*im must miss the limit.
 #include <algorithm>
 #include <cmath>
@@ -88,7 +88,8 @@ int main() {
     const bool ordinary = low >= -140 && low < 150;  // the range of the old rule
     for (int i = 0; i < 4000; ++i) {
       const double a = two_pi * uniform(), b = two_pi * uniform(), r = std::pow(10.0, low + 10.0 * uniform());
-      const double p = std::cos(a), q = std::sin(a), x = r * std::cos(b), y = r * std::sin(b);
+      const double p = std::cos(a), q = std::sin(a), small = i % 10 ? 1.0 : std::pow(10.0, -10.0 * uniform());
+      const double x = r * (i % 10 ? std::cos(b) : i % 20 ? 1.0 : small), y = r * (i % 10 ? std::sin(b) : i % 20 ? small : 1.0);
       const double s = std::max(std::fabs(x), std::fabs(y));
       const long double u = (long double)x / s, v = (long double)y / s, m = std::sqrt(u * u + v * v);
       const long double ref_re = (p * u - q * v) / m, ref_im = (p * v + q * u) / m;
