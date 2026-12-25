@@ -173,8 +173,8 @@ Module qmc_sweep_mod
       Logical, intent(out) :: measure_batch
       Character(len=128) :: reason
       measure_batch = .false.
-      If (group%ctx%nw==1) return
       Call Sweep_group_measure_plan(measure_batch,reason)
+      If (group%ctx%nw==1) return
       If (host_workers > 1 .and. measure_batch) Call group%walkers(1)%measure%prepare_group(min(host_workers,group%ctx%nw))
     end Subroutine Prepare_group
 

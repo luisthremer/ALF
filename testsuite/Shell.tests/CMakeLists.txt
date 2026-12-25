@@ -50,3 +50,60 @@ if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   set_tests_properties(shell-tile-flush-idle PROPERTIES
     PASS_REGULAR_EXPRESSION "a walker without sites cannot be active" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 endif()
+
+# One time-displaced walk (luisthremer/ALF#506): finite temperature and projector against the two routines it replaced.
+add_executable(tau_walk tau_walk.F90)
+target_compile_options(tau_walk PRIVATE ${FLAG_LIST})
+target_include_directories(tau_walk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(tau_walk ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case finite projector finite:late finite:swapped projector:late projector:swapped projector:repaired)
+  string(REPLACE ":" ";" args ${case})
+  string(REPLACE ":" "-" name ${case})
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-tau-walk-${name} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:tau_walk> ${MPIEXEC_POSTFLAGS} ${args})
+  else()
+    add_test(NAME shell-tau-walk-${name} COMMAND tau_walk ${args})
+  endif()
+  set_tests_properties(shell-tau-walk-${name} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
+
+# the stabilisation step (luisthremer/ALF#504)
+add_executable(stabilise_shell stabilise_shell.F90)
+target_compile_options(stabilise_shell PRIVATE ${FLAG_LIST})
+target_include_directories(stabilise_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(stabilise_shell ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case compare threads rebuild order half swap)
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-stabilise-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:stabilise_shell> ${MPIEXEC_POSTFLAGS} ${case})
+  else()
+    add_test(NAME shell-stabilise-${case} COMMAND stabilise_shell ${case})
+  endif()
+  set_tests_properties(shell-stabilise-${case} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
+
+add_executable(measure_shell measure_shell.F90)
+target_compile_options(measure_shell PRIVATE ${FLAG_LIST})
+target_include_directories(measure_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(measure_shell ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case vanilla-symm-compare vanilla-plain-compare tv-symm-compare tv-plain-compare hubbard-symm-compare
+    kondo-symm-compare vanilla-symm-fault-weight vanilla-symm-fault-half-step tv-symm-fault-weight
+    tv-symm-fault-half-step hubbard-symm-no-owner)
+  string(REGEX MATCH "^([a-z]+)-([a-z]+)-(.*)$" _ ${case})
+  set(case_args ${CMAKE_MATCH_1} ${CMAKE_MATCH_2} ${CMAKE_MATCH_3})
+  set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/measure_shell.${case}")
+  file(MAKE_DIRECTORY "${run_dir}/Temp_0")          # TEMPERING builds read Temp_0/parameters
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-measure-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:measure_shell> ${MPIEXEC_POSTFLAGS} ${case_args} WORKING_DIRECTORY "${run_dir}")
+  else()
+    add_test(NAME shell-measure-${case} COMMAND measure_shell ${case_args} WORKING_DIRECTORY "${run_dir}")
+  endif()
+  set_tests_properties(shell-measure-${case} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
+set_tests_properties(shell-measure-hubbard-symm-no-owner PROPERTIES
+  PASS_REGULAR_EXPRESSION "Measurement of a walker without its own observable set" FAIL_REGULAR_EXPRESSION "NOT STOPPED")

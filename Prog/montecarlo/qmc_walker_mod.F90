@@ -64,11 +64,9 @@ Module qmc_walker_mod
 
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
-  Use Hamiltonian_main, only: observable_owner, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Projector, WF_L, WF_R, Symm, &
-       &                      ham, Op_V, reconstruction_needed
-  Use Operator_mod, only: Op_phase
-  Use wrapul_mod, only: WRAPUL
-  Use cgr1_mod, only: CGR, CGR_workspace
+  Use Hamiltonian_main, only: observable_owner, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Projector, WF_L, WF_R, Symm
+  Use stack_rebuild_mod, only: Reset_udv, Rebuild_stack, Rebuild_green
+  Use cgr1_mod, only: CGR_workspace
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Fields_mod, only: Fields
@@ -289,21 +287,8 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     Subroutine Walker_init_stack(walker)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NST, NT, NT1, nf_eff
 
-      DO NST = walker%NSTM-1,1,-1
-         NT1 = walker%Stab_nt(NST+1)
-         NT  = walker%Stab_nt(NST  )
-         !Write(6,*)'Hi', NT1,NT, NST
-         CALL WRAPUL(walker%sigma, NT1, NT, walker%UDVL)
-         Do nf_eff = 1,N_FL_eff
-            ! Invoke the defined assignment directly. Generic assignment of these
-            ! class components can produce an invalid temporary on GNU 16.
-            Call walker%UDVST(NST, nf_eff)%assign(walker%UDVL(nf_eff))
-         ENDDO
-      ENDDO
-      NT1 = walker%stab_nt(1)
-      CALL WRAPUL(walker%sigma, NT1, 0, walker%UDVL)
+      Call Rebuild_stack(walker%sigma, walker%Stab_nt, walker%udvl, walker%udvst)
     end Subroutine Walker_init_stack
 
     !--------------------------------------------------------------------
@@ -313,20 +298,8 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     Subroutine Walker_init_GR(walker)
       Type (qmc_walker_t), intent(inout) :: walker
-      Integer :: NVAR, nf, nf_eff
-      Complex (Kind=Kind(0.d0)) :: Z
 
-      NVAR = 1
-      walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-      do nf_eff = 1,N_Fl_eff
-         nf=Calc_Fl_map(nf_eff)
-         CALL CGR(Z, NVAR, walker%GR(:,:,nf), walker%UDVR(nf_eff), walker%UDVL(nf_eff), walker%cgr)
-         call Op_phase(Z,OP_V,walker%sigma,nf)
-         walker%Phase_array(nf)=Z
-      Enddo
-      if (reconstruction_needed) call ham%weight_reconstruction(walker%sigma, walker%Phase_array)
-      walker%Phase=product(walker%Phase_array)
-      walker%Phase=walker%Phase**N_SUN
+      Call Rebuild_green(walker%sigma, walker%udvr, walker%udvl, walker%cgr, walker%GR, walker%Phase_array, walker%Phase)
     end Subroutine Walker_init_GR
 
     !--------------------------------------------------------------------
@@ -374,32 +347,6 @@ Module qmc_walker_mod
       Call Reset_udv(walker%udvl, 'l')
       Call Walker_init_stack(walker)
     end Subroutine Walker_set_nwrap
-
-    !--------------------------------------------------------------------
-    !> @brief
-    !> Resets the UDV states udv(1:N_FL_eff) of one side ('l' or 'r') to the
-    !> start of a propagation: the identity, or the trial wave function
-    !> (WF_L for 'l', WF_R for 'r') in the projector code.
-    !> udv is walker%udvl, walker%udvr or a storage column walker%udvst(n,:).
-    !--------------------------------------------------------------------
-    Subroutine Reset_udv(udv, side)
-      Class (UDV_State), Dimension(:), intent(inout) :: udv
-      Character (len=1),               intent(in)    :: side
-      Integer :: nf, nf_eff
-
-      do nf_eff = 1,N_FL_eff
-         nf=Calc_Fl_map(nf_eff)
-         if (Projector) then
-            if (side == 'r') then
-               CALL udv(nf_eff)%reset('r',WF_R(nf)%P)
-            else
-               CALL udv(nf_eff)%reset('l',WF_L(nf)%P)
-            endif
-         else
-            CALL udv(nf_eff)%reset(side)
-         endif
-      enddo
-    end Subroutine Reset_udv
 
     !--------------------------------------------------------------------
     !> @brief

@@ -39,7 +39,8 @@ Module slice_measure_mod
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
   Use qmc_group_mod, only: walker_group_t, Group_begin, Group_end, Group_count_call
   Use lowrank_update_mod, only: Lowrank_assert_flushed
-  Use Hamiltonian_main, only: Ndim, N_FL
+  Use group_ctx_mod, only: Group_error
+  Use Hamiltonian_main, only: Ndim, N_FL, Observable_destination
   Use accelerate_mod, only: Measure_eq
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, Walker_sync_group
   Use device_memory_mod, only: G_d, residence
@@ -53,8 +54,10 @@ Module slice_measure_mod
   contains
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
-    !> the group. Sweep_group_measure_plan selects either a single call with views in the group order or
-    !> one call per walker with a single view.
+    !> the group. On the host every group, also one of a single walker, is one call with the views in the group order.
+    !> Sweep_group_measure_plan selects the loop (one call per walker with a single view) only where a device holds the
+    !> Green function of one walker at a time.
+    !> Stops if a walker has no observable set: only isolated slot tests may measure into the arrays of the model.
     Subroutine Measure_slice(group, ntau1, one_call)
       Logical, intent(in) :: one_call
       Type (walker_group_t), intent(inout) :: group
@@ -65,6 +68,10 @@ Module slice_measure_mod
       Logical :: on_dev
       Mc_step_weight = 1.d0
       walkers => group%walkers
+      Do iw = 1, size(walkers)
+         If (.not. associated(Observable_destination(walkers(iw)%logical_id))) &
+              & Call Group_error("Measurement of a walker without its own observable set")
+      Enddo
       If (one_call) then
          Call Slot_timer_start(ST_MEAS)
          Call Lowrank_assert_flushed("before group slot")
