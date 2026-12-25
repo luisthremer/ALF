@@ -71,6 +71,7 @@ module linalg_offload_mod
 
   integer, parameter :: dp = kind(0.d0), i8 = int64
   integer(i8), parameter :: INFBITS = int(z'7FF0000000000000', i8)      !< bits of +Inf; |x| is NaN or Inf from here on
+  integer(i8), parameter :: NANBITS = int(z'7FF8000000000000', i8)
   integer, parameter :: QR_BLOCK = 32        !< columns of one QR panel
   integer, parameter :: TRSM_BLOCK = 32      !< order of one diagonal block of the triangular solve
   logical, save :: host_run = .false.
@@ -492,14 +493,19 @@ contains
               tr = dble(a(ia + p*tq))
               ti = sg*aimag(a(ia + p*tq))
               bits = max(transfer(abs(tr), 0_i8), transfer(abs(ti), 0_i8))
-              big = transfer(bits, 0.d0)
-              tr = tr/big
-              ti = ti/big
-              den = tr*tr + ti*ti
-              yr = (xr*tr + xi*ti)/den
-              yi = (xi*tr - xr*ti)/den
-              xr = yr/big
-              xi = yi/big
+              if (bits > 0) then
+                big = transfer(bits, 0.d0)
+                tr = tr/big
+                ti = ti/big
+                den = tr*tr + ti*ti
+                yr = (xr*tr + xi*ti)/den
+                yi = (xi*tr - xr*ti)/den
+                xr = yr/big
+                xi = yi/big
+              else                             ! zero diagonal: NaN, as 0/0, without the division (no trap)
+                xr = transfer(NANBITS, 0.d0)
+                xi = xr
+              endif
             endif
             b(ib + p*bp) = cmplx(xr, xi, dp)
           enddo
@@ -1018,7 +1024,7 @@ contains
           bits = max(bits, transfer(abs(dble(a(o + i))), 0_i8), transfer(abs(aimag(a(o + i))), 0_i8))
         enddo
         if (bits >= INFBITS) then
-          nrm(j,w) = transfer(int(z'7FF8000000000000', i8), 0.d0)
+          nrm(j,w) = transfer(NANBITS, 0.d0)
         else if (bits > 0) then
           big = transfer(bits, 0.d0)
           s = 0.d0

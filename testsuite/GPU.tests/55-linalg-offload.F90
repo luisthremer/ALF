@@ -20,7 +20,7 @@ program linalg_offload_test
   use linalg_offload_mod, only: Offload_table, Offload_on_host, Offload_norm_order
   use linalg_mod, only: la_set_device, la_zgemm, la_zgemm_cr, la_ztrsm, la_zgeqrf, la_zunmqr, la_zqrpp, la_zgetrf, la_zgetri, &
        &                la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch, la_qrpp_order, &
-       &                la_batch_available, la_batch_reserve, la_batch_workspace, la_device_sync, la_device_finalize, &
+       &                la_batch_available, la_batch_reserve, la_batch_workspace, la_not_finite, la_device_sync, la_device_finalize, &
        &                LA_BATCH_SINGLE, LA_BATCH_GROUP
   implicit none
   integer, parameter :: dp = kind(0.d0), i8 = int64
@@ -110,6 +110,21 @@ contains
     write(s,'(A,3(1X,I0))') what, n, np, nw
   end function text
 
+  !> bit test: a comparison x /= x is folded away with -ffast-math
+  logical function not_finite(x)
+    complex(dp), intent(in) :: x(:,:,:)
+    integer :: i, j, w
+    not_finite = .true.
+    do w = 1, size(x,3)
+       do j = 1, size(x,2)
+          do i = 1, size(x,1)
+             if (la_not_finite(dble(x(i,j,w))) .or. la_not_finite(aimag(x(i,j,w)))) return
+          enddo
+       enddo
+    enddo
+    not_finite = .false.
+  end function not_finite
+
   !> largest difference in rows x cols of a member over the largest reference entry there, worst member; huge if an entry is
   !> NaN or if anything outside rows x cols (padding, columns the call does not touch) differs in a single bit
   real(dp) function dist(x, y, rows, cols)
@@ -118,7 +133,7 @@ contains
     real(dp) :: diff, ref
     integer :: w
     dist = huge(1.d0)
-    if (any(x /= x)) return
+    if (not_finite(x)) return
     if (any(x(rows+1:,:,:) /= y(rows+1:,:,:)) .or. any(x(:,cols+1:,:) /= y(:,cols+1:,:))) return
     dist = 0.d0
     do w = 1, size(x,3)
@@ -486,6 +501,21 @@ contains
     call la_zgetri_batch(n, a, n, int(n*n,i8), ip, c, n, int(n*n,i8), 2, infos, method)
     call note_exact(12, infos(1) == 0 .and. infos(2) == 2, 'singular member')
     !$omp target exit data map(delete: a, c, ip)
+    ! a NaN in the input reaches the result: it is not lost in the search for the largest entry and does not stop the run
+    do k = 1, 3
+       call fill(a, n, n)
+       call fill(c, n, n)
+       a(merge(20, 9, k < 3),9,1) = cmplx(ieee_value(1.d0, ieee_quiet_nan), 0.d0, dp)
+       tau = zero
+       !$omp target enter data map(to: a, c, tau) map(alloc: ip)
+       if (k == 1) call la_zgeqrf(n, n, a(1,1,1), n, tau(1,1), work, size(work), info)
+       if (k == 2) call la_zgetrf(n, n, a(1,1,1), n, ip(1,1), info)
+       if (k == 3) call la_ztrsm('L', 'U', 'N', 'N', n, n, one, a(1,1,1), n, c(1,1,1), n)
+       !$omp target exit data map(from: a, c, tau) map(delete: ip)
+       if (k == 1) call note_exact(6, la_not_finite(dble(tau(9,1))) .and. not_finite(a(9:9,9:9,1:1)), 'NaN lost')
+       if (k == 2) call note_exact(11, not_finite(a(9:9,9:9,1:1)), 'NaN lost')
+       if (k == 3) call note_exact(4, not_finite(c(1:9,1:1,1:1)), 'NaN lost')
+    enddo
     ! inner size 0: C = beta C
     call fill(c, n, n)
     f = beta*c
