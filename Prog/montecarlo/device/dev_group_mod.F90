@@ -262,9 +262,29 @@ Contains
     Call Dev_map_z(.true., size(k%umat), k%umat)
     Call Dev_map_z(.true., size(k%omat), k%omat)
     Call Dev_map_d(.true., size(k%eval), k%eval)
+    Call map_tables(.true.)
     k%ready = .true.
     End Associate
   End Subroutine Dev_model_setup
+
+  !> The tables that the kernels take as map(to:) arguments stay on the device for the whole run. All groups share them: if one
+  !> group mapped a column for its launch while another one mapped a single element of it, the maps would overlap in part, which
+  !> OpenMP forbids. They are constant after the set-up.
+  Subroutine map_tables(enter)
+    Logical, intent(in) :: enter
+    Call Dev_map_i(enter, size(model%fl), model%fl)
+    If (model%nhop > 0) then
+       Call Dev_map_i(enter, size(model%hnp), model%hnp)
+       Call Dev_map_i(enter, size(model%hps), model%hps)
+    Endif
+    If (model%nop > 0) then
+       Call Dev_map_i(enter, size(model%vnp), model%vnp)
+       Call Dev_map_i(enter, size(model%vps), model%vps)
+       Call Dev_map_i(enter, size(model%vus), model%vus)
+       Call Dev_map_i(enter, size(model%ves), model%ves)
+       Call Dev_map_z(enter, size(model%vg), model%vg)
+    Endif
+  End Subroutine map_tables
 
   ! The stored matrices are Hermitian and only their upper triangle is defined.
   Subroutine fill_square(n, A, B)
@@ -322,6 +342,7 @@ Contains
     Call Dev_map_z(.false., size(k%umat), k%umat)
     Call Dev_map_z(.false., size(k%omat), k%omat)
     Call Dev_map_d(.false., size(k%eval), k%eval)
+    Call map_tables(.false.)
     If (allocated(k%trial)) then
        Do side = SL, SR
           Do fe = 1, k%nfe
