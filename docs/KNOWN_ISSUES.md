@@ -14,7 +14,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 |---|---|---|---|
 | RS1 | Builds without HDF5: text measurement files are written without status checks; a full disk loses bins silently | A | fixed in `spike2/bugs-core` ([#417](https://github.com/luisthremer/ALF/issues/417)): the bin is taken back in all files and the run stops; tests `text-bin`, `restart-text-append` |
 | RS2 | Analysis converters ignore a failed HDF5 append | C | fixed: the converter stops; shown with a full disk image (before: status 0 and a file without the bins) |
-| RS3 | `Langevin_time_steps` is not written crash-safely | C | open |
+| RS3 | `Langevin_time_steps` is not written crash-safely | C | fixed: written to `Langevin_time_steps.tmp`, read back, renamed; a failure stops the run |
 | RS4 | A run killed between an append and the checkpoint counts one bin twice | C | open |
 | LIC1 | Upstream master (ALF-QMC/ALF) needs to update its licenses: GitHub shows "Other" instead of GPL-3.0; wrong file names `license.GPL`/`license.BSD` in README, license.tex and the start-up text; LAPACK named 3.6.1 (files are 3.7.0); `Libraries/io/iso8601_datetime_mod.F90` copied from a CC BY 4.0 site without attribution; unused REVTeX/SciPost template files of unclear license; 29 "along with Foobar" headers; header-less source files; no HDF5/MKL notices for binaries | C | open; fork issue luisthremer/ALF#311, upstream not yet informed (manager files it, see detail) |
 | AN1 | Analysis modules with no user (found in ticket ALF#7 by searching every `use` in `Prog/`, `Analysis/`, `Libraries/`, `testsuite/`): `Analysis/maxent/fourier_mod.F90` (`Fourier`), `histograms_mod.F90` (`Histograms`), `histograms_v2_mod.F90` (`Histograms_v2`) and `log_mesh_mod.F90` (`Log_Mesh`, used only by `Histograms_v2`). Kept, not deleted; the analysis Makefile still compiles them (`OBJS_UNUSED`) so they do not rot | C (dead code) | open (decision to delete is the owner's); **decision #113:** kept, not deleted. The four modules still compile (`OBJS_UNUSED`), cost nothing at run time, and deleting public analysis code needs a maintainers' decision (users outside this fork may call them) |
@@ -977,11 +977,12 @@ normally. Fixed: every append, the flush and the close are checked, and the conv
 of the observable. An observable that is already in the file also ended with status 0. The routines are in
 `Analysis/jackknife/ana_mod.F90`.
 
-## RS3. `Langevin_time_steps` is not written crash-safely (2026-12-22; class C; open)
+## RS3. `Langevin_time_steps` is not written crash-safely (2026-12-22; class C; fixed)
 
 `Langevin_HMC_clear` writes it in place at the end of a run; a kill or a full disk can leave it short.
 A continuation then refuses it. Since #373, plain checkpoints use a checked `Langevin_step_<id>` record.
-Restart sets carry the step in the checkpoint itself.
+Restart sets carry the step in the checkpoint itself. Fixed: the file is written beside, read back and
+renamed; if that fails the run stops with a message and leaves `RUNNING`.
 
 ## RS4. A run killed between an append and the checkpoint counts one bin twice (2026-12-22; class C; open)
 

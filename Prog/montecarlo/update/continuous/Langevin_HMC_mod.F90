@@ -50,6 +50,7 @@
         Use Global_mod, only: Stack_det_host
         Use iso_fortran_env, only: output_unit, error_unit
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
+        Use fs_mod, only: Write_file, Rename_path, Remove_path
         Use slot_forces_mod, only: stack_t, Stack_rebuild, Stack_start, Stack_refresh, Stack_det, Force_slice, Forces_add
         Use accel_config_mod, only: ACCEL_STABLE
         Use accel_coverage_mod, only: Coverage_untraced
@@ -934,7 +935,10 @@
         class (Langevin_HMC_type) :: this
 
         !Local
-        Integer :: IERR
+        Character (len=*), parameter :: steps = "Langevin_time_steps"
+        Character (len=64) :: line
+        Character (:), allocatable :: text
+        Logical :: written
 
         Real (Kind=Kind(0.d0)) :: X
         INTEGER                :: I
@@ -948,13 +952,21 @@
               IF (IRANK .ne. 0) THEN
                  CALL comm_send(this%Delta_t_running, 0, Irank + 1024)
               ELSE
-                 OPEN(UNIT=10,FILE="Langevin_time_steps",STATUS='Unknown',IOSTAT=IERR)
-                 Write(10,*) this%Delta_t_running
+                 ! Complete and on disk before it gets its name: a kill leaves the old file or the new one (RS3)
+                 Write(line,*) this%Delta_t_running
+                 text = trim(line)//new_line('a')
                  Do I = 1, Isize-1
                     CALL comm_recv(X, I, I + 1024)
-                    Write(10,*) X
+                    Write(line,*) X
+                    text = text//trim(line)//new_line('a')
                  enddo
-                 Close(10)
+                 Call Write_file(steps//".tmp", text, written, .false.)
+                 If (written) written = Rename_path(steps//".tmp", steps)
+                 If (.not. written) then
+                    If (.not. Remove_path(steps//".tmp")) Write(error_unit,*) 'Cannot remove ', steps//".tmp"
+                    Write(error_unit,*) 'ERROR: cannot write ', steps, '. The step of each walker is also in Langevin_step_<number>.'
+                    CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+                 Endif
               ENDIF
            Endif
            Deallocate ( this%Forces, this%Forces_0 )
