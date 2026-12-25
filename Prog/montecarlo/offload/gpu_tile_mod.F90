@@ -44,24 +44,25 @@
 !> order of the list:
 !>   1. wrap before the visit, G <- E G F on the sites P of the operator (slot TILE_BEFORE);
 !>   2. if there is a proposal: for every computed flavour M = 1 + (1 - G(P,P)) D, D = exp(Z1 E_m) - 1 on the r non-zero
-!>      eigenvalues, its determinant and X = D M**(-1) by elimination with row pivots; then the decision (Decide_visit);
+!>      eigenvalues, its determinant and X = D M**(-1) by elimination with row pivots; then the decision (Rule_visit);
 !>   3. if accepted: G <- G - (G(:,P) X) ((1 - G)(P,:)), the same update as Std_accept (upgrade_mod);
 !>   4. wrap after the visit, slot TILE_REJECTED or TILE_ACCEPTED.
 !> So a visit sees every accepted visit before it.
 !>
 !> The physics is not written here. The ratio, the weight, the decision and the phase are the procedures of vertex_rules_mod
-!> (rule file Libraries/common/vertex_rules.inc), which the CPU calls too; Decide_visit only calls them in their order. The
-!> caller supplies numbers: matrices, exponentials, field factors, bare action ratio, draw. No model, field type or
-!> direction of the sweep is known here, only properties: operator size and rank, positions, flavours. A flavour that is not
-!> computed takes the ratio of a computed one or its complex conjugate. A model whose bare action or weight reconstruction
-!> needs host code between two visits cannot use this kernel (luisthremer/ALF#523).
+!> (rule file Libraries/common/vertex_rules.inc). The decision, from the weight to the check of the new phase, is the one
+!> sequence Rule_visit (luisthremer/ALF#550). The caller supplies numbers: matrices, exponentials, field factors,
+!> bare action ratio, draw. No model, field type or direction of the sweep is known here, only properties: operator size and
+!> rank, positions, flavours. A flavour that is not computed takes the ratio of a computed one or its complex conjugate. A
+!> model whose bare action or weight reconstruction needs host code between two visits cannot use this kernel
+!> (luisthremer/ALF#523).
 !>
 !> active(w) = 0 only if the block holds neither a wrap nor an accepted visit of the walker: a wrap changes G too.
 !> The result of a walker does not depend on the number of walkers of its group, bit for bit.
 !>
 !> The arrays of tile_visits_t must be mapped on the device by the owner of the device memory (not by this module), as those
-!> of tile_work_t. Nothing is copied between host and device here. The caller checks the phase as Final_decide does: a phase
-!> that has lost its modulus must stop the run (luisthremer/ALF#526).
+!> of tile_work_t. Nothing is copied between host and device here. The kernel cannot stop the run: phase_ok = 0 says that an
+!> accepted move left no unit phase, and the caller must stop then (luisthremer/ALF#511, #526).
 !>
 !> ALF_MUTATE_VISIBLE breaks the chain on purpose (a visit does not see the accepted visits before it), to prove that a
 !> test sees it. Only a test build may define it, together with ALF_RULE_TEST_BUILD.
@@ -74,8 +75,7 @@ Module gpu_tile_mod
   Use, intrinsic :: iso_fortran_env, only: error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use gpu_tile_flush_mod, only: tile_work_t
-  Use vertex_rules_mod, only: Rule_flavour_factor, Rule_ratio_product, Rule_ratio_power, Rule_ratio_field, Rule_weight, &
-       & Rule_decide, Rule_phase
+  Use vertex_rules_mod, only: Rule_flavour_factor, Rule_ratio_product, Rule_ratio_total, Rule_visit
   Implicit none
   Private
   Public :: Tile_decide, Tile_check_visits
@@ -118,6 +118,7 @@ Module gpu_tile_mod
      Integer, allocatable :: accept(:,:)            !< (nw,nv), out: 1 if the proposal was accepted, else 0
      Complex (Kind=dp), allocatable :: ratio(:,:)   !< (nw,nv), out: ratio of the proposal, field factor included; else 0
      Real (Kind=dp), allocatable :: weight(:,:)     !< (nw,nv), out: acceptance weight; 0 without a proposal
+     Integer, allocatable :: phase_ok(:,:)          !< (nw,nv), out: 0 if the accepted move left no unit phase, else 1
      Complex (Kind=dp), allocatable :: phase_after(:,:) !< (nw,nv), out: phase after the visit
      Complex (Kind=dp), allocatable :: X(:,:,:,:)   !< (np,np,nfe,nw), scratch: D M**(-1)
      Complex (Kind=dp), allocatable :: Z(:,:,:,:,:) !< (mb,np,4,nfe,nw), scratch: columns and rows of an accepted update
@@ -150,14 +151,14 @@ Contains
          & this%sizes(t%nfe,t%nw,nv), this%ranks(t%nfe,t%nw,nv), this%pos(np,t%nfe,t%nw,nv), this%wrap(3,t%nfe,t%nw,nv), &
          & this%proposed(t%nw,nv), this%E_row(np,np,3,t%nfe,t%nw,nv), this%F_col(np,np,3,t%nfe,t%nw,nv), &
          & this%ex(np,t%nfe,t%nw,nv), this%ea(t%nfe,t%nw,nv), this%s(5,t%nw,nv), this%phase(t%nw), &
-         & this%accept(t%nw,nv), this%ratio(t%nw,nv), this%weight(t%nw,nv), this%phase_after(t%nw,nv), &
+         & this%accept(t%nw,nv), this%phase_ok(t%nw,nv), this%ratio(t%nw,nv), this%weight(t%nw,nv), this%phase_after(t%nw,nv), &
          & this%X(np,np,t%nfe,t%nw), this%Z(t%mb,np,4,t%nfe,t%nw), this%fac(4,t%nfe,t%nw), stat=status, errmsg=message)
     If (status /= 0) Call chain_error(message)
     this%np = np; this%mb = t%mb; this%nfe = t%nfe; this%nfl = nfl; this%nw = t%nw; this%nv = nv; this%nblk = t%nblk
     this%n_sun = n_sun
     this%src = src; this%conj_src = conj_src
     this%first = 0; this%last = 0; this%sizes = 0; this%ranks = 0; this%pos = 0; this%wrap = TILE_NO_WRAP
-    this%proposed = 0; this%accept = 0
+    this%proposed = 0; this%accept = 0; this%phase_ok = 1
   End Subroutine visits_alloc
 
   !> @brief Releases the host side of the visit list (unmap it first).
@@ -165,8 +166,8 @@ Contains
     Class (tile_visits_t), intent(inout) :: this
     If (.not. allocated(this%first)) Return
     Deallocate (this%first, this%last, this%src, this%conj_src, this%sizes, this%ranks, this%pos, this%wrap, this%proposed, &
-         & this%E_row, this%F_col, this%ex, this%ea, this%s, this%phase, this%accept, this%ratio, this%weight, this%phase_after, &
-         & this%X, this%Z, this%fac)
+         & this%E_row, this%F_col, this%ex, this%ea, this%s, this%phase, this%accept, this%phase_ok, this%ratio, &
+         & this%weight, this%phase_after, this%X, this%Z, this%fac)
     this%np = 0; this%mb = 0; this%nfe = 0; this%nfl = 0; this%nw = 0; this%nv = 0; this%nblk = 0; this%n_sun = 0
   End Subroutine visits_dealloc
 
@@ -199,7 +200,7 @@ Contains
     Call check_shapes(vs, t, b)
     Call k_chain(vs%np, vs%mb, vs%nfe, vs%nfl, vs%nw, vs%nv, vs%first(b), vs%last(b), vs%n_sun, t%k(1,b), vs%src, vs%conj_src, &
          & vs%sizes, vs%ranks, vs%pos, vs%wrap, vs%proposed, vs%E_row, vs%F_col, vs%ex, vs%ea, vs%s, vs%phase, vs%accept, &
-         & vs%ratio, vs%weight, vs%phase_after, vs%X, vs%Z, vs%fac, t%GS, t%A, t%B, t%K_RR, t%active)
+         & vs%ratio, vs%weight, vs%phase_ok, vs%phase_after, vs%X, vs%Z, vs%fac, t%GS, t%A, t%B, t%K_RR, t%active)
   End Subroutine Tile_decide
 
   Subroutine chain_error(message)
@@ -224,21 +225,22 @@ Contains
   ! are mapped; only small scalars are private to a team. The wraps after visit v-1 and before visit v share their loops.
 
   Subroutine k_chain(np, mb, nfe, nfl, nw, nv, v1, v2, n_sun, k, src, conj_src, sizes, ranks, pos, wrap, proposed, E_row, &
-       & F_col, ex, ea, s, phase, accept, ratio, weight, phase_after, X, Z, fac, GS, A, B, K_RR, active)
+       & F_col, ex, ea, s, phase, accept, ratio, weight, phase_ok, phase_after, X, Z, fac, GS, A, B, K_RR, active)
     Integer, intent(in) :: np, mb, nfe, nfl, nw, nv, v1, v2, n_sun
     Integer, intent(in) :: k(nw), src(nfl), conj_src(nfl), sizes(nfe,nw,nv), ranks(nfe,nw,nv), pos(np,nfe,nw,nv)
     Integer, intent(in) :: wrap(3,nfe,nw,nv), proposed(nw,nv)
     Complex (Kind=dp), intent(in) :: E_row(np,np,3,nfe,nw,nv), F_col(np,np,3,nfe,nw,nv), ex(np,nfe,nw,nv), ea(nfe,nw,nv)
     Real (Kind=dp), intent(in) :: s(5,nw,nv)
     Complex (Kind=dp), intent(inout) :: phase(nw), ratio(nw,nv), phase_after(nw,nv), X(np,np,nfe,nw), Z(mb,np,4,nfe,nw)
-    Integer, intent(inout) :: accept(nw,nv), active(nw)
+    Integer, intent(inout) :: accept(nw,nv), phase_ok(nw,nv), active(nw)
     Real (Kind=dp), intent(inout) :: weight(nw,nv), fac(4,nfe,nw)
     Complex (Kind=dp), intent(inout) :: GS(mb,mb,nfe,nw), A(mb,mb,nfe,nw), B(mb,mb,nfe,nw), K_RR(mb,mb,nfe,nw)
     Integer :: w, v, q, f, i, j, m, after, wraps, acc, changed
+    Logical :: yes, unit_phase
     Real (Kind=dp) :: ph_re, ph_im, rt_re, rt_im, wt
-    !$omp target teams distribute private(v, f, m, after, wraps, acc, changed, ph_re, ph_im, rt_re, rt_im, wt) &
+    !$omp target teams distribute private(v, f, m, after, wraps, acc, changed, yes, unit_phase, ph_re, ph_im, rt_re, rt_im, wt) &
     !$omp& map(OMP_DEV_ALLOC: k, src, conj_src, sizes, ranks, pos, wrap, proposed, E_row, F_col, ex, ea, s, phase, accept, ratio) &
-    !$omp& map(OMP_DEV_ALLOC: weight, phase_after, X, Z, fac, GS, A, B, K_RR, active) OMP_TARGET_TL
+    !$omp& map(OMP_DEV_ALLOC: weight, phase_ok, phase_after, X, Z, fac, GS, A, B, K_RR, active) OMP_TARGET_TL
     Do w = 1, nw
        m = k(w)
        changed = 0
@@ -305,15 +307,18 @@ Contains
              rt_re = 0.d0
              rt_im = 0.d0
              wt = 0.d0
+             unit_phase = .true.
              If (proposed(w,v) == 1) Then
                 Do f = 1, nfe
                    Call visit_determinant(np, mb, ranks(f,w,v), pos(1,f,w,v), ex(1,f,w,v), GS(1,1,f,w), X(1,1,f,w), &
                         & fac(1,f,w), fac(2,f,w))
                 Enddo
-                Call Decide_visit(nfe, nfl, src, conj_src, n_sun, ea(1,w,v), s(1,w,v), fac(1,1,w), ph_re, ph_im, rt_re, rt_im, &
-                     & wt, acc)
+                Call visit_ratio(nfe, nfl, src, conj_src, n_sun, ea(1,w,v), s(1,w,v), fac(1,1,w), rt_re, rt_im)
+                Call Rule_visit(s(TILE_S0,w,v), s(TILE_T0,w,v), s(TILE_DRAW,w,v), rt_re, rt_im, ph_re, ph_im, wt, yes, unit_phase)
+                acc = merge(1, 0, yes)
              Endif
              accept(w,v) = acc
+             phase_ok(w,v) = merge(1, 0, unit_phase)
              ratio(w,v) = cmplx(rt_re, rt_im, dp)
              weight(w,v) = wt
              phase_after(w,v) = cmplx(ph_re, ph_im, dp)
@@ -344,21 +349,18 @@ Contains
     Enddo
   End Subroutine k_chain
 
-  !> The decision of one visit from the determinants of the computed flavours, by the shared rules alone: ratio of each
-  !> flavour, product over all flavours, power, field factor, weight, comparison with the draw, phase of an accepted move.
-  Pure Subroutine Decide_visit(nfe, nfl, src, conj_src, n_sun, ea, s, fac, ph_re, ph_im, rt_re, rt_im, weight, acc)
+  !> The ratio of a proposal from the determinants of the computed flavours, by the shared rules. Only the choice of the
+  !> flavour (or its conjugate) that supplies the ratio of each flavour is made here.
+  Pure Subroutine visit_ratio(nfe, nfl, src, conj_src, n_sun, ea, s, fac, rt_re, rt_im)
     !$omp declare target
     Integer, intent(in) :: nfe, nfl, n_sun
     Integer, intent(in) :: src(nfl), conj_src(nfl)
     Complex (Kind=dp), intent(in) :: ea(nfe)
     Real (Kind=dp), intent(in) :: s(5)
     Real (Kind=dp), intent(inout) :: fac(4,nfe)       ! in: determinant (1:2), out: ratio (3:4) of a computed flavour
-    Real (Kind=dp), intent(inout) :: ph_re, ph_im
-    Real (Kind=dp), intent(out) :: rt_re, rt_im, weight
-    Integer, intent(out) :: acc
+    Real (Kind=dp), intent(out) :: rt_re, rt_im
     Integer :: f, g
     Real (Kind=dp) :: fl_im
-    Logical :: yes
     Do f = 1, nfe
        Call Rule_flavour_factor(fac(1,f), fac(2,f), dble(ea(f)), aimag(ea(f)), fac(3,f), fac(4,f))
     Enddo
@@ -369,16 +371,8 @@ Contains
        If (conj_src(g) == 1) fl_im = -fl_im
        Call Rule_ratio_product(fac(3,src(g)), fl_im, rt_re, rt_im)
     Enddo
-    Call Rule_ratio_power(n_sun, rt_re, rt_im)
-    Call Rule_ratio_field(s(TILE_GAMA_NEW), s(TILE_GAMA_OLD), 1.d0, 0.d0, rt_re, rt_im)
-    Call Rule_weight(s(TILE_S0), s(TILE_T0), ph_re, ph_im, rt_re, rt_im, weight)
-    Call Rule_decide(weight, s(TILE_DRAW), yes)
-    acc = 0
-    If (yes) Then
-       acc = 1
-       Call Rule_phase(rt_re, rt_im, ph_re, ph_im)
-    Endif
-  End Subroutine Decide_visit
+    Call Rule_ratio_total(n_sun, s(TILE_GAMA_NEW), s(TILE_GAMA_OLD), 1.d0, 0.d0, rt_re, rt_im)
+  End Subroutine visit_ratio
 
   !> x(P) <- E x(P)
   Pure Subroutine wrap_column(np, mb, n, kind_of, P, E, x)
@@ -441,8 +435,7 @@ Contains
   End Subroutine wrap_row
 
   !> Determinant of M = 1 + (1 - G(P,P)) D and X = D M**(-1), D = diag(ex - 1), by Gauss-Jordan elimination with row pivots.
-  !> A singular M gives determinant 0 and X = 0: the visit is rejected. Only a replay can accept it, and then the phase is not
-  !> finite (vertex_rules.inc).
+  !> A singular M gives determinant 0 and X = 0: the visit is rejected. Only a replay can accept it, and then phase_ok is 0.
   Pure Subroutine visit_determinant(np, mb, r, P, ex, G, X, det_re, det_im)
     !$omp declare target
     Integer, intent(in) :: np, mb, r

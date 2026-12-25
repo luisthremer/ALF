@@ -17,7 +17,12 @@
 !>            Two sets, each judged alone. ordinary: the bare action ratio S0 has no limit; it follows from the wanted weight.
 !>            wide: S0 up to above 1e7 (models reach that), and first visits with Re(phase R) down to about 1e-7 |R|. The
 !>            weight is then a small difference of large numbers, also in the host variants, so no draw is put beside it.
-!>     phase     after each visit, against phase R/|R|
+!>     phase     after each visit, against phase R/|R|; phase_ok = 1 everywhere
+!>     large     the same slices with |R| multiplied by 1e2, 1e8, 1e12 and 1e160 through exp(Z1 alpha), S0 divided by it:
+!>               decisions equal, weight and phase within the bound of the ratio, phase_ok = 1
+!>     lost      walker 2 gets a given phase of modulus 0.1 or a zero ratio with a forced acceptance: phase_ok = 0 at its
+!>               first accepted visit. A ratio that overflows: the field factor makes it NaN and the visit is rejected, or, if
+!>               a compiler keeps it infinite, phase_ok = 0. The other walkers keep every bit of their results.
 !>     green     G after the last flush against the chain of Op_Wrapup / Op_Wrapdo and Upgrade_accept_host (Std_accept) and
 !>               against the dense inverse of 1 + X
 !>     group     one group of four against four groups of one, bit for bit, all output and G
@@ -71,10 +76,11 @@ Program tile_chain_test
 
   Integer, parameter :: dp = Kind(0.d0), i8 = int64
   Integer, parameter :: NS = 12, NV = 14, NW = 4, NP = 8, MAXFL = 3
-  Integer, parameter :: DECISION = 1, RATIO_K = 2, WEIGHT_K = 3, PHASE_K = 4, GREEN = 5, GROUP = 6, ACTIVE = 7, PADDING = 8
-  Integer, parameter :: NKIND = 8
+  Integer, parameter :: DECISION = 1, RATIO_K = 2, WEIGHT_K = 3, PHASE_K = 4, GREEN = 5, GROUP = 6, ACTIVE = 7, PADDING = 8, &
+       & LARGE = 9, LOST = 10
+  Integer, parameter :: NKIND = 10
   Character (len=8), parameter :: names(NKIND) = [Character (len=8) :: 'decision', 'ratio', 'weight', 'phase', 'green', &
-       & 'group', 'active', 'padding']
+       & 'group', 'active', 'padding', 'large', 'lost']
   ! field type, size and rank of the 14 vertices; diagonal ones have rank = size
   Integer, parameter :: vtype(NV) = [1, 2, 3, 4, 1, 2, 3, 4, 2, 1, 3, 4, 2, 1]
   Integer, parameter :: vsize(NV) = [1, 1, 1, 1, 2, 2, 3, 3, 4, 8, 2, 3, 5, 3]
@@ -98,7 +104,7 @@ Program tile_chain_test
   End Type slice_t
 
   Type :: result_t
-     Integer :: accept(NW,NV), active(NW,NV)
+     Integer :: accept(NW,NV), phase_ok(NW,NV), active(NW,NV)
      Complex (dp) :: ratio(NW,NV), phase(NW,NV), G(NS,NS,MAXFL,NW), last_phase(NW)
      Real (dp) :: weight(NW,NV)
   End Type result_t
@@ -112,6 +118,11 @@ Program tile_chain_test
   Real (dp) :: raw(NREC,0:2), clipped(0:2)       ! weight errors of a set: host pair, kernel at width 1, at width 4
   Complex (dp) :: nan, Omat(NS,NS,NV,MAXFL), gv(NV,MAXFL), av(NV,MAXFL)
   Logical :: initial, exchange
+  Integer, parameter :: NLARGE = 4, exponents(NLARGE) = [2, 8, 12, 160]
+  Integer :: magnify = 0                  ! the ratios are multiplied by 10**magnify
+  Integer :: plant = 0                    ! walker 2: 1 given phase 0.1, 2 zero ratio accepted, 3 ratio overflows
+  Integer :: large_flipped(NLARGE)
+  Real (dp) :: large_phase(NLARGE), large_weight(NLARGE), large_ratio(2,NLARGE)
   Character (len=16) :: mode
 
   Call comm_init()
@@ -166,7 +177,118 @@ Contains
     Enddo
     Call judge_weights(set)
     Enddo
+    If (mode == 'check') Call check_large()
   End Subroutine check_all
+
+  !> Large ratios and lost phases, at widths 4 and 1
+  Subroutine check_large()
+    Type (slice_t), allocatable :: c
+    Type (result_t), allocatable :: res(:), clean(:)
+    Integer :: layout, round, dir, l, iw, w, first
+    Real (dp) :: d
+    Logical :: lost_it
+    Character (len=80) :: what
+    Allocate (c, res(2), clean(2))
+    large_flipped = 0; large_phase = 0.d0; large_weight = 0.d0
+    large_ratio(1,:) = huge(1.d0); large_ratio(2,:) = 0.d0
+    Do layout = 1, 5
+       Do round = 1, 3
+          Do dir = -1, 1, 2
+             Write (what,'(A,3(1X,I0))') 'layout round dir', layout, round, dir
+             c%nsun = round; c%dir = dir; c%mb = 12; c%wide = .false.
+             Call new_model(layout, c)
+             Call reference(c, .true.)
+             Call cut(c)
+             Call both_widths(c, clean, what)
+             Do l = 1, NLARGE
+                magnify = exponents(l)
+                Call both_widths(c, res, what)
+                magnify = 0
+                Do iw = 1, 2
+                   Call compare_large(c, res(iw), l, what)
+                Enddo
+             Enddo
+             Do plant = 1, 3
+                first = first_lost(c)
+                Call both_widths(c, res, what)
+                Do iw = 1, 2
+                   lost_it = res(iw)%accept(2,first) == 1 .and. res(iw)%phase_ok(2,first) == 0
+                   If (plant == 3 .and. res(iw)%accept(2,first) == 0) lost_it = res(iw)%phase_ok(2,first) == 1
+                   Call note(LOST, lost_it, what//' not reported')
+                   Call note(LOST, all(res(iw)%phase_ok(2,:first-1) == 1), what//' reported too early')
+                   Do w = 1, NW
+                      If (w == 2) Cycle
+                      Call note(LOST, all(res(iw)%phase_ok(w,:) == 1) .and. all(res(iw)%accept(w,:) == clean(iw)%accept(w,:)) &
+                           & .and. all(same(res(iw)%phase(w,:), clean(iw)%phase(w,:))) &
+                           & .and. all(same(res(iw)%G(:,:,:,w), clean(iw)%G(:,:,:,w))), what//' other walker')
+                   Enddo
+                Enddo
+             Enddo
+             plant = 0
+             Call Clear_Ham_state()
+          Enddo
+       Enddo
+    Enddo
+    Do l = 1, NLARGE
+       d = 10.d0**exponents(l)
+       Write (*,'(A,I0,A,2ES12.1E3,A,I0,2(A,ES10.2))') 'ratios times 1e', exponents(l), ': accepted |R| from ', &
+            & large_ratio(1,l)*d, large_ratio(2,l)*d, ', decisions that differ ', large_flipped(l), ', phase ', large_phase(l), &
+            & ', weight ', large_weight(l)
+    Enddo
+  End Subroutine check_large
+
+  !> res(1): four groups of one, res(2): one group of four
+  Subroutine both_widths(c, res, what)
+    Type (slice_t), intent(in) :: c
+    Type (result_t), intent(inout) :: res(2)
+    Character (len=*), intent(in) :: what
+    Integer :: w
+    Do w = 1, 2
+       res(w)%active = -1
+       res(w)%G = nan
+    Enddo
+    Do w = 1, NW
+       Call run(c, 1, w-1, .false., .false., res(1), what)
+    Enddo
+    Call run(c, NW, 0, .false., .false., res(2), what)
+  End Subroutine both_widths
+
+  !> The visit of walker 2 at which the planted fault costs the phase: 1 the first accepted one, 2 and 3 the first proposal
+  Integer Function first_lost(c)
+    Type (slice_t), intent(in) :: c
+    Integer :: v
+    first_lost = 0
+    Do v = NV, 1, -1
+       If (c%proposed(2,v) .and. (plant > 1 .or. c%accept(2,v))) first_lost = v
+    Enddo
+  End Function first_lost
+
+  Subroutine compare_large(c, res, l, what)
+    Type (slice_t), intent(in) :: c
+    Type (result_t), intent(in) :: res
+    Integer, intent(in) :: l
+    Character (len=*), intent(in) :: what
+    Integer :: w, v
+    Real (dp) :: d, factor
+    Logical :: ok
+    factor = 10.d0**exponents(l)
+    Do w = 1, NW
+       Do v = 1, NV
+          ok = res%accept(w,v) == merge(1, 0, c%accept(w,v))
+          If (.not. ok) large_flipped(l) = large_flipped(l) + 1
+          Call note(LARGE, ok .and. res%phase_ok(w,v) == 1, what//' decision')
+          If (c%accept(w,v)) Then
+             large_ratio(1,l) = min(large_ratio(1,l), abs(c%ratio(w,v)))
+             large_ratio(2,l) = max(large_ratio(2,l), abs(c%ratio(w,v)))
+          Endif
+          d = dist(res%phase(w,v), c%phase(w,v))
+          large_phase(l) = max(large_phase(l), d)
+          Call note(LARGE, d <= TOL, what//' phase')
+          Call note(LARGE, dist(res%ratio(w,v)/factor, c%ratio(w,v)) <= TOL, what//' ratio')
+          large_weight(l) = max(large_weight(l), dist(cmplx(res%weight(w,v), 0.d0, dp), cmplx(c%weight(w,v), 0.d0, dp)))
+       Enddo
+    Enddo
+  End Subroutine compare_large
 
   !> The rule for the weights of single updates on the proposals of a set
   Subroutine judge_weights(set)
@@ -695,14 +817,18 @@ Contains
     vs%last = c%last(1:c%nblk)
     vs%E_row = nan; vs%F_col = nan; vs%ex = nan; vs%ea = nan; vs%s = dble(nan); vs%pos = -999
     vs%phase = c%phase0(w0+1:w0+t%nw)
-    vs%accept = -7; vs%ratio = nan; vs%weight = dble(nan); vs%phase_after = nan; vs%X = nan; vs%Z = nan; vs%fac = dble(nan)
+    vs%accept = -7; vs%phase_ok = -7
+    vs%ratio = nan; vs%weight = dble(nan); vs%phase_after = nan; vs%X = nan; vs%Z = nan; vs%fac = dble(nan)
     Do v = 1, NV
        u = v                                     ! the visit whose input stands at place v of the list
        If (exchange) u = partner(c, v)
        Do w = 1, t%nw
           vs%proposed(w,v) = merge(1, 0, c%proposed(w0+w,u))
           If (idle .and. (w == 2 .or. w == 3)) vs%proposed(w,v) = 0
-          If (vs%proposed(w,v) == 1) vs%s(:,w,v) = c%s(:,w0+w,u)
+          If (vs%proposed(w,v) == 1) Then
+             vs%s(:,w,v) = c%s(:,w0+w,u)
+             vs%s(TILE_S0,w,v) = vs%s(TILE_S0,w,v)/10.d0**magnify
+          Endif
           Do f = 1, c%nfe
              Associate (Op => Op_V(c%order(u,w0+w),c%flav(f)))
                m = Op%N
@@ -713,7 +839,7 @@ Contains
                If (vs%proposed(w,v) == 1) Then
                   z1 = Op%g*(phi(Op%type,c%f_new(w0+w,u)) - phi(Op%type,c%f_old(w0+w,u)))
                   vs%ex(1:r,f,w,v) = exp(z1*Op%E(1:r))
-                  vs%ea(f,w,v) = exp(z1*Op%alpha)
+                  vs%ea(f,w,v) = exp(z1*Op%alpha)*10.d0**(dble(magnify)/dble(c%nsun*c%nfl))
                Endif
                Do slot = TILE_BEFORE, TILE_ACCEPTED
                   If (slot == TILE_ACCEPTED .and. vs%proposed(w,v) == 0) Then
@@ -729,6 +855,21 @@ Contains
           Enddo
        Enddo
     Enddo
+    If (plant > 0 .and. w0 < 2 .and. w0 + t%nw >= 2) Then
+       w = 2 - w0
+       v = first_lost(c)
+       Select Case (plant)
+       Case (1)
+          vs%phase(w) = 0.1d0*vs%phase(w)
+       Case (2)
+          vs%ea(:,w,v) = zero
+          vs%s(TILE_DRAW,w,v) = -1.d0
+       Case (3)
+          vs%ea(:,w,v) = cmplx(huge(1.d0), 0.d0, dp)
+          vs%s(TILE_GAMA_NEW,w,v) = huge(1.d0)
+          vs%s(TILE_DRAW,w,v) = -1.d0
+       End Select
+    Endif
     Do b = 1, c%nblk
        Call Tile_check_visits(vs, t, b)
     Enddo
@@ -822,6 +963,7 @@ Contains
        Call Tile_flush(t, b, G, NS, c%nfl, every)
     Enddo
     Call from_i(size(vs%accept), vs%accept)
+    Call from_i(size(vs%phase_ok), vs%phase_ok)
     Call from_z(size(vs%ratio), vs%ratio)
     Call from_d(size(vs%weight), vs%weight)
     Call from_z(size(vs%phase_after), vs%phase_after)
@@ -831,6 +973,7 @@ Contains
        p = v
        If (exchange) p = partner(c, v)
        res%accept(w0+1:w0+width,p) = vs%accept(:,v)
+       res%phase_ok(w0+1:w0+width,p) = vs%phase_ok(:,v)
        res%ratio(w0+1:w0+width,p) = vs%ratio(:,v)
        res%weight(w0+1:w0+width,p) = vs%weight(:,v)
        res%phase(w0+1:w0+width,p) = vs%phase_after(:,v)
@@ -910,7 +1053,8 @@ Contains
        Call run(c, 1, w-1, every, .false., single, what)
     Enddo
     Call compare(c, single, 1, what)
-    Call note(GROUP, all(four%accept == single%accept) .and. all(same(four%ratio, single%ratio)) .and. &
+    Call note(GROUP, all(four%accept == single%accept) .and. all(four%phase_ok == single%phase_ok) .and. &
+         & all(same(four%ratio, single%ratio)) .and. &
          & all(same(cmplx(four%weight,0.d0,dp), cmplx(single%weight,0.d0,dp))) .and. all(same(four%phase, single%phase)) .and. &
          & all(same(four%last_phase, single%last_phase)) .and. all(four%active == single%active), what)
     Call note(GROUP, all(same(four%G, single%G)), what//' G')
@@ -979,6 +1123,7 @@ Contains
           Call note(PHASE_K, dist(res%phase(w,v), c%phase(w,v)) <= TOL, what)
        Enddo
        Call note(PHASE_K, same(res%last_phase(w), res%phase(w,NV)), what//' last')
+       Call note(PHASE_K, all(res%phase_ok(w,:) == 1), what//' phase_ok')
        Do f = 1, c%nfe
           nf = c%flav(f)
           d(1) = maxval(dist(res%G(:,:,nf,w), c%G(:,:,nf,w)))
@@ -1074,6 +1219,7 @@ Contains
     Call map_i(size(vs%wrap), vs%wrap)
     Call map_i(size(vs%proposed), vs%proposed)
     Call map_i(size(vs%accept), vs%accept)
+    Call map_i(size(vs%phase_ok), vs%phase_ok)
     Call map_z(size(vs%E_row), vs%E_row)
     Call map_z(size(vs%F_col), vs%F_col)
     Call map_z(size(vs%ex), vs%ex)
@@ -1091,6 +1237,7 @@ Contains
     t%GS = junk; t%A = junk; t%B = junk; t%K_RR = junk; t%C = junk; t%R = junk; t%W = junk
     G = junk
     vs%src = 1; vs%conj_src = 0; vs%sizes = 0; vs%ranks = 0; vs%pos = 1; vs%wrap = 0; vs%proposed = 0; vs%accept = 7
+    vs%phase_ok = 7
     vs%E_row = junk; vs%F_col = junk; vs%ex = junk; vs%ea = junk; vs%phase = junk; vs%ratio = junk; vs%phase_after = junk
     vs%X = junk; vs%Z = junk; vs%s = 5.d0; vs%weight = 5.d0; vs%fac = 5.d0
   End Subroutine open_storage
@@ -1119,6 +1266,7 @@ Contains
     Call unmap_i(size(vs%wrap), vs%wrap)
     Call unmap_i(size(vs%proposed), vs%proposed)
     Call unmap_i(size(vs%accept), vs%accept)
+    Call unmap_i(size(vs%phase_ok), vs%phase_ok)
     Call unmap_z(size(vs%E_row), vs%E_row)
     Call unmap_z(size(vs%F_col), vs%F_col)
     Call unmap_z(size(vs%ex), vs%ex)
