@@ -5,8 +5,10 @@ Both commits are built (GNU noMPI) with -fno-fast-math -ffp-contract=off appende
 ALF_FLAGS_MODULES, so the comparison does not depend on how -ffast-math contracts and reassociates moved code.
 Each commit is built twice: as above (production-like) and with -DALF_TRACE_UPDATES added. Every case runs on both.
 The production-like build proves that the output files of the program that is shipped are identical. The trace build
-proves in addition that every traced decision (ratio, weight and random number, 17 digits) is identical to the last bit,
-also where a changed weight flips no decision; its other outputs are compared too.
+proves in addition that every traced decision (move, slice, vertex, ratio, weight, random number, decision and phase,
+17 digits) is identical to the last bit, also where a changed weight flips no decision; its other outputs are compared
+too. Traced: local, sequential MALA, global-tau, global-tau MALA, global, HMC and global MALA decisions
+(Prog/debug/Trace_updates_mod.F90). The trace rows must have the columns of that file (pull request #492 or later).
 
 One short run per case of CASES: the variants of the local update (standard, delayed, submatrix, auto) on Start
 (Hubbard) and Kondo (complex phase), and one case per further route of the sweep: time-displaced walks (finite
@@ -18,8 +20,8 @@ Every case has guards that are evaluated on what its own runs produced, in both 
 values, force averages, device-path counters, group counters, observable and time-displaced files, trace rows, or an
 output that differs from that of a neighbouring case. A failed guard stops the tool with exit 2. A passed guard says
 that the route named by the case was entered at least once; it does not say that every statement of it ran, nor which
-function ran it. Two guards rest on report lines only: the model name (tV, Hubbard_Plain_Vanilla, beside the vertex
-numbers of the trace) and the reason line of the loop over walkers.
+function ran it. The model guards of tV and Hubbard_Plain_Vanilla rest on the model name the run reports (beside the
+vertex numbers of the trace).
 
 Every output file must be byte-identical; in the info files lines with
 times, git data and the timed N_delay are ignored, and so is the DEVICE COVERAGE box (accel_coverage_mod, ADR 0011): the
@@ -35,10 +37,12 @@ Differences are allowed (reported, not failing) when --allow-change is given or 
 contains "[results change]" (not its body, not the other commits of ref..head). The commits of ref..head that use the
 marker, in subject or body, are printed every time.
 
-Unseen although the route runs: the proposal probability T0 of Propose_S0 (a dropped proposal writes no trace row; a
-change shows only if it changes which proposals are made). The trace holds local and global-tau decisions of the local
-update only: the weights of global moves, HMC and the three MALA updates are compared only through their results, so a
-change that flips no decision and changes no output there is not seen.
+Unseen although the route runs:
+- the proposal probability T0 of Propose_S0: a proposal it drops writes no trace row, so a change shows only if it
+  changes which proposals are made (a last-bit change is not seen);
+- Langevin steps are no Metropolis decisions and write no trace row (cases langevin, langevin-ltau,
+  langevin-ltau-projector): they are compared through their results only, as is everything in a run that is not a ratio,
+  weight or phase of a decision (a changed number that changes no output is not seen).
 
 Stabilisation builds are NOT run by default (nor by CI). Whoever changes stabilisation (plan step S7) runs, one each,
     ALF_FLAGS_EXT=-DSTAB1 strict_s1.py --ref <commit>      (also -DSTAB2, -DSTAB3, -DSTABLOG)
@@ -77,11 +81,14 @@ class Run:
     def __init__(self, d, t, runs):
         self.d, self.t, self.runs = d, t, runs
         self.info = open(os.path.join(d, "info"), errors="replace").read()
-        self.rows = []  # (time slice, vertex) of every trace row
+        self.rows = []  # (walker, move, time slice, vertex) of every trace row, in the order written
         for f in sorted(os.listdir(t)):
             if f.startswith("trace_updates"):
                 with open(os.path.join(t, f)) as src:
-                    self.rows += [(int(x[0]), int(x[1])) for x in map(str.split, src)]
+                    for x in map(str.split, src):
+                        if len(x) != 13:
+                            raise CaseError(f"trace of {t} has {len(x)} columns, not the 13 of Trace_updates_mod")
+                        self.rows.append((int(x[0]), x[3], int(x[4]), int(x[5])))
 
     def number(self, label):
         """The first number after `label :` at the start of a line of info; 0 if there is no such line."""
@@ -116,6 +123,16 @@ def says(text):
     return f"info says '{text}'", lambda r: text in r.info
 
 
+def decided(move):
+    return f"trace rows of move {move}", lambda r: any(m == move for _, m, _, _ in r.rows)
+
+
+def side_by_side(r):
+    """All four walkers decide slice 1 before any of them reaches slice 2: they form one group."""
+    first = next((i for i, row in enumerate(r.rows) if row[2] == 2), 0)
+    return len({row[0] for row in r.rows[:first]}) == 4
+
+
 def lowrank(yes=True):
     if yes:
         return "low-rank counters > 0", lambda r: re.search(
@@ -123,29 +140,24 @@ def lowrank(yes=True):
     return "no low-rank counters", lambda r: "Low-rank update counts" not in r.info
 
 
-TRACED = ("trace rows", lambda r: len(r.rows) > 0)
+LOCAL = decided("local")
 ACCEPT = above("Acceptance")
 TAU = (above("Precision tau Mean, Max"), written("Green_tau", "SpinZ_tau"))
-PROJECTION = (f"a trace row beyond slice {BETA_SLICES}", lambda r: any(nt > BETA_SLICES for nt, _ in r.rows))
+PROJECTION = (f"a trace row beyond slice {BETA_SLICES}", lambda r: any(row[2] > BETA_SLICES for row in r.rows))
 S0_DROPS = ("Effective Acceptance < Acceptance (proposals dropped by T0)",
             lambda r: 0 < r.number("Effective Acceptance") < r.number("Acceptance"))
-BEYOND_SEQUENTIAL = ("a trace row of a vertex beyond the sequential range",
-                     lambda r: r.number("Nt_sequential_end") > 0 and any(v > r.number("Nt_sequential_end") for _, v in r.rows))
-# LRC with global-tau moves: every decision is one move of the whole slice, so no row belongs to a single lower vertex.
-WHOLE_SLICE = ("every trace row is at the last vertex 16 (moves of the whole slice, no single-vertex visits)",
-               lambda r: bool(r.rows) and all(v == 16 for _, v in r.rows))
-# The thread of a projector walk that only the end of the sweep reaches: no stabilisation slice up to Thtrot+1.
+# A projector walk that only the end of the sweep reaches: no stabilisation slice up to Thtrot+1.
 LATE_STAB = ("Ltrot/Nstm > Thtrot+1 (Ltrot from the trace)", lambda r: bool(r.rows) and r.number("Nstm") > 0 and (
-    lambda ltrot: ltrot / r.number("Nstm") > (ltrot - BETA_SLICES) / 2 + 1)(max(nt for nt, _ in r.rows)))
+    lambda ltrot: ltrot / r.number("Nstm") > (ltrot - BETA_SLICES) / 2 + 1)(max(row[2] for row in r.rows)))
 FOUR = ("four checkpoints", lambda r: all(r.file(f"confout_{i}") for i in range(4)))
+WIDE = ("four walkers side by side in the trace", side_by_side)
 GROUP = ("trace rows = 4 walkers x grouped slices x vertices", lambda r: bool(r.rows) and len(r.rows) == 4 * r.number(
-    "Walker groups, slices done in one slot call per group") * max(v for _, v in r.rows))
-LOOP = (FOUR, says("Walker groups, wrap and local update: loop over the walkers"),
-        above("Walker groups, equal-time measurements in one slot call per group"))
+    "Walker groups, slices done in one slot call per group") * max(row[3] for row in r.rows))
+LOOP = (FOUR, WIDE, says("Walker groups, wrap and local update: loop over the walkers"))
 
 
 def vertices(n):
-    return f"largest vertex in the trace = {n}", lambda r: bool(r.rows) and max(v for _, v in r.rows) == n
+    return f"largest vertex in the trace = {n}", lambda r: bool(r.rows) and max(row[3] for row in r.rows) == n
 
 
 def case(*pars, scheme=None, n_delay=None, accel=(), guards=(), base=NEW):
@@ -170,55 +182,55 @@ def model(name, **kv):
 
 
 CASES = {
-    "start-standard": case(base=OLD, guards=(TRACED, ACCEPT, lowrank(False), *TAU)),
+    "start-standard": case(base=OLD, guards=(LOCAL, ACCEPT, lowrank(False), *TAU)),
     "start-delayed": case(base=OLD, scheme="delayed", n_delay=4,
                           guards=(lowrank(), differs("trace_updates.txt", "start-standard"))),
     "start-submatrix": case(base=OLD, scheme="submatrix", n_delay=4,
                             guards=(lowrank(), differs("trace_updates.txt", "start-delayed"))),
     "start-auto": case(base=OLD, scheme="auto", n_delay=0,
                        guards=(lowrank(), differs("trace_updates.txt", "start-standard"))),
-    "kondo-standard": case(KONDO_PAR, base=OLD, guards=(TRACED, ACCEPT, KONDO_OBS, lowrank(False))),
-    "kondo-delayed": case(KONDO_PAR, base=OLD, scheme="delayed", n_delay=3, guards=(TRACED, KONDO_OBS, lowrank())),
-    "ltau-finite-t": case(dict(Ltau=1, Beta="2.d0"), guards=(TRACED, ACCEPT, *TAU)),
+    "kondo-standard": case(KONDO_PAR, base=OLD, guards=(LOCAL, ACCEPT, KONDO_OBS, lowrank(False))),
+    "kondo-delayed": case(KONDO_PAR, base=OLD, scheme="delayed", n_delay=3, guards=(LOCAL, KONDO_OBS, lowrank())),
+    "ltau-finite-t": case(dict(Ltau=1, Beta="2.d0"), guards=(LOCAL, ACCEPT, *TAU)),
     "projector": case(PROJ, guards=(PROJECTION, ACCEPT)),
     "projector-ltau": case(PROJ, dict(Ltau=1), guards=(PROJECTION, *TAU)),
     "projector-nwrap": case(PROJ, dict(Ltau=1, Nwrap=15), guards=(PROJECTION, LATE_STAB, *TAU)),
     "plain-vanilla": case(model("Hubbard_Plain_Vanilla"),
-                          guards=(TRACED, ACCEPT, says("Model is      : Hubbard_Plain_Vanilla"))),
+                          guards=(LOCAL, ACCEPT, says("Model is      : Hubbard_Plain_Vanilla"))),
     "tv": case(model("tV", N_SUN=1, ham_V="-1.d0"), guards=(ACCEPT, says("Model is      : tV"), vertices(56))),
-    "spin-peierls": case(model("Spin_Peierls", N_SUN=2), guards=(TRACED, ACCEPT, written("Phi_eq", "Dimer_eq"))),
-    "lrc": case(model("LRC", Amplitude="4.d0"), guards=(TRACED, ACCEPT, written("Coulomb_Rep"))),
+    "spin-peierls": case(model("Spin_Peierls", N_SUN=2), guards=(LOCAL, ACCEPT, written("Phi_eq", "Dimer_eq"))),
+    "lrc": case(model("LRC", Amplitude="4.d0"), guards=(LOCAL, ACCEPT, written("Coulomb_Rep"))),
     "lrc-global-tau": case(model("LRC", Global_tau_moves=".T.", Percent_change="0.25d0"),
-                           guards=(WHOLE_SLICE, ACCEPT, written("Coulomb_Rep"))),
-    "z2-matter": case(model("Z2_Matter"), guards=(TRACED, ACCEPT, written("Flux_scal", "Q_scal"))),
-    "z2-propose-s0": case(model("Z2_Matter", Propose_S0=".T."), guards=(TRACED, S0_DROPS, written("Flux_scal"))),
+                           guards=(decided("global_tau"), ACCEPT, written("Coulomb_Rep"))),
+    "z2-matter": case(model("Z2_Matter"), guards=(LOCAL, ACCEPT, written("Flux_scal", "Q_scal"))),
+    "z2-propose-s0": case(model("Z2_Matter", Propose_S0=".T."), guards=(LOCAL, S0_DROPS, written("Flux_scal"))),
     "z2-global-tau": case(model("Z2_Matter", Global_tau_moves=".T.", N_Global_tau=4, Nt_sequential_start=1,
-                                Nt_sequential_end=8), guards=(BEYOND_SEQUENTIAL, ACCEPT, written("Flux_scal"))),
-    "global": case(CONT, dict(Global_moves=".T.", N_Global=4), guards=(TRACED, above("Glob Acceptance"))),
+                                Nt_sequential_end=8), guards=(decided("global_tau"), ACCEPT, written("Flux_scal"))),
+    "global": case(CONT, dict(Global_moves=".T.", N_Global=4), guards=(decided("global"), above("Glob Acceptance"))),
     "mala-sequential": case(CONT, dict(Sequential_MALA=".T.", Delta_t_MALA_sequential="0.5d0",
                                        Max_Force_MALA_sequential="10.d0"),
-                            guards=(above("Sequential MALA Force Mean, Max"), ACCEPT)),
+                            guards=(decided("mala_seq"), above("Sequential MALA Force Mean, Max"), ACCEPT)),
     "mala-global-tau": case(CONT, dict(Global_tau_MALA_moves=".T.", N_Global_tau_MALA=3, Nt_sequential_start=1,
                                        Nt_sequential_end=4, Delta_t_MALA_global_tau="0.5d0",
                                        Max_Force_MALA_global_tau="10.d0"),
-                            guards=(above("Global tau MALA Force Mean, Max"), TRACED, ACCEPT)),
+                            guards=(decided("mala_gtau"), above("Global tau MALA Force Mean, Max"), ACCEPT)),
     "mala-global": case(CONT, dict(Sequential=".F.", Global_MALA_moves=".T.", N_Global_MALA_sweeps=10,
                                    Delta_t_MALA_global="0.2d0", Max_Force_MALA_global="10.d0"),
-                        guards=(above("Global Acceptance_MALA"),)),
-    "hmc": case(CONT, HMC, guards=(above("HMC Acceptance"),)),
-    "hmc-ltau": case(CONT, HMC, dict(Ltau=1), guards=(above("HMC Acceptance"), *TAU)),
+                        guards=(decided("mala_global"), above("Global Acceptance_MALA"))),
+    "hmc": case(CONT, HMC, guards=(decided("hmc"), above("HMC Acceptance"))),
+    "hmc-ltau": case(CONT, HMC, dict(Ltau=1), guards=(decided("hmc"), above("HMC Acceptance"), *TAU)),
     "langevin": case(CONT, LANGEVIN, guards=(MOVED,)),
     "langevin-ltau": case(CONT, LANGEVIN, dict(Ltau=1), guards=(MOVED, *TAU)),
     "langevin-ltau-projector": case(CONT, LANGEVIN, PROJ, dict(Ltau=1),
                                     guards=(MOVED, *TAU, differs("Green_eq", "langevin-ltau"))),
-    "walkers4-group": case(W4, accel=G4, guards=(FOUR, GROUP)),
-    "walkers4-group-ltau": case(W4, dict(Ltau=1), accel=G4, guards=(FOUR, GROUP, *TAU)),
-    "walkers4-group-projector": case(W4, PROJ, accel=G4, guards=(FOUR, GROUP, PROJECTION)),
+    "walkers4-group": case(W4, accel=G4, guards=(FOUR, WIDE, GROUP)),
+    "walkers4-group-ltau": case(W4, dict(Ltau=1), accel=G4, guards=(FOUR, WIDE, GROUP, *TAU)),
+    "walkers4-group-projector": case(W4, PROJ, accel=G4, guards=(FOUR, WIDE, GROUP, PROJECTION)),
     "walkers4-delayed": case(W4, scheme="delayed", n_delay=4, accel=G4, guards=(*LOOP, lowrank())),
     "walkers4-submatrix": case(W4, scheme="submatrix", n_delay=4, accel=G4,
                                guards=(*LOOP, lowrank(), differs("trace_updates.txt", "walkers4-delayed"))),
     "walkers4-loop": case(W4, model("Kondo", Lattice_type='"Bilayer_square"'), accel=G4,
-                          guards=(*LOOP, KONDO_OBS, TRACED)),
+                          guards=(*LOOP, KONDO_OBS, LOCAL)),
 }
 
 MARKER = "[results change]"
