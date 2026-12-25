@@ -13,7 +13,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 | ID | Issue | Class | Status |
 |---|---|---|---|
 | RS1 | Builds without HDF5: text measurement files are written without status checks; a full disk loses bins silently | A | fixed in `spike2/bugs-core` ([#417](https://github.com/luisthremer/ALF/issues/417)): the bin is taken back in all files and the run stops; tests `text-bin`, `restart-text-append` |
-| RS2 | Analysis converters ignore a failed HDF5 append | C | open |
+| RS2 | Analysis converters ignore a failed HDF5 append | C | fixed: the converter stops; shown with a full disk image (before: status 0 and a file without the bins) |
 | RS3 | `Langevin_time_steps` is not written crash-safely | C | open |
 | RS4 | A run killed between an append and the checkpoint counts one bin twice | C | open |
 | LIC1 | Upstream master (ALF-QMC/ALF) needs to update its licenses: GitHub shows "Other" instead of GPL-3.0; wrong file names `license.GPL`/`license.BSD` in README, license.tex and the start-up text; LAPACK named 3.6.1 (files are 3.7.0); `Libraries/io/iso8601_datetime_mod.F90` copied from a CC BY 4.0 site without attribution; unused REVTeX/SciPost template files of unclear license; 29 "along with Foobar" headers; header-less source files; no HDF5/MKL notices for binaries | C | open; fork issue luisthremer/ALF#311, upstream not yet informed (manager files it, see detail) |
@@ -968,12 +968,14 @@ Fixed: `Libraries/io/text_bin_mod.F90` appends each file with checked `write`, `
 files of the bin are cut back to their old length, no checkpoint is published and the run ends with a non-zero status, as
 for `data.h5` (#266). Bins of older runs that are missing cannot be recovered; look for files with fewer bins than others.
 
-## RS2. The analysis converters ignore a failed HDF5 append (2026-12-22; class C; open)
+## RS2. The analysis converters ignore a failed HDF5 append (2026-12-22; class C; fixed)
 
 `write_obs_vec_hdf5` and `write_obs_latt_hdf5` (`Libraries/io/io_adapter_mod.F90`, used by
 `Analysis/jackknife/convert_scal.F90` and `convert_latt.F90`) call `append_dat` without its `ok`
 argument. A bin that could not be written is missing from the converted file and the converter ends
-normally.
+normally. Fixed: every append, the flush and the close are checked, and the converter stops with the name
+of the observable. An observable that is already in the file also ended with status 0. The routines are in
+`Analysis/jackknife/ana_mod.F90`.
 
 ## RS3. `Langevin_time_steps` is not written crash-safely (2026-12-22; class C; open)
 

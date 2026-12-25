@@ -1860,6 +1860,16 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
 
 
 #ifdef HDF5
+   !> The converted file is not complete (full disk, damaged file): stop, the source file of the bins is untouched.
+   subroutine Converted_file_failed(filename, groupname)
+      implicit none
+      Character (len=*), intent(in) :: filename, groupname
+      write(error_unit,'(5A)') 'Error: ', trim(groupname), ' could not be written completely to ', trim(filename), &
+           &                   '. Remove that file and convert again.'
+      CALL Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+   end subroutine Converted_file_failed
+
+
    subroutine write_obs_vec_hdf5(filename, groupname, sgn, bins, analysis_mode)
 !--------------------------------------------------------------------
 !> @author
@@ -1901,7 +1911,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       INTEGER :: ierr
       Character (len=64) :: obs_dsetname, sgn_dsetname
       INTEGER(HID_T)     :: file_id, group_id
-      logical            :: file_exists, link_exists
+      logical            :: file_exists, link_exists, ok
       INTEGER(HSIZE_T), allocatable :: dims(:)
       TYPE(C_PTR)                   :: dat_ptr
       real(Kind=Kind(0.d0)), pointer :: sgn1(:)
@@ -1917,11 +1927,12 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       else
         CALL h5fopen_f  (filename,  H5F_ACC_RDWR_F, file_id, ierr)
       endif
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
       CALL h5lexists_f(file_id, groupname, link_exists, ierr)
       if ( link_exists ) then
         write(*,*) "Error: group ", groupname, "already exists, abort"
-        stop
+        CALL Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
       endif
 
       CALL h5gcreate_f (file_id, groupname, group_id, ierr)
@@ -1935,7 +1946,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       CALL init_dset(file_id, obs_dsetname, dims, .true.)
       deallocate( dims )
       dat_ptr = C_LOC(bins(1,1))
-      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
 
       !Create Dataset for sign
       write(sgn_dsetname,'(2A)') trim(groupname), "/sign"
@@ -1946,10 +1958,14 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       allocate( sgn1(Nbins) )
       sgn1 = sgn
       dat_ptr = C_LOC(sgn1(1))
-      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
       deallocate( sgn1 )
 
+      CALL h5fflush_f(file_id, H5F_SCOPE_GLOBAL_F, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
       CALL h5fclose_f(file_id, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
    end subroutine write_obs_vec_hdf5
 #endif
@@ -2017,7 +2033,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       INTEGER :: ierr
       Character (len=64) :: obs_dsetname, bak_dsetname, sgn_dsetname
       INTEGER(HID_T)     :: file_id, group_id
-      logical            :: file_exists, link_exists
+      logical            :: file_exists, link_exists, ok
       INTEGER(HSIZE_T), allocatable :: dims(:)
       TYPE(C_PTR)                   :: dat_ptr
       real(Kind=Kind(0.d0)), pointer :: sgn1(:)
@@ -2035,13 +2051,14 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       else
         CALL h5fopen_f  (filename,  H5F_ACC_RDWR_F, file_id, ierr)
       endif
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
       call write_latt(file_id, Latt, Latt_unit)
 
       CALL h5lexists_f(file_id, groupname, link_exists, ierr)
       if ( link_exists ) then
         write(*,*) "Error: group ", groupname, "already exists, abort"
-        error stop
+        CALL Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
       endif
 
       CALL h5gcreate_f (file_id, groupname, group_id, ierr)
@@ -2057,7 +2074,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       CALL init_dset(file_id, obs_dsetname, dims, .true.)
       deallocate( dims )
       dat_ptr = C_LOC(bins(1,1,1,1,1))
-      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
 
       !Create Dataset for background
       write(bak_dsetname,'(2A)') trim(groupname), "/back"
@@ -2066,7 +2084,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       CALL init_dset(file_id, bak_dsetname, dims, .true.)
       deallocate( dims )
       dat_ptr = C_LOC(bins0(1,1))
-      CALL append_dat(file_id, bak_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, bak_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
 
       !Create Dataset for sign
       write(sgn_dsetname,'(2A)') trim(groupname), "/sign"
@@ -2077,10 +2096,14 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       allocate( sgn1(Nbins) )
       sgn1 = sgn
       dat_ptr = C_LOC(sgn1(1))
-      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
       deallocate( sgn1 )
 
+      CALL h5fflush_f(file_id, H5F_SCOPE_GLOBAL_F, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
       CALL h5fclose_f(file_id, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
    end subroutine write_obs_latt_hdf5
 #endif
@@ -2143,7 +2166,7 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       INTEGER :: ierr
       Character (len=64) :: obs_dsetname, sgn_dsetname
       INTEGER(HID_T)     :: file_id, group_id
-      logical            :: file_exists, link_exists
+      logical            :: file_exists, link_exists, ok
       INTEGER(HSIZE_T), allocatable :: dims(:)
       TYPE(C_PTR)                   :: dat_ptr
       real(Kind=Kind(0.d0)), pointer :: sgn1(:)
@@ -2161,13 +2184,14 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       else
         CALL h5fopen_f  (filename,  H5F_ACC_RDWR_F, file_id, ierr)
       endif
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
       call write_latt(file_id, Latt, Latt_unit)
 
       CALL h5lexists_f(file_id, groupname, link_exists, ierr)
       if ( link_exists ) then
         write(*,*) "Error: group ", groupname, "already exists, abort"
-        error stop
+        CALL Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
       endif
 
       CALL h5gcreate_f (file_id, groupname, group_id, ierr)
@@ -2183,7 +2207,8 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       CALL init_dset(file_id, obs_dsetname, dims, .true.)
       deallocate( dims )
       dat_ptr = C_LOC(bins(1,1,1,1))
-      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, obs_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
 
       !Create Dataset for sign
       write(sgn_dsetname,'(2A)') trim(groupname), "/sign"
@@ -2194,10 +2219,14 @@ Subroutine ana_local(name, sgn, bins_raw, Latt, Latt_unit)
       allocate( sgn1(Nbins) )
       sgn1 = sgn
       dat_ptr = C_LOC(sgn1(1))
-      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins)
+      CALL append_dat(file_id, sgn_dsetname, dat_ptr, Nbins, ok=ok)
+      if (.not. ok) call Converted_file_failed(filename, groupname)
       deallocate( sgn1 )
 
+      CALL h5fflush_f(file_id, H5F_SCOPE_GLOBAL_F, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
       CALL h5fclose_f(file_id, ierr)
+      if (ierr /= 0) call Converted_file_failed(filename, groupname)
 
    end subroutine write_obs_local_hdf5
 #endif
