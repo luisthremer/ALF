@@ -70,7 +70,8 @@ Module gpu_tile_flush_mod
 
   !> @brief What a walker group needs for the blocks of one time slice.
   !> @details Index order: matrix, computed flavour f = 1..nfe, walker w = 1..nw. Entries beyond k(w,b) are padding: they are
-  !> never read, and only C, R and W are written there (zeros, up to kpad(b)).
+  !> never read, and only C, R and W are written there (zeros, up to kpad(b)). kpad, flav and k are read on the host as well
+  !> as on the device (kpad: host only), so their host copies stay valid.
   Type, public :: tile_work_t
      Integer :: n = 0       !< order of the Green function
      Integer :: mb = 0      !< capacity: largest number of sites of a block, leading dimension of GS, A, B, K_RR, R

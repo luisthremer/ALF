@@ -12,13 +12,14 @@
 !>               neither reach a result nor be overwritten.
 !>     group     one group of four against four groups of one, bit for bit.
 !>     fits      the capacity rule at its limits.
-!>   trace    One gather and one flush on each path between marks on standard error, to count launches and transfers with
-!>            LIBOMPTARGET_INFO.
+!>   trace    One gather and one flush on each path between marks on standard error, to count launches
+!>            (LIBOMPTARGET_KERNEL_TRACE=1) and copies (LIBOMPTARGET_INFO=32; one variable at a time).
 !>   idle     A walker without sites declared active: the flush must stop.
 !> Bound, fixed before the first run: |x - y| <= 1e-12 max(1, |y|) per entry. The factors are scaled so that the sum of the
 !> magnitudes behind an entry stays below about 10; the worst-case rounding error of two nested sums of k <= 8 terms, about
 !> (4 k + 8) 1.1e-16 times that, is 5e-14. The bound leaves a factor of 20 for the chain of 8 visits in the reference.
-!> On a device the host copies are overwritten after the upload, so a kernel that works on host data fails.
+!> On a device the host copies are overwritten after the upload, so a kernel that works on host data fails (flav, k and
+!> kpad stay: the module reads them on the host).
 Program tile_flush_test
   Use, intrinsic :: iso_fortran_env, only: int64, error_unit
   Use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
@@ -431,7 +432,7 @@ Contains
     Call map_z(size(t%W), t%W)
     Call map_z(size(G), G)
     If (initial) Return
-    t%sites = 1; t%active = 1 - c%active; t%flav = 1
+    t%sites = 1; t%active = 1 - c%active        ! flav, k and kpad are read on the host too
     t%GS = junk; t%C = junk; t%R = junk; t%W = junk
     G = junk
   End Subroutine open_tile
