@@ -107,3 +107,55 @@ foreach(case vanilla-symm-compare vanilla-plain-compare tv-symm-compare tv-plain
 endforeach()
 set_tests_properties(shell-measure-hubbard-symm-no-owner PROPERTIES
   PASS_REGULAR_EXPRESSION "Measurement of a walker without its own observable set" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+
+# Decisions of a block of vertex visits for a walker group (#509): GPU builds only. tile_chain_accept and tile_chain_visible are
+# the same program with one planted fault each (acceptance rule; a visit that does not see the accepted visits before it), the
+# mode "order" exchanges two visits: all three must be caught at widths 1 and 4. Both compile their own kernel. The faulty rule
+# has a module name of its own: beside the library's module of the same name a device linker stops (amdflang).
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  set(shell_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+  set(shell_objs ${LOWRANK_UNIT_PROG_OBJS})
+  list(FILTER shell_objs EXCLUDE REGEX ".*/gpu_tile_mod\\.o$")
+  add_executable(tile_chain gpu/tile_chain.F90)
+  set(fault_sources "")
+  foreach(source Libraries/common/vertex_rules_mod Prog/montecarlo/offload/gpu_tile_mod)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shell_root}/${source}.F90")
+    file(READ "${shell_root}/${source}.F90" text)
+    string(REPLACE "vertex_rules_mod" "vertex_rules_fault_mod" text "${text}")
+    get_filename_component(name ${source} NAME)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/fault_${name}.F90" "${text}")
+    list(APPEND fault_sources "${CMAKE_CURRENT_BINARY_DIR}/fault_${name}.F90")
+  endforeach()
+  add_executable(tile_chain_accept gpu/tile_chain.F90 ${fault_sources})
+  add_executable(tile_chain_visible gpu/tile_chain.F90 ${shell_root}/Prog/montecarlo/offload/gpu_tile_mod.F90)
+  target_compile_definitions(tile_chain_accept PRIVATE ALF_MUTATE_ACCEPT ALF_RULE_TEST_BUILD)
+  target_compile_definitions(tile_chain_visible PRIVATE ALF_MUTATE_VISIBLE ALF_RULE_TEST_BUILD)
+  target_link_libraries(tile_chain ${LOWRANK_UNIT_PROG_OBJS})
+  target_link_libraries(tile_chain_accept ${shell_objs})
+  target_link_libraries(tile_chain_visible ${shell_objs})
+  foreach(target tile_chain tile_chain_accept tile_chain_visible)
+    target_compile_options(${target} PRIVATE ${FLAG_LIST})
+    target_include_directories(${target} PRIVATE "${shell_root}/Prog" "${shell_root}/Libraries/Modules"
+      "${shell_root}/Libraries/common" "${shell_root}/Libraries/accelerate")
+    set_target_properties(${target} PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}_mod")
+    target_link_libraries(${target} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  endforeach()
+  foreach(case check:tile_chain:check refuse:tile_chain:refuse order:tile_chain:order accept:tile_chain_accept:mutant
+      visible:tile_chain_visible:mutant)
+    string(REPLACE ":" ";" case ${case})
+    list(GET case 0 name)
+    list(GET case 1 target)
+    list(GET case 2 mode)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME shell-tile-chain-${name} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME shell-tile-chain-${name} COMMAND ${target} ${mode})
+    endif()
+    set_tests_properties(shell-tile-chain-${name} PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp"
+      PASS_REGULAR_EXPRESSION "tile chain fault CAUGHT at widths 1 and 4")
+  endforeach()
+  set_tests_properties(shell-tile-chain-check PROPERTIES PASS_REGULAR_EXPRESSION "tile chain test PASSED")
+  set_tests_properties(shell-tile-chain-refuse PROPERTIES
+    PASS_REGULAR_EXPRESSION "more than 8 sites need another update route" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+endif()
