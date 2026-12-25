@@ -992,13 +992,13 @@ else()
       # logical ID in place. The witness below must give [2,3], [0,1] each sweep.
       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROG_DIR}/main.F90")
       file(READ "${PROG_DIR}/main.F90" driver)
-      set(forward "DO ig = 1, Walker_group_count()")
+      set(forward "DO ig = 1, size(groups)")
       string(FIND "${driver}" "${forward}" group_loop)
       if(group_loop EQUAL -1)
         message(FATAL_ERROR "Update the reverse-order test for the new walker loop")
       endif()
       string(REPLACE "${forward}"
-        "DO ig = Walker_group_count(), 1, -1\n           Write(*,'(A,*(1X,I0))') 'Resident order', walkers(Walker_group_first(ig):Walker_group_last(ig))%logical_id"
+        "DO ig = size(groups), 1, -1\n           Write(*,'(A,*(1X,I0))') 'Resident order', groups(ig)%walkers%logical_id"
         reverse_driver "${driver}")
       file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/resident_reverse.F90" CONTENT "${reverse_driver}")
       add_executable(resident-reverse "${CMAKE_CURRENT_BINARY_DIR}/resident_reverse.F90")

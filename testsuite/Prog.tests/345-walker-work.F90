@@ -14,7 +14,8 @@ Program check_345
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_Ltau
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR, &
-       & Walker_dealloc, Walker_view, Walker_gather, Walker_scatter
+       & Walker_dealloc, Walker_view
+  Use qmc_group_mod, only: walker_group_t, Group_make, Group_free, Group_begin, Group_end
   Use Control, only: Control_init, Control_Is_Finite
   Use Hop_mod, only: Hop_declare_settings, Hop_mod_init
   Use Lowrank_update_mod, only: Lowrank_declare_settings
@@ -35,7 +36,8 @@ Program check_345
      Complex(dp), pointer, contiguous :: t0(:,:,:) => null(), zt(:,:,:) => null(), zz(:,:,:) => null(), tt(:,:,:) => null()
   End type
   Type(tau_pointers) :: view(2)
-  Type(qmc_walker_t), target :: w(2)
+  Type(qmc_walker_t), allocatable, target :: w(:)
+  Type(walker_group_t) :: pair   ! w(1:2) in the two-walker runs; a single walker owns its G
   Character(32) :: mode
   Integer :: stream(2), solo(2), counts(4)
   Real(dp) :: worst(4), nan
@@ -43,6 +45,7 @@ Program check_345
   Call comm_init()
   Call Set_Group_Comm(comm_world())
   Call get_command_argument(1,mode)
+  Allocate(w(2))
   counts = 0
   worst = 0.d0
   Call setup()
@@ -70,6 +73,11 @@ Contains
     Integer :: nwalk, order(size(ids)), id, j, t, s, dir, pass
     nwalk = size(ids)
     order = ids
+    Do j=1,nwalk
+       w(ids(j))%logical_id=ids(j)-1
+       w(ids(j))%parameter_group=0
+    Enddo
+    If (nwalk==2) Call Group_make(pair,1,w)
     Do j=1,nwalk
        id=order(j)
        Open(newunit=stream(id), status='scratch', access='stream', form='unformatted')
@@ -115,33 +123,36 @@ Contains
           Close(stream(id))
        Endif
     Enddo
+    If (nwalk==2) Call Group_free(pair)
   End subroutine
 
   ! Odd and even strided groups may run together. An overlapping group
-  ! cannot borrow a participating walker through a different leader.
+  ! cannot reserve a walker that takes part in a slot call already.
   Subroutine strided_groups()
-    Type(qmc_walker_t), target :: lane(4)
+    Type(qmc_walker_t), allocatable, target :: lane(:)
+    Type(walker_group_t) :: odd, even, other
     Type(legacy_draw_t) :: decision
     Type(field_view_t) :: extra
     Integer :: i
+    Allocate(lane(4))
     Do i=1,4
        lane(i)%logical_id=i-1
        lane(i)%report%logical_id=i-1
        lane(i)%report%parameter_group=0
        Call lane(i)%rng%fresh(137+i,0,i-1)
+    Enddo
+    Call Group_make(odd,1,lane(1:3:2))
+    Call Group_make(even,4,lane(4:2:-2))
+    Do i=1,4
        Call Walker_layout(lane(i),L,interval)
        Call Walker_alloc(lane(i))
        lane(i)%GR=cmplx(i,0,dp)
        lane(i)%Phase=cmplx(0,i,dp)
     Enddo
-    Call lane(1)%batch%prepare(2,nf,2)
-    Call lane(4)%batch%prepare(2,nf,2)
-    If (mode/='group-scatter') Call lane(3)%batch%prepare(2,nf,2)
-    Call lane(2)%batch%prepare(2,nf,2)
     If (mode=='wrong-stream') Call lane(3)%rng%fresh(14,1,2)
     If (mode=='wrong-report') lane(3)%report%logical_id=1
     If (mode=='pending-draw') Call lane(3)%rng%prepare(decision)
-    Call Walker_gather(lane(1:3:2))
+    Call Group_begin(odd)
     If (mode=='wrong-stream'.or.mode=='wrong-report'.or.mode=='pending-draw') Call fail('NOT STOPPED')
     If (mode=='active-view') then
        extra = Walker_view(lane(3))
@@ -154,65 +165,79 @@ Contains
        If (mode=='pending-lowrank') lane(3)%updates%pending%prop_valid=.true.
        If (mode=='pending-host-save') lane(3)%updates%saved=.true.
        If (mode=='pending-device-save') lane(3)%updates%gsave_on=.true.
-       Call Walker_scatter(lane(1:3:2),.true.)
+       Call Group_end(odd,.true.)
        Call fail('NOT STOPPED')
     Endif
     If (mode=='group-member') then
        Call Walker_dealloc(lane(3))
        Call fail('NOT STOPPED')
     Else if (mode=='group-overlap') then
-       Call Walker_gather(lane(3:1:-2))
-       lane(3)%batch%green(:,:,:,1)=(13.d0,0.d0)
-       Call Walker_scatter(lane(3:1:-2),.true.)
-       Call Walker_scatter(lane(1:3:2),.true.)
-       Write(error_unit,*) 'nested result after first scatter ',lane(3)%GR(1,1,1)
+       Call bind_other(other,lane(3:1:-2))
+       Call Group_begin(other)
        Call fail('NOT STOPPED')
     Else if (mode=='group-partial') then
-       Call Walker_gather(lane(2:3))
+       Call bind_other(other,lane(2:3))
+       Call Group_begin(other)
        Call fail('NOT STOPPED')
     Else if (mode=='group-scatter') then
-       Call Walker_scatter(lane(3:1:-2),.true.)
+       Call bind_other(other,lane(3:1:-2))
+       Call Group_end(other,.true.)
        Call fail('NOT STOPPED')
     Endif
-    Call Walker_gather(lane(4:2:-2))
-    lane(1)%batch%green(:,:,:,2)=(13.d0,0.d0)
-    lane(4)%batch%green(:,:,:,2)=(12.d0,0.d0)
-    Call Walker_scatter(lane(4:2:-2),.true.)
-    Call Walker_scatter(lane(1:3:2),.true.)
-    Call Walker_gather(lane(3:1:-2))
-    Call Walker_scatter(lane(3:1:-2),.true.)
+    Call Group_begin(even)
+    odd%ctx%G(:,:,:,2)=(13.d0,0.d0)
+    even%ctx%G(:,:,:,2)=(12.d0,0.d0)
+    odd%ctx%phase(2)=(0.d0,13.d0)
+    even%ctx%phase(2)=(0.d0,12.d0)
+    Call Group_end(even,.true.)
+    Call Group_end(odd,.true.)
+    ! After a measurement the phase of the call is dropped.
+    Call Group_begin(odd)
+    odd%ctx%phase=(0.d0,-1.d0)
+    Call Group_end(odd,.false.)
     Do i=1,4
        If (.not.all(finite(lane(i)%GR))) Call fail('nonfinite strided result')
        If (any(lane(i)%GR/=cmplx(merge(i+10,i,i==2.or.i==3),0,dp))) Call fail('crossed strided groups')
+       If (lane(i)%Phase/=cmplx(0,merge(i+10,i,i==2.or.i==3),dp)) Call fail('crossed strided phases')
        Call Walker_dealloc(lane(i))
+    Enddo
+    Call Group_free(odd)
+    Call Group_free(even)
+  End subroutine
+
+  ! A second group over walkers of the first. Group_make refuses to make one, so join the parts by hand.
+  ! A pointer dummy, as in Group_make: the group keeps the address (KNOWN_ISSUES T344-6).
+  Subroutine bind_other(other,walkers)
+    Type(walker_group_t), intent(inout) :: other
+    Type(qmc_walker_t), pointer, intent(in) :: walkers(:)
+    Integer :: k
+    other%walkers => walkers
+    Call other%ctx%alloc(2,nf,size(walkers))
+    Do k=1,size(walkers)
+       other%ctx%lanes(k)%logical_id=walkers(k)%logical_id
     Enddo
   End subroutine
 
   Subroutine check_group(pass)
     Integer, intent(in) :: pass
     Integer :: i
-    Associate (work => w(1)%batch)
+    Associate (work => pair%ctx)
        ! Reserving A must leave B usable. Reconstructing A before its
        ! reservation completes must fail inside the production call.
        Call w(1)%cgr%reset(2)
        If (pass==1) Call Walker_init_GR(w(2))
        If (mode=='cgr-reuse') Call Walker_init_GR(w(1))
        Call w(1)%cgr%complete()
-       Call work%prepare(2,nf,size(w))
-       Call Walker_gather(w)
-       If (mode=='group-reuse') Call Walker_gather(w)
+       Call Group_begin(pair)
+       If (mode=='group-reuse') Call Group_begin(pair)
        Do i=1,size(w)
-          If (.not.associated(work%views(i)%sigma,w(i)%sigma)) Call fail('wrong field')
-          If (.not.associated(work%views(i)%rng,w(i)%rng)) Call fail('wrong stream')
-          If (.not.all(finite(work%green(:,:,:,i))) .or. .not.finite(work%phase(i))) Call fail('nonfinite group')
-          If (any(work%green(:,:,:,i)/=w(i)%GR)) Call fail('group G')
+          If (.not.associated(work%lanes(i)%sigma,w(i)%sigma)) Call fail('wrong field')
+          If (.not.associated(work%lanes(i)%rng,w(i)%rng)) Call fail('wrong stream')
+          If (.not.all(finite(work%G(:,:,:,i))) .or. .not.finite(work%phase(i))) Call fail('nonfinite group')
+          If (.not.associated(w(i)%GR,work%G(:,:,:,i))) Call fail('group G')
           If (work%phase(i)/=w(i)%phase) Call fail('group phase')
        Enddo
-       Call Walker_scatter(w,.true.)
-       Do i=1,size(w)
-          If (associated(work%views(i)%sigma) .or. associated(work%views(i)%rng) .or. &
-               & associated(work%views(i)%report) .or. associated(work%views(i)%updates)) Call fail('leaked view')
-       Enddo
+       Call Group_end(pair,.true.)
     End associate
   End subroutine
 
@@ -267,7 +292,7 @@ Contains
   End subroutine
 
   Logical function both_live()
-    both_live = allocated(w(1)%GR) .and. allocated(w(2)%GR)
+    both_live = associated(w(1)%GR) .and. associated(w(2)%GR)
   End function
 
   Subroutine init_walker(i)

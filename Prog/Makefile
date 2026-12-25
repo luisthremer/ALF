@@ -41,7 +41,7 @@ SRCS += tau_walk_mod.F90
 # reserved for weight_phase_mod.F90 stack_rebuild_mod.F90
 #
 #
-# reserved for qmc_group_mod.F90
+SRCS += qmc_group_mod.F90
 #
 #
 # reserved for shell_trace_mod.F90

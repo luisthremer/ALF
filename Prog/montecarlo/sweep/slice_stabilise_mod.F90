@@ -37,6 +37,7 @@ Module slice_stabilise_mod
   !> Sweep_parallel_setup of qmc_sweep_mod sets; all other groups take Stabilise_default.
   !--------------------------------------------------------------------
 
+  Use qmc_group_mod, only: walker_group_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use stabilisation_mod, only: Stab_begin, Stabilise, Stab_resident_begin, Stabilise_resident
   Use slot_walker_sync_mod, only: SYNC_G_WRAP, Walker_sync_group
@@ -55,19 +56,21 @@ Module slice_stabilise_mod
 
     !> @brief Start of a sweep (slot stabilisation, Stab_begin) for every walker of the group.
     Subroutine Stab_begin_group(group, dir)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer,             intent(in)    :: dir
       Integer :: iw,first
+      walkers => group%walkers
       If (residence%shape%with_local) then
-         Call Walker_sync_group(group,SYNC_G_WRAP,first)
-         Call Stab_resident_begin(group,first,dir)
+         Call Walker_sync_group(walkers,SYNC_G_WRAP,first)
+         Call Stab_resident_begin(walkers,first,dir)
          Return
       Endif
-      Do iw = 1, size(group)
+      Do iw = 1, size(walkers)
          Call Slot_timer_start(ST_BEGIN)
-         Call Stab_begin(group(iw), dir)
+         Call Stab_begin(walkers(iw), dir)
          Call Slot_timer_stop(ST_BEGIN)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Stab_begin_group
 
@@ -75,36 +78,40 @@ Module slice_stabilise_mod
     !> @details All other groups follow the usual stabilisation schedule.
     Subroutine Stabilise_group(group, nst, dir)
       Use stabilisation_mod, only: Stabilise_parallel
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer,             intent(in)    :: nst, dir
       Integer :: iw
-      If (host_workers <= 1 .or. size(group) <= 1) then
+      walkers => group%walkers
+      If (host_workers <= 1 .or. size(walkers) <= 1) then
          Call Stabilise_default(group, nst, dir)
          return
       Endif
       Call Slot_timer_start(ST_STAB)
-      Call Stabilise_parallel(group, nst, dir, min(host_workers,size(group)))
+      Call Stabilise_parallel(walkers, nst, dir, min(host_workers,size(walkers)))
       Call Slot_timer_stop(ST_STAB)
-      Do iw = 1, size(group)
-         Call Walker_assert_ready(group(iw))
+      Do iw = 1, size(walkers)
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Stabilise_group
 
     !> @brief Stabilisation at slice Stab_nt(nst) (Stabilise: slot, precision guard, phase) for every walker of the group.
     Subroutine Stabilise_default(group, nst, dir)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer,             intent(in)    :: nst, dir
       Integer :: iw,first
+      walkers => group%walkers
       If (residence%shape%with_local) then
-         Call Walker_sync_group(group,SYNC_G_WRAP,first)
-         Call Stabilise_resident(group,first,nst,dir)
+         Call Walker_sync_group(walkers,SYNC_G_WRAP,first)
+         Call Stabilise_resident(walkers,first,nst,dir)
          Return
       Endif
-      Do iw = 1, size(group)
+      Do iw = 1, size(walkers)
          Call Slot_timer_start(ST_STAB)
-         Call Stabilise(group(iw), nst, dir)
+         Call Stabilise(walkers(iw), nst, dir)
          Call Slot_timer_stop(ST_STAB)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Stabilise_default
 

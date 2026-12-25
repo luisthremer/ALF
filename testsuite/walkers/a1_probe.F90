@@ -44,13 +44,27 @@ Program a1_probe
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        & Walker_init_stack, Walker_init_GR, Walker_group_size
+  Use qmc_group_mod, only: walker_group_t, Group_make
   Implicit none
-  Type(qmc_walker_t), allocatable :: walkers(:)
+  Type(qmc_walker_t), allocatable, target :: walkers(:)
+  Type(walker_group_t), allocatable :: groups(:)
   Integer :: iw, nbins, ib, width, out, first, last
   Logical :: reverse
   Character(*), parameter :: fmt = '(I0,3(1X,ES26.17E3))'
 
   Call QMC_init(walkers, nbins)
+  Inquire(file="reverse", exist=reverse)
+  width = Walker_group_size()
+  Allocate(groups(size(walkers)/width))
+  Do ib = 1, size(groups)
+     first = 1 + (ib-1)*width
+     If (reverse) then
+        last = size(walkers) - first + 1
+        Call Group_make(groups(ib), last, walkers(last:last-width+1:-1))
+     Else
+        Call Group_make(groups(ib), first, walkers(first:first+width-1))
+     Endif
+  Enddo
   Do iw = 1, size(walkers)
      Call Walker_alloc(walkers(iw))
      Call Walker_init_stack(walkers(iw))
@@ -59,19 +73,12 @@ Program a1_probe
   Enddo
   Call Control_init(Group_Comm,walkers%report)
   Call Observe_start(size(walkers), walkers(1)%NSTM, nbins)
-  Inquire(file="reverse", exist=reverse)
-  width = Walker_group_size()
   Open(newunit=out, file="probe", status="new")
   Write(out,'(*(I0,1X))') size(walkers), width, N_FL_eff, get_Ltau(), nbins, walkers(1)%Stab_nt
   Call analytic_samples()
   Do ib = 1, nbins
-     Do first = 1, size(walkers), width
-        If (reverse) then
-           last = size(walkers) - first + 1
-           Call advance(walkers(last:last-width+1:-1))
-        Else
-           Call advance(walkers(first:first+width-1))
-        Endif
+     Do first = 1, size(groups)
+        Call advance(groups(first))
      Enddo
   Enddo
   Close(out)
@@ -117,15 +124,17 @@ Contains
   End Subroutine analytic_samples
 
   !> @brief One group, with the phase captured at both sweep boundaries.
-  Subroutine advance(group)
-    Type(qmc_walker_t), intent(inout) :: group(:)
+  Subroutine advance(lanes)
+    Type(walker_group_t), intent(inout) :: lanes
+    Type(qmc_walker_t), pointer :: group(:)
     Integer :: i
 
+    group => lanes%walkers
     Call ham%Init_obs(get_Ltau())
     Write(out,'(*(I0,1X))') ib, group%logical_id
-    Call Sweep_up(group)
+    Call Sweep_up(lanes)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
-    Call Sweep_down(group)
+    Call Sweep_down(lanes)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Do i = 1, size(group)
        Call Observe_bin(group(i))

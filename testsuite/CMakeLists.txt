@@ -34,6 +34,7 @@ file(GLOB LOWRANK_UNIT_HAM_OBJS ${CMAKE_CURRENT_SOURCE_DIR}/../Prog/Hamiltonians
 
 add_subdirectory(matmod.tests)
 add_subdirectory(Prog.tests)
+add_subdirectory(Shell.tests)
 add_subdirectory(Analysis.tests)
 add_subdirectory(Lowrank.tests)
 add_subdirectory(Model.tests)

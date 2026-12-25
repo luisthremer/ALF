@@ -122,22 +122,27 @@ Program Main
   Use qmc_driver_mod, only: Restore_continuous_cache, Tempering_step, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
-       &                    Walker_init_stack, Walker_init_GR, Walker_group_count, Walker_group_first, &
-       &                    Walker_group_last
+       &                    Walker_init_stack, Walker_init_GR
+  Use qmc_group_mod, only: walker_group_t, Groups_build, Groups_free
   Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Device_setup, Device_upload, Device_load, Device_store, Device_host_sweep, Device_obs_flush, Flush_diagnostics
 
   Implicit none
 
-  ! N_walkers independent Markov chains per process (one by default), advanced in walker groups
-  Type (qmc_walker_t), allocatable :: walkers(:)
+  ! N_walkers independent Markov chains per process (one by default), advanced in walker groups.
+  ! A group points to its walkers and owns their Green functions.
+  Type (qmc_walker_t), allocatable, target :: walkers(:)
+  Type (walker_group_t), allocatable :: groups(:)
   Integer :: NBC, NSW, iw, ig, NBin_eff
   Logical :: prog_truncation, bin_lost
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
   ! Parameters, model, fields, observables, update schemes
   Call QMC_init(walkers, NBin_eff)
+
+  ! Walker groups of walker_group_size walkers (acceleration file; default 1)
+  Call Groups_build(groups, walkers)
 
   ! Initial configuration: UDV storage from Ltrot down to 0, then the Green function and phase on time slice 0
   Do iw = 1, size(walkers)
@@ -165,22 +170,22 @@ Program Main
      Call Tempering_init_obs()
 
      DO NSW = 1, get_NSweep()
-        ! Walker groups of walker_group_size walkers (acceleration file; default 1): every step advances a whole group
-        DO ig = 1, Walker_group_count()
-           associate (group => walkers(Walker_group_first(ig):Walker_group_last(ig)))
-           Call Device_load(walkers, Walker_group_first(ig), Walker_group_last(ig))
+        ! Every step advances a whole walker group
+        DO ig = 1, size(groups)
+           associate (group => groups(ig))
+           Call Device_load(group)
 
              ! Parallel tempering: exchange configurations with the neighbouring parameter set (host code, bracketed by
              ! the slot walker_sync)
-             If (Tempering_due(NSW)) Call Tempering_step(group)
+             If (Tempering_due(NSW)) Call Tempering_step(group%walkers)
 
              ! Global moves on the whole space-time configuration (host code, bracketed by walker_sync as above)
-             If (get_Global_moves()) Call Global_step(group)
+             If (get_Global_moves()) Call Global_step(group%walkers)
 
              ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
-             If (get_Langevin())          Call Langevin_update(group, NSW)
-             If (get_HMC())               Call HMC_update(group, NSW)
-             If (get_Global_MALA_moves()) Call MALA_update(group, NSW)
+             If (get_Langevin())          Call Langevin_update(group%walkers, NSW)
+             If (get_HMC())               Call HMC_update(group%walkers, NSW)
+             If (get_Global_MALA_moves()) Call MALA_update(group%walkers, NSW)
 
              ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
              Call Device_host_sweep(group, .true.)
@@ -190,7 +195,7 @@ Program Main
              endif
              Call Device_host_sweep(group, .false.)
 
-           Call Device_store(walkers, Walker_group_first(ig), Walker_group_last(ig))
+           Call Device_store(group)
            end associate
         ENDDO
      ENDDO
@@ -242,5 +247,6 @@ Program Main
 
   ! Finish each complete set before reporting a lost bin to the whole run.
   Call QMC_finalize(walkers, NBin_eff, bin_lost)
+  Call Groups_free(groups)
 
 end Program Main

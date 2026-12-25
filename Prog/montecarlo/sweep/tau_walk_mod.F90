@@ -36,6 +36,7 @@ Module tau_walk_mod
   !> @details Called by Sweep_down of qmc_sweep_mod.
   !--------------------------------------------------------------------
 
+  Use qmc_group_mod, only: walker_group_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
   Use measure_schedule_mod, only: measure_walk_t, Measure_walk, LOCAL_TAU
   Use Tau_m_mod, only: Tau_m
@@ -56,42 +57,46 @@ Module tau_walk_mod
     !> the synchronisation point sync (SYNC_G_TAU_P_STAB: the host Tau_p reads udvr and GR, udvst came over at the
     !> exchange; SYNC_G_TAU_P_END: it reads GR, udvr was reset on the host).
     Subroutine Tau_p_group(group, nst, sync)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer,             intent(in)    :: nst, sync
       Integer :: iw
       Logical :: on_dev
       Type (measure_walk_t) :: walk
+      walkers => group%walkers
       walk = Measure_walk(LOCAL_TAU)
-      Do iw = 1, size(group)
+      Do iw = 1, size(walkers)
          Call Slot_timer_start(ST_TAUP)
-         Call Walker_sync_g(group(iw), sync, on_dev)
-         Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
-              &       group(iw)%STAB_NT, NST,  walk%first, walk%last )
+         Call Walker_sync_g(walkers(iw), sync, on_dev)
+         Call tau_p (walkers(iw)%tau, walkers(iw)%Langevin_HMC, walkers(iw)%cgr, walkers(iw)%measure, [Walker_view(walkers(iw))],  walkers(iw)%udvl, walkers(iw)%udvr, walkers(iw)%udvst, walkers(iw)%GR, walkers(iw)%PHASE, walkers(iw)%NSTM, &
+              &       walkers(iw)%STAB_NT, NST,  walk%first, walk%last )
          Call Slot_timer_stop(ST_TAUP)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Tau_p_group
 
     !> @brief Finite temperature, Ltau = 1: time-displaced measurements (Tau_m) of every walker of the group, after the
     !> synchronisation point (the host variant of time_displaced reads GR and udvst, exported at the exchange).
     Subroutine Tau_m_group(group)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer :: iw,first
       Logical :: on_dev
       Type (measure_walk_t) :: walk
+      walkers => group%walkers
       If (residence%shape%with_local) then
-         Call Walker_sync_group(group,SYNC_G_TAU_M,first)
-         Call Device_group_tau(group,first)
+         Call Walker_sync_group(walkers,SYNC_G_TAU_M,first)
+         Call Device_group_tau(walkers,first)
          Return
       Endif
       walk = Measure_walk(LOCAL_TAU)
-      Do iw = 1, size(group)
+      Do iw = 1, size(walkers)
          Call Slot_timer_start(ST_TAUM)
-         Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
+         Call Walker_sync_g(walkers(iw), SYNC_G_TAU_M, on_dev)
+         Call TAU_M(walkers(iw)%tau, walkers(iw)%Langevin_HMC, walkers(iw)%device, walkers(iw)%measure, [Walker_view(walkers(iw))],  walkers(iw)%udvst, walkers(iw)%GR, walkers(iw)%PHASE, walkers(iw)%NSTM, get_Nwrap(), walkers(iw)%STAB_NT, &
               &      walk%first, walk%last )
          Call Slot_timer_stop(ST_TAUM)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Tau_m_group
 

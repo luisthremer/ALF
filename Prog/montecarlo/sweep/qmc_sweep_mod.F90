@@ -45,8 +45,8 @@ Module qmc_sweep_mod
   !> Walker groups (ticket #31): the sweep runs over the time slices once for the whole group; each algorithm step
   !> of a slice (Wrap_slice, Stabilise_group, Measure_slice, Tau_p_group, Tau_m_group) takes the group and is the one
   !> place of its walker loop, so that a batched variant replaces that loop by one slot call with nw = size(group).
-  !> Scalar steps use the walker argument directly. Batched steps bind views
-  !> for one slot call and discard them before another step uses the group.
+  !> The group (walker_group_t of qmc_group_mod) holds its walkers and its context. Scalar steps use the walkers
+  !> directly, batched steps the Green functions and views of the context (group_ctx_mod).
   !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
   !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
   !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
@@ -59,10 +59,10 @@ Module qmc_sweep_mod
   !> The steps are in slice_update_mod, slice_stabilise_mod, slice_measure_mod and tau_walk_mod (same folder).
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_group_mod, only: walker_group_t
   Use measure_schedule_mod, only: measure_walk_t, Measure_schedule_build, Measure_walk, LOCAL_UP, LOCAL_DOWN, LOCAL_TAU, &
        &                         WALK_TAU_M, WALK_TAU_P
-  Use Hamiltonian_main, only: Ltrot, Thtrot, Projector, Ndim, N_FL
+  Use Hamiltonian_main, only: Ltrot, Thtrot, Projector
   Use Wrapgr_mod, only: Wrapgr_group_supported
   Use accelerate_mod, only: Propagate_slice_takes_group, Local_update_takes_group, Local_update_on_device, &
        & Measure_takes_group
@@ -195,18 +195,17 @@ Module qmc_sweep_mod
       endif
     end Subroutine Sweep_group_write_info
 
-    !> @brief Decide once per sweep and size scratch before the slice loop.
+    !> @brief Decide the route once per sweep and size the scratch of the measurement before the slice loop.
     Subroutine Prepare_group(group, wrap_batch, measure_batch)
-      Type(qmc_walker_t), intent(inout) :: group(:)
+      Type(walker_group_t), intent(inout) :: group
       Logical, intent(out) :: wrap_batch, measure_batch
       Character(len=128) :: reason
       wrap_batch = .false.
       measure_batch = .false.
-      If (size(group)==1) return
+      If (group%ctx%nw==1) return
       Call Sweep_group_plan(wrap_batch,reason)
       Call Sweep_group_measure_plan(measure_batch,reason)
-      If (wrap_batch .or. measure_batch) Call group(1)%batch%prepare(Ndim,N_FL,size(group))
-      If (host_workers > 1 .and. measure_batch) Call group(1)%measure%prepare_group(min(host_workers,size(group)))
+      If (host_workers > 1 .and. measure_batch) Call group%walkers(1)%measure%prepare_group(min(host_workers,group%ctx%nw))
     end Subroutine Prepare_group
 
     !--------------------------------------------------------------------
@@ -216,16 +215,16 @@ Module qmc_sweep_mod
     !> propagation is stored and G is recomputed.
     !--------------------------------------------------------------------
     Subroutine Sweep_up(group)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
       Integer :: NST, NTAU, NTAU1, iw
       Logical :: wrap_batch, measure_batch
       Type (measure_walk_t) :: walk
 
       Call Slot_timer_start(ST_SWEEP)
       Call Prepare_group(group,wrap_batch,measure_batch)
-      Do iw = 1, size(group)
-         Call group(iw)%Langevin_HMC%invalidate()
-         Call group(iw)%Metropolis_Langevin%invalidate()
+      Do iw = 1, group%ctx%nw
+         Call group%walkers(iw)%Langevin_HMC%invalidate()
+         Call group%walkers(iw)%Metropolis_Langevin%invalidate()
       Enddo
       ! Propagation from 1 to Ltrot
       ! Set the right storage to 1
@@ -237,7 +236,7 @@ Module qmc_sweep_mod
          NTAU1 = NTAU + 1
          Call Wrap_slice(group, NTAU, +1, wrap_batch)
 
-         If (NTAU1 == group(1)%Stab_nt(NST) ) then
+         If (NTAU1 == group%walkers(1)%Stab_nt(NST) ) then
             Call Stabilise_group(group, NST, +1)
             NST = NST + 1
          ENDIF
@@ -256,7 +255,7 @@ Module qmc_sweep_mod
     !> time-displaced measurements (Tau_m, or Tau_p in the projector code).
     !--------------------------------------------------------------------
     Subroutine Sweep_down(group)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
+      Type (walker_group_t), intent(inout) :: group
       Integer :: NST, NTAU, NTAU1
       Logical :: wrap_batch, measure_batch
       Type (measure_walk_t) :: walk, tau
@@ -267,14 +266,15 @@ Module qmc_sweep_mod
 
       walk = Measure_walk(LOCAL_DOWN)
       tau  = Measure_walk(LOCAL_TAU)
-      NST = group(1)%NSTM-1
+      NST = group%walkers(1)%NSTM-1
       DO NTAU = LTROT,1,-1
          NTAU1 = NTAU - 1
          Call Wrap_slice(group, NTAU, -1, wrap_batch)
          IF (walk%at(NTAU1)) Call Measure_slice(group, NTAU1, measure_batch)
-         IF ( group(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
+         IF ( group%walkers(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             Call Stabilise_group(group, NST, -1)
-            IF( tau%kind == WALK_TAU_P .and. group(1)%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<group(1)%Stab_nt(NST+1) ) &
+            IF( tau%kind == WALK_TAU_P .and. group%walkers(1)%Stab_nt(NST)<=THTROT+1 .and. &
+                 & THTROT+1<group%walkers(1)%Stab_nt(NST+1) ) &
                  & Call Tau_p_group(group, NST, SYNC_G_TAU_P_STAB)
             NST = NST -1
          ENDIF
@@ -291,7 +291,7 @@ Module qmc_sweep_mod
       ! udvl/udvr are set up such that CGRP reproduces GR.  The storage
       ! udvst(1..Nstm) contains fresh left propagations from the backward
       ! sweep, so calling tau_p with NST_IN=0 is correct here.
-      IF ( tau%kind == WALK_TAU_P .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
+      IF ( tau%kind == WALK_TAU_P .and. group%walkers(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_down
 

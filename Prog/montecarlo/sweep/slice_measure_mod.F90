@@ -36,14 +36,14 @@ Module slice_measure_mod
   !> @details Called by the slice loop of qmc_sweep_mod, with the decision (\p one_call) of Sweep_group_measure_plan.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
+  Use qmc_group_mod, only: walker_group_t, Group_begin, Group_end, Group_count_call
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Hamiltonian_main, only: Ndim, N_FL
   Use accelerate_mod, only: Measure_eq
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_MEASURE, Walker_sync_group
   Use device_memory_mod, only: G_d, residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SYNCG, ST_MEAS
-  Use slice_update_mod, only: Count_group_call
 
   Implicit none
   private
@@ -57,44 +57,45 @@ Module slice_measure_mod
     !> one call per walker with a single view.
     Subroutine Measure_slice(group, ntau1, one_call)
       Logical, intent(in) :: one_call
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer,             intent(in)    :: ntau1
-      Integer :: iw, nw, first
+      Type (walker_group_t), intent(inout) :: group
+      Integer,               intent(in)    :: ntau1
+      Type (qmc_walker_t), pointer :: walkers(:)
+      Integer :: iw, first
       Real (Kind=Kind(0.d0)) :: Mc_step_weight
       Logical :: on_dev
       Mc_step_weight = 1.d0
-      nw = size(group)
+      walkers => group%walkers
       If (one_call) then
          Call Slot_timer_start(ST_MEAS)
          Call Lowrank_assert_flushed("before group slot")
-         Call Walker_gather(group)
-         Associate (work => group(1)%batch)
+         Call Group_begin(group)
+         Associate (ctx => group%ctx)
             If (residence%shape%with_local) then
-               Call Walker_sync_group(group,SYNC_G_MEASURE,first)
-               Call Measure_eq(group(1)%measure,work%views,G_d(1,1,1+(first-1)*N_FL),Ndim,N_FL,nw,work%phase,Ntau1,Mc_step_weight)
+               Call Walker_sync_group(walkers,SYNC_G_MEASURE,first)
+               Call Measure_eq(walkers(1)%measure,ctx%lanes,G_d(1,1,1+(first-1)*N_FL),Ndim,N_FL,ctx%nw,ctx%phase,Ntau1,Mc_step_weight)
             Else
-               Call Measure_eq(group(1)%measure, work%views, work%green, Ndim, N_FL, nw, work%phase, Ntau1, Mc_step_weight)
+               Call Measure_eq(walkers(1)%measure, ctx%lanes, ctx%G, Ndim, N_FL, ctx%nw, ctx%phase, Ntau1, Mc_step_weight)
             Endif
          End associate
          Call Lowrank_assert_flushed("after group slot")
-         Call Walker_scatter(group,.false.)   ! a measurement may reconstruct flavours in G
-         Call Count_group_call(group,.true.)
+         Call Group_end(group,updated=.false.)
+         Call Group_count_call(group,measurement=.true.)
          Call Slot_timer_stop(ST_MEAS)
          return
       endif
-      Do iw = 1, size(group)
+      Do iw = 1, size(walkers)
          ! synchronisation point (slot walker_sync): G current where the measurement reads it
          Call Slot_timer_start(ST_SYNCG)
-         Call Walker_sync_g(group(iw), SYNC_G_MEASURE, on_dev)
+         Call Walker_sync_g(walkers(iw), SYNC_G_MEASURE, on_dev)
          Call Slot_timer_stop(ST_SYNCG)
          Call Slot_timer_start(ST_MEAS)
          If (on_dev) then
-            Call Measure_eq(group(iw)%measure, [Walker_view(group(iw))], G_d, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(walkers(iw)%measure, [Walker_view(walkers(iw))], G_d, Ndim, N_FL, 1, [walkers(iw)%PHASE], Ntau1, Mc_step_weight)
          else
-            Call Measure_eq(group(iw)%measure, [Walker_view(group(iw))], group(iw)%GR, Ndim, N_FL, 1, [group(iw)%PHASE], Ntau1, Mc_step_weight)
+            Call Measure_eq(walkers(iw)%measure, [Walker_view(walkers(iw))], walkers(iw)%GR, Ndim, N_FL, 1, [walkers(iw)%PHASE], Ntau1, Mc_step_weight)
          Endif
          Call Slot_timer_stop(ST_MEAS)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     end Subroutine Measure_slice
 
