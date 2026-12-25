@@ -24,3 +24,14 @@ real concurrency on a card and speed are INVISIBLE here. Say so in the report.
 - One host thread per group in flight.
 
 ## State
+- KEY IDEA: the shell keeps its slots and never knows a device. `group%ctx%G(n,n,nfl,nw)` itself is the mapped array; a device
+  variant of a slot gets it as an explicit-shape dummy (present), finds its dev_group_t by lanes(1)%logical_id (registry).
+  So Wrapgr_* (PlaceGR, global tau, MALA), Upgrade2, tau walk, global moves, HMC run unchanged in order and rules; only
+  the numerics behind Local_wrap/ratio/accept/flush/force, Propagate_slice, Stab_apply, Tau_step_*, Measure_* differ.
+- One LU of T' = D_R< V_R V_L D_L< + (1/D_R>) U_R^H U_L (1/D_L>) (D> = max(D,1), D< = min(D,1), right B1 = U_R D_R V_R, left B2 = V_L D_L U_L^H):
+  GTT = U_L/D_L> T'^-1 /D_R> U_R^H;  GT0 = U_L/D_L> T'^-1 D_R< V_R;  G0T = -V_L D_L< T'^-1 /D_R> U_R^H;  G00 = 1 - V_L D_L< T'^-1 D_R< V_R;
+  det(1+B1B2) = det U_R conj(det U_L) prod D_R> D_L> det T'. det H_i = -tau/conj(tau). Projector: det = V_L D_L U_L^H U_R D_R V_R, V only as det phase.
+- cmp.py 794ff5db (base): only Hubbard and Plain Vanilla take the group route, all others = old mirror at w=1, stop at w>1.
+- Slots to extend: Local_copy/Local_force (MALA backup and forces, Wrapgr_mod), Forces_slice + Fermion_det (slot_forces_mod; Global_mod uses
+  Forces_reset instead of its own CGR/WRAPUL/phase copy), tau walk: group-level begin/slice/open/refresh/end replaces `resident`.
+  Device variants find (group, lane) by lanes(1)%logical_id. walker_sync slot disappears (no mirrors). HMC/MALA/global: lanes one after the other.

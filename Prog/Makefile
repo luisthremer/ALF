@@ -48,6 +48,8 @@ SRCS += shell_trace_mod.F90
 #
 #
 ifneq ($(strip $(ALF_GPU)),)
+# device engine: the numerics of every sweep step for a walker group
+SRCS += dev_kernels_mod.F90 dev_group_mod.F90 dev_stack_mod.F90
 SRCS += gpu_tile_flush_mod.F90
 SRCS += gpu_tile_mod.F90
 SRCS += gpu_update_block_mod.F90 group_work_mod.F90

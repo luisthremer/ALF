@@ -1,0 +1,606 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!> @brief
+!> The state of one walker group on the device (dev_group_t) and the tables of the model that all groups share.
+!> @details
+!> dev_model holds the factors of one time slice: every hopping element and every vertex is a small matrix on a list of
+!> sites. It is written once (Dev_model_setup) and only read afterwards. dev_group_t holds everything that a group changes,
+!> so two groups may run on the device at the same time. A slot call finds its group by the logical ID of its first lane
+!> (Dev_find); lanes of a slot call are neighbours. Sides of the stack: SL left, SR right, ST right part of a tau walk.
+#ifdef ALF_GPU
+#include "omp_capabilities.inc"
+Module dev_group_mod
+  Use, intrinsic :: iso_fortran_env, only: int64, error_unit
+  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Op_V, Projector, WF_L, WF_R, Symm
+  Use Hop_mod, only: Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Fields
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices
+  Implicit none
+  Private
+  Public :: dev_group_t, dev_model_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
+  Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields
+  Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
+
+  Integer, parameter :: dp = kind(0.d0)
+  Integer, parameter, public :: SL = 1, SR = 2, ST = 3
+  !> kinds of a hopping factor: e^-dtau T, its inverse, the square roots of both
+  Integer, parameter, public :: HOP = 1, HOP_INV = 2, HOP_HALF = 3, HOP_HALF_INV = 4
+
+  Type :: dev_model_t
+     Logical :: ready = .false., projector = .false., symm = .false.
+     Integer :: n = 0, nfl = 0, nfe = 0, lt = 0, nop = 0, nhop = 0, qmax = 1, vsize = 0
+     Integer, allocatable :: fl(:), npart(:)                       !< flavour of the computed flavour fe; particles (n at finite T)
+     Integer, allocatable :: hnp(:,:), hps(:,:), hms(:,:), hstep(:,:)  !< (nc,fe): order, sites, matrices, distance of two time slices
+     Integer, allocatable :: vnp(:,:), vps(:,:), vus(:,:), ves(:,:), vms(:,:)   !< (n,fe): order, sites, U and O, E, matrix of walker 1
+     Logical, allocatable :: vdiag(:,:)
+     Complex (dp), allocatable :: vg(:,:,:)                        !< (n,fe,t)
+     Integer, allocatable :: sites(:)
+     Complex (dp), allocatable :: hmat(:), umat(:), omat(:)
+     Real (dp), allocatable :: eval(:)
+     Complex (dp), allocatable :: trial(:,:,:,:)                   !< (n,npart,fe,side)
+  End Type dev_model_t
+  Type (dev_model_t), target :: model
+
+  Type :: dev_group_t
+     Integer :: n = 0, m = 0, nfl = 0, nfe = 0, nw = 0, nstm = 0, first_id = 0
+     Integer, allocatable :: ids(:), stab_nt(:)
+     Complex (dp), allocatable :: U(:,:,:,:,:), V(:,:,:,:,:), det(:,:,:)       !< (n,m,nw,fe,side), (nw,fe,side)
+     Real (dp), allocatable :: L(:,:,:,:)                                      !< (m,nw,fe,side)
+     Complex (dp), allocatable :: SU(:,:,:,:,:), SV(:,:,:,:,:), Sdet(:,:,:)    !< the same at every stabilisation slice
+     Real (dp), allocatable :: SL(:,:,:,:)
+     Complex (dp), allocatable :: phi(:,:), vm(:)                              !< fields and vertex matrices of the slice in work
+     Complex (dp), allocatable :: a(:,:,:), b(:,:,:), c(:,:,:), d(:,:,:)       !< (n,n,nw)
+     Complex (dp), allocatable :: tau(:,:), phase(:)
+     Real (dp), allocatable :: norm(:,:), logdet(:), bad(:), col(:,:,:), check(:,:)
+     Integer, allocatable :: perm(:,:), ipiv(:,:)
+     ! one vertex visit, order q = largest vertex
+     Complex (dp), allocatable :: K(:,:,:,:), W(:,:,:,:), C2(:,:,:,:), D2(:,:,:), X(:,:,:,:), Y(:,:,:,:), vdet(:,:), force(:,:)
+     ! time-displaced walk
+     Complex (dp), pointer, contiguous :: GT0(:,:,:,:) => null(), G0T(:,:,:,:) => null(), G00(:,:,:,:) => null(), GTT(:,:,:,:) => null()
+     Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0
+  End Type dev_group_t
+  Integer, parameter :: MAXG = 1024
+  Type (dev_group_t), target :: groups(MAXG)
+  Integer, protected :: n_groups = 0
+
+Contains
+
+  Subroutine Dev_error(why)
+    Character (len=*), intent(in) :: why
+    Write (error_unit,'(A)') ' Device engine: '//trim(why)
+    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+  End Subroutine Dev_error
+
+  ! ---- the model ----------------------------------------------------------------------------------------------------------
+  Subroutine Dev_model_setup()
+    Integer :: fe, nf, nc, i, j, t, nh, ekind, ns, nm, nu, ne, q, np, pass, side
+    Logical :: active, td, symm_el
+    Integer, allocatable :: P(:)
+    Real (dp), allocatable :: rmat(:,:,:), E(:)
+    Complex (dp), allocatable :: cmat(:,:,:), U(:,:), gt(:)
+    Real (dp) :: zero
+    Complex (dp) :: g
+
+    If (model%ready) Return
+    model%n = Ndim
+    model%nfl = N_FL
+    model%nfe = N_FL_eff
+    model%lt = Ltrot
+    model%nop = size(Op_V,1)
+    model%nhop = Hop_mod_gpu_ncheck()
+    model%projector = Projector
+    model%symm = Symm
+    Allocate (model%fl(N_FL_eff), model%npart(N_FL_eff))
+    Do fe = 1, N_FL_eff
+       model%fl(fe) = Calc_Fl_map(fe)
+       model%npart(fe) = Ndim
+       If (Projector) model%npart(fe) = size(WF_R(Calc_Fl_map(fe))%P,2)
+    Enddo
+    Associate (k => model)
+    Allocate (k%hnp(k%nhop,k%nfe), k%hps(k%nhop,k%nfe), k%hms(k%nhop,k%nfe), k%hstep(k%nhop,k%nfe))
+    Allocate (k%vnp(k%nop,k%nfe), k%vps(k%nop,k%nfe), k%vus(k%nop,k%nfe), k%ves(k%nop,k%nfe), k%vms(k%nop,k%nfe), &
+         & k%vdiag(k%nop,k%nfe), k%vg(k%nop,k%nfe,k%lt))
+    Do pass = 1, 2                                         ! 1: count, 2: fill
+       ns = 0
+       nm = 0
+       nu = 0
+       ne = 0
+       Do fe = 1, k%nfe
+          nf = k%fl(fe)
+          Do nc = 1, k%nhop
+             Call Hop_mod_gpu_td_element(nf, nc, td, nh, symm_el, zero, P, U, E, gt)
+             active = .true.
+             If (.not. td) Call Hop_mod_gpu_element(nf, nc, ekind, nh, active, P, rmat, cmat)
+             If (.not. td .and. ekind == 3) Call Dev_error('unknown type of a hopping element')
+             If (.not. active) nh = 0
+             k%hnp(nc,fe) = nh
+             k%hps(nc,fe) = ns
+             k%hms(nc,fe) = nm
+             k%hstep(nc,fe) = merge(4*nh*nh, 0, td)
+             If (pass == 2 .and. nh > 0) then
+                k%sites(ns+1:ns+nh) = P(1:nh)
+                If (td) then
+                   Do t = 1, k%lt
+                      Call td_matrices(nh, U, E, gt, t, symm_el, zero, k%hmat(nm+(t-1)*4*nh*nh+1))
+                   Enddo
+                else
+                   Do i = 1, 4
+                      If (ekind == 1) then
+                         Call fill_square(nh, cmplx(rmat(:,:,i),0.d0,dp), k%hmat(nm+(i-1)*nh*nh+1))
+                      else
+                         Call fill_square(nh, cmat(:,:,i), k%hmat(nm+(i-1)*nh*nh+1))
+                      Endif
+                   Enddo
+                Endif
+             Endif
+             ns = ns+nh
+             nm = nm+4*nh*nh*merge(k%lt,1,td)
+          Enddo
+          q = 0
+          Do i = 1, k%nop
+             np = Op_V(i,nf)%N
+             k%vnp(i,fe) = np
+             k%vps(i,fe) = ns
+             k%vus(i,fe) = nu
+             k%ves(i,fe) = ne
+             k%vms(i,fe) = q                               ! times the number of walkers of the group
+             k%vdiag(i,fe) = Op_V(i,nf)%diag
+             k%qmax = max(k%qmax,np)
+             If (pass == 2) then
+                k%sites(ns+1:ns+np) = Op_V(i,nf)%P(1:np)
+                k%eval(ne+1:ne+np) = Op_V(i,nf)%E(1:np)
+                Do j = 1, np
+                   k%omat(nu+(j-1)*np+1:nu+j*np) = Op_V(i,nf)%O(1:np,j)
+                   k%umat(nu+(j-1)*np+1:nu+j*np) = 0.d0
+                   If (Op_V(i,nf)%diag) then
+                      k%umat(nu+(j-1)*np+j) = 1.d0
+                   else
+                      k%umat(nu+(j-1)*np+1:nu+j*np) = Op_V(i,nf)%U(1:np,j)
+                   Endif
+                Enddo
+                Do t = 1, k%lt
+                   g = Op_V(i,nf)%g
+                   If (Op_V(i,nf)%get_g_t_alloc()) g = Op_V(i,nf)%g_t(t)
+                   k%vg(i,fe,t) = g
+                Enddo
+             Endif
+             ns = ns+np
+             nu = nu+np*np
+             ne = ne+np
+             q = q+np*np
+          Enddo
+          k%vsize = max(k%vsize,q)
+       Enddo
+       If (pass == 1) then
+          Allocate (k%sites(max(ns,1)), k%hmat(max(nm,1)), k%umat(max(nu,1)), k%omat(max(nu,1)), k%eval(max(ne,1)))
+          k%hmat = 0.d0
+       Endif
+    Enddo
+    If (Projector) then
+       Allocate (k%trial(k%n,maxval(k%npart),k%nfe,2))
+       k%trial = 0.d0
+       Do fe = 1, k%nfe
+          k%trial(:,1:k%npart(fe),fe,SL) = WF_L(k%fl(fe))%P
+          k%trial(:,1:k%npart(fe),fe,SR) = WF_R(k%fl(fe))%P
+       Enddo
+       Do side = SL, SR
+          Do fe = 1, k%nfe
+             Call Dev_map_z(.true., k%n*maxval(k%npart), k%trial(1,1,fe,side))
+          Enddo
+       Enddo
+    Endif
+    Call Dev_map_i(.true., size(k%sites), k%sites)
+    Call Dev_map_z(.true., size(k%hmat), k%hmat)
+    Call Dev_map_z(.true., size(k%umat), k%umat)
+    Call Dev_map_z(.true., size(k%omat), k%omat)
+    Call Dev_map_d(.true., size(k%eval), k%eval)
+    k%ready = .true.
+    End Associate
+  End Subroutine Dev_model_setup
+
+  ! The stored matrices are Hermitian and only their upper triangle is defined.
+  Subroutine fill_square(n, A, B)
+    Integer, intent(in) :: n
+    Complex (dp), intent(in) :: A(n,n)
+    Complex (dp), intent(out) :: B(n,n)
+    Integer :: i, j
+    Do j = 1, n
+       Do i = 1, j
+          B(i,j) = A(i,j)
+          B(j,i) = conjg(A(i,j))
+       Enddo
+       B(j,j) = A(j,j)
+    Enddo
+  End Subroutine fill_square
+
+  ! The four matrices of a time-dependent element at slice t (OpT_time_dependent_mod: with Symm the mean of g(t) and g(t-1)).
+  Subroutine td_matrices(n, U, E, gt, t, symm_el, zero, B)
+    Integer, intent(in) :: n, t
+    Complex (dp), intent(in) :: U(:,:), gt(:)
+    Real (dp), intent(in) :: E(:), zero
+    Logical, intent(in) :: symm_el
+    Complex (dp), intent(out) :: B(n,n,4)
+    Complex (dp) :: g(4)
+    Integer :: i, j, k, l, before
+    g(1) = gt(t)
+    If (symm_el) then
+       before = t-1
+       If (t == 1) before = size(gt)
+       g(1) = 0.5d0*(gt(t)+gt(before))
+    Endif
+    If (real(g(1)*conjg(g(1))) <= zero) g(1) = 0.d0
+    g(2) = -g(1)
+    g(3) = 0.5d0*gt(t)
+    If (real(gt(t)*conjg(gt(t))) <= zero) g(3) = 0.d0
+    g(4) = -g(3)
+    Do l = 1, 4
+       Do j = 1, n
+          Do i = 1, n
+             B(i,j,l) = 0.d0
+             Do k = 1, n
+                B(i,j,l) = B(i,j,l)+U(i,k)*exp(g(l)*E(k))*conjg(U(j,k))
+             Enddo
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine td_matrices
+
+  Subroutine Dev_model_free()
+    Integer :: fe, side
+    If (.not. model%ready) Return
+    Associate (k => model)
+    Call Dev_map_i(.false., size(k%sites), k%sites)
+    Call Dev_map_z(.false., size(k%hmat), k%hmat)
+    Call Dev_map_z(.false., size(k%umat), k%umat)
+    Call Dev_map_z(.false., size(k%omat), k%omat)
+    Call Dev_map_d(.false., size(k%eval), k%eval)
+    If (allocated(k%trial)) then
+       Do side = SL, SR
+          Do fe = 1, k%nfe
+             Call Dev_map_z(.false., k%n*maxval(k%npart), k%trial(1,1,fe,side))
+          Enddo
+       Enddo
+    Endif
+    End Associate
+    model = dev_model_t()
+  End Subroutine Dev_model_free
+
+  ! ---- the groups ---------------------------------------------------------------------------------------------------------
+  Subroutine Dev_group_setup(ids, stab_nt, G, with_tau)
+    Integer, intent(in) :: ids(:), stab_nt(0:)
+    Complex (dp), contiguous, intent(inout) :: G(:,:,:,:)        !< the Green functions of the group: mapped here, used by every slot
+    Logical, intent(in) :: with_tau
+    Integer :: n, m, nw, nfe, q
+
+    Call Dev_model_setup()
+    If (n_groups == MAXG) Call Dev_error('too many walker groups')
+    n_groups = n_groups+1
+    n = model%n
+    nfe = model%nfe
+    m = maxval(model%npart)
+    nw = size(ids)
+    q = model%qmax
+    Associate (d => groups(n_groups))
+    d%n = n
+    d%m = m
+    d%nfl = model%nfl
+    d%nfe = nfe
+    d%nw = nw
+    d%nstm = ubound(stab_nt,1)
+    d%first_id = ids(1)
+    d%ids = ids
+    Allocate (d%stab_nt(0:d%nstm))
+    d%stab_nt = stab_nt
+    Allocate (d%U(n,m,nw,nfe,3), d%V(n,n,nw,nfe,3), d%L(m,nw,nfe,3), d%det(nw,nfe,3))
+    Allocate (d%SU(n,m,nw,nfe,d%nstm), d%SV(n,merge(1,n,model%projector),nw,nfe,d%nstm), d%SL(m,nw,nfe,d%nstm), d%Sdet(nw,nfe,d%nstm))
+    Allocate (d%phi(max(model%nop,1),nw), d%vm(max(model%vsize*nw,q*q*nfe*nw)))
+    Allocate (d%a(n,n,nw), d%b(n,n,nw), d%c(n,n,nw), d%d(n,n,nw), d%tau(n,nw), d%phase(nw))
+    Allocate (d%norm(n,nw), d%logdet(nw), d%bad(nw), d%col(4,n,nw), d%check(4,nw), d%perm(n,nw), d%ipiv(n,nw))
+    Allocate (d%K(q,q,nfe,nw), d%W(q,q,nfe,nw), d%C2(q,q,nfe,nw), d%D2(q,nfe,nw), d%X(n,q,nfe,nw), d%Y(q,n,nfe,nw), &
+         & d%vdet(nfe,nw), d%force(nfe,nw))
+    d%U = 0.d0; d%V = 0.d0; d%L = 0.d0; d%det = 1.d0; d%SU = 0.d0; d%SV = 0.d0; d%SL = 0.d0; d%Sdet = 1.d0
+    d%phi = 0.d0; d%vm = 0.d0; d%a = 0.d0; d%b = 0.d0; d%c = 0.d0; d%d = 0.d0; d%tau = 0.d0; d%phase = 0.d0
+    d%norm = 0.d0; d%logdet = 0.d0; d%bad = 0.d0; d%col = 0.d0; d%check = 0.d0; d%perm = 1; d%ipiv = 1
+    d%K = 0.d0; d%W = 0.d0; d%C2 = 0.d0; d%D2 = 0.d0; d%X = 0.d0; d%Y = 0.d0; d%vdet = 0.d0; d%force = 0.d0
+    G = 0.d0
+    Call Dev_map_z(.true., size(G), G)
+    If (with_tau) then
+       Allocate (d%GT0(n,n,d%nfl,nw), d%G0T(n,n,d%nfl,nw), d%G00(n,n,d%nfl,nw), d%GTT(n,n,d%nfl,nw))
+       d%GT0 = 0.d0; d%G0T = 0.d0; d%G00 = 0.d0; d%GTT = 0.d0
+    Endif
+    End Associate
+    Call map_group(groups(n_groups), .true.)
+  End Subroutine Dev_group_setup
+
+  Subroutine map_group(d, enter)
+    Type (dev_group_t), intent(inout) :: d
+    Logical, intent(in) :: enter
+    Call Dev_map_z(enter, size(d%U), d%U)
+    Call Dev_map_z(enter, size(d%V), d%V)
+    Call Dev_map_d(enter, size(d%L), d%L)
+    Call Dev_map_z(enter, size(d%det), d%det)
+    Call Dev_map_z(enter, size(d%SU), d%SU)
+    Call Dev_map_z(enter, size(d%SV), d%SV)
+    Call Dev_map_d(enter, size(d%SL), d%SL)
+    Call Dev_map_z(enter, size(d%Sdet), d%Sdet)
+    Call Dev_map_z(enter, size(d%phi), d%phi)
+    Call Dev_map_z(enter, size(d%vm), d%vm)
+    Call Dev_map_z(enter, size(d%a), d%a)
+    Call Dev_map_z(enter, size(d%b), d%b)
+    Call Dev_map_z(enter, size(d%c), d%c)
+    Call Dev_map_z(enter, size(d%d), d%d)
+    Call Dev_map_z(enter, size(d%tau), d%tau)
+    Call Dev_map_z(enter, size(d%phase), d%phase)
+    Call Dev_map_d(enter, size(d%norm), d%norm)
+    Call Dev_map_d(enter, size(d%logdet), d%logdet)
+    Call Dev_map_d(enter, size(d%bad), d%bad)
+    Call Dev_map_d(enter, size(d%col), d%col)
+    Call Dev_map_d(enter, size(d%check), d%check)
+    Call Dev_map_i(enter, size(d%perm), d%perm)
+    Call Dev_map_i(enter, size(d%ipiv), d%ipiv)
+    Call Dev_map_z(enter, size(d%K), d%K)
+    Call Dev_map_z(enter, size(d%W), d%W)
+    Call Dev_map_z(enter, size(d%C2), d%C2)
+    Call Dev_map_z(enter, size(d%D2), d%D2)
+    Call Dev_map_z(enter, size(d%X), d%X)
+    Call Dev_map_z(enter, size(d%Y), d%Y)
+    Call Dev_map_z(enter, size(d%vdet), d%vdet)
+    Call Dev_map_z(enter, size(d%force), d%force)
+    If (associated(d%GT0)) then
+       Call Dev_map_z(enter, size(d%GT0), d%GT0)
+       Call Dev_map_z(enter, size(d%G0T), d%G0T)
+       Call Dev_map_z(enter, size(d%G00), d%G00)
+       Call Dev_map_z(enter, size(d%GTT), d%GTT)
+    Endif
+  End Subroutine map_group
+
+  Subroutine Dev_group_free(d, G)
+    Type (dev_group_t), intent(inout) :: d
+    Complex (dp), contiguous, intent(inout) :: G(:,:,:,:)
+    If (d%nw == 0) Return
+    Call map_group(d, .false.)
+    Call Dev_map_z(.false., size(G), G)
+    If (associated(d%GT0)) Deallocate (d%GT0, d%G0T, d%G00, d%GTT)
+    d%nw = 0
+    Deallocate (d%ids, d%stab_nt, d%U, d%V, d%L, d%det, d%SU, d%SV, d%SL, d%Sdet, d%phi, d%vm, d%a, d%b, d%c, d%d, d%tau, d%phase, &
+         & d%norm, d%logdet, d%bad, d%col, d%check, d%perm, d%ipiv, d%K, d%W, d%C2, d%D2, d%X, d%Y, d%vdet, d%force)
+  End Subroutine Dev_group_free
+
+  !> The group of the walker id and its lane there.
+  Subroutine Dev_find_id(id, d, lane)
+    Integer, intent(in) :: id
+    Type (dev_group_t), pointer, intent(out) :: d
+    Integer, intent(out) :: lane
+    Integer :: i
+    d => null()
+    lane = 0
+    Do i = 1, n_groups
+       If (groups(i)%nw == 0) cycle
+       lane = id-groups(i)%first_id+1
+       If (lane < 1 .or. lane > groups(i)%nw) cycle
+       d => groups(i)
+       Return
+    Enddo
+    Call Dev_error('a slot was called for a walker that no group on the device holds')
+  End Subroutine Dev_find_id
+
+  Subroutine Dev_find(lanes, d, lane)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (dev_group_t), pointer, intent(out) :: d
+    Integer, intent(out) :: lane
+    Call Dev_find_id(lanes(1)%logical_id, d, lane)
+  End Subroutine Dev_find
+
+  ! ---- factors of a time slice --------------------------------------------------------------------------------------------
+  !> Phi of all vertices at slice t for the lanes, to the device.
+  Subroutine Dev_slice_fields(d, w0, lanes, t)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0, t
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer :: w, n
+    Do w = 1, size(lanes)
+       Do n = 1, model%nop
+          d%phi(n,w0+w-1) = lanes(w)%sigma%Phi(n,t)
+       Enddo
+    Enddo
+    Call Dev_put_z(size(d%phi,1)*size(lanes), d%phi(1,w0))
+  End Subroutine Dev_slice_fields
+
+  !> The matrices of all vertices of flavour fe at slice t, kind of Ker_vertex_matrices, from the fields on the device.
+  Subroutine Dev_vertices(d, w0, nw, fe, t, kind_)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0, nw, fe, t, kind_
+    Integer :: n, vert(model%nop), ms(model%nop)
+    If (model%nop == 0) Return
+    Do n = 1, model%nop
+       vert(n) = n
+       ms(n) = model%vms(n,fe)*nw
+    Enddo
+    Call Ker_vertex_matrices(model%nop, nw, size(d%phi,1), vert, kind_, model%vnp(:,fe), model%vus(:,fe), model%ves(:,fe), ms, &
+         & model%vg(:,fe,t), d%phi(1,w0), size(model%umat), model%umat, size(model%eval), model%eval, size(d%vm), d%vm)
+    d%launches = d%launches+1
+  End Subroutine Dev_vertices
+
+  !> A <- F(last) ... F(first) A with the hopping factors of flavour fe in the order first, ..., last.
+  Subroutine Dev_hop_left(d, nw, fe, kind_, t, first, last, m, sa, A, Y)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: nw, fe, kind_, t, first, last, m, sa
+    Complex (dp), intent(inout) :: A(*), Y(*)
+    Integer :: ms(model%nhop), mw(model%nhop), k
+    Do k = 1, model%nhop
+       ms(k) = model%hms(k,fe)+(kind_-1)*model%hnp(k,fe)**2+(max(t,1)-1)*model%hstep(k,fe)
+       If (t == 0) ms(k) = ms(k)+(model%lt-1)*model%hstep(k,fe)
+       mw(k) = 0
+    Enddo
+    Call run_chain(d, .true., nw, first, last, m, sa, A, model%nhop, model%hnp(:,fe), model%hps(:,fe), ms, mw, size(model%hmat), &
+         & model%hmat, Y)
+  End Subroutine Dev_hop_left
+
+  !> A <- A F(first) ... F(last).
+  Subroutine Dev_hop_right(d, nw, fe, kind_, t, first, last, m, sa, A, Y)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: nw, fe, kind_, t, first, last, m, sa
+    Complex (dp), intent(inout) :: A(*), Y(*)
+    Integer :: ms(model%nhop), mw(model%nhop), k
+    Do k = 1, model%nhop
+       ms(k) = model%hms(k,fe)+(kind_-1)*model%hnp(k,fe)**2+(max(t,1)-1)*model%hstep(k,fe)
+       If (t == 0) ms(k) = ms(k)+(model%lt-1)*model%hstep(k,fe)
+       mw(k) = 0
+    Enddo
+    Call run_chain(d, .false., nw, first, last, m, sa, A, model%nhop, model%hnp(:,fe), model%hps(:,fe), ms, mw, size(model%hmat), &
+         & model%hmat, Y)
+  End Subroutine Dev_hop_right
+
+  !> The same with the vertex matrices that Dev_vertices left in d%vm.
+  Subroutine Dev_vertex_left(d, nw, fe, first, last, m, sa, A, Y)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: nw, fe, first, last, m, sa
+    Complex (dp), intent(inout) :: A(*), Y(*)
+    Call run_chain(d, .true., nw, first, last, m, sa, A, model%nop, model%vnp(:,fe), model%vps(:,fe), model%vms(:,fe)*nw, &
+         & model%vnp(:,fe)**2, size(d%vm), d%vm, Y)
+  End Subroutine Dev_vertex_left
+
+  Subroutine Dev_vertex_right(d, nw, fe, first, last, m, sa, A, Y)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: nw, fe, first, last, m, sa
+    Complex (dp), intent(inout) :: A(*), Y(*)
+    Call run_chain(d, .false., nw, first, last, m, sa, A, model%nop, model%vnp(:,fe), model%vps(:,fe), model%vms(:,fe)*nw, &
+         & model%vnp(:,fe)**2, size(d%vm), d%vm, Y)
+  End Subroutine Dev_vertex_right
+
+  ! Neighbouring small factors share one kernel, a large one gets its own.
+  Subroutine run_chain(d, left, nw, first, last, m, sa, A, nk, np, ps, ms, mw, nm, mats, Y)
+    Type (dev_group_t), intent(inout) :: d
+    Logical, intent(in) :: left
+    Integer, intent(in) :: nw, first, last, m, sa, nk, np(nk), ps(nk), ms(nk), mw(nk), nm
+    Complex (dp), intent(inout) :: A(*), Y(*)
+    Complex (dp), intent(in) :: mats(nm)
+    Integer :: step, k, c, list(nk)
+    step = merge(1, -1, last >= first)
+    If (nk == 0) Return
+    c = 0
+    Do k = first, last, step
+       If (np(k) == 0) cycle
+       If (np(k) <= NP_SMALL) then
+          c = c+1
+          list(c) = k
+          cycle
+       Endif
+       Call flush_list()
+       If (left) then
+          Call Ker_big_left(model%n, m, nw, sa, A, np(k), ps(k), ms(k), mw(k), size(model%sites), model%sites, nm, mats, Y)
+       else
+          Call Ker_big_right(model%n, m, nw, sa, A, np(k), ps(k), ms(k), mw(k), size(model%sites), model%sites, nm, mats, Y)
+       Endif
+       d%launches = d%launches+2
+    Enddo
+    Call flush_list()
+  Contains
+    Subroutine flush_list()
+      If (c == 0) Return
+      If (left) then
+         Call Ker_chain_left(model%n, m, nw, sa, A, c, np(list(1:c)), ps(list(1:c)), ms(list(1:c)), mw(list(1:c)), size(model%sites), &
+              & model%sites, nm, mats)
+      else
+         Call Ker_chain_right(model%n, m, nw, sa, A, c, np(list(1:c)), ps(list(1:c)), ms(list(1:c)), mw(list(1:c)), size(model%sites), &
+              & model%sites, nm, mats)
+      Endif
+      d%launches = d%launches+1
+      c = 0
+    End Subroutine flush_list
+  End Subroutine run_chain
+
+  ! ---- mapping and copies -------------------------------------------------------------------------------------------------
+  Subroutine Dev_map_z(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Complex (dp), intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_z
+
+  Subroutine Dev_map_d(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Real (dp), intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_d
+
+  Subroutine Dev_map_i(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_i
+
+  Subroutine Dev_put_z(n, x)
+    Integer, intent(in) :: n
+    Complex (dp), intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_z
+
+  Subroutine Dev_get_z(n, x)
+    Integer, intent(in) :: n
+    Complex (dp), intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_z
+
+  Subroutine Dev_put_d(n, x)
+    Integer, intent(in) :: n
+    Real (dp), intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_d
+
+  Subroutine Dev_get_d(n, x)
+    Integer, intent(in) :: n
+    Real (dp), intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_d
+
+End Module dev_group_mod
+#endif

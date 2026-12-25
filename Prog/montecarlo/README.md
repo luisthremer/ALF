@@ -11,3 +11,4 @@ The Monte Carlo run. Sub-folders hold one step each; this folder holds what they
 - `control_mod.F90`: Run statistics (acceptance, precision of G, phase checks) used by sweep, updates, stabilisation, time-displaced and global moves; hence at this level.
 - `gpu_execution_mod.F90` checks the resident schedule, hands each walker to its mapped range and reconciles work, widths and transfers with the setup plan.
 - `gpu_state_mod.F90`: Device-resident copy of the data of a run (device mirror of the model and walkers, the device path on/off decision). The device arrays are declared, mapped and copied by `Libraries/accelerate/device_memory_mod.F90` (ticket #21).
+- `device/`: The device engine: the numerics of every sweep step for a walker group, as variants of the slots (GPU builds, see its README).
