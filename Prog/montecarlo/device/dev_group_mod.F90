@@ -94,10 +94,11 @@ Module dev_group_mod
      Integer :: smax = 0, cap = 0, pan = 0, run = 0, dir = 0, nt = 0, omax = 0
      Real (dp), allocatable :: inp(:,:,:), out(:,:,:), ph(:,:)                 !< proposals and decisions of the slice, phases
      Complex (dp), allocatable :: dm(:), ex(:,:,:)
-     Complex (dp), allocatable :: T(:,:,:,:), T0(:,:,:,:), DT(:,:,:,:), X(:,:,:,:), Y(:,:,:,:), TA(:,:,:,:), TB(:,:,:,:), M(:,:,:,:)
+     Complex (dp), allocatable :: T(:,:,:,:), DG(:,:,:,:), DT(:,:,:,:), X(:,:,:,:), Y(:,:,:,:), RX(:,:,:,:), RY(:,:,:,:), TA(:,:,:,:), TB(:,:,:,:), M(:,:,:,:)
      Integer, allocatable :: kb(:,:,:), km(:,:,:), px(:,:,:), r(:,:), off(:,:)
      Complex (dp), allocatable :: U(:,:,:,:), W(:,:,:,:), XC(:,:,:), XM(:,:,:), YR(:,:,:), YM(:,:,:), Us(:,:,:), Ws(:,:,:)
      Complex (dp), allocatable :: Ch(:,:,:), Dh(:,:,:)                         !< host route: C and D of the last ratio (q*q,fe,w)
+     Real (dp), allocatable :: pivot(:,:), pivot_min(:,:)                          !< host route: smallest pivot of the last ratio, of the tile
      Type (field_view_t), allocatable :: lanes(:)                              !< host route: the walkers of the open run
   End Type dev_tile_t
 
@@ -121,7 +122,7 @@ Module dev_group_mod
      Complex (dp), allocatable :: Gst(:,:,:,:), Gsym(:,:,:,:,:)
      ! time-displaced walk
      Complex (dp), allocatable :: GT0(:,:,:,:), G0T(:,:,:,:), G00(:,:,:,:), GTT(:,:,:,:)
-     Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0, shared = 0
+     Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0, shared = 0, pivots = 0
      Real (dp) :: sec(N_STAGE) = 0.d0, t0 = 0.d0    !< wall time by stage (every launch is waited for); start of the open stage
      Integer :: stage = 0
   End Type dev_group_t
@@ -391,6 +392,7 @@ Contains
 
   Subroutine Dev_model_free()
     Integer :: fe, side
+    Type (dev_model_t) :: fresh
     If (.not. model%ready) Return
     Associate (k => model)
     Call Dev_map_i(.false., size(k%sites), k%sites)
@@ -406,7 +408,7 @@ Contains
        Enddo
     Endif
     End Associate
-    model = dev_model_t()
+    model = fresh                                   ! no structure constructor: amdflang wants a value for every component
   End Subroutine Dev_model_free
 
   ! ---- the groups ---------------------------------------------------------------------------------------------------------

@@ -136,7 +136,7 @@ Contains
        Open (newunit=unit, file=file_info, status='unknown', position='append')
        Associate (g => groups(1:n_groups))
          Write (unit,'(11(A,I0))') ' Device engine: slices=', sum(g%slices), ' groups=', n_groups, ' stabs=', sum(g%stabs), &
-              & ' visits=', sum(g%visits), ' blocks=', sum(g%blocks), ' taus=', sum(g%taus), ' measures=', sum(g%measures), &
+              & ' visits=', sum(g%visits), ' blocks=', sum(g%blocks), ' pivots=', sum(g%pivots), ' taus=', sum(g%taus), ' measures=', sum(g%measures), &
               & ' rebuilds=', sum(g%rebuilds), ' launches=', sum(g%launches), &
               & ' at_once=', most_in_flight, ' shared=', sum(g%shared)
          Write (unit,'(2A)') ' Device engine: hopping passes, largest block (r real, c complex):', Hop_plan_text(model%hops)

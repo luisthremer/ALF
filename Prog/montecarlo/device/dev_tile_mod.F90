@@ -262,13 +262,14 @@ Contains
     d%tile%cap = cap
     Associate (t => d%tile)
     Allocate (t%inp(N_IN,nw,nop), t%out(N_OUT,nw,nop), t%ph(2,nw), t%dm(max(model%vsize,1)*nw*nfe), t%ex(nfe,nw,nop))
-    Allocate (t%T(smax,smax,nfe,nw), t%T0(smax,smax,nfe,nw), t%DT(smax,smax,nfe,nw), t%X(smax,q,nfe,nw), t%Y(smax,q,nfe,nw), t%TA(smax,smax,nfe,nw), &
+    Allocate (t%T(smax,smax,nfe,nw), t%DG(smax,2,nfe,nw), t%DT(smax,smax,nfe,nw), t%X(2*smax,smax,nfe,nw), t%Y(2*smax,smax,nfe,nw), t%RX(smax,smax,nfe,nw), &
+         & t%RY(smax,smax,nfe,nw), t%TA(smax,smax,nfe,nw), &
          & t%TB(smax,smax,nfe,nw), t%M(smax,smax,nfe,nw), t%kb(smax,nfe,nw), t%km(smax,nfe,nw), t%px(smax,nfe,nw), t%r(nfe,nw), t%off(nfe,nw))
     Allocate (t%U(n,cap,nw,nfe), t%W(cap,n,nw,nfe), t%XC(n,smax,nw), t%XM(n,smax,nw), t%YR(smax,n,nw), t%YM(smax,n,nw), t%Us(smax,cap,nw), t%Ws(cap,smax,nw), &
-         & t%Ch(q*q,nfe,nw), t%Dh(q*q,nfe,nw))
-    t%inp = 0.d0; t%out = 0.d0; t%ph = 0.d0; t%dm = zero; t%ex = zero; t%T = zero; t%X = zero; t%Y = zero; t%T0 = zero; t%DT = zero; t%Dh = zero; t%TA = zero
+         & t%Ch(q*q,nfe,nw), t%Dh(q*q,nfe,nw), t%pivot(nfe,nw), t%pivot_min(nfe,nw))
+    t%inp = 0.d0; t%out = 0.d0; t%ph = 0.d0; t%dm = zero; t%ex = zero; t%T = zero; t%X = zero; t%Y = zero; t%DG = zero; t%RX = zero; t%RY = zero; t%DT = zero; t%Dh = zero; t%TA = zero
     t%TB = zero; t%M = zero; t%kb = 0; t%km = 0; t%px = 1; t%r = 0; t%off = 0; t%U = zero; t%W = zero; t%XC = zero; t%XM = zero
-    t%YR = zero; t%YM = zero; t%Us = zero; t%Ws = zero; t%Ch = zero
+    t%YR = zero; t%YM = zero; t%Us = zero; t%Ws = zero; t%Ch = zero; t%pivot = 1.d0; t%pivot_min = 1.d0
     End Associate
     Call map(d%tile, .true.)
   End Subroutine need
@@ -284,7 +285,9 @@ Contains
     Call Dev_map_z(enter, size(t%T), t%T)
     Call Dev_map_z(enter, size(t%X), t%X)
     Call Dev_map_z(enter, size(t%Y), t%Y)
-    Call Dev_map_z(enter, size(t%T0), t%T0)
+    Call Dev_map_z(enter, size(t%DG), t%DG)
+    Call Dev_map_z(enter, size(t%RX), t%RX)
+    Call Dev_map_z(enter, size(t%RY), t%RY)
     Call Dev_map_z(enter, size(t%DT), t%DT)
     Call Dev_map_z(enter, size(t%TA), t%TA)
     Call Dev_map_z(enter, size(t%TB), t%TB)
@@ -391,13 +394,11 @@ Contains
           Call Dev_gemm(d, 'N', 'N', r, n, o, one, t%Us, smax, sm*cap, t%W(1,1,1,fe), cap, nl*cap, one, t%YR, smax, sm*nl, nw)
           d%launches = d%launches+1
        Endif
-       Call Ker_tile_zero(smax, d%nfe, nw, fe, r, t%r, t%M)
-       Call Ker_tile_zero(smax, d%nfe, nw, fe, r, t%r, t%TA)
-       Call Dev_gemm(d, 'N', 'N', n, r, r, one, t%XC, n, nl*sm, t%M(1,1,fe,1), smax, sm*sm*d%nfe, zero, t%XM, n, nl*sm, nw)
-       Call Dev_gemm(d, 'N', 'N', r, n, r, one, t%TA(1,1,fe,1), smax, sm*sm*d%nfe, t%YR, smax, sm*nl, zero, t%YM, smax, sm*nl, nw)
+       Call Dev_gemm(d, 'N', 'N', n, r, r, one, t%XC, n, nl*sm, t%X(smax+1,1,fe,1), 2*smax, 2*sm*sm*d%nfe, zero, t%XM, n, nl*sm, nw)
+       Call Dev_gemm(d, 'T', 'N', r, n, r, one, t%Y(smax+1,1,fe,1), 2*smax, 2*sm*sm*d%nfe, t%YR, smax, sm*nl, zero, t%YM, smax, sm*nl, nw)
        Call Ker_tile_put(n, cap, nw, smax, d%nfe, fe, minval(t%off(fe,:))+1, maxval(t%off(fe,:)+t%r(fe,:)), t%r, t%off, t%XM, t%YM, &
             & t%U(1,1,1,fe), t%W(1,1,1,fe))
-       d%launches = d%launches+7
+       d%launches = d%launches+5
        t%off(fe,:) = t%off(fe,:)+t%r(fe,:)
        o2 = max(o2, maxval(t%off(fe,:)))
     Enddo
@@ -490,10 +491,17 @@ Contains
           If (c%run(ip) /= ir) exit
           Call load(d, G, c, ip)
           Call Dev_stage(d, AT_CHAIN)
-          Call Ker_tile_chain(smax, model%qmax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
-               & model%vnp, model%vps, model%vms, size(c%tp), c%tp, t%inp, max(model%vsize,1)*nw, t%dm, t%ex, t%ph, t%T, t%T0, t%DT, t%X, t%Y, &
-               & t%kb, t%km, t%px, t%r, t%TA, t%TB, t%M, t%out)
+          Call Ker_tile_chain(smax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
+               & model%vnp, model%vps, model%vms, size(c%tp), c%tp, t%inp, max(model%vsize,1)*nw, t%dm, t%ex, t%ph, t%T, t%DG, t%X, t%Y, &
+               & t%RX, t%RY, t%px, t%r, t%out)
           Call Dev_get_i(size(t%r), t%r)
+          If (any(t%r < 0)) then
+             Call Ker_tile_pivot(smax, d%nfe, nw, model%nop, c%first(ip), c%last(ip), dir, model%vnp, model%vps, model%vms, size(c%tp), c%tp, &
+                  & max(model%vsize,1)*nw, t%dm, t%out, t%T, t%DT, t%kb, t%km, t%px, t%r, t%TA, t%TB, t%M, t%X, t%Y)
+             Call Dev_get_i(size(t%r), t%r)
+             d%launches = d%launches+2
+             d%pivots = d%pivots+1
+          Endif
           Call append(d, G, c, ip)
           d%launches = d%launches+1
           ip = ip+1
@@ -553,7 +561,7 @@ Contains
     d%tile%r = 0
     Do w = 1, d%nw
        Do fe = 1, d%nfe
-          Call Tile_begin_host(smax, d%nfe, w, fe, cuts(k)%ns(fe,ip), d%tile%T, d%tile%T0, d%tile%DT, d%tile%km, d%tile%r)
+          Call Tile_begin_host(smax, d%nfe, w, fe, d%tile%T, d%tile%DT, d%tile%DG, d%tile%X, d%tile%Y, d%tile%km, d%tile%r(fe,w), d%tile%pivot_min(fe,w))
        Enddo
     Enddo
     d%tile%pan = ip
@@ -570,13 +578,14 @@ Contains
     If (any(t%r > 0)) then
        Do w = 1, d%nw
           Do fe = 1, d%nfe
-             Call Tile_finish_host(smax, d%nfe, w, fe, t%T0, t%DT, t%kb, t%px, t%r, t%TA, t%TB, t%M)
+             If (t%pivot_min(fe,w) < SMALL_PIVOT) &
+                  & Call Tile_pivot_host(smax, d%nfe, w, fe, t%T, t%DT, t%kb, t%km, t%px, t%r, t%TA, t%TB, t%M, t%X, t%Y)
           Enddo
        Enddo
        Call Dev_put_i(size(t%px), t%px)
        Call Dev_put_i(size(t%r), t%r)
-       Call Dev_put_z(size(t%M), t%M)
-       Call Dev_put_z(size(t%TA), t%TA)
+       Call Dev_put_z(size(t%X), t%X)
+       Call Dev_put_z(size(t%Y), t%Y)
        Call append(d, G, cuts(merge(1, 2, t%dir > 0)), t%pan)
     Endif
     t%pan = 0
@@ -632,7 +641,8 @@ Contains
                 Enddo
              Enddo
           Enddo
-          Call Tile_ratio_host(smax, d%nfe, w, fe, m, cuts(k)%tp(model%vps(n_op,fe)+1), d%tile%Dh(1,fe,w), d%tile%T, det, d%tile%Ch(1,fe,w))
+          Call Tile_ratio_host(smax, d%nfe, w, fe, m, cuts(k)%tp(model%vps(n_op,fe)+1), d%tile%Dh(1,fe,w), d%tile%T, &
+               & d%tile%DG, d%tile%RX, d%tile%RY, d%tile%r(fe,w), det, d%tile%Ch(1,fe,w), d%tile%pivot(fe,w))
        Endif
        x = exp(x*model%val(n_op,fe))
        Call Rule_flavour_factor(real(det,dp), aimag(det), real(x,dp), aimag(x), fl_re, fl_im)
@@ -648,8 +658,10 @@ Contains
     Associate (t => d%tile)
     Do fe = 1, d%nfe
        m = model%vnp(n_op,fe)
-       If (m > 0) Call Tile_accept_host(smax, model%qmax, d%nfe, w, fe, cuts(k)%ns(fe,t%pan), m, cuts(k)%tp(model%vps(n_op,fe)+1), &
-            & t%Dh(1,fe,w), t%Ch(1,fe,w), t%T, t%DT, t%X, t%Y, t%km, t%px, t%r)
+       If (m == 0) cycle
+       t%pivot_min(fe,w) = min(t%pivot_min(fe,w), t%pivot(fe,w))
+       Call Tile_accept_host(smax, d%nfe, w, fe, cuts(k)%ns(fe,t%pan), m, cuts(k)%tp(model%vps(n_op,fe)+1), &
+            & t%Dh(1,fe,w), t%Ch(1,fe,w), t%T, t%DT, t%DG, t%X, t%Y, t%RX, t%RY, t%km, t%px, t%r(fe,w))
     Enddo
     End Associate
   End Subroutine Dev_tile_accept

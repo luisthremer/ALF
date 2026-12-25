@@ -44,7 +44,7 @@ Module dev_tau_mod
   Use time_displaced_mod, only: tau_pass_t, tau_spec_t, tau_check_t, TAU_GREEN
   Use dev_kernels_mod, only: Ker_copy_flavours, Ker_shift_diagonal, Ker_store_green, Ker_add_green
   Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_slice_fields, Dev_vertices, Dev_hop, &
-       &                   Dev_vertex_left, Dev_vertex_right, SR, ST, HOP, HOP_INV
+       &                   Dev_vertex_left, Dev_vertex_right, SR, ST, HOP, HOP_INV, Dev_stage, AT_TAU
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_copy_side, Dev_green, Dev_tau_solve, Dev_gemm
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
@@ -60,8 +60,9 @@ Contains
     Type (tau_pass_t), intent(inout) :: pass
     Type (tau_spec_t), intent(in) :: spec
     Type (dev_group_t), pointer :: d
-    Integer :: w0, w1, nn
+    Integer :: before, w0, w1, nn
     Call Dev_find(pass%lanes, d, w0)
+    Call Dev_stage(d, AT_TAU, before)
     If (.not. allocated(d%GT0)) Call Dev_error('time-displaced walk without its arrays (Ltau = 0)')
     w1 = w0+size(pass%lanes)-1
     nn = model%nfl*size(pass%lanes)
@@ -78,6 +79,7 @@ Contains
        Call Dev_reset(d, w0, size(pass%lanes), ST)
        Call Dev_tau_open(pass, spec)
     Endif
+    Call Dev_stage(d, before)
   End Subroutine Dev_tau_begin
 
   !> G00 = GT0 = GTT, G0T = GTT - 1: the reference slice.
@@ -97,10 +99,12 @@ Contains
     Integer, intent(in) :: t
     Logical, intent(in) :: displaced, gtt
     Type (dev_group_t), pointer :: d
-    Integer :: w0
+    Integer :: before, w0
     Call Dev_find(pass%lanes, d, w0)
+    Call Dev_stage(d, AT_TAU, before)
     Call Dev_slice_fields(d, w0, pass%lanes, t)
     Call one_slice(d, w0, size(pass%lanes), t, displaced, gtt, pass%GT0, pass%G0T, pass%GTT)
+    Call Dev_stage(d, before)
   End Subroutine Dev_tau_slice
 
   !> GT0 <- B GT0, G0T <- G0T B^-1, GTT <- B GTT B^-1 with the factor B of slice t.
@@ -141,8 +145,9 @@ Contains
     Type (dev_group_t), pointer :: d
     Complex (dp) :: phase(model%nfe,size(pass%lanes))
     Real (dp) :: logdet(model%nfe,size(pass%lanes)), solve(2,4,model%nfe,size(pass%lanes)), check(4,model%nfe,size(pass%lanes)), nn
-    Integer :: w0, nw, fe, w, k, t, n
+    Integer :: before, w0, nw, fe, w, k, t, n
     Call Dev_find(pass%lanes, d, w0)
+    Call Dev_stage(d, AT_TAU, before)
     Call Dev_begin(d)
     nw = size(pass%lanes)
     n = model%n
@@ -158,6 +163,7 @@ Contains
              Enddo
           Enddo
        Enddo
+       Call Dev_stage(d, before)
        Call Dev_end()
        Return
     Endif
@@ -168,6 +174,7 @@ Contains
        Enddo
     Enddo
     If (t > spec%origin .and. t < spec%last_tau) Call from_new_time(d, n, model%nfl, nw, pass%GTT, pass%GT0, pass%G0T)
+    Call Dev_stage(d, before)
     Call Dev_end()
   End Subroutine Dev_tau_stab
 

@@ -2,55 +2,78 @@
    Copyright (C) 2026 The ALF project. GPL v3 or later; see LICENSE and LICENSES/LicenseRef-ALF-additional-terms.txt.
 
    The algebra of a tile, written once. A tile is T = G(S,S) for the sites S of a panel of visits, T(:,:,f,w) for flavour f
-   and walker w. The including file (dev_tile_kernels_mod) has it twice: inside a target region (TILE_DEVICE: the loops over a
-   tile are parallel loops of the team) and on the host, where a model procedure takes part in each decision.
+   and walker w. The including file (dev_tile_kernels_mod) has it twice: on the device (TILE_DEVICE), where all threads of a team run
+   the same visits with private scalars, share the loops over a tile and leave the writing of shared scalars to the master thread,
+   and on the host, where a model procedure takes part in each decision.
 
-   With D = U (e^x - 1) U^H on the m sites p of a visit:
-     TILE_BEGIN    T0 = T, DT = 0, no column yet
-     TILE_SOLVE    K = 1 + (1 - T_pp) D,  z = det K,  C = D K^-1 (z = 0: C = 0)
-     TILE_APPLY    an accepted visit: T <- T - T(:,p) C (1 - T)(p,:), DT <- (1+D)(1+DT) - 1. The sites of the accepted visits are the
-                   columns 1 ... r of the panel, px(k) is the site of column k and km(i) the column of site i
-     TILE_FINISH   G' = G - G(:,R) DT K^-1 (1-G)(R,:) with K = 1 + (1 - T0) DT on these sites R. K = P^T L U with row exchange gives
-                   M = DT U^-1 for the columns and TA = L^-1 P for the rows. The two are never multiplied: the first pivots take the
-                   large part out of each side when G is large, while G M TA G would lose digits with the square of G. T0 and not the
-                   recursion for T is used: an accepted ratio near zero makes T large for some visits.
-   Names the including file declares: T T0 DT TA TB M_(smax,smax,nfe,nw), X Y(smax,q,nfe,nw), kb km px(smax,nfe,nw), r(nr,nw), tp(*),
-   the macros TILE_DM(x) = element x of the matrices D, TILE_S and TILE_M = s and m as array elements (ifx 2025.3 takes a wrong
-   trip count for a collapsed parallel loop inside a team whose bound is a private scalar); s, m, o (offset of p in tp), od (offset of D), z, C(q,q), K(q,q), loop indices.
+   With D = U (e^x - 1) U^H on the m sites p of a visit and the Green function T_ = T - X Y^T behind the visits before it:
+     TILE_BEGIN    no column yet
+     TILE_SOLVE    K = 1 + (1 - T_pp) D,  z = det K,  C = D K^-1 (z = 0: C = 0), x1 = the smallest pivot
+     TILE_APPLY    an accepted visit appends the columns T_(:,p) C to X and (1 - T_)(p,:) to Y. T stays. The rows smax+1 ... of X and Y
+                   are the same recursion started from the unit vectors: G' = G - G(:,R) M L (1-G)(R,:) with M = X(smax+1:,:) and
+                   L^T = Y(smax+1:,:), R = the sites px of the columns. The two are never multiplied: M L grows like G, and
+                   G M L G would lose digits with the square of G
+     TILE_ZERO, TILE_CHANGE   DT = 0 and no site; an accepted visit: DT <- (1+D)(1+DT) - 1, km(site) = 1
+     TILE_PIVOT    the same M and L for a tile with a small pivot x1, where the columns of the visits are nearly dependent: from T and
+                   DT, (1+DT) = the product of the (1+D), on the different sites R of the accepted visits: K = 1 + (1 - T) DT = P^T L U
+                   with row exchange, M = DT U^-1, L^-1 P for the rows
+   Names the including file declares: T DT TA TB M_(smax,smax,nfe,nw), X Y(2*smax,smax,nfe,nw), RX RY(smax,smax,nfe,nw): the
+   first smax rows of X and Y with the column as first index, DG(smax,2,nfe,nw): the diagonal of T_,
+   kb km px(smax,nfe,nw), r(nfe,nw), tp(*), the macros TILE_DM(x) = element x of the matrices D and TILE_NEXT(nc) = the copy of the
+   diagonal that is written (on the device the other one: a thread may still read the present one); s, m, nr columns, nc the present
+   diagonal, o (offset of p in tp), od (offset of D), z, x0, x1, C K(q,q), V(q), c0, c1, loop indices.
+   ifx 2025.3 takes a wrong trip count for a collapsed parallel loop inside a team whose bound is a private scalar: r(f,w) there.
 #endif
 #if defined(TILE_BEGIN)
-          r(f,w) = 0
 #ifdef TILE_DEVICE
-          !$omp parallel do private(i)
+          !$omp do
 #endif
-          Do j = 1, s
-             km(j,f,w) = 0
-             Do i = 1, s
-                T0(i,j,f,w) = T(i,j,f,w)
-                DT(i,j,f,w) = zero
+          Do j = 1, smax
+             DG(j,1,f,w) = T(j,j,f,w)
+             Do i = 1, smax
+                X(smax+i,j,f,w) = zero
+                Y(smax+i,j,f,w) = zero
              Enddo
           Enddo
+          nr = 0
+          nc = 1
+          x1 = 1.d0
 #undef TILE_BEGIN
 
 #elif defined(TILE_SOLVE)
           If (m == 1) then
-             z = one+(one-T(tp(o+1),tp(o+1),f,w))*TILE_DM(od+1)
+             z = one+(one-DG(tp(o+1),nc,f,w))*TILE_DM(od+1)
+             x1 = abs(z)
              C(1,1) = zero
              If (abs(z) > 0.d0) C(1,1) = TILE_DM(od+1)/z
           else
+             Do j = 1, m                                   ! T_pp
+                Do i = 1, m
+                   c0 = T(tp(o+i),tp(o+j),f,w)
+                   Do l = 1, nr
+                      c0 = c0-RX(l,tp(o+i),f,w)*RY(l,tp(o+j),f,w)
+                   Enddo
+                   C(i,j) = c0
+                Enddo
+             Enddo
              Do j = 1, m
                 Do i = 1, m
                    c0 = zero
                    Do l = 1, m
-                      c0 = c0-T(tp(o+i),tp(o+l),f,w)*TILE_DM(od+l+(j-1)*m)
+                      c0 = c0-C(i,l)*TILE_DM(od+l+(j-1)*m)
                    Enddo
                    K(i,j) = c0+TILE_DM(od+i+(j-1)*m)
-                   C(i,j) = zero
                 Enddo
                 K(j,j) = K(j,j)+one
+             Enddo
+             Do j = 1, m
+                Do i = 1, m
+                   C(i,j) = zero
+                Enddo
                 C(j,j) = one
              Enddo
              z = one
+             x1 = abs(K(1,1))
              Do l = 1, m
                 e = l
                 x0 = abs(K(l,l))
@@ -72,6 +95,7 @@
                    Enddo
                 Endif
                 z = z*K(l,l)
+                If (l == 1 .or. x0 < x1) x1 = x0
                 If (x0 > 0.d0) then
                    c0 = one/K(l,l)
                    Do j = 1, m
@@ -107,13 +131,74 @@
 #undef TILE_SOLVE
 
 #elif defined(TILE_APPLY)
+#ifdef TILE_DEVICE
+          !$omp master
+#endif
           Do l = 1, m
-             e = tp(o+l)
-             If (km(e,f,w) == 0) then
-                r(f,w) = r(f,w)+1
-                km(e,f,w) = r(f,w)
-                px(r(f,w),f,w) = e
-             Endif
+             px(nr+l,f,w) = tp(o+l)
+          Enddo
+#ifdef TILE_DEVICE
+          !$omp end master
+          !$omp do
+#endif
+          Do i = 1, s+nr+m
+             i2 = i
+             If (i > s) i2 = smax+i-s
+             Do j = 1, m
+                e = tp(o+j)
+                If (i <= s) then
+                   c0 = T(i,e,f,w)
+                   c1 = -T(e,i,f,w)
+                   If (i == e) c1 = c1+one
+                else
+                   c0 = zero
+                   If (i-s == nr+j) c0 = one
+                   c1 = c0
+                Endif
+                Do l = 1, nr-7, 8                          ! by eight: the loads overlap
+                   c0 = c0-(X(i2,l+0,f,w)*RY(l+0,e,f,w)+X(i2,l+1,f,w)*RY(l+1,e,f,w)+X(i2,l+2,f,w)*RY(l+2,e,f,w) &
+                        & +X(i2,l+3,f,w)*RY(l+3,e,f,w)+X(i2,l+4,f,w)*RY(l+4,e,f,w)+X(i2,l+5,f,w)*RY(l+5,e,f,w) &
+                        & +X(i2,l+6,f,w)*RY(l+6,e,f,w)+X(i2,l+7,f,w)*RY(l+7,e,f,w))
+                   c1 = c1+(RX(l+0,e,f,w)*Y(i2,l+0,f,w)+RX(l+1,e,f,w)*Y(i2,l+1,f,w)+RX(l+2,e,f,w)*Y(i2,l+2,f,w) &
+                        & +RX(l+3,e,f,w)*Y(i2,l+3,f,w)+RX(l+4,e,f,w)*Y(i2,l+4,f,w)+RX(l+5,e,f,w)*Y(i2,l+5,f,w) &
+                        & +RX(l+6,e,f,w)*Y(i2,l+6,f,w)+RX(l+7,e,f,w)*Y(i2,l+7,f,w))
+                Enddo
+                Do l = nr-mod(nr,8)+1, nr
+                   c0 = c0-X(i2,l,f,w)*RY(l,e,f,w)
+                   c1 = c1+RX(l,e,f,w)*Y(i2,l,f,w)
+                Enddo
+                V(j) = c0
+                Y(i2,nr+j,f,w) = c1
+                If (i <= s) RY(nr+j,i,f,w) = c1
+             Enddo
+             c1 = zero
+             Do j = 1, m
+                c0 = zero
+                Do l = 1, m
+                   c0 = c0+V(l)*C(l,j)
+                Enddo
+                X(i2,nr+j,f,w) = c0
+                If (i <= s) RX(nr+j,i,f,w) = c0
+                c1 = c1+c0*Y(i2,nr+j,f,w)
+             Enddo
+             If (i <= s) DG(i,TILE_NEXT(nc),f,w) = DG(i,nc,f,w)-c1
+          Enddo
+          nr = nr+m
+          nc = TILE_NEXT(nc)
+#undef TILE_APPLY
+
+#elif defined(TILE_ZERO)
+          Do j = 1, smax
+             km(j,f,w) = 0
+             Do i = 1, smax
+                DT(i,j,f,w) = zero
+             Enddo
+          Enddo
+#undef TILE_ZERO
+
+#elif defined(TILE_CHANGE)
+          Do l = 1, m
+             km(tp(o+l),f,w) = 1
           Enddo
           Do j = 1, m
              Do i = 1, m
@@ -128,59 +213,31 @@
                 DT(tp(o+i),tp(o+j),f,w) = K(i,j)
              Enddo
           Enddo
-          If (m == 1) then
-             e = tp(o+1)
-             c0 = C(1,1)
-#ifdef TILE_DEVICE
-             !$omp parallel do
-#endif
-             Do i = 1, s
-                X(i,1,f,w) = T(i,e,f,w)*c0
-                Y(i,1,f,w) = -T(e,i,f,w)
-                If (i == e) Y(i,1,f,w) = Y(i,1,f,w)+one
-             Enddo
-#ifdef TILE_DEVICE
-             !$omp parallel do collapse(2)
-#endif
-             Do j = 1, TILE_S
-                Do i = 1, TILE_S
-                   T(i,j,f,w) = T(i,j,f,w)-X(i,1,f,w)*Y(j,1,f,w)
-                Enddo
-             Enddo
-          else
-#ifdef TILE_DEVICE
-             !$omp parallel do collapse(2) private(c1,l)
-#endif
-             Do j = 1, TILE_M
-                Do i = 1, TILE_S
-                   c1 = zero
-                   Do l = 1, m
-                      c1 = c1+T(i,tp(o+l),f,w)*C(l,j)
-                   Enddo
-                   X(i,j,f,w) = c1
-                   Y(i,j,f,w) = -T(tp(o+j),i,f,w)
-                   If (i == tp(o+j)) Y(i,j,f,w) = Y(i,j,f,w)+one
-                Enddo
-             Enddo
-#ifdef TILE_DEVICE
-             !$omp parallel do collapse(2) private(c1,l)
-#endif
-             Do j = 1, TILE_S
-                Do i = 1, TILE_S
-                   c1 = zero
-                   Do l = 1, m
-                      c1 = c1+X(i,l,f,w)*Y(j,l,f,w)
-                   Enddo
-                   T(i,j,f,w) = T(i,j,f,w)-c1
-                Enddo
-             Enddo
-          Endif
-#undef TILE_APPLY
+#undef TILE_CHANGE
 
-#elif defined(TILE_FINISH)
-          n_ = r(f,w)
+#elif defined(TILE_PIVOT)
+          n_ = 0                                           ! every thread counts: r(f,w) may be kept in a register across the barrier
+          Do i = 1, smax
+             If (km(i,f,w) /= 0) n_ = n_+1
+          Enddo
 #ifdef TILE_DEVICE
-          !$omp parallel do collapse(2) private(l,c1)
+          !$omp barrier
+          !$omp master
+#endif
+          j = 0
+          Do i = 1, smax
+             If (km(i,f,w) /= 0) then
+                j = j+1
+                px(j,f,w) = i
+             Endif
+          Enddo
+          r(f,w) = n_
+#ifdef TILE_DEVICE
+          !$omp end master
+          !$omp barrier
+#endif
+#ifdef TILE_DEVICE
+          !$omp do collapse(2)
 #endif
           Do j = 1, r(f,w)
              Do i = 1, r(f,w)
@@ -189,14 +246,21 @@
                 TB(i,j,f,w) = c1
                 c1 = c1+DT(px(i,f,w),px(j,f,w),f,w)
                 Do l = 1, n_
-                   c1 = c1-T0(px(i,f,w),px(l,f,w),f,w)*DT(px(l,f,w),px(j,f,w),f,w)
+                   c1 = c1-T(px(i,f,w),px(l,f,w),f,w)*DT(px(l,f,w),px(j,f,w),f,w)
                 Enddo
                 TA(i,j,f,w) = c1
              Enddo
           Enddo
+#ifdef TILE_DEVICE
+          !$omp master
+#endif
           Do i = 1, n_
              kb(i,f,w) = i
           Enddo
+#ifdef TILE_DEVICE
+          !$omp end master
+          !$omp barrier
+#endif
           Do l = 1, n_
              e = l
              x0 = abs(TA(kb(l,f,w),l,f,w))
@@ -207,12 +271,22 @@
                 Endif
              Enddo
              i = kb(e,f,w)
+             If (e /= l) then
+#ifdef TILE_DEVICE
+          !$omp barrier
+          !$omp master
+#endif
              kb(e,f,w) = kb(l,f,w)
              kb(l,f,w) = i
+#ifdef TILE_DEVICE
+          !$omp end master
+          !$omp barrier
+#endif
+             Endif
              c0 = one/TA(i,l,f,w)
              e = i
 #ifdef TILE_DEVICE
-             !$omp parallel do collapse(2) private(c1)
+             !$omp do collapse(2)
 #endif
              Do j = l+1, 2*r(f,w)
                 Do i = l+1, r(f,w)
@@ -226,7 +300,7 @@
              Enddo
           Enddo
 #ifdef TILE_DEVICE
-          !$omp parallel do private(j,l,c1)
+          !$omp do
 #endif
           Do i = 1, n_
              Do j = 1, n_
@@ -238,14 +312,20 @@
              Enddo
           Enddo
 #ifdef TILE_DEVICE
-          !$omp parallel do collapse(2)
+          !$omp do collapse(2)
 #endif
-          Do j = 1, r(f,w)
-             Do i = 1, r(f,w)
-                TA(i,j,f,w) = TB(kb(i,f,w),j,f,w)
+          Do j = 1, smax
+             Do i = 1, smax
+                If (i <= r(f,w) .and. j <= r(f,w)) then
+                   X(smax+i,j,f,w) = M_(i,j,f,w)
+                   Y(smax+i,j,f,w) = TB(kb(j,f,w),i,f,w)
+                else
+                   X(smax+i,j,f,w) = zero
+                   Y(smax+i,j,f,w) = zero
+                Endif
              Enddo
           Enddo
-#undef TILE_FINISH
+#undef TILE_PIVOT
 #else
 #error "dev_tile.inc: define the name of one section before the include"
 #endif

@@ -55,7 +55,7 @@ Module dev_measure_mod
        &                         Ker_obs_recon, Ker_obs_recon_tau
   Use dev_obs_plan_mod, only: plan, Plan_make, Plan_free
   Use dev_group_mod, only: dev_group_t, model, groups, n_groups, Dev_find, Dev_need, Dev_get_z, Dev_put_z, Dev_put_d, Dev_map_z, &
-       &                   Dev_map_d, Dev_error, Dev_hop, HOP_HALF, HOP_HALF_INV
+       &                   Dev_map_d, Dev_error, Dev_hop, HOP_HALF, HOP_HALF_INV, Dev_stage, AT_MEASURE
   Implicit none
   Private
   Public :: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
@@ -210,8 +210,9 @@ Contains
     Complex (dp), intent(in) :: phase(nw)
     Real (dp), intent(in) :: weight
     Type (dev_group_t), pointer :: d
-    Integer :: w0
+    Integer :: before, w0
     Call Dev_find(lanes, d, w0)
+    Call Dev_stage(d, AT_MEASURE, before)
     d%measures = d%measures+1
     If (model%symm) then
        Call prepare(d, w0, nw, 1, ntau, ntau, G)
@@ -219,6 +220,7 @@ Contains
     else
        Call equal_time(d, w0, lanes, n, nfl, nw, G, phase, ntau, weight)
     Endif
+    Call Dev_stage(d, before)
   End Subroutine Dev_measure_eq
 
   Subroutine equal_time(d, w0, lanes, n, nfl, nw, G, phase, ntau, weight)
@@ -326,8 +328,9 @@ Contains
     Complex (dp), intent(in) :: phase(nw)
     Real (dp), intent(in) :: weight
     Type (dev_group_t), pointer :: d
-    Integer :: w0, s0, te
+    Integer :: before, w0, s0, te
     Call Dev_find(lanes, d, w0)
+    Call Dev_stage(d, AT_MEASURE, before)
     d%measures = d%measures+1
     s0 = merge(t, t0, nt == 0)
     te = merge(Ltrot, s0, s0 == 0)
@@ -343,6 +346,7 @@ Contains
        Call displaced(d, w0, lanes, n, nfl, nw, GT0, G0T, G00, GTT, phase, nt, weight)
        If (with_eq) Call equal_time(d, w0, lanes, n, nfl, nw, GTT, phase, t, weight)
     Endif
+    Call Dev_stage(d, before)
   End Subroutine Dev_measure_tau
 
   Subroutine displaced(d, w0, lanes, n, nfl, nw, GT0, G0T, G00, GTT, phase, nt, weight)
