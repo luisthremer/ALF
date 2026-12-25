@@ -45,6 +45,8 @@
 !> of G0T and GT0, as TAU_M always did (the same slice; a time-dependent hopping maps 0 to its last slice).
 !> This is the sequence the sweeps, TAU_M, TAU_P and the Langevin force pass wrote out before the slot existed, so the
 !> results are bitwise the same. The work arrays are allocated at the first measurement with Symm.
+!> The preparation is written once (Prepare_green, Prepare_green_tau), and so is the call of the model (Observe_eq,
+!> Observe_tau); both serve every number of walkers.
 !> Each lane pairs its fields, Green functions and phase with the destination
 !> selected by logical ID. Grouped measurements check stream ownership.
 !> The measurement leaves every generator at its original position.
@@ -56,6 +58,7 @@ module measure_mod
   Use accelerate_mod, only: Measure_add
   Use slot_measure_mod, only: Measure_workspace
   Use accel_config_mod, only: ACCEL_STABLE
+  Use field_state_mod, only: field_view_t, Fields_views_valid
   Implicit none
   private
   public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host
@@ -71,7 +74,6 @@ contains
 !> @brief Equal-time measurements of nw walkers on slice ntau (interface measure_eq_if).
   Subroutine Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-    Use field_state_mod, only: field_view_t, Fields_views_valid
     !$ Use omp_lib, only: omp_get_thread_num
     Type(Measure_workspace), intent(inout) :: measure
     Type(field_view_t), intent(in) :: lanes(:)
@@ -81,11 +83,12 @@ contains
     Real (Kind=Kind(0.d0)), intent(in) :: weight
     Integer :: w, scratch, workers
 
+    ! only a lane alone may come without a stream: isolated slot tests measure one set of fields
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Call measure%reset(n,nfl,Symm,.false.)
     workers = min(nw,measure%workers)
     If (workers > 1) then
-       ! The single-walker destination is shared. Every parallel lane must own a set.
+       ! The arrays of the model are shared (Observe_eq). Every parallel lane must own a set.
        Do w = 1, nw
           If (.not. associated(Observable_destination(lanes(w)%logical_id))) &
                & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -109,23 +112,11 @@ contains
   Contains
     Subroutine Measure_one(w,scratch)
        Integer, intent(in) :: w, scratch
-       Type(observable_set), pointer :: dest
-       dest => Observable_destination(lanes(w)%logical_id)
+       Call Prepare_green(measure, scratch, lanes(w), G(:,:,:,w), ntau)
        If (Symm) then
-          Call Hop_mod_Symm(measure%prepared(:,:,:,scratch), G(:,:,:,w), ntau)
-          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,scratch))
-          If (associated(dest)) then
-             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
-          Else
-             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
-          Endif
+          Call Observe_eq(lanes(w), measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
        else
-          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
-          If (associated(dest)) then
-             Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, G(:,:,:,w), phase(w), ntau, weight)
-          Else
-             Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, G(:,:,:,w), phase(w), ntau, weight)
-          Endif
+          Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight)
        endif
     End Subroutine Measure_one
   end Subroutine Measure_eq_host
@@ -134,9 +125,7 @@ contains
 !> ham%Obser on the prepared GTT at slice t (interface measure_tau_if).
   Subroutine Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
     Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-    Use field_state_mod, only: field_view_t, Fields_views_valid
     Type(Measure_workspace), intent(inout) :: measure
-    Type(observable_set), pointer :: dest
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, t, t0
     Logical, intent(in) :: with_eq
@@ -144,64 +133,104 @@ contains
          &                                      GTT(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
     Real (Kind=Kind(0.d0)), intent(in) :: weight
-    Integer :: w, te
+    Integer :: w, s0, te
 
+    ! only a lane alone may come without a stream: isolated slot tests measure one set of fields
     If (.not. Fields_views_valid(lanes, nw, need_rng=nw > 1)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Call measure%reset(n,nfl,Symm,.true.)
-    te = t0
+    s0 = t0
+    If (nt == 0) s0 = t              ! all four Green functions at slice t
+    te = s0
     If (te == 0) te = Ltrot          ! end slice of G0T and GT0 (see the module header)
     Do w = 1, nw
-       dest => Observable_destination(lanes(w)%logical_id)
+       Call Prepare_green(measure, 3, lanes(w), G00(:,:,:,w), s0)
+       Call Prepare_green(measure, 4, lanes(w), GTT(:,:,:,w), t)
+       Call Prepare_green_tau(measure, lanes(w), GT0(:,:,:,w), G0T(:,:,:,w), t, te)
        If (Symm) then
-          If (nt == 0) then
-             Call Hop_mod_Symm(measure%prepared(:,:,:,3), G00(:,:,:,w), t)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,4), GTT(:,:,:,w), t)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T(:,:,:,w), t)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0(:,:,:,w), t)
-          else
-             Call Hop_mod_Symm(measure%prepared(:,:,:,3), G00(:,:,:,w), t0)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,4), GTT(:,:,:,w), t)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T(:,:,:,w), te, t)
-             Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0(:,:,:,w), t, te)
-          endif
-          If (reconstruction_needed) then
-             Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,3))
-             Call ham%GR_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,4))
-             Call ham%GRT_reconstruction(lanes(w)%sigma, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2))
-          endif
-          If (associated(dest)) then
-             Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
-          Else
-             Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
-          Endif
-          If (with_eq) then
-             If (associated(dest)) then
-                Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, measure%prepared(:,:,:,4), phase(w), t, weight)
-             Else
-                Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, measure%prepared(:,:,:,4), phase(w), t, weight)
-             Endif
-          Endif
+          Call Observe_tau(lanes(w), nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), &
+               & measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
+          If (with_eq) Call Observe_eq(lanes(w), measure%prepared(:,:,:,4), phase(w), t, weight)
        else
-          If (reconstruction_needed) then
-             Call ham%GR_reconstruction(lanes(w)%sigma, G00(:,:,:,w))
-             Call ham%GR_reconstruction(lanes(w)%sigma, GTT(:,:,:,w))
-             Call ham%GRT_reconstruction(lanes(w)%sigma, GT0(:,:,:,w), G0T(:,:,:,w))
-          endif
-          If (associated(dest)) then
-             Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
-          Else
-             Call ham%ObserT(lanes(w)%sigma, Obs_tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
-          Endif
-          If (with_eq) then
-             If (associated(dest)) then
-                Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, GTT(:,:,:,w), phase(w), t, weight)
-             Else
-                Call ham%Obser(lanes(w)%sigma, Obs_scal, Obs_local, Obs_eq, GTT(:,:,:,w), phase(w), t, weight)
-             Endif
-          Endif
+          Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+          If (with_eq) Call Observe_eq(lanes(w), GTT(:,:,:,w), phase(w), t, weight)
        endif
     Enddo
     Call measure%complete()
   end Subroutine Measure_tau_host
+
+!> @brief What is done to a Green function at equal times on slice \p t before the model measures it: first the half
+!> time step (Symm), then the flavours that are not computed.
+!> @details With Symm the result is measure%prepared(:,:,:,k) and G is not changed; without Symm it is G itself. The
+!> reconstruction comes last, because the half step acts on the computed flavours only.
+  Subroutine Prepare_green(measure, k, lane, G, t)
+    Type(Measure_workspace), intent(inout) :: measure
+    Type(field_view_t), intent(in) :: lane
+    Integer, intent(in) :: k, t
+    Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: G(:,:,:)
+
+    If (Symm) then
+       Call Hop_mod_Symm(measure%prepared(:,:,:,k), G, t)
+       If (reconstruction_needed) Call ham%GR_reconstruction(lane%sigma, measure%prepared(:,:,:,k))
+    else
+       If (reconstruction_needed) Call ham%GR_reconstruction(lane%sigma, G)
+    endif
+  end Subroutine Prepare_green
+
+!> @brief The same for the pair GT0 (slice t to te) and G0T (te to t), into measure%prepared 1 and 2. The model
+!> reconstructs a flavour of one from the other, so both half steps come first.
+  Subroutine Prepare_green_tau(measure, lane, GT0, G0T, t, te)
+    Type(Measure_workspace), intent(inout) :: measure
+    Type(field_view_t), intent(in) :: lane
+    Integer, intent(in) :: t, te
+    Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: GT0(:,:,:), G0T(:,:,:)
+
+    If (Symm) then
+       Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T, te, t)
+       Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0, t, te)
+       If (reconstruction_needed) &
+            & Call ham%GRT_reconstruction(lane%sigma, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2))
+    else
+       If (reconstruction_needed) Call ham%GRT_reconstruction(lane%sigma, GT0, G0T)
+    endif
+  end Subroutine Prepare_green_tau
+
+!> @brief The model's equal-time observables of one lane on prepared Green functions, into the set of its walker.
+!> @details TEST-ONLY FALLBACK: without Setup_observable_owners (no directory allocated) the model's own arrays Obs_* are
+!> the destination, here and in Observe_tau. A run cannot get here without owners: QMC_init sets them up for every
+!> number of walkers, and Measure_slice stops without them. Callers without owners, all in testsuite/:
+!> Prog.tests/69-slot-measure, 74-tau-dense, 85-walker-fields, GPU.tests/53-gpu-obs, MALA.tests/measurement_cache.
+!> The fallback goes when these tests set up owners (#458).
+  Subroutine Observe_eq(lane, G, phase, ntau, weight)
+    Type(field_view_t), intent(in) :: lane
+    Complex (Kind=Kind(0.d0)), contiguous, intent(in) :: G(:,:,:)
+    Complex (Kind=Kind(0.d0)), intent(in) :: phase
+    Integer, intent(in) :: ntau
+    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Type(observable_set), pointer :: dest
+
+    dest => Observable_destination(lane%logical_id)
+    If (associated(dest)) then
+       Call ham%Obser(lane%sigma, dest%scal, dest%local, dest%eq, G, phase, ntau, weight)
+    else
+       Call ham%Obser(lane%sigma, Obs_scal, Obs_local, Obs_eq, G, phase, ntau, weight)
+    endif
+  end Subroutine Observe_eq
+
+!> @brief The same for the time-displaced observables, with the same test-only fallback.
+  Subroutine Observe_tau(lane, nt, GT0, G0T, G00, GTT, phase, weight)
+    Type(field_view_t), intent(in) :: lane
+    Integer, intent(in) :: nt
+    Complex (Kind=Kind(0.d0)), contiguous, intent(in) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+    Complex (Kind=Kind(0.d0)), intent(in) :: phase
+    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Type(observable_set), pointer :: dest
+
+    dest => Observable_destination(lane%logical_id)
+    If (associated(dest)) then
+       Call ham%ObserT(lane%sigma, dest%tau, nt, GT0, G0T, G00, GTT, phase, weight)
+    else
+       Call ham%ObserT(lane%sigma, Obs_tau, nt, GT0, G0T, G00, GTT, phase, weight)
+    endif
+  end Subroutine Observe_tau
 
 end module measure_mod
