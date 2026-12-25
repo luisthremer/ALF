@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """#373: after proc_run.end no process of the run is alive, also one in a process group of its own (as the
 ranks of Open MPI are) and one whose launcher has already ended."""
-import os, subprocess as sp, sys, tempfile
+import io, os, subprocess as sp, sys, tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,8 +60,10 @@ def exiting_rank():
     return []
 
 # A launcher without MPI: it runs the command once for each rank number in its first argument.
-def fake_launcher(ranks):
-    return ['sh', '-c', f'unset OMPI_COMM_WORLD_RANK PMIX_RANK; for r in {ranks}; do PMI_RANK=$r "$@"; c=$?; done;'
+RANK_VARIABLES = ('OMPI_COMM_WORLD_RANK', 'PMI_RANK', 'PMIX_RANK')
+
+def fake_launcher(ranks, variable='PMI_RANK'):
+    return ['sh', '-c', f'unset {" ".join(RANK_VARIABLES)}; for r in {ranks}; do {variable}=$r "$@"; c=$?; done;'
             ' echo from-the-launcher; exit $c', 'launcher']
 
 def rank_command(body):
@@ -99,6 +102,33 @@ def abort_contract():
                 bad.append(f'{name}: status {p.returncode}, {last!r} {p.stderr}')
     return bad
 
-bad = check('wait') + check('leave') + dropped_output() + exiting_rank() + per_rank_output() + abort_contract()
+def rank_variables():
+    """The rank in the file name comes from each variable the helper reads."""
+    bad = []
+    with tempfile.TemporaryDirectory() as root:
+        for variable in RANK_VARIABLES:
+            ranks = []
+            proc_run.run(rank_command(f'echo ${variable}'), root, 30, launcher=fake_launcher('0 1', variable),
+                         ranks=ranks)
+            if ranks != [('0', '0\n'), ('1', '1\n')]: bad.append(f'{variable}: ranks={ranks}')
+    return bad
+
+def abort_timeout():
+    """A program that hangs after the diagnostic is a failure. One rank, so that no file is missing."""
+    before, printed = os.getcwd(), io.StringIO()
+    with tempfile.TemporaryDirectory() as root:
+        d = Path(root) / 'run folder'
+        d.mkdir()
+        os.chdir(d)
+        try:
+            with redirect_stdout(printed):
+                status = proc_run.expect_abort('why .* stopped', 'WENT ON', 1, fake_launcher('0'),
+                                               rank_command('echo why it stopped; exec sleep 60'), timeout=2)
+        finally:
+            os.chdir(before)
+    last = printed.getvalue().strip().splitlines()[-1]
+    return [] if status == 1 and 'no end after 2 s' in last else [f'timeout: status {status}, {last!r}']
+
+bad = check('wait') + check('leave') + dropped_output() + exiting_rank() + per_rank_output() + abort_contract() + rank_variables() + abort_timeout()
 if bad: sys.exit('FAIL: ' + '; '.join(bad))
 print('PASS: proc_run')
