@@ -84,18 +84,19 @@ contains
     t%finalize => om_finalize
     call la_set_device(t)
     call Accel_set_backend_label('SYCL/oneMKL (OpenMP offload)', 'ONEMKL')
-    call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #536)')
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! public runs with rng = "philox" (#421): single walkers are checked on the device in serial and MPI builds with
-    ! plain files and the default stabilisation; every other build keeps the refusal. The reasons fit 128 characters.
+    ! plain files and the default stabilisation; every other build keeps the refusal. The reasons fit 256 characters.
     call Accel_declare_limit('philox_builds', 'Philox is not tested with this GPU backend in this build: '// &
-         & 'only without Tempering, parallel parameters, HDF5, STAB1/2/3 and LOG')
+         & 'only without Tempering, parallel parameters, HDF5, STAB1/2/3 and LOG (issue #421)')
     ! several walkers (#402): resident groups, and individual walkers with the same plain sweeps, are checked on the
     ! device in serial builds with plain files and the default stabilisation; everything else keeps the refusal
     call Accel_declare_limit('walkers_builds', &
-         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds with MPI, HDF5, STAB1/2/3 or LOG.')
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds with MPI, HDF5, STAB1/2/3 or LOG.'// &
+         & ' (issue #402)')
     call Accel_declare_limit('walkers_plain', 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds '// &
-         & 'with these updates, Sequential_scheme or fields.')
+         & 'with these updates, Sequential_scheme or fields. (issue #402)')
     ! environment variables of this backend that moved to the acceleration file (stop the run, debug_config_mod)
     call Debug_declare_env('ALFSH_ASYNCBLK', 'a', 'sycl_asyncblk', ' ')
     call Debug_declare_env('ALFSH_BLKFUSE', 'a', 'sycl_blkfuse', ' ')
