@@ -55,6 +55,9 @@ End Module measure_shell_faults
 !> The equal-time measurement step of the sweep (Measure_slice) on real models: four walkers in groups of 1, 2 and 4, and
 !> one walker alone, against the route a single walker had before the shell (Measure_as_before: half step, reconstruction,
 !> ham%Obser, one walker at a time into a set of the test). Every number of every set is compared bit for bit.
+!> A difference is reported with the walker, the part, the first index, both values and the largest difference, and once
+!> more read element by element: if the second reading finds none, the arrays agree and the first reading of the test was
+!> wrong. The report changes no verdict. All widths run before the test fails.
 !> Usage: measure_shell vanilla|tv|hubbard|kondo  symm|plain  compare|fault-weight|fault-half-step|no-owner
 Program measure_shell
   Use, intrinsic :: iso_fortran_env, only: error_unit, int64
@@ -80,6 +83,8 @@ Program measure_shell
 
   Integer, parameter :: dp = Kind(0.d0)
   Character (len=16) :: model, form, mode
+  Character (len=40) :: route          ! the grouping that runs, for the report
+  Logical :: failed = .false.
   Integer :: bad(4)
 
   Call comm_init()
@@ -90,18 +95,25 @@ Program measure_shell
   Call setup()
   Select Case (trim(mode))
   Case ('compare')
+     route = 'one walker alone'
      Call run(1, 1, .true., bad(1:1))
-     If (any(bad(1:1) /= 0)) Call fail('one walker alone')
+     Call verdict(bad(1:1))
+     route = 'groups of one walker'
      Call run(4, 1, .true., bad)
-     If (any(bad /= 0)) Call fail('groups of one walker')
+     Call verdict(bad)
+     route = 'groups of one walker, loop'
      Call run(4, 1, .false., bad)
-     If (any(bad /= 0)) Call fail('groups of one walker, loop over the walkers')
+     Call verdict(bad)
+     route = 'groups of two walkers'
      Call run(4, 2, .true., bad)
-     If (any(bad /= 0)) Call fail('groups of two walkers')
+     Call verdict(bad)
+     route = 'one group of four walkers'
      Call run(4, 4, .true., bad)
-     If (any(bad /= 0)) Call fail('one group of four walkers')
+     Call verdict(bad)
+     If (failed) Call fail('the shell and the older route differ')
   Case ('fault-weight', 'fault-half-step')
      Call Measure_pick(trim(mode))
+     route = 'one group of four walkers'
      Call run(4, 4, .true., bad)
      If (bad(VICTIM+1) == 0) Call fail('the planted fault was not seen')
      bad(VICTIM+1) = 0
@@ -122,6 +134,13 @@ Contains
     Write (error_unit,'(2A)') 'measure_shell rejected: ', reason
     Error stop 1
   End Subroutine fail
+
+  Subroutine verdict(bad)
+    Integer, intent(in) :: bad(:)
+    If (all(bad == 0)) return
+    failed = .true.
+    Write (error_unit,'(3A,4(1X,I0))') 'measure_shell: ', trim(route), ': differing numbers per walker', bad
+  End Subroutine verdict
 
   Subroutine setup()
     Character (len=128) :: own, grid
@@ -219,7 +238,7 @@ Contains
     Type (observable_set), allocatable :: ref(:)
     Complex (dp), allocatable :: G(:,:,:,:)
     Integer, parameter :: slices(3) = [1, 4, 0]
-    Integer :: w, ig, step
+    Integer :: w, ig, step, words
 
     bad = 0
     wrong_phase = phase_of(2)
@@ -260,15 +279,18 @@ Contains
           Call Measure_slice(groups(ig), slices(step), one_call)
        Enddo
        Do w = 1, nw
-          bad(w) = bad(w) + differ([walkers(w)%GR], [G(:,:,:,w)])
+          ig = (w-1)/width+1
+          words = differ([walkers(w)%GR], [G(:,:,:,w)], w, 'G', step)
+          bad(w) = bad(w) + words
+          If (words > 0) Call look_green(walkers(w), groups(ig), w-(ig-1)*width, G(:,:,:,w), w)
        Enddo
     Enddo
 
     Do w = 1, nw
        If (.not. associated(walkers(w)%obs%data)) Call fail('a walker without its own observable set')
-       bad(w) = bad(w) + compare(walkers(w)%obs%data, ref(w))
+       bad(w) = bad(w) + compare(walkers(w)%obs%data, ref(w), w)
        If (w > 1) then
-          If (compare(ref(w), ref(1)) == 0) Call fail('control: two walkers measure the same')
+          If (compare(ref(w), ref(1), 0) == 0) Call fail('control: two walkers measure the same')
        Endif
     Enddo
     If (nw == 1) then
@@ -276,12 +298,12 @@ Contains
        Call Pool_observables()
        Associate (own => walkers(1)%obs%data)
           Do ig = 1, size(own%scal)
-             bad(1) = bad(1) + differ([Obs_scal(ig)%Obs_vec], [own%scal(ig)%Obs_vec])
+             bad(1) = bad(1) + differ([Obs_scal(ig)%Obs_vec], [own%scal(ig)%Obs_vec], 1, 'sum of scalar', ig)
              If (Obs_scal(ig)%N /= size(slices)) Call fail('count of a scalar observable')
           Enddo
           Do ig = 1, size(own%eq)
-             bad(1) = bad(1) + differ([Obs_eq(ig)%Obs_Latt], [own%eq(ig)%Obs_Latt]) &
-                  &          + differ([Obs_eq(ig)%Obs_Latt0], [own%eq(ig)%Obs_Latt0])
+             bad(1) = bad(1) + differ([Obs_eq(ig)%Obs_Latt], [own%eq(ig)%Obs_Latt], 1, 'sum of eq', ig) &
+                  &          + differ([Obs_eq(ig)%Obs_Latt0], [own%eq(ig)%Obs_Latt0], 1, 'sum of eq background', ig)
              If (Obs_eq(ig)%N /= size(slices)) Call fail('count of an equal-time observable')
           Enddo
        End Associate
@@ -297,15 +319,91 @@ Contains
     Call Clear_observable_owners(walkers%obs)
   End Subroutine run
 
-  !> Number of entries whose bits differ.
-  Integer Function differ(a, b)
+  Pure Logical Function same(x, y)
+    Complex (dp), intent(in) :: x, y
+    same = all(transfer(x, [0_int64]) == transfer(y, [0_int64]))
+  End Function same
+
+  !> Number of 8-byte words that differ. Reports the first and the largest difference of walker w; w = 0: no report.
+  Integer Function differ(a, b, w, part, channel)
     Complex (dp), intent(in) :: a(:), b(:)
+    Integer, intent(in) :: w, channel
+    Character (len=*), intent(in) :: part
+    Integer :: i
     differ = size(a)
     If (size(a) == size(b)) differ = count(transfer(a, [0_int64]) /= transfer(b, [0_int64]))
+    If (differ == 0 .or. w == 0) return
+    Write (error_unit,'(4A,I0,3A,I0,A,I0,A,2(1X,I0))') 'measure_shell: ', trim(route), ', ', 'walker ', w, ', ', part, ' ', &
+         & channel, ': ', differ, ' words differ, sizes', size(a), size(b)
+    If (size(a) /= size(b)) return
+    Do i = 1, size(a)
+       If (same(a(i), b(i))) cycle
+       Write (error_unit,'(A,I0,2(A,2ES25.16E3),A,ES10.2E3)') '   first at ', i, ': shell', a(i), ' older route', b(i), &
+            & ' largest difference', maxval(abs(a-b))
+       return
+    Enddo
   End Function differ
 
-  Integer Function compare(a, b) result(bad)
+  !> The Green function of a walker once more, read by its indices: through the walker, through the array of the group,
+  !> and from a copy made by assignment.
+  Subroutine look_green(walker, group, lane, want, w)
+    Type (qmc_walker_t), intent(in) :: walker
+    Type (walker_group_t), intent(in) :: group
+    Integer, intent(in) :: lane, w
+    Complex (dp), intent(in) :: want(Ndim,Ndim,N_FL)
+    Complex (dp), allocatable :: copy(:,:,:)
+    Integer :: i, j, nf, n(3)
+    Allocate (copy(Ndim,Ndim,N_FL))
+    copy = walker%GR
+    n = 0
+    Do nf = 1, N_FL
+       Do j = 1, Ndim
+          Do i = 1, Ndim
+             If (.not. same(walker%GR(i,j,nf), want(i,j,nf))) n(1) = n(1) + 1
+             If (.not. same(group%ctx%G(i,j,nf,lane), want(i,j,nf))) n(2) = n(2) + 1
+             If (.not. same(copy(i,j,nf), want(i,j,nf))) n(3) = n(3) + 1
+          Enddo
+       Enddo
+    Enddo
+    Write (error_unit,'(A,I0,A,3(1X,I0))') '   element by element, G of walker ', w, &
+         & ': differing through the walker, the group, a copy:', n
+  End Subroutine look_green
+
+  !> The observables once more, read by their indices.
+  Subroutine look_sets(a, b, w)
     Type (observable_set), intent(in) :: a, b
+    Integer, intent(in) :: w
+    Integer :: i, j, k1, k2, k3, k4, n(4)
+    n = 0
+    Do i = 1, size(a%scal)
+       Do j = 1, size(a%scal(i)%Obs_vec)
+          If (.not. same(a%scal(i)%Obs_vec(j), b%scal(i)%Obs_vec(j))) n(1) = n(1) + 1
+       Enddo
+       If (a%scal(i)%N /= b%scal(i)%N .or. a%scal(i)%Ave_Sign /= b%scal(i)%Ave_Sign) n(4) = n(4) + 1
+    Enddo
+    Do i = 1, size(a%eq)
+       Do k4 = 1, size(a%eq(i)%Obs_Latt,4)
+          Do k3 = 1, size(a%eq(i)%Obs_Latt,3)
+             Do k2 = 1, size(a%eq(i)%Obs_Latt,2)
+                Do k1 = 1, size(a%eq(i)%Obs_Latt,1)
+                   If (.not. same(a%eq(i)%Obs_Latt(k1,k2,k3,k4), b%eq(i)%Obs_Latt(k1,k2,k3,k4))) n(2) = n(2) + 1
+                Enddo
+             Enddo
+          Enddo
+       Enddo
+       Do j = 1, size(a%eq(i)%Obs_Latt0)
+          If (.not. same(a%eq(i)%Obs_Latt0(j), b%eq(i)%Obs_Latt0(j))) n(3) = n(3) + 1
+       Enddo
+       If (a%eq(i)%N /= b%eq(i)%N .or. a%eq(i)%Ave_Sign /= b%eq(i)%Ave_Sign) n(4) = n(4) + 1
+    Enddo
+    Write (error_unit,'(A,I0,A,4(1X,I0))') '   element by element, observables of walker ', w, &
+         & ': differing scalar, eq, eq background, counts and signs:', n
+  End Subroutine look_sets
+
+  !> Differing words of two sets, reported for walker w; w = 0: no report.
+  Integer Function compare(a, b, w) result(bad)
+    Type (observable_set), intent(in) :: a, b
+    Integer, intent(in) :: w
     Integer :: i
     bad = 0
     If ((allocated(a%scal) .neqv. allocated(b%scal)) .or. (allocated(a%local) .neqv. allocated(b%local)) .or. &
@@ -313,16 +411,21 @@ Contains
     If (.not. allocated(a%scal) .or. .not. allocated(a%eq)) Call fail('control: a model without observables')
     Do i = 1, size(a%scal)
        bad = bad + differ([a%scal(i)%Obs_vec, cmplx(a%scal(i)%Ave_Sign, a%scal(i)%N, dp)], &
-            &             [b%scal(i)%Obs_vec, cmplx(b%scal(i)%Ave_Sign, b%scal(i)%N, dp)])
+            &             [b%scal(i)%Obs_vec, cmplx(b%scal(i)%Ave_Sign, b%scal(i)%N, dp)], w, 'scalar, last sign and count', i)
     Enddo
     Do i = 1, size(a%eq)
-       bad = bad + differ([a%eq(i)%Obs_Latt], [b%eq(i)%Obs_Latt]) + differ([a%eq(i)%Obs_Latt0], [b%eq(i)%Obs_Latt0]) &
-            &    + differ([cmplx(a%eq(i)%Ave_Sign, a%eq(i)%N, dp)], [cmplx(b%eq(i)%Ave_Sign, b%eq(i)%N, dp)])
+       bad = bad + differ([a%eq(i)%Obs_Latt], [b%eq(i)%Obs_Latt], w, 'eq', i) &
+            &    + differ([a%eq(i)%Obs_Latt0], [b%eq(i)%Obs_Latt0], w, 'eq background', i) &
+            &    + differ([cmplx(a%eq(i)%Ave_Sign, a%eq(i)%N, dp)], [cmplx(b%eq(i)%Ave_Sign, b%eq(i)%N, dp)], &
+            &             w, 'eq sign and count', i)
     Enddo
-    If (.not. allocated(a%local)) return
-    Do i = 1, size(a%local)
-       bad = bad + differ([a%local(i)%Obs_Latt], [b%local(i)%Obs_Latt]) &
-            &    + differ([cmplx(a%local(i)%Ave_Sign, a%local(i)%N, dp)], [cmplx(b%local(i)%Ave_Sign, b%local(i)%N, dp)])
-    Enddo
+    If (allocated(a%local)) then
+       Do i = 1, size(a%local)
+          bad = bad + differ([a%local(i)%Obs_Latt], [b%local(i)%Obs_Latt], w, 'local', i) &
+               &    + differ([cmplx(a%local(i)%Ave_Sign, a%local(i)%N, dp)], &
+               &             [cmplx(b%local(i)%Ave_Sign, b%local(i)%N, dp)], w, 'local sign and count', i)
+       Enddo
+    Endif
+    If (bad > 0 .and. w > 0) Call look_sets(a, b, w)
   End Function compare
 End Program measure_shell
