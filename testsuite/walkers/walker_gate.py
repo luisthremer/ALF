@@ -51,9 +51,9 @@ SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_
              "Hubbard_Global_moves", "Hubbard_Bilayer"]
 C = 4
 # wrap step of a walker group in one slot call per group; the others keep the loop: Kondo, tV (vertices not diagonal),
-# LRC, Spin_Peierls (continuous fields), Z2_Matter, Hubbard_Global_moves (global tau moves), Hubbard_Bilayer (run here
-# with the low-rank scheme submatrix, a variant for one walker)
-ONE_CALL = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1"]
+# LRC, Spin_Peierls (continuous fields), Z2_Matter, Hubbard_Global_moves (global tau moves). Hubbard_Bilayer runs here
+# with the low-rank scheme submatrix, whose slot operations take a group too (#503)
+ONE_CALL = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Hubbard_Bilayer"]
 GROUP_LINE = "Walker groups, wrap and local update: "
 GROUP_COUNT = "Walker groups, slices done in one slot call per group: "
 REFUSED = "N_walkers > 1 is not supported (yet) in GPU=amd/intel builds"
