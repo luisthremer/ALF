@@ -76,7 +76,7 @@
          !               =  Twist as vector potential  (Bulk=.T.)
 
          ! For Checkerboard decomposition
-         Integer                            :: N_Fam
+         Integer                            :: N_Fam = 0   ! stays 0 without bonds (#298)
          Integer                  , pointer :: L_Fam(:),  List_Fam(:,:,:)
          Real    (Kind=Kind(0.d0)), pointer :: Prop_Fam(:)
 

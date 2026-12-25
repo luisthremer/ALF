@@ -874,10 +874,10 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(72-ham-weights ${prog_objects} ${LIB_LIST})
   foreach(case Hubbard Hubbard-mz Hubbard_Plain_Vanilla tV Kondo LRC Spin_Peierls Z2_Matter
-          Hubbard-SU4 Hubbard-mz-SU4 Hubbard-2flavour Kondo-3x3 Kondo-SU4 LRC-SU4
+          Hubbard-SU4 Hubbard-mz-SU4 Hubbard-2flavour Kondo-3x3 Kondo-SU4 LRC-SU4 LRC-ladder
           Hubbard:control Hubbard-mz:control Hubbard_Plain_Vanilla:control tV:control Kondo:control LRC:control
           Spin_Peierls:control Z2_Matter:control Hubbard-SU4:control Hubbard-mz-SU4:control Hubbard-2flavour:control
-          Kondo-3x3:control Kondo-SU4:control LRC-SU4:control)
+          Kondo-3x3:control Kondo-SU4:control LRC-SU4:control LRC-ladder:control)
     string(REPLACE ":" ";" case_args "${case}")
     string(REPLACE ":" "-" case_name "${case}")
     set(run_dir "${CMAKE_CURRENT_BINARY_DIR}/72-ham-weights.${case_name}")

@@ -18,7 +18,7 @@
 !  form -(J/2N)(D^dag D + D D^dag) + J/4 per site (Kondo_SUN.tex), its Constraint (1/N)(n^f - N/2)^2; Spin_Peierls' Pot is
 !  sum_i n_up n_dn without weight. Tolerance |code - ref| <= 1e-10 max(1, |ref|).
 ! usage: 72-ham-weights <case> [control]   case = Hubbard | Hubbard-mz | Hubbard-SU4 | Hubbard-mz-SU4 | Hubbard-2flavour |
-!   Hubbard_Plain_Vanilla | tV | Kondo | Kondo-3x3 | Kondo-SU4 | LRC | LRC-SU4 | Spin_Peierls | Z2_Matter. control: the reference uses one coupling of the case times 1.01 (a planted weight defect); the program
+!   Hubbard_Plain_Vanilla | tV | Kondo | Kondo-3x3 | Kondo-SU4 | LRC | LRC-SU4 | LRC-ladder | Spin_Peierls | Z2_Matter. control: the reference uses one coupling of the case times 1.01 (a planted weight defect); the program
 !   then succeeds only if every check that depends on that coupling fails and every other check passes.
 Program Ham_weights
   Use Fields_mod, only: Fields
@@ -74,6 +74,7 @@ Program Ham_weights
   Case ('Kondo-SU4');             Call case_kondo(4, 'Bilayer_square', 4)
   Case ('LRC');                   Call case_lrc(2)
   Case ('LRC-SU4');               Call case_lrc(4)
+  Case ('LRC-ladder');            Call case_lrc(2, 'N_leg_ladder')
   Case ('Spin_Peierls');          Call case_sp()
   Case ('Z2_Matter');             Call case_z2()
   Case Default
@@ -292,8 +293,9 @@ contains
     Call check('Constraint', obs('Constraint', 1), con, .false.)
   end Subroutine case_kondo
 
-  Subroutine case_lrc(n_col)
+  Subroutine case_lrc(n_col, lattice)
     Integer, intent(in) :: n_col
+    Character(*), intent(in), optional :: lattice     ! default honeycomb
     Real (Kind=dp) :: t, mu, u, alpha, dmin, d
     Real (Kind=dp), allocatable :: V(:,:), Vi(:,:), phi(:,:)
     Integer :: i, j, n, nt, k, s, s2
@@ -302,9 +304,12 @@ contains
     Real (Kind=dp) :: new, x_old, x_new
     t = 0.9d0; mu = 0.35d0; u = 3.d0; alpha = 0.3d0*pert
     lat = 'Honeycomb'; L1 = 3; L2 = 3
+    If (present(lattice)) then
+       lat = lattice; L1 = 4
+    endif
     Call start_par()
     Write(unit_para,'(A,I0,A)') '&VAR_Model_Generic N_SUN = ', n_col, ', N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
-    Write(unit_para,'(A)') '&VAR_LRC ham_T = 0.9, Ham_chem = 0.35, Ham_U = 3.0, ham_alpha = 0.3 /'
+    Write(unit_para,'(A)') '&VAR_LRC ham_T = 0.9, ham_Tperp = 0.9, Ham_chem = 0.35, Ham_U = 3.0, ham_alpha = 0.3 /'
     Call start_model('LRC')
     ! V_ij = U (i = j), U alpha d_min / ||r_i - r_j|| (minimal image) otherwise; d_min the smallest orbital distance (LRC.tex)
     allocate(V(Nd,Nd), Vi(Nd,Nd))
@@ -653,6 +658,7 @@ contains
     best = huge(1.d0)
     Do n1 = -2, 2
        Do n2 = -2, 2
+          If (lat == 'N_leg_ladder' .and. n2 /= 0) cycle       ! open across the legs
           x = pos(j,:) - pos(i,:)
           x(1:2) = x(1:2) + n1*Lt%L1_p(1:2) + n2*Lt%L2_p(1:2)
           If (norm2(x) < best - 1.d-10) then

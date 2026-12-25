@@ -155,6 +155,27 @@
         
       end Subroutine Minimal_Distance
 
+!--------------------------------------------------------------------
+!> @brief
+!> True for the N-leg ladder: its legs are orbitals of one cell at distances of the lattice vector a2 = L2_p, and it is open across
+!> the legs. Then L2_p connects different orbitals and is no period of the distance (#298).
+!--------------------------------------------------------------------
+      Pure Logical function Open_legs(Latt_unit, L2_p)
+
+        Use Lattices_v3, only: Unit_cell
+        Implicit none
+
+        Type (Unit_cell),        Intent(IN) :: Latt_unit
+        Real (Kind=Kind(0.d0)),  Intent(IN) :: L2_p(:)
+        Integer :: no
+
+        Open_legs = .false.
+        do no = 2, Latt_unit%Norb
+           if (all(abs(Latt_unit%Orb_pos_p(no,:) - Latt_unit%Orb_pos_p(1,:) - L2_p) < 1.d-10)) Open_legs = .true.
+        enddo
+
+      end function Open_legs
+
 
 !--------------------------------------------------------------------
 !> @author
@@ -214,6 +235,7 @@
            L1_p(I) = Latt%L1_p(I)
            L2_p(I) = Latt%L2_p(I)
         enddo
+        If (Open_legs(Latt_unit, L2_p)) L2_p = 0.d0
 
         Iu   = 1
         no_I = 1
@@ -312,6 +334,7 @@
            L1_p(I) = Latt%L1_p(I)
            L2_p(I) = Latt%L2_p(I)
         enddo
+        If (Open_legs(Latt_unit, L2_p)) L2_p = 0.d0
         
         ! Set d1, the minimal distance.
         If (Latt_unit%Norb > 1 ) then
