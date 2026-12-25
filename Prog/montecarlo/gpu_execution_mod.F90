@@ -48,7 +48,7 @@ Module gpu_execution_mod
        & Local_update_on_device, Measure_takes_group
   Use slot_walker_sync_mod, only: Walker_sync_group, Walker_sync_on_device
   Use debug_config_mod, only: Debug_get, Debug_is
-  Use linalg_mod, only: LA_BATCH_HOST, LA_BATCH_GROUP
+  Use linalg_mod, only: LA_BATCH_HOST, LA_BATCH_GROUP, LA_BATCH_SINGLE
   Use gpu_state_mod, only: gpu_active, gpu_resident_prepare, gpu_resident_start, gpu_resident_finish, info_line
   Use gpu_wrap_mod, only: gpu_group_hop_init, gpu_group_slices, gpu_group_products, gpu_group_gemms, gpu_individual_slices
   Use gpu_wrap_mod, only: gpu_group_visits, gpu_wrap_hook, gpu_vb
@@ -85,7 +85,6 @@ Contains
     s%owners=get_N_walkers()
     s%with_philox=walker%rng%uses_philox()
     If (mpi_enabled) Call Resident_error('resident execution requires a serial build')
-    If (s%width<2) Call Resident_error('resident execution requires walker_group_size > 1')
     If (.not.get_Sequential()) Call Resident_error('sequential sweep required')
     Call Coverage_set_path(.true.)
     Call Coverage_enforce(Accel_get_log('coverage_strict'),.true.,file_info,.true.)
@@ -258,6 +257,7 @@ Contains
       eq=int(min(hi,n),int64)-max(lo,1)+1
       eq=eq+int(min(hi,n-1),int64)-max(lo,0)+1
       method=merge(LA_BATCH_HOST,LA_BATCH_GROUP,residence%initial)
+      If (s%width==1) method=LA_BATCH_SINGLE
       If (b%width/=s%width.or.m%width/=s%width) Call Resident_error('inconsistent width')
       If (groups>0.and.b%method/=method) Call Resident_error('unverified stabilisation batch')
       If (gpu_group_visits/=Resident_product([2,n],groups)) Call Resident_error('missing propagation')

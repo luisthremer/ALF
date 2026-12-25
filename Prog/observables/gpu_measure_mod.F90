@@ -277,7 +277,7 @@ Contains
     If (Symm.and.td_symm_active) Call Resident_error('time-dependent measurement')
     Call Observable_owner_bounds(m_first,last)
     m_owners=last-m_first+1
-    If (m_first/=s%first_id.or.m_owners/=s%owners.or.m_owners<2) Call Resident_error('wrong measurement directory')
+    If (m_first/=s%first_id.or.m_owners/=s%owners.or.m_owners<1) Call Resident_error('wrong measurement directory')
     m_fault=Debug_is('gpu_fault','obs')
     m_ff=1.d0
     If (m_fault) m_ff=1.d0+1.d-3

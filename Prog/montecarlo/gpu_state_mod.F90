@@ -135,7 +135,8 @@ Module gpu_state_mod
        &                     get_Propose_S0, get_Sequential_MALA, get_Global_MALA_moves, get_Global_tau_MALA_moves, &
        &                     get_N_Global_tau_MALA, get_ham_name, get_Ltau, get_N_walkers, get_Sequential
   Use accel_coverage_mod, only: Coverage_add, COV_HOST
-  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_declare_flag, ACCEL_STABLE, ACCEL_EXPERIMENTAL, &
+  Use accel_config_mod, only: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real, Accel_declare_flag, &
+       &                      Accel_declare_real, ACCEL_STABLE, ACCEL_EXPERIMENTAL, &
        &                      Accel_backend_tag, Accel_limit
   Use debug_config_mod, only: Debug_get, Debug_is
   Use Hop_mod, only: Hop_mod_mmthr, Hop_mod_mmthr_m1, Hop_mod_mmthl, Hop_mod_mmthlc, Hop_mod_mmthl_m1, Hop_mod_Symm, &
@@ -217,6 +218,8 @@ Contains
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
     Call Accel_declare_flag('gpu_resident', .false., ACCEL_EXPERIMENTAL)
+    ! free device memory in GB for the walker groups; 0: ask the backend, or try the allocation
+    Call Accel_declare_real('device_memory_gb', 0.d0, 0.d0, 1.d6, ACCEL_EXPERIMENTAL)
     Call Accel_declare_flag('coverage_strict', .false., ACCEL_STABLE)   ! ADR 0011: stop a device run that has a host variant
   End Subroutine Gpu_declare_settings
 
@@ -669,7 +672,13 @@ Contains
   !> @details The caller publishes every ID before starting a group.
   Subroutine gpu_resident_start(s)
     Type(resident_shape_t), intent(in) :: s
-    Call Dev_resident_map(s)
+    Real(Kind=Kind(0.d0)) :: gb
+    gb=Accel_get_real('device_memory_gb')
+    If (gb>0.d0) Then
+       Call Dev_resident_map(s,int(gb*1.d9,int64))
+    Else
+       Call Dev_resident_map(s)
+    Endif
     Call Dev_map_tables()
     If (s%with_local) Then
        local_fl_d=Calc_Fl_map(1:s%nfe)

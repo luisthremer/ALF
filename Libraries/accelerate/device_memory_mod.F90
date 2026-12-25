@@ -580,9 +580,9 @@ contains
   End Function
 
   !> @brief Establish the physical arrays for all groups before any sweep.
-  !> @details A real target must report capacity. The optional limit can only
-  !> reduce the reported free bytes. On the initial device it exercises the
-  !> capacity check without assigning a fictitious hardware size.
+  !> @details Capacity on a real target, first that applies: the optional limit (setting device_memory_gb) together with the
+  !> free bytes the backend reports; the reported free bytes alone; without a query of the backend one trial allocation of
+  !> the planned total, released again. On the initial device the limit exercises the check without a fictitious size.
   Subroutine Dev_resident_map(s,free_limit)
     Type(resident_shape_t), intent(in) :: s
     Integer(int64), optional, intent(in) :: free_limit
@@ -595,13 +595,11 @@ contains
     initial=Dev_initial_target()
     residence%initial=initial
     free=huge(free)
-    If (.not.initial) Then
-       If (.not.associated(kn_free_bytes)) Call Resident_error('backend has no capacity query')
-       free=kn_free_bytes()
-    Endif
+    If (.not.initial.and.associated(kn_free_bytes)) free=kn_free_bytes()
     If (present(free_limit)) free=min(free,free_limit)
     If (free<0) Call Resident_error('invalid free memory')
     budget=(free/5)*4+mod(free,5_int64)*4/5
+    If (.not.initial.and..not.associated(kn_free_bytes).and..not.present(free_limit)) budget=trial_bytes(residence%total_bytes)
     residence%budget=budget
     Write(diagnostic,'(a,i0,a,i0,a,i0)') ' width=',s%width,' bytes=',residence%total_bytes,' budget=',budget
     If (residence%total_bytes>budget) Call Resident_error('insufficient device memory'//trim(diagnostic))
@@ -709,6 +707,31 @@ contains
     acc0=0
     ob_vacc=0
   End Subroutine
+
+  !> Largest known size of the device memory without a query: the wanted bytes if one allocation of them works, else 0.
+  Integer(int64) Function trial_bytes(wanted)
+    Use omp_lib, only: omp_get_default_device
+    Use iso_c_binding, only: c_size_t,c_int,c_ptr,c_associated
+    Integer(int64), intent(in) :: wanted
+    Type(c_ptr) :: trial
+    Interface
+       Type(c_ptr) Function target_alloc(bytes,device) bind(c,name='omp_target_alloc')
+         Import :: c_ptr,c_size_t,c_int
+         Integer(c_size_t), value :: bytes
+         Integer(c_int), value :: device
+       End Function
+       Subroutine target_free(pointer,device) bind(c,name='omp_target_free')
+         Import :: c_ptr,c_int
+         Type(c_ptr), value :: pointer
+         Integer(c_int), value :: device
+       End Subroutine
+    End Interface
+    trial_bytes=0
+    trial=target_alloc(int(wanted,c_size_t),int(omp_get_default_device(),c_int))
+    If (.not.c_associated(trial)) Return
+    Call target_free(trial,int(omp_get_default_device(),c_int))
+    trial_bytes=wanted
+  End Function
 
   Subroutine renew(r)
     Type(resident_range_t), intent(inout) :: r

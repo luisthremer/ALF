@@ -517,7 +517,7 @@ Contains
          & get_Global_tau_moves().or.get_Global_MALA_moves().or.get_Global_tau_MALA_moves().or.get_N_Global_tau()>0.or. &
          & get_N_Global_tau_MALA()>0) Call Resident_error('local action requires finite temperature and plain proposals')
     If (get_Nt_sequential_start()/=1.or.get_Nt_sequential_end()/=size(Op_V,1)) Call Resident_error('local action range')
-    If (s%width<2.or.s%nfe/=N_FL_eff.or.s%nfl/=N_FL.or.s%nop/=size(Op_V,1)) Call Resident_error('local scheme dimensions')
+    If (s%width<1.or.s%nfe/=N_FL_eff.or.s%nfl/=N_FL.or.s%nop/=size(Op_V,1)) Call Resident_error('local scheme dimensions')
     Do fe=1,N_FL_eff
        nf=Calc_Fl_map(fe)
        If (nf<1.or.nf>N_FL) Call Resident_error('local operator flavour')

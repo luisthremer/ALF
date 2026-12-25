@@ -38,9 +38,9 @@
 !>
 !> @details
 !> One of the files that provide accel_backend_mod; a build compiles exactly one (Libraries/Modules/Makefile). The kernel
-!> table holds no numerical kernel: every device kernel is the generic OpenMP body. Its two entries say what is missing:
-!> free_bytes stops a resident group, vxb_init says that vertex blocks run as
-!> per-vertex updates. The limits are those of the features that have not run
+!> table holds no numerical kernel: every device kernel is the generic OpenMP body. Its entry vxb_init says that the vertex
+!> blocks of the vendor kernels are missing. There is no query of the free memory: a resident group tries its allocation
+!> once (Dev_resident_map). The limits are those of the features that have not run
 !> with this backend; a limit goes when its feature has been run on a card.
 !--------------------------------------------------------------------
 module accel_backend_mod
@@ -51,7 +51,7 @@ module accel_backend_mod
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use iso_c_binding, only: c_int
-  use iso_fortran_env, only: int64, error_unit, output_unit
+  use iso_fortran_env, only: error_unit, output_unit
   implicit none
   private
   public :: Backend_install, Backend_start, BACKEND_NAME
@@ -65,21 +65,10 @@ contains
     call la_set_device(Offload_table())
     call Accel_set_backend_label('OpenMP offload, no vendor library', 'OMP')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #495)')
-    call Accel_declare_limit('philox', 'Philox is not tested with this GPU backend: only GPU=host, nvidia, intel (issue #495)')
-    call Accel_declare_limit('walkers', 'Error: N_walkers > 1 is not supported (yet) in GPU=offload builds (issue #495).')
     k = Kernels_get()
-    k%free_bytes => no_capacity_query
     k%vxb_init => no_vertex_kernel
     call Kernels_install(k)
   end subroutine Backend_install
-
-  !> Stops the set-up of a walker group that stays on the device: its size cannot be checked against the free memory
-  integer(int64) function no_capacity_query()
-    no_capacity_query = -1
-    write(error_unit,'(A)') 'Resident group: groups of walkers kept on the device are not supported in GPU=offload builds: '// &
-         & 'the backend has no capacity query (issue #495)'
-    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
-  end function no_capacity_query
 
   !> No vertex-block kernel: a nonzero value keeps the per-vertex device update
   integer(c_int) function no_vertex_kernel()
