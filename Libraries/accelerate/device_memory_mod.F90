@@ -302,12 +302,6 @@ module device_memory_mod
   Real    (Kind=Kind(0.d0)), Allocatable :: t_Rs(:,:)
   Integer, Allocatable :: t_ipvt(:), t_ipiv(:)
 
-  ! Grouped CGR2_2, one pair of extended systems per simultaneous walker.
-  Complex (Kind=Kind(0.d0)), allocatable, public :: gt_h1(:,:,:), gt_h2(:,:,:), gt_columns(:,:,:)
-  Complex (Kind=Kind(0.d0)), allocatable, public :: gt_tau(:,:), gt_d3(:,:)
-  Integer, allocatable, public :: gt_perm(:,:)
-  Real (Kind=Kind(0.d0)), allocatable, public :: gt_check(:,:)
-
   ! ================= gpu_measure_mod: observables, Fourier transform =================
   ! plan tables of Predefined_Obs_device: index tables (ob_ti), Wick terms (ob_te, ob_tc), targets of local helpers (ob_tg);
   ! partner table o_jc of Latt%imj; accumulators: correlations (acc, acc0, tacc, tacc0), local observables (ob_vacc);
@@ -622,11 +616,6 @@ contains
             & tacc(s%sites,s%times,nb,nb,nt),tacc0(nb,nt),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
     Endif
-    If (s%with_tau_solver) Then
-       Allocate(gt_h1(2*n,2*n,s%width),gt_h2(2*n,2*n,s%width),gt_tau(2*n,s%width),gt_d3(2*n,s%width), &
-            & gt_perm(2*n,s%width),gt_columns(4,n,s%width),gt_check(9,s%width),stat=stat)
-       If (stat/=0) Call Resident_error('tau allocation failed'//trim(diagnostic))
-    Endif
     If (s%dense) Then
        Allocate(group_hop(n,n,s%width,s%nfl,4),hop_work(n,n,s%width),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
@@ -660,9 +649,6 @@ contains
        ob_scalar_d=0
        Call Sync_to_device('observable tables',size(ob_scalar_d),ob_scalar_d)
        Call map_obs_tables()
-    Endif
-    If (s%with_tau_solver) Then
-       !$omp target enter data map(alloc:gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check)
     Endif
     If (s%with_tau) Then
        !$omp target enter data map(alloc:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
@@ -970,10 +956,6 @@ contains
     Enddo
     !$omp taskwait
     Call la_device_sync()
-    If (residence%shape%with_tau_solver) Then
-       !$omp target exit data map(delete:gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check)
-       Deallocate(gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check)
-    Endif
     If (residence%shape%with_tau) Then
        !$omp target exit data map(delete:GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)
        Deallocate(GT0_d,G0T_d,GTT_d,G00_d,tacc,tacc0)

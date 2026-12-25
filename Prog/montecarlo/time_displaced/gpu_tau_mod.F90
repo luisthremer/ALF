@@ -101,12 +101,13 @@ Module gpu_tau_mod
 #endif
   Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_register_tau
   Use resident_layout_mod, only: resident_shape_t, Resident_error
-  Use device_memory_mod, only: residence, Dev_resident_active, gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check, &
+  Use device_memory_mod, only: residence, Dev_resident_active, &
        & Sync_bytes,Sync_skipped,SYNC_SETUP,SYNC_RUN
   Use time_displaced_mod, only: Tau_resident_slice, Tau_resident_stab, tau_member_t
   Use stabilisation_mod, only: Stab_resident_tau_reset, Stab_resident_tau_wrap
   Use gpu_wrap_mod, only: gpu_tau_slice_group
   Use gpu_stab_group_mod, only: gpu_qrpp_group, gpu_apply_q_group, stab_work
+  Use group_work_mod, only: tau_work_t
   Use gpu_stab_mod, only: gpu_column_deviation, gpu_tpup_entry, is_nonfinite
   Use linalg_mod, only: la_batch_available, la_zgetrf_batch, la_zgetri_batch, la_ztrsm_batch, &
        & LA_BATCH_GROUP, LA_BATCH_HOST, LA_BATCH_SINGLE
@@ -123,6 +124,7 @@ Module gpu_tau_mod
      Integer(int64) :: passes=0,slices=0,samples=0,cgr=0,lu=0,inverse=0,trsm=0,branches(2)=0,bytes=0
   End Type
   Type(group_tau_stats_t) :: tau_counts
+  Type(tau_work_t) :: tau_work          ! one group at a time
   Public :: gpu_host_sweep, gpu_tau_on, gpu_tau_setup, gpu_tau_prepare, gpu_tau_finalize, gpu_tau_selftest, Tau_device_declare_settings
 
   Logical, Save :: gpu_tau_on = .false.
@@ -638,11 +640,12 @@ Contains
     If (.not.Measure_on_device() .or. .not.Measure_takes_group()) Call Resident_error('no resident tau measurement')
   End Subroutine
 
-  !> @brief Open the mapped solve and initialise the execution counters.
+  !> @brief Reserve the arrays of the solve and initialise the execution counters.
   !> @details The measurements and the stack must be ready before a pass.
   Subroutine gpu_tau_group_setup()
-    If (.not.residence%shape%with_tau_solver .or. .not.allocated(gt_h1)) Call Resident_error('unreserved tau workspace')
+    If (.not.residence%shape%with_tau_solver) Call Resident_error('unreserved tau workspace')
     Call require_tau_slots()
+    Call tau_work%alloc(residence%shape%n,residence%shape%width)
     tau_counts=group_tau_stats_t()
     tau_counts%width=residence%shape%width
   End Subroutine
@@ -654,10 +657,11 @@ Contains
     result=tau_counts
   End Function
 
-  !> @brief Complete the numerical work before the owner releases the mapping.
+  !> @brief Complete the numerical work and release the arrays of the solve.
   !> @details The slot retains no walker references between passes.
   Subroutine gpu_tau_group_finalize()
     Call la_device_sync()
+    Call tau_work%free()
   End Subroutine
 
   !> @brief Run TAU_M on the locked owners at the end of a downward sweep.
@@ -768,9 +772,9 @@ Contains
          & Call Resident_error('invalid tau stabilisation')
     Do fe=1,N_FL_eff
        nf=Calc_Fl_map(fe)
-       Associate(k=>stab_work)
-         Call solve_tau_group(Ndim,nw,first,nst,fe,nf,k%a,k%b,k%c,k%perm)
-         Call finish_tau_group(Ndim,nw,first,nf,chk(:,nf,:),k%a,k%b,k%c)
+       Associate(k=>stab_work,h=>tau_work)
+         Call solve_tau_group(Ndim,nw,first,nst,fe,nf,k%a,k%b,k%c,k%perm,h%h1,h%h2,h%tau,h%d,h%perm,h%check)
+         Call finish_tau_group(Ndim,nw,first,nf,chk(:,nf,:),k%a,k%b,k%c,h%h2,h%columns,h%check)
        End Associate
        tau_counts%cgr=tau_counts%cgr+1
     Enddo
@@ -795,8 +799,11 @@ Contains
 
   ! CGR2_2 with one extended system per walker. The right work and
   ! stored left factors use physical indices. All temporaries start at one.
-  Subroutine solve_tau_group(n,nw,first,nst,fe,nf,gs_a,gs_b,gs_c,gs_perm)
+  Subroutine solve_tau_group(n,nw,first,nst,fe,nf,gs_a,gs_b,gs_c,gs_perm,h1,h2,tau,d3,perm,check)
     Integer, intent(in) :: n,nw,first,nst,fe,nf
+    Complex(dp), intent(inout) :: h1(2*n,2*n,nw),h2(2*n,2*n,nw),tau(2*n,nw),d3(2*n,nw)
+    Integer, intent(inout) :: perm(2*n,nw)
+    Real(dp), intent(inout) :: check(9,nw)
     Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw)
     Integer, intent(inout) :: gs_perm(n,nw)
     Integer :: n2,i,j,w,e,e0,ne,method,info(nw),br
@@ -839,10 +846,10 @@ Contains
              e=e0+(w-1)*ne
              br=2
              If (real(udv_D(1,nst,e))>real(udw_D(1,2,e))) br=1
-             If (i==1 .and. j==1) gt_check(9,w)=real(br,dp)
+             If (i==1 .and. j==1) check(9,w)=real(br,dp)
              upper=gpu_tpup_entry(udv_D(i,nst,e),conjg(udv_U(j,i,nst,e)),z1,z0)
              lower=-gpu_tpup_entry(udw_D(i,2,e),udw_V(i,j,2,e),z1,z0)
-             Call tau_build_entry(n,i,j,br,gs_b(i,j,w),gs_c(i,j,w),upper,lower,gt_h2(1,1,w))
+             Call tau_build_entry(n,i,j,br,gs_b(i,j,w),gs_c(i,j,w),upper,lower,h2(1,1,w))
           Enddo
        Enddo
     Enddo
@@ -850,39 +857,42 @@ Contains
     Do w=1,nw
        Do j=1,n2
           Do i=1,n2
-             gt_h1(i,j,w)=conjg(gt_h2(j,i,w))
+             h1(i,j,w)=conjg(h2(j,i,w))
           Enddo
        Enddo
     Enddo
-    Call gpu_qrpp_group(n2,nw,first,nf,gt_h1,gt_h2,gt_tau,gt_perm,gt_d3)
+    Call gpu_qrpp_group(n2,nw,first,nf,h1,h2,tau,perm,d3)
     !$omp target teams distribute parallel do collapse(3) private(br) OMP_TARGET_TL
     Do w=1,nw
        Do j=1,n2
           Do i=1,n2
-             br=nint(gt_check(9,w))
-             gt_h2(i,j,w)=tau_rhs_entry(n,gt_perm(i,w),j,br,gs_b(1,1,w),gs_c(1,1,w))
+             br=nint(check(9,w))
+             h2(i,j,w)=tau_rhs_entry(n,perm(i,w),j,br,gs_b(1,1,w),gs_c(1,1,w))
           Enddo
        Enddo
     Enddo
     pitch=int(n2,int64)*n2
-    Call la_ztrsm_batch('L','C',n2,gt_h1,n2,pitch,gt_h2,n2,pitch,nw,method)
+    Call la_ztrsm_batch('L','C',n2,h1,n2,pitch,h2,n2,pitch,nw,method)
     Call check_tau_batch(method,nw)
     tau_counts%trsm=tau_counts%trsm+1
     !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL
     Do w=1,nw
        Do j=1,n2
           Do i=1,n2
-             gt_h2(i,j,w)=gt_h2(i,j,w)*(1.d0/real(gt_d3(i,w)))
+             h2(i,j,w)=h2(i,j,w)*(1.d0/real(d3(i,w)))
           Enddo
        Enddo
     Enddo
-    Call gpu_apply_q_group('L','N',n2,nw,gt_h1,gt_tau,gt_h2)
+    Call gpu_apply_q_group('L','N',n2,nw,h1,tau,h2)
   End Subroutine
 
   ! Reuse the N by N work arrays for the three propagated matrices.
   ! The original G remains resident and unchanged throughout the pass.
-  Subroutine finish_tau_group(n,nw,first,nf,chk,gs_a,gs_b,gs_c)
+  Subroutine finish_tau_group(n,nw,first,nf,chk,gs_a,gs_b,gs_c,h2,columns,check)
     Integer, intent(in) :: n,nw,first,nf
+    Complex(dp), intent(in) :: h2(2*n,2*n,nw)
+    Complex(dp), intent(inout) :: columns(4,n,nw)
+    Real(dp), intent(inout) :: check(9,nw)
     Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw)
     Type(tau_check_t), intent(out) :: chk(:,:)
     Integer :: i,j,k,w,p,r,nfl,br,na,nb
@@ -894,11 +904,11 @@ Contains
        Do j=1,n
           Do i=1,n
              p=(w-1)*nfl+nf
-             br=nint(gt_check(9,w))
+             br=nint(check(9,w))
              gs_a(i,j,w)=GTT_d(i,j,p)
              gs_b(i,j,w)=GT0_d(i,j,p)
              gs_c(i,j,w)=G0T_d(i,j,p)
-             Call tau_block_entry(n,i,j,br,gt_h2(1,1,w),G00_d(i,j,p),GT0_d(i,j,p),GTT_d(i,j,p),G0T_d(i,j,p))
+             Call tau_block_entry(n,i,j,br,h2(1,1,w),G00_d(i,j,p),GT0_d(i,j,p),GTT_d(i,j,p),G0T_d(i,j,p))
           Enddo
        Enddo
     Enddo
@@ -922,7 +932,7 @@ Contains
                 Call gpu_column_deviation(n,gs_c(1,j,w),G0T_d(1,j,p),xmax,xsum,na,nb)
              End Select
              If (na+nb>0) xsum=-1.d0
-             gt_columns(k,j,w)=cmplx(xmax,xsum,dp)
+             columns(k,j,w)=cmplx(xmax,xsum,dp)
           Enddo
        Enddo
     Enddo
@@ -932,28 +942,28 @@ Contains
           xmax=0.d0
           xsum=0.d0
           Do j=1,n
-             xmax=max(xmax,real(gt_columns(k,j,w)))
-             If (aimag(gt_columns(k,j,w))<0.d0) Then
+             xmax=max(xmax,real(columns(k,j,w)))
+             If (aimag(columns(k,j,w))<0.d0) Then
                 xsum=-1.d0
                 Exit
              Endif
-             xsum=xsum+aimag(gt_columns(k,j,w))
+             xsum=xsum+aimag(columns(k,j,w))
           Enddo
-          gt_check(2*k-1,w)=xmax
-          gt_check(2*k,w)=xsum
+          check(2*k-1,w)=xmax
+          check(2*k,w)=xsum
        Enddo
     Enddo
     Call la_device_sync()
     before=Sync_skipped()
-    Call Sync_to_host_r('resident tau precision',9*nw,gt_check)
+    Call Sync_to_host_r('resident tau precision',9*nw,check)
     If (before/=Sync_skipped()) Call Resident_error('missing tau precision transfer')
     Do w=1,nw
-       br=nint(gt_check(9,w))
+       br=nint(check(9,w))
        If (br<1 .or. br>2) Call tau_member_error('invalid tau branch',first+(w-1),nf)
        tau_counts%branches(br)=tau_counts%branches(br)+1
        Do k=1,4
-          xmax=gt_check(2*k-1,w)
-          xsum=gt_check(2*k,w)
+          xmax=check(2*k-1,w)
+          xsum=check(2*k,w)
           If (is_nonfinite(xmax) .or. is_nonfinite(xsum) .or. xsum<0.d0) &
                & Call tau_member_error('non-finite tau solve',first+(w-1),nf)
           chk(k,w)=tau_check_t(xmax,xsum/(real(n,dp)*real(n,dp)))

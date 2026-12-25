@@ -34,7 +34,8 @@
 !> ALF-project
 !
 !> @brief
-!> Scratch of one walker group on the device: stab_work_t for the stabilisation, and the mapping of plain arrays.
+!> Scratch of one walker group on the device: stab_work_t for the stabilisation, tau_work_t for the solve of the
+!> time-displaced walk, and the mapping of plain arrays.
 !>
 !> @details
 !> An object belongs to the module that computes with it and serves one group at a time. The kernels receive its arrays as
@@ -64,6 +65,20 @@ Module group_work_mod
      Procedure :: free => stab_free
      Procedure, private :: map => stab_map
   End Type stab_work_t
+
+  !> The extended systems of CGR2_2, order m = 2n, one per walker. The block reflector is that of stab_work_t.
+  Type, public :: tau_work_t
+     Integer :: n = 0, nw = 0
+     Complex (dp), allocatable :: h1(:,:,:), h2(:,:,:)                      !< (2n,2n,nw)
+     Complex (dp), allocatable :: tau(:,:), d(:,:)                          !< (2n,nw)
+     Complex (dp), allocatable :: columns(:,:,:)                            !< (4,n,nw): deviation of every column
+     Real (dp), allocatable :: check(:,:)                                   !< (9,nw): largest and summed deviation, order
+     Integer, allocatable :: perm(:,:)                                      !< (2n,nw)
+   contains
+     Procedure :: alloc => tau_alloc
+     Procedure :: free => tau_free
+     Procedure, private :: map => tau_map
+  End Type tau_work_t
 
 Contains
 
@@ -123,6 +138,46 @@ Contains
     Call Map_i(enter, size(this%perm), this%perm)
     Call Map_i(enter, size(this%sign), this%sign)
   End Subroutine stab_map
+
+  Subroutine tau_alloc(this, n, nw)
+    Class (tau_work_t), intent(inout) :: this
+    Integer, intent(in) :: n, nw
+    Integer :: stat
+    If (allocated(this%h1)) Call Resident_error('repeated tau workspace')
+    this%n = n
+    this%nw = nw
+    Allocate (this%h1(2*n,2*n,nw), this%h2(2*n,2*n,nw), this%tau(2*n,nw), this%d(2*n,nw), this%columns(4,n,nw), &
+         & this%check(9,nw), this%perm(2*n,nw), stat=stat)
+    If (stat /= 0) Call Resident_error('tau allocation failed')
+    this%h1 = 0.d0
+    this%h2 = 0.d0
+    this%tau = 0.d0
+    this%d = 0.d0
+    this%columns = 0.d0
+    this%check = 0.d0
+    this%perm = 1
+    Call this%map(.true.)
+  End Subroutine tau_alloc
+
+  Subroutine tau_free(this)
+    Class (tau_work_t), intent(inout) :: this
+    If (.not. allocated(this%h1)) Return
+    Call this%map(.false.)
+    Deallocate (this%h1, this%h2, this%tau, this%d, this%columns, this%check, this%perm)
+    this%nw = 0
+  End Subroutine tau_free
+
+  Subroutine tau_map(this, enter)
+    Class (tau_work_t), intent(inout) :: this
+    Logical, intent(in) :: enter
+    Call Map_z(enter, size(this%h1), this%h1)
+    Call Map_z(enter, size(this%h2), this%h2)
+    Call Map_z(enter, size(this%tau), this%tau)
+    Call Map_z(enter, size(this%d), this%d)
+    Call Map_z(enter, size(this%columns), this%columns)
+    Call Map_d(enter, size(this%check), this%check)
+    Call Map_i(enter, size(this%perm), this%perm)
+  End Subroutine tau_map
 
   Subroutine Map_z(enter, n, x)
     Logical, intent(in) :: enter
