@@ -35,10 +35,10 @@ Module slice_update_mod
   !> @brief The update step of one time slice of a sweep: propagation of G and the local updates of a walker group.
   !> @details Called by the slice loop of qmc_sweep_mod. A group of several walkers takes the single slot call
   !> Wrap_slice_group if the sweep says so (\p one_call), else the loop over the walkers in Wrap_slice.
-  !> Count_group_call, the counter of the batched slot calls, is shared with slice_measure_mod.
   !--------------------------------------------------------------------
 
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
+  Use qmc_group_mod, only: walker_group_t, Group_begin, Group_end, Group_count_call
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use Hamiltonian_main, only: N_FL
   Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_group
@@ -53,60 +53,46 @@ Module slice_update_mod
   Implicit none
   private
 
-  public :: Wrap_slice, Count_group_call
+  public :: Wrap_slice
 
   contains
-
-    !> @brief Credit one batched slot call to its smallest logical ID, independent of lane order.
-    ! Moves into the group context with S4 (luisthremer/ALF#501).
-    Subroutine Count_group_call(group, measurement)
-      Type(qmc_walker_t), intent(inout) :: group(:)
-      Logical, intent(in) :: measurement
-      Integer :: owner
-      owner = minloc(group%logical_id,dim=1)
-      Associate (stat => group(owner)%report%stats)
-         If (measurement) then
-            stat%group_measurements = stat%group_measurements + 1
-         else
-            stat%group_slices = stat%group_slices + 1
-         endif
-      End Associate
-    End Subroutine Count_group_call
 
     !> @brief One time slice of the group, dir = +1 up from slice ntau (WRAPGRUP) or -1 down from slice ntau
     !> (WRAPGRDO): propagation of G and the local updates. A group of several walkers: one slot call per group
     !> (Wrap_slice_group) if Sweep_group_plan says so, else the loop over the walkers.
     Subroutine Wrap_slice(group, ntau, dir, one_call)
       Logical, intent(in) :: one_call
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer,             intent(in)    :: ntau, dir
+      Type (walker_group_t), intent(inout) :: group
+      Integer,               intent(in)    :: ntau, dir
+      Type (qmc_walker_t), pointer :: walkers(:)
       Integer :: iw
       Logical :: on_dev
       If (one_call) then
          Call Wrap_slice_group(group, ntau, dir)
          return
       endif
-      Do iw = 1, size(group)
+      walkers => group%walkers
+      Do iw = 1, size(walkers)
          Call Slot_timer_start(ST_WRAP)
-         Call Walker_sync_g(group(iw), SYNC_G_WRAP, on_dev)
+         Call Walker_sync_g(walkers(iw), SYNC_G_WRAP, on_dev)
          If (on_dev) then
             Call Wrap_one(G_d)
          Else
-            Call Wrap_one(group(iw)%GR)
+            Call Wrap_one(walkers(iw)%GR)
          Endif
          Call Slot_timer_stop(ST_WRAP)
-         Call Walker_assert_ready(group(iw))
+         Call Walker_assert_ready(walkers(iw))
       Enddo
     contains
       Subroutine Wrap_one(GR)
          Complex(Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
          If (dir == +1) then
-            CALL WRAPGRUP([Walker_view(group(iw))], GR,NTAU,group(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRUP([Walker_view(walkers(iw))], GR,NTAU,walkers(iw)%PHASE,get_Propose_S0(), get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
          else
-            CALL WRAPGRDO([Walker_view(group(iw))], GR,NTAU, group(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
+            CALL WRAPGRDO([Walker_view(walkers(iw))], GR,NTAU, walkers(iw)%PHASE,get_Propose_S0(),get_Nt_sequential_start(), get_Nt_sequential_end(), &
                  &        get_N_Global_tau(), &
                  &        get_Sequential_MALA(), get_Delta_t_MALA_sequential(), get_Max_Force_MALA_sequential(), &
                  &        get_N_Global_tau_MALA(), get_delta_t_MALA_global_tau(), get_Max_Force_MALA_global_tau())
@@ -114,27 +100,26 @@ Module slice_update_mod
       End Subroutine Wrap_one
     end Subroutine Wrap_slice
 
-    !> @brief The slice of Wrap_slice for a group of several walkers in one slot call per group: G and the phases of the
-    !> group are gathered into one array each. Wrapgr_group updates each walker's own fields and stream
-    !> through views that exist only for this call. Copy G and the phases back afterwards.
+    !> @brief The slice of Wrap_slice for a group of several walkers in one slot call per group. Wrapgr_group works on the
+    !> G of the group context, and on each walker's own fields and stream through the views of the context.
     Subroutine Wrap_slice_group(group, ntau, dir)
-      Type (qmc_walker_t), target, intent(inout) :: group(:)
-      Integer,             intent(in)    :: ntau, dir
+      Type (walker_group_t), intent(inout) :: group
+      Integer,               intent(in)    :: ntau, dir
       Integer :: first
       Call Slot_timer_start(ST_WRAP)
       Call Lowrank_assert_flushed("before group slot")
-      Call Walker_gather(group)
-      Associate (work => group(1)%batch)
+      Call Group_begin(group)
+      Associate (ctx => group%ctx)
          If (residence%shape%with_local) then
-            Call Walker_sync_group(group,SYNC_G_WRAP,first)
-            Call Wrapgr_group(work%views,G_d(1,1,1+(first-1)*N_FL),size(group),ntau,work%phase,dir)
+            Call Walker_sync_group(group%walkers,SYNC_G_WRAP,first)
+            Call Wrapgr_group(ctx%lanes,G_d(1,1,1+(first-1)*N_FL),ctx%nw,ntau,ctx%phase,dir)
          Else
-            Call Wrapgr_group(work%views, work%green, size(group), ntau, work%phase, dir)
+            Call Wrapgr_group(ctx%lanes, ctx%G, ctx%nw, ntau, ctx%phase, dir)
          Endif
       End associate
       Call Lowrank_assert_flushed("after group slot")
-      Call Walker_scatter(group,.true.)
-      Call Count_group_call(group,.false.)
+      Call Group_end(group,updated=.true.)
+      Call Group_count_call(group,measurement=.false.)
       Call Slot_timer_stop(ST_WRAP)
     end Subroutine Wrap_slice_group
 
