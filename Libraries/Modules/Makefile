@@ -35,6 +35,7 @@ SRCS = accel_config_mod.F90 \
 	walker_report_mod.F90 \
 	field_state_mod.F90 \
 	runtime_error_mod.F90 \
+	vertex_rules_mod.F90 \
 	slot_propagate_mod.F90 \
 	slot_measure_mod.F90 \
 	slot_local_update_mod.F90
@@ -173,6 +174,9 @@ lattices_armv8.4-a.so: ../common/runtime_error_mod.F90 ../lattice/lattices_inter
 
 # gen_deps.py does not follow submodule parents
 io_adapter_restart_smod.o: io_adapter_mod.o
+
+# nor included files: the rules of the local update
+vertex_rules_mod.o: vertex_rules.inc
 
 %.o: %.F90
 	$(ALF_FC) -c $(ALF_FLAGS_MODULES) -o $@ $<
