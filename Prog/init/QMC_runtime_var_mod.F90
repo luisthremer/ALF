@@ -110,7 +110,7 @@ Module QMC_runtime_var
     public :: check_Langevin_HMC_variables
     public :: check_projector_Ltau
     public :: check_Nt_sequential_range
-    public :: check_compatibility_reconstruct_greens_function
+    public :: check_compatibility_reconstruct_greens_function, updates_allow_reconstruction
     public :: broadcast_QMC_runtime_var
     public :: read_and_broadcast_QMC_var_and_ham_name
 
@@ -244,6 +244,11 @@ Module QMC_runtime_var
 
         end subroutine set_QMC_runtime_default_var
 
+
+        !> The updates of the run work with reconstructed flavours (the list of check_compatibility_reconstruct_greens_function).
+        logical function updates_allow_reconstruction()
+            updates_allow_reconstruction = .not. (Sequential_MALA .or. Global_tau_MALA_moves .or. Global_MALA_moves .or. Langevin .or. HMC)
+        end function updates_allow_reconstruction
 
         subroutine  check_compatibility_reconstruct_greens_function
 

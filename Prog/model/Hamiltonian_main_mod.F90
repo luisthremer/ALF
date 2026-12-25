@@ -156,6 +156,8 @@
       Use files_mod, only: str_to_upper
       Use Operator_mod, only: Operator, Op_V_is_symmetric, Op_clear
       Use WaveFunction_mod, only: WaveFunction, WF_clear
+      Use flavour_symmetry_mod, only: Flavour_symmetry_find, Flavour_symmetry_clear, Flavour_symmetry_on, Flavour_weight, flavour_rule
+      Use Predefined_Obs_Recon, only: Predefined_Obs_reconstruct, Predefined_Obs_reconstruct_tau
       Use Observables, only: observable_set, Obser_Vec, Obser_Latt, Obser_Latt_Local, &
            &                 Obser_Vec_Init, Obser_Latt_Init, Obser_Latt_Local_Init, &
            &                 Print_bin_Vec, Print_bin_Latt, Print_bin_Latt_Local
@@ -1256,6 +1258,10 @@
             Type(Fields), intent(in) :: nsigma
             complex (Kind=Kind(0.d0)), Intent(inout) :: weight(:)
 
+            if (Flavour_symmetry_on()) then
+               call Flavour_weight(weight)
+               return
+            endif
             write(error_unit, *) 'weight_reconstruction not defined!'
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
             
@@ -1281,7 +1287,21 @@
             
             Type(Fields), intent(in) :: nsigma
             Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim,N_FL)
+            Integer :: nf
             
+            if (Flavour_symmetry_on()) then
+               do nf = 1, N_FL
+                  associate (r => flavour_rule(nf))
+                  if (r%from == 0) cycle
+                  if (r%ph) then
+                     call Predefined_Obs_reconstruct(GR, nf, r%from, r%conj, r%X)
+                  else
+                     call Predefined_Obs_reconstruct(GR, nf, r%from, r%conj)
+                  endif
+                  end associate
+               enddo
+               return
+            endif
             write(error_unit, *) "Warning: GR_reconstruction not implemented."
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           end Subroutine GR_reconstruction_base
@@ -1307,7 +1327,21 @@
            
            Type(Fields), intent(in) :: nsigma
            Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GT0(Ndim,Ndim,N_FL), G0T(Ndim,Ndim,N_FL)
+           Integer :: nf
            
+           if (Flavour_symmetry_on()) then
+              do nf = 1, N_FL
+                 associate (r => flavour_rule(nf))
+                 if (r%from == 0) cycle
+                 if (r%ph) then
+                    call Predefined_Obs_reconstruct_tau(GT0, G0T, nf, r%from, r%conj, r%X)
+                 else
+                    call Predefined_Obs_reconstruct_tau(GT0, G0T, nf, r%from, r%conj)
+                 endif
+                 end associate
+              enddo
+              return
+           endif
            write(error_unit, *) "Warning: GRT_reconstruction not implemented."
            CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
          end Subroutine GRT_reconstruction_base
@@ -1579,15 +1613,23 @@
     !> allocate Calc_Fl, all flavours are computed. N_FL_eff counts the
     !> computed flavours, Calc_Fl_map(1:N_FL_eff) lists them, and
     !> reconstruction_needed is set if some flavours are reconstructed
-    !> instead of computed.
+    !> instead of computed. A device build looks for flavours that follow
+    !> from another one itself (flavour_symmetry_mod).
     !--------------------------------------------------------------------
-    subroutine Setup_flavor_map()
+    subroutine Setup_flavor_map(derive)
       implicit none
+      Logical, intent(in), optional :: derive   !< look for flavours that follow from others (device build only)
       Integer :: I
 
       If ( .not. allocated(Calc_Fl)) then
         allocate(Calc_Fl(N_FL))
         Calc_Fl=.True.
+#ifdef ALF_GPU
+        ! the device engine computes only flavours that do not follow from another one
+        if (present(derive)) then
+           if (derive) call Flavour_symmetry_find(Ndim, Op_T, Op_V, Projector, WF_L, WF_R, Calc_Fl)
+        endif
+#endif
       endif
       ! Count number of flavors to be calculated
       N_FL_eff=0
@@ -1639,6 +1681,7 @@
       deallocate(Calc_Fl_map)
       ! Calc_Fl is set by Ham_set or Setup_flavor_map; a new model may have another N_FL
       if (allocated(Calc_Fl)) deallocate(Calc_Fl)
+      call Flavour_symmetry_clear()
       S0_slice_local = .false.
       host_parallel_safe = .false.
 

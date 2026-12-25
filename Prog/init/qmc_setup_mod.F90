@@ -48,7 +48,7 @@ Module qmc_setup_mod
        &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, Ndim
   Use QMC_runtime_var, only: get_Restart_import_configuration
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
-       &                     check_compatibility_reconstruct_greens_function, &
+       &                     check_compatibility_reconstruct_greens_function, updates_allow_reconstruction, &
        &                     check_langevin_schemes_and_variables, check_MALA_variables, &
        &                     check_Langevin_HMC_variables, &
        &                     check_projector_Ltau, check_Nt_sequential_range, &
@@ -211,7 +211,7 @@ Module qmc_setup_mod
 
 
       ! Flavours to compute: Calc_Fl (default all), N_FL_eff, Calc_Fl_map, reconstruction_needed
-      Call Setup_flavor_map()
+      Call Setup_flavor_map(updates_allow_reconstruction())
 
       if(Projector) then
          do nf_eff=1,N_fl_eff

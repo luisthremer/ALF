@@ -36,6 +36,7 @@ Module model_identity_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Use identity_text_mod, only: Identity_add
   Use fs_mod, only: Digest_start, Digest_add
+  Use flavour_symmetry_mod, only: Flavour_is_derived
   Use Hamiltonian_main, only: ham, Op_V, Op_T, WF_L, WF_R, Calc_Fl, Ndim, N_FL, N_SUN, Ltrot, Thtrot, Projector, Symm
   Use program_variant_mod, only: tempering_enabled, parallel_params_enabled
   Use QMC_runtime_var, only: get_Nwrap, get_Ltau, get_sequential, get_Propose_S0, get_Global_moves, get_N_Global, &
@@ -70,7 +71,7 @@ Contains
     Call Identity_add(text,'projector',Projector)
     Call Identity_add(text,'symm',Symm)
     Do i = 1, size(Calc_Fl)
-       Call Identity_add(text,'calc_fl',Calc_Fl(i))
+       Call Identity_add(text,'calc_fl',Calc_Fl(i) .or. Flavour_is_derived(i))   ! what the model asked for: a run may change between CPU and GPU
     Enddo
 
     Call Add_update_settings(text)
