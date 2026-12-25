@@ -52,7 +52,7 @@ Program Test_stab_dispatch
        &                    Walker_init_GR, Walker_set_nwrap
   Use UDV_State_mod, only: UDV_State
   Use stabilisation_mod, only: g_check_t, Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, &
-       &                       Stab_step, Stabilise
+       &                       Stab_step, Stabilise, Stab_apply
   Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
   Use Control, only: control_init, Control_Print
   Use stab_dispatch_perturbed, only: perturb, perturbed_step
@@ -159,7 +159,12 @@ Program Test_stab_dispatch
           & kind=VK_VENDOR)
      Call Stab_declare()
      If (Accel_variant_kind('stab_scheme', 'test_vendor') /= VK_VENDOR) Call fail('kind of a vendor stabilisation variant')
+     Call Stab_pick('test_many_12')               ! offers whole steps only: no slot procedure left from another variant
+     If (associated(Stab_apply)) Call fail('Stab_apply of a variant that does not offer it')
+     Call Stab_pick('householder_qr', 'host')
+     If (.not. associated(Stab_apply)) Call fail('Stab_apply of the host variant')
      Call Stab_pick('test_many_12')
+     If (associated(Stab_apply)) Call fail('Stab_apply stays after another choice')
      Call Stab_pick('householder_qr', 'host')
   Case ('abort', 'warn', 'clean')
      If (trim(mode) == 'abort') perturb = 50.d0
