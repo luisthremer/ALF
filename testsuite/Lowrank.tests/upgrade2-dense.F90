@@ -51,7 +51,8 @@ program upgrade2_dense
    use Hamiltonian_main, only: Set_model_for_testing, Setup_flavor_map, Clear_Ham_state, Op_V, N_FL, N_SUN
    use Operator_mod, only: Operator, Op_make, Op_set
    use Fields_mod, only: Fields_init
-   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_accept_host, Upgrade_flush_host
+   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_accept_host, Upgrade_flush_host, Upgrade_force_host, &
+        &                  Upgrade_store_host, Upgrade_recall_host
    use Lowrank_update_mod, only: Lowrank_declare_settings, Lowrank_init, Lowrank_finalize
    use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_add, LOCAL_SLICE_BEGIN, &
         &                    LOCAL_SLICE_END
@@ -94,7 +95,7 @@ program upgrade2_dense
    call Lowrank_declare_settings()
    if (planted) then
       call Local_update_add('planted', Upgrade_wrap_host, planted_ratio, Upgrade_accept_host, Upgrade_flush_host, &
-           &                ACCEL_EXPERIMENTAL, .false.)
+           &                Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, ACCEL_EXPERIMENTAL, .false.)
       variants(1) = 'planted'; nvar = 1
    else
       variants = [character(len=16) :: 'standard', 'delayed', 'submatrix']; nvar = 3
