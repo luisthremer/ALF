@@ -662,11 +662,13 @@ Contains
     Real (dp), intent(in) :: eval(ne)
     Complex (dp), intent(inout) :: d(n,nw)
     Complex (dp) :: z
+    Real (dp) :: x
     Integer :: w, i, k, a
+    x = 1.d0                                       ! nvfortran has no device copy of a complex constant ("No device symbol")
     !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: d) OMP_TARGET_TL
     Do w = 1, nw
        Do i = 1, n
-          d(i,w) = 1.d0
+          d(i,w) = cmplx(x,0.d0,dp)
        Enddo
     Enddo
     !$omp target teams distribute parallel do collapse(2) private(a,z) map(OMP_DEV_ALLOC: np,ps,es,g,sites,eval,phi,d) OMP_TARGET_TL
