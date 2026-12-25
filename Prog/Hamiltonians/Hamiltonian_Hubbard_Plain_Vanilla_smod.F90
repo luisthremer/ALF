@@ -612,10 +612,9 @@
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
-          Zkin = Zkin* dble(N_SUN)
           Call Predefined_Obs_bond_sum(Latt, GRC, 1, 0, [1, 2], Zkin, owner_slot=dest_scal(1)%owner_slot)
           If (L2 > 1) Call Predefined_Obs_bond_sum(Latt, GRC, 0, 1, [2, 1], Zkin, owner_slot=dest_scal(1)%owner_slot)
-          Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))
+          Zkin = Zkin*cmplx(-Ham_T,0.d0,Kind(0.d0))      ! N_SUN = 1 in this model
           dest_scal(1)%Obs_vec(1)  =    dest_scal(1)%Obs_vec(1) + Zkin *ZP* ZS
 
 
