@@ -17,7 +17,8 @@ one walker and the text of the refusal: lifting the refusal fails this test unti
 
 For each case and generator: the trace has every kind of move the case names and agrees with the record
 (decision_trace.first_difference: visits, draws and decisions exactly, numbers within 1e-10); the checkpoints equal those
-of --production byte for byte (tracing changes no field and no draw).
+of --production byte for byte (tracing changes no field and no draw). The phase check in the info file must be a number,
+also after HMC and global MALA moves whose weight ratio underflows (FAR_MOVES, luisthremer/ALF#526).
 
 decision_records/PROVENANCE.json names the commit, compiler and libraries of each record. The comparison ignores it; the test
 only requires that it names every record file and no other.
@@ -80,6 +81,10 @@ CASES = {
                               N_Global_tau=2, Nt_sequential_start=1, Nt_sequential_end=8), ["local", "global_tau"], None),
     "spin_peierls": (dict(Model="Spin_Peierls", Lattice_type="Square", N_SUN=2, N_FL=1, Beta=0.3), ["local"], None),
 }
+# Moves so far from acceptance that the weight ratio underflows to zero (luisthremer/ALF#526). hubbard_hmc has such moves too.
+FAR_MOVES = {"mala_global": dict(CONTINUOUS, Global_MALA_moves=True, N_Global_MALA_sweeps=12, Delta_t_MALA_global=8.0,
+                                 Max_Force_MALA_global=1000.0),
+             "hmc": CASES["hubbard_hmc"][0]}
 # Two parameter sets with one rank each
 TEMPERING = {
     "tempering": ([dict(CHAIN, Mz=True, ham_U=8.0, Beta=0.8), dict(CHAIN, Mz=True, ham_U=1.0, Beta=0.8)],
@@ -130,6 +135,7 @@ class Runner:
         directory, rc = self.run(self.args.exe, rng, sets, walkers, width, **options)
         log = (directory / "stdout").read_text(errors="replace")
         require(rc == 0, f"exit {rc}: {log[-1500:]}")
+        check_phase_lines(directory)
         rows = []
         files = sorted(directory.glob("**/trace_updates*.txt"))
         require(len(files) == len(sets), f"{len(files)} trace files")
@@ -143,6 +149,7 @@ class Runner:
         if self.args.production:
             other, rc = self.run(self.args.production, rng, sets, walkers, width, **options)
             require(rc == 0, f"production exit {rc}")
+            check_phase_lines(other)
             mine, theirs = ({p.relative_to(d): p.read_bytes() for p in d.glob("**/confout_*")} for d in (directory, other))
             require(len(mine) == walkers * len(sets), f"checkpoints {sorted(mine)}")
             require(mine == theirs, "tracing changed a checkpoint")
@@ -162,6 +169,23 @@ def check_route(info, grouped):
     expected = "one slot call per group" if grouped else "loop over the walkers"
     require(how is not None and how.startswith(expected) and count is not None and (count > 0) == grouped,
             f"width 4 took another route (see GROUP_ROUTE): expected '{expected}', found '{how}', {count} grouped slices")
+
+
+def check_phase_lines(directory):
+    """The phase check in the info file is a number, also after a move whose ratio underflowed (luisthremer/ALF#526)."""
+    for info in directory.glob("**/info"):
+        bad = [line.strip() for line in info.read_text(errors="replace").splitlines()
+               if "phase" in line.lower() and re.search(r"\b(nan|infinity)\b", line.lower())]
+        require(not bad, f"phase check without a number (#526): {bad}")
+
+
+def check_far_moves(runner):
+    for move, pars in FAR_MOVES.items():
+        for rng in [runner.args.rng] if runner.args.rng else ["fortran", "philox"]:
+            rows, _ = runner.trace(rng, [pars], 1, 1, [move])
+            lost = sum(row.weight == 0 for row in rows if row.move == move)
+            require(lost, f"no {move} move with a vanishing ratio ({rng})")
+            print(f"PASS phase check after {lost} {move} moves with a vanishing ratio ({rng})", flush=True)
 
 
 def check_provenance():
@@ -275,11 +299,15 @@ def main():
                 except TraceError as exc:
                     failed.append(f"{name} {rng}")
                     print(f"FAIL {name} {rng}: {exc}", flush=True)
-    try:
-        check_provenance()
-    except TraceError as exc:
-        failed.append("provenance")
-        print(f"FAIL provenance: {exc}")
+        extra = {"provenance": check_provenance}
+        if args.build != "tempering" and not args.cases:
+            extra["far moves"] = lambda: check_far_moves(runner)
+        for name, test in extra.items():
+            try:
+                test()
+            except TraceError as exc:
+                failed.append(name)
+                print(f"FAIL {name}: {exc}")
     print(f"{'FAIL ' + ', '.join(failed) if failed else 'PASS all'} ({len(names)} cases)")
     return 1 if failed else 0
 
