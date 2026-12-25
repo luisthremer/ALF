@@ -1,0 +1,56 @@
+
+GPU[0]		: GPU use (%): 0
+No KFD PIDs currently running
+ 03:43:30 up 15 days,  5:01,  2 users,  load average: 0.97, 0.88, 0.83
+# n walkers steps vertices repeats kwait 256 16 4 256 5 2
+# checksum walker 1 40488AC6D3DF7917  runs not bitwise equal: 0 of 42  worst relative  0.00E+00
+layout  median_s   min_s     max_s     walker-steps/s  spread%  vs_first
+A1        0.1317    0.1316    0.1323       485.846      0.6    1.000
+S2        0.2043    0.2032    0.2050       313.322      0.9    0.645
+B2        0.3301    0.3295    0.3309       193.861      0.4    0.399
+C2        0.2410    0.1783    0.2482       265.560     29.0    0.547
+S4        0.3521    0.3498    0.3537       181.755      1.1    0.374
+B4        0.5852    0.5792    0.6041       109.362      4.3    0.225
+C4        0.4704    0.4668    0.4733       136.047      1.4    0.280
+
+GPU[0]		: GPU use (%): 0
+No KFD PIDs currently running
+ 03:43:44 up 15 days,  5:01,  3 users,  load average: 1.20, 0.93, 0.84
+# n walkers steps vertices repeats kwait 576 16 2 576 5 2
+# checksum walker 1 403519819EA03DE4  runs not bitwise equal: 0 of 42  worst relative  0.00E+00
+layout  median_s   min_s     max_s     walker-steps/s  spread%  vs_first
+A1        0.3925    0.3918    0.3937        81.523      0.5    1.000
+S2        0.4548    0.4530    0.4552        70.355      0.5    0.863
+B2        0.5697    0.5674    0.5752        56.166      1.4    0.689
+C2        0.4755    0.3780    0.5010        67.297     25.9    0.825
+S4        0.5696    0.5681    0.5707        56.182      0.5    0.689
+B4        0.7978    0.7965    0.8236        40.111      3.4    0.492
+C4        0.7354    0.6843    0.7395        43.513      7.5    0.534
+
+GPU[0]		: GPU use (%): 0
+No KFD PIDs currently running
+ 03:44:10 up 15 days,  5:02,  2 users,  load average: 1.27, 0.97, 0.86
+# n walkers steps vertices repeats kwait 1024 16 1 1024 5 1
+# checksum walker 1 40709B752FBDBCF9  runs not bitwise equal: 0 of 42  worst relative  0.00E+00
+layout  median_s   min_s     max_s     walker-steps/s  spread%  vs_first
+A1        1.0523    1.0474    1.0857        15.205      3.6    1.000
+S2        1.1024    1.0981    1.1606        14.514      5.7    0.955
+B2        1.2072    1.2038    1.2933        13.254      7.4    0.872
+C2        1.0692    1.0573    1.2318        14.965     16.3    0.984
+S4        1.2135    1.2078    1.3238        13.185      9.6    0.867
+B4        1.4512    1.4165    1.6034        11.025     12.9    0.725
+C4        1.3118    1.2496    1.3620        12.197      8.6    0.802
+
+GPU[0]		: GPU use (%): 0
+No KFD PIDs currently running
+ 03:45:05 up 15 days,  5:03,  2 users,  load average: 1.16, 1.00, 0.88
+# n walkers steps vertices repeats kwait 1936 16 1 1936 5 1
+# checksum walker 1 406498CE83684099  runs not bitwise equal: 0 of 24  worst relative  0.00E+00
+layout  median_s   min_s     max_s     walker-steps/s  spread%  vs_first
+A1        9.5517    9.5014    9.5925         1.675      1.0    1.000
+S2        9.6291    9.5765    9.6829         1.662      1.1    0.992
+C2       10.1914   10.1579   10.4008         1.570      2.4    0.937
+C4       10.5319   10.4748   10.5854         1.519      1.1    0.907
+GPU[0]		: GPU use (%): 0
+No KFD PIDs currently running
+ 03:49:12 up 15 days,  5:07,  2 users,  load average: 0.86, 0.80, 0.82
