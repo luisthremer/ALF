@@ -35,7 +35,7 @@
 module accel_coverage_mod
 
   Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag, NLEN, VLEN, MAXS, Accel_slot_kinds, VK_CPU, VK_OFFLOAD, &
-       &                      VK_VENDOR
+       &                      VK_VENDOR, Accel_get_str, Accel_variant_kind
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 
@@ -45,9 +45,38 @@ module accel_coverage_mod
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
        &    Coverage_report, Coverage_write_host_build, Coverage_set_path, Coverage_assisted, Coverage_use_routine
 
+  public :: Coverage_picked, Coverage_running, Coverage_watch, Coverage_call, Coverage_untraced
+
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
 
   Integer, parameter :: MAXC = 256, MAXA = 16, SLEN = 40, ILEN = 96, RLEN = 256
+
+  Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
+
+  !> Names of the variants that the trace of the shell puts around the real ones start with this.
+  Character (len=*), parameter, public :: WATCH_VARIANT = 'watched_'
+
+  abstract interface
+     subroutine call_seen_if(slot, slice, nw, walkers)
+       Character (len=*), intent(in) :: slot
+       Integer, intent(in) :: slice, nw, walkers(:)
+     end subroutine call_seen_if
+     subroutine untraced_seen_if(name, issue)
+       Character (len=*), intent(in) :: name
+       Integer, intent(in) :: issue
+     end subroutine untraced_seen_if
+  end interface
+
+  !> .true. while the trace of the shell listens.
+  Logical, protected, public :: coverage_watched = .false.
+  procedure(call_seen_if), pointer :: on_call => null()
+  procedure(untraced_seen_if), pointer :: on_untraced => null()
+
+  ! the variant each dispatcher points at (Coverage_picked)
+  Integer :: n_pick = 0
+  Character (len=NLEN) :: p_slot(MAXS), p_variant(MAXS)
+  Integer :: p_kind(MAXS)
+  Logical :: p_by_name(MAXS)
 
   Logical :: path_active = .true.     ! the device path of this run is active (else every slot works on host data)
   Integer :: n_ent = 0
@@ -253,6 +282,105 @@ contains
     Close(u)
   end Subroutine Coverage_report
 
+  !> @brief A dispatcher now points slot \p slot at \p variant (called where the pointer is set, during the set-up). Kept
+  !> for the trace of the shell. \p kind: VK_*, or 0 if it follows from \p on_device. \p by_name: a caller named the variant.
+  !> A slot that chooses in two levels passes scheme/variant.
+  Subroutine Coverage_picked(slot, variant, on_device, kind, by_name)
+    Character (len=*), intent(in) :: slot, variant
+    Logical, intent(in) :: on_device, by_name
+    Integer, intent(in) :: kind
+    Integer :: i
+    If (index(variant, WATCH_VARIANT) > 0) return        ! the trace's own wrapper around the variant that runs
+    Do i = 1, n_pick
+       If (p_slot(i) == slot) exit
+    Enddo
+    If (i > MAXS) then
+       Write(error_unit,'(A)') ' Error: too many slots for the device coverage'
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    Endif
+    n_pick = max(n_pick, i)
+    p_slot(i) = slot
+    p_variant(i) = variant
+    p_kind(i) = kind
+    If (kind == 0) p_kind(i) = merge(VK_OFFLOAD, VK_CPU, on_device)
+    p_by_name(i) = by_name
+  end Subroutine Coverage_picked
+
+  !> @brief The variant that the dispatcher of \p slot calls now, and whether it may: \p problem is empty, or says what is
+  !> wrong with the names of the slot and the variant (not registered, not the one the settings name, or a kind this build
+  !> cannot have). \p kind: cpu, offload or vendor, with (inactive) if it is a device variant and the device path is off.
+  Subroutine Coverage_running(slot, variant, kind, problem)
+    Character (len=*), intent(in) :: slot
+    Character (len=*), intent(out) :: variant, kind, problem
+    Integer :: i, k, n
+    Character (len=NLEN) :: name, set, s(MAXS)
+    Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
+    problem = ''
+    Do i = 1, n_pick
+       If (p_slot(i) == slot) exit
+    Enddo
+    If (i > n_pick) then
+       variant = '?'; kind = '?'
+       problem = 'the dispatcher of slot '//slot//' did not say which variant it calls'
+       return
+    Endif
+    variant = p_variant(i)
+    kind = KNAME(p_kind(i))
+    name = p_variant(i)
+    If (index(name, '/') > 0) name = name(:index(name, '/')-1)
+#ifdef ALF_GPU
+    If (p_kind(i) /= VK_CPU .and. .not. path_active) kind = trim(kind)//'(inactive)'
+    If (p_kind(i) == VK_VENDOR .and. (Accel_backend_tag() == 'HOST' .or. Accel_backend_tag() == 'OMP')) &
+         & problem = 'variant '//trim(variant)//' of slot '//slot//' has kind vendor, but this build has no vendor library'
+#else
+    If (p_kind(i) /= VK_CPU) problem = 'variant '//trim(variant)//' of slot '//slot//' has kind '//trim(kind)// &
+         & ', but a build without a device path has cpu variants only'
+#endif
+    If (len_trim(problem) > 0) return
+    If (Accel_variant_kind(slot, trim(name)) == 0) then
+       problem = 'variant '//trim(name)//' is not registered for slot '//slot
+       Call Accel_slot_kinds(n, s, has, placed)
+       Do k = 1, n
+          If (Accel_variant_kind(trim(s(k)), trim(name)) == 0) cycle
+          problem = trim(problem)//', it belongs to slot '//trim(s(k))
+          Exit
+       Enddo
+       return
+    Endif
+    ! auto names a rule, not a variant: the module that applies it may pick any registered one
+    set = Accel_get_str(slot)
+    If ((name /= set .and. set(:4) /= 'auto') .or. (p_by_name(i) .and. index(variant, '/') > 0)) &
+         & problem = 'variant '//trim(variant)//' of slot '//slot//' runs, but it was picked behind the setting '//trim(set)
+  end Subroutine Coverage_running
+
+  !> @brief Turns the notes of Coverage_call and Coverage_untraced on (the trace of the shell; tests only) or off.
+  Subroutine Coverage_watch(on, call_seen, untraced_seen)
+    Logical, intent(in) :: on
+    procedure(call_seen_if), optional :: call_seen
+    procedure(untraced_seen_if), optional :: untraced_seen
+    coverage_watched = .false.
+    If (.not. on) return
+    on_call => call_seen
+    on_untraced => untraced_seen
+    coverage_watched = .true.
+  end Subroutine Coverage_watch
+
+  !> @brief The dispatch of \p slot calls its variant now, for \p nw walkers with the logical numbers \p walkers.
+  !> \p slice: the time slice of the call. Costs one test when nothing watches.
+  Subroutine Coverage_call(slot, slice, nw, walkers)
+    Character (len=*), intent(in) :: slot
+    Integer, intent(in) :: slice, nw, walkers(:)
+    If (coverage_watched) Call on_call(slot, slice, nw, walkers)
+  end Subroutine Coverage_call
+
+  !> @brief A route starts that the trace of the shell does not cover: its \p name and the \p issue that will move it to
+  !> the shell. Costs one test when nothing watches.
+  Subroutine Coverage_untraced(name, issue)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: issue
+    If (coverage_watched) Call on_untraced(name, issue)
+  end Subroutine Coverage_untraced
+
   ! ---------------------------------------------------------------- helpers
 
   !> @brief The second box: per slot the kinds it has variants of and the default it misses (ADR 0018): a CPU default in
@@ -260,7 +388,6 @@ contains
   Subroutine write_kinds(unit, device_build)
     Integer, intent(in) :: unit
     Logical, intent(in) :: device_build
-    Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
     Integer :: n, i, k
     Character (len=NLEN) :: s(MAXS)
     Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
