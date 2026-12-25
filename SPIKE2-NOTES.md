@@ -23,15 +23,26 @@ real concurrency on a card and speed are INVISIBLE here. Say so in the report.
 - Decisions of whole moves: one host function for all moves (shell), from the numbers of the device.
 - One host thread per group in flight.
 
-## State
-- KEY IDEA: the shell keeps its slots and never knows a device. `group%ctx%G(n,n,nfl,nw)` itself is the mapped array; a device
-  variant of a slot gets it as an explicit-shape dummy (present), finds its dev_group_t by lanes(1)%logical_id (registry).
-  So Wrapgr_* (PlaceGR, global tau, MALA), Upgrade2, tau walk, global moves, HMC run unchanged in order and rules; only
-  the numerics behind Local_wrap/ratio/accept/flush/force, Propagate_slice, Stab_apply, Tau_step_*, Measure_* differ.
-- One LU of T' = D_R< V_R V_L D_L< + (1/D_R>) U_R^H U_L (1/D_L>) (D> = max(D,1), D< = min(D,1), right B1 = U_R D_R V_R, left B2 = V_L D_L U_L^H):
-  GTT = U_L/D_L> T'^-1 /D_R> U_R^H;  GT0 = U_L/D_L> T'^-1 D_R< V_R;  G0T = -V_L D_L< T'^-1 /D_R> U_R^H;  G00 = 1 - V_L D_L< T'^-1 D_R< V_R;
-  det(1+B1B2) = det U_R conj(det U_L) prod D_R> D_L> det T'. det H_i = -tau/conj(tau). Projector: det = V_L D_L U_L^H U_R D_R V_R, V only as det phase.
-- cmp.py 794ff5db (base): only Hubbard and Plain Vanilla take the group route, all others = old mirror at w=1, stop at w>1.
-- Slots to extend: Local_copy/Local_force (MALA backup and forces, Wrapgr_mod), Forces_slice + Fermion_det (slot_forces_mod; Global_mod uses
-  Forces_reset instead of its own CGR/WRAPUL/phase copy), tau walk: group-level begin/slice/open/refresh/end replaces `resident`.
-  Device variants find (group, lane) by lanes(1)%logical_id. walker_sync slot disappears (no mirrors). HMC/MALA/global: lanes one after the other.
+## State (2026-12-25, done; report given)
+Commits: SP2-1/2 frame, SP2-3 one slot interface + engine behind every slot + old route deleted, SP2-4 acceptance only in
+`move_decision_mod`, phase only in `weight_phase_mod`, SP2-5 every update at every width + MPI/tempering, SP2-6 groups at the same
+time (`group_schedule_mod`), SP2-7 observables on the device, SP2-8 leftovers of the old route in Libraries deleted.
+Reused from the first spike: 3030506b, 82b6649c, 624ab74d, the idea of group_schedule_mod (f413785e).
+
+- The shell never knows a device: `group%ctx%G(n,n,nfl,nw)` is the mapped array; a device variant finds its `dev_group_t` by
+  `lanes(1)%logical_id`. A GPU build offers only device variants, a CPU build only host ones.
+- One LU of T' = D_R< V_R V_L D_L< + (1/D_R>) U_R^H U_L (1/D_L>) gives all four Green functions, phase and log|det|.
+- Observables: the calls of the Predefined_Obs helpers are recorded at set-up. A formula that reads G itself: G of the group is
+  copied to the host once per measured slice (reason in the coverage box).
+
+Results (scripts and outputs in `$WF/agent-work/spike2-m5-all-in/`), GPU=host only:
+- strict_s1 (no fast-math): 34 of 34 identical except the settings line `walker_sync` in `info` (slot deleted), so the tool says "differs".
+  With ALF's normal flags 32 of 34: the weight of sequential and global-tau MALA changes in the last digit (shared rule), no output file changes.
+- cmp.py: every model and width passes except hmc, hmc-ltau: `Det_vec` of the restart cache holds the total in entry 1, the CPU N parts; the sums agree.
+- 4x4 Mz U=8 beta=4 Ltau=1: over the own cap 1e-5 of cmp.py (3.4e-5), below the documented rule (7.9e-4). Against an accurate run
+  (Nwrap=5) the device is closer than the CPU in 12 of 14 files.
+- conc.py 68 of 68 identical, at_once >= 2.
+
+Open: no real card, no GPU=offload build, vendor backends (cuda, oneMKL not even compiled); groups at the same time refused there
+(`la_concurrent`). Collective moves (global, HMC, Langevin, global MALA) take the walkers of a group one after the other. One launch
+per vertex step, no vertex blocks. 26 files of testsuite use deleted modules. USE without ONLY in dev_measure, dev_obs_plan, dev_stack.
