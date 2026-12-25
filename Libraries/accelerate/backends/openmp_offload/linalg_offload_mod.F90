@@ -147,13 +147,14 @@ contains
     if (.not. (has_device() .or. host_run)) call of_fail(rname//': grouped call, but there is no offload device (issue #495)')
   end subroutine need_device
 
-  !> .true. if all operands are on the device, .false. if none is; stops on a mix
-  logical function on_device(rname, p)
+  !> .true. if all operands are on the device, .false. if none is; stops on a mix.
+  !> Not named on_device: nvfortran has an intrinsic of that name, which silently replaces the module function (always .false.)
+  logical function all_mapped(rname, p)
     character(len=*), intent(in) :: rname
     type(c_ptr), intent(in) :: p(:)
     integer :: i, np
     if (.not. has_device()) then
-      on_device = host_run
+      all_mapped = host_run
       return
     endif
     np = 0
@@ -162,8 +163,8 @@ contains
     enddo
     if (np > 0 .and. np < size(p)) &
          & call of_fail(rname//': some operands are mapped on the device, others are not (missing map)')
-    on_device = np > 0
-  end function on_device
+    all_mapped = np > 0
+  end function all_mapped
 
   !> last element used by count matrices of rows x cols
   integer(i8) pure function last(rows, cols, ld, stride, count)
@@ -410,7 +411,7 @@ contains
     integer(i8) :: la, lb, lc
     method = LA_BATCH_UNAVAILABLE
     if (count > 1) call need_device('matrix product')
-    if (.not. on_device('matrix product', [c_loc(a(1)), c_loc(b(1)), c_loc(c(1))])) return
+    if (.not. all_mapped('matrix product', [c_loc(a(1)), c_loc(b(1)), c_loc(c(1))])) return
     if (index('Nn', ta) > 0) then
       la = last(m, max(k,1), lda, sa, count)
     else
@@ -458,7 +459,7 @@ contains
     real(dp), target, intent(in) :: b(ldb,*)
     complex(dp), target, intent(inout) :: c(ldc,*)
     logical, intent(out) :: done
-    done = on_device('la_zgemm_cr', [c_loc(a(1,1)), c_loc(b(1,1)), c_loc(c(1,1))])
+    done = all_mapped('la_zgemm_cr', [c_loc(a(1,1)), c_loc(b(1,1)), c_loc(c(1,1))])
     if (.not. done) return
     done = span('la_zgemm_cr', 1, [c_loc(a(m,max(k,1))), c_loc(b(max(k,1),n)), c_loc(c(m,n))])
     call gemm_cr_core(m, n, k, a, lda, last(m, max(k,1), lda, 0_i8, 1), b, ldb, last(max(k,1), n, ldb, 0_i8, 1), &
@@ -639,7 +640,7 @@ contains
     complex(dp), target, intent(inout) :: b(*)
     logical, intent(out) :: done
     integer :: nt
-    done = on_device('triangular solve', [c_loc(a(1)), c_loc(b(1))])
+    done = all_mapped('triangular solve', [c_loc(a(1)), c_loc(b(1))])
     if (.not. done) return
     nt = n
     if (index('Ll', side) > 0) nt = m
@@ -958,7 +959,7 @@ contains
     complex(dp), target, intent(inout) :: a(*), tau(*)
     logical, intent(out) :: done
     integer(i8) :: la, lt
-    done = on_device('QR', [c_loc(a(1)), c_loc(tau(1))])
+    done = all_mapped('QR', [c_loc(a(1)), c_loc(tau(1))])
     if (.not. done) return
     la = last(m, n, lda, sa, count)
     lt = (count-1)*st + min(m, n)
@@ -1002,7 +1003,7 @@ contains
     logical, intent(out) :: done
     logical :: left
     integer(i8) :: la, lc
-    done = on_device('la_zunmqr', [c_loc(a(1)), c_loc(tau(1)), c_loc(c(1))])
+    done = all_mapped('la_zunmqr', [c_loc(a(1)), c_loc(tau(1)), c_loc(c(1))])
     if (.not. done) return
     if (index('NnCc', trans) == 0) call of_fail('la_zunmqr: op must be N or C')
     left = index('Ll', side) > 0
@@ -1035,7 +1036,7 @@ contains
     integer, intent(inout) :: info
     logical, intent(out) :: done
     integer(i8) :: la
-    done = on_device('la_zqrpp', [c_loc(a(1)), c_loc(tau(1)), c_loc(ipvt(1))])
+    done = all_mapped('la_zqrpp', [c_loc(a(1)), c_loc(tau(1)), c_loc(ipvt(1))])
     if (.not. done) return
     la = last(m, n, lda, 0_i8, 1)
     done = span('la_zqrpp', 1, [c_loc(a(la)), c_loc(tau(n)), c_loc(ipvt(n))])
@@ -1301,7 +1302,7 @@ contains
     logical, intent(out) :: done
     integer(i8) :: la
     integer :: np
-    done = on_device('LU', [c_loc(a(1)), c_loc(ipiv(1))])
+    done = all_mapped('LU', [c_loc(a(1)), c_loc(ipiv(1))])
     if (.not. done) return
     la = last(m, n, lda, sa, count)
     np = min(m, n)
@@ -1334,7 +1335,7 @@ contains
     integer, intent(inout) :: info(1)
     logical, intent(out) :: done
     integer(i8) :: la
-    done = on_device('la_zgetri', [c_loc(a(1)), c_loc(ipiv(1))])
+    done = all_mapped('la_zgetri', [c_loc(a(1)), c_loc(ipiv(1))])
     if (.not. done) return
     la = last(n, n, lda, 0_i8, 1)
     done = span('la_zgetri', 1, [c_loc(a(la)), c_loc(ipiv(n))])
@@ -1388,7 +1389,7 @@ contains
     integer(i8) :: la, lc
     method = LA_BATCH_UNAVAILABLE
     call need_device('inverse')
-    if (.not. on_device('inverse', [c_loc(a(1)), c_loc(ipiv(1)), c_loc(c(1))])) return
+    if (.not. all_mapped('inverse', [c_loc(a(1)), c_loc(ipiv(1)), c_loc(c(1))])) return
     la = last(n, n, lda, sa, count)
     lc = last(n, n, ldc, sc, count)
     if (.not. span('inverse', count, [c_loc(a(la)), c_loc(ipiv(n*count)), c_loc(c(lc))])) return
