@@ -47,7 +47,9 @@ SRCS += qmc_group_mod.F90
 # reserved for shell_trace_mod.F90
 #
 #
-# reserved for the offload tile modules
+ifneq ($(strip $(ALF_GPU)),)
+SRCS += gpu_tile_flush_mod.F90
+endif
 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.
@@ -146,7 +148,7 @@ $(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D)
 
 tidy: $(DEPSFILE)
 	rm -f $(OBJS) $(OHAM) $(MODS) hamiltonian*.mod hamiltonian*.smod $(DEPSFILE) .echo_compile_mods $(ALF_GPU_STAMP)
-	rm -f gpu_state_mod.o gpu_state_mod.mod gpu_execution_mod.o gpu_execution_mod.mod gpu_uprof_mod.o gpu_uprof_mod.mod gpu_wrap_mod.o gpu_wrap_mod.mod gpu_lowrank_mod.o gpu_lowrank_mod.mod gpu_vxblock_mod.o gpu_vxb_mod.mod gpu_update_mod.o gpu_update_mod.mod gpu_stab_mod.o gpu_stab_mod.mod gpu_stab_group_mod.o gpu_stab_group_mod.mod gpu_measure_mod.o gpu_measure_mod.mod gpu_tau_mod.o gpu_tau_mod.mod gpu_langevin_mod.o gpu_langevin_mod.mod householder_qr_device_mod.o householder_qr_device_mod.mod
+	rm -f gpu_state_mod.o gpu_state_mod.mod gpu_execution_mod.o gpu_execution_mod.mod gpu_uprof_mod.o gpu_uprof_mod.mod gpu_wrap_mod.o gpu_wrap_mod.mod gpu_lowrank_mod.o gpu_lowrank_mod.mod gpu_vxblock_mod.o gpu_vxb_mod.mod gpu_update_mod.o gpu_update_mod.mod gpu_stab_mod.o gpu_stab_mod.mod gpu_stab_group_mod.o gpu_stab_group_mod.mod gpu_measure_mod.o gpu_measure_mod.mod gpu_tau_mod.o gpu_tau_mod.mod gpu_langevin_mod.o gpu_langevin_mod.mod householder_qr_device_mod.o householder_qr_device_mod.mod gpu_tile_flush_mod.o gpu_tile_flush_mod.mod
 	rm -f git.h .parse_parameters Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90
 
 clean: tidy

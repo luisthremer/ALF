@@ -32,19 +32,20 @@
 Module tau_walk_mod
 
   !--------------------------------------------------------------------
-  !> @brief The time-displaced walks (Tau_p, Tau_m) that the sweep calls for a walker group, Ltau = 1.
-  !> @details Called by Sweep_down of qmc_sweep_mod.
+  !> @brief The time-displaced measurements that the sweep calls for a walker group, Ltau = 1.
+  !> @details Called by Sweep_down of qmc_sweep_mod. The walk itself, for both algorithms, is Tau_walk of tau_m_mod.
   !--------------------------------------------------------------------
 
   Use qmc_group_mod, only: walker_group_t
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use measure_schedule_mod, only: measure_walk_t, Measure_walk, LOCAL_TAU
-  Use Tau_m_mod, only: Tau_m
-  Use Tau_p_mod, only: Tau_p
+  Use Tau_m_mod, only: tau_pass_t, Tau_bind, Tau_run
+  Use time_displaced_mod, only: Tau_step_on_device
+  Use accelerate_mod, only: Measure_on_device
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_TAU_M, Walker_sync_group
   Use device_memory_mod, only: residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_TAUM, ST_TAUP, Device_group_tau
-  Use QMC_runtime_var, only: get_Nwrap
+  Use group_ctx_mod, only: Group_error
 
   Implicit none
   private
@@ -53,51 +54,62 @@ Module tau_walk_mod
 
   contains
 
-    !> @brief Projector, Ltau = 1: time-displaced measurement around Thtrot (Tau_p) of every walker of the group, after
-    !> the synchronisation point sync (SYNC_G_TAU_P_STAB: the host Tau_p reads udvr and GR, udvst came over at the
-    !> exchange; SYNC_G_TAU_P_END: it reads GR, udvr was reset on the host).
+    !> @brief Projector: the walk around Thtrot, with G on slice Stab_nt(nst), after the synchronisation point sync
+    !> (SYNC_G_TAU_P_STAB: the host walk reads udvr and GR, udvst came over at the exchange; SYNC_G_TAU_P_END: it reads
+    !> GR, udvr was reset on the host).
     Subroutine Tau_p_group(group, nst, sync)
       Type (walker_group_t), intent(inout) :: group
-      Type (qmc_walker_t), pointer :: walkers(:)
       Integer,             intent(in)    :: nst, sync
-      Integer :: iw
-      Logical :: on_dev
-      Type (measure_walk_t) :: walk
-      walkers => group%walkers
-      walk = Measure_walk(LOCAL_TAU)
-      Do iw = 1, size(walkers)
-         Call Slot_timer_start(ST_TAUP)
-         Call Walker_sync_g(walkers(iw), sync, on_dev)
-         Call tau_p (walkers(iw)%tau, walkers(iw)%Langevin_HMC, walkers(iw)%cgr, walkers(iw)%measure, [Walker_view(walkers(iw))],  walkers(iw)%udvl, walkers(iw)%udvr, walkers(iw)%udvst, walkers(iw)%GR, walkers(iw)%PHASE, walkers(iw)%NSTM, &
-              &       walkers(iw)%STAB_NT, NST,  walk%first, walk%last )
-         Call Slot_timer_stop(ST_TAUP)
-         Call Walker_assert_ready(walkers(iw))
-      Enddo
+      Call Walk_host(group%walkers, nst, sync, ST_TAUP)
     end Subroutine Tau_p_group
 
-    !> @brief Finite temperature, Ltau = 1: time-displaced measurements (Tau_m) of every walker of the group, after the
-    !> synchronisation point (the host variant of time_displaced reads GR and udvst, exported at the exchange).
+    !> @brief Finite temperature: the walk over all slices, with G on slice 0 (the host variant of time_displaced reads
+    !> GR and udvst, exported at the exchange).
     Subroutine Tau_m_group(group)
       Type (walker_group_t), intent(inout) :: group
-      Type (qmc_walker_t), pointer :: walkers(:)
-      Integer :: iw,first
-      Logical :: on_dev
-      Type (measure_walk_t) :: walk
-      walkers => group%walkers
+      Integer :: first
       If (residence%shape%with_local) then
-         Call Walker_sync_group(walkers,SYNC_G_TAU_M,first)
-         Call Device_group_tau(walkers,first)
+         Call Walker_sync_group(group%walkers,SYNC_G_TAU_M,first)
+         Call Device_group_tau(group%walkers,first)
          Return
       Endif
-      walk = Measure_walk(LOCAL_TAU)
-      Do iw = 1, size(walkers)
-         Call Slot_timer_start(ST_TAUM)
-         Call Walker_sync_g(walkers(iw), SYNC_G_TAU_M, on_dev)
-         Call TAU_M(walkers(iw)%tau, walkers(iw)%Langevin_HMC, walkers(iw)%device, walkers(iw)%measure, [Walker_view(walkers(iw))],  walkers(iw)%udvst, walkers(iw)%GR, walkers(iw)%PHASE, walkers(iw)%NSTM, get_Nwrap(), walkers(iw)%STAB_NT, &
-              &      walk%first, walk%last )
-         Call Slot_timer_stop(ST_TAUM)
-         Call Walker_assert_ready(walkers(iw))
-      Enddo
+      Call Walk_host(group%walkers, 0, SYNC_G_TAU_M, ST_TAUM)
     end Subroutine Tau_m_group
+
+    !> @brief The host walk of a group whose G is on slice Stab_nt(start).
+    !> @details The walkers advance together. A device variant of time_displaced or measure without a resident group keeps
+    !> one set of device work arrays for all walkers, so there they walk one after the other.
+    Subroutine Walk_host(walkers, start, sync, timer)
+      Type (qmc_walker_t), pointer, intent(in) :: walkers(:)
+      Integer, intent(in) :: start, sync, timer
+      Type (tau_pass_t), allocatable :: passes(:)
+      Type (qmc_walker_t), pointer :: walker
+      Type (measure_walk_t) :: walk
+      Integer :: iw, lo, hi, width
+      Logical :: on_dev
+
+      walk = Measure_walk(LOCAL_TAU)
+      width = size(walkers)
+      If (Tau_step_on_device() .or. Measure_on_device()) width = 1
+      Do lo = 1, size(walkers), width
+         hi = min(lo+width-1, size(walkers))
+         Call Slot_timer_start(timer)
+         Allocate (passes(lo:hi))
+         Do iw = lo, hi
+            walker => walkers(iw)
+            If (walker%NSTM /= walkers(lo)%NSTM) Call Group_error("Walkers of a group with different stabilisation slices")
+            If (any(walker%Stab_nt /= walkers(lo)%Stab_nt)) &
+                 & Call Group_error("Walkers of a group with different stabilisation slices")
+            Call Walker_sync_g(walker, sync, on_dev)
+            Call Tau_bind(passes(iw), walker)
+         Enddo
+         Call Tau_run(passes, walkers(lo)%Stab_nt, start, walk%first, walk%last)
+         Deallocate (passes)
+         Call Slot_timer_stop(timer)
+         Do iw = lo, hi
+            Call Walker_assert_ready(walkers(iw))
+         Enddo
+      Enddo
+    end Subroutine Walk_host
 
 end Module tau_walk_mod
