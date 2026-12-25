@@ -168,7 +168,7 @@ module device_memory_mod
   End type
   Type :: mapping_t
      Integer(int64) :: stamp=0
-     Logical :: pending=.false., host_valid=.false., proposal=.false.
+     Logical :: pending=.false., host_valid=.false.
   End type
   Type(mapping_t), allocatable :: mapped(:)
   Integer(int64) :: next_stamp=0
@@ -178,10 +178,6 @@ module device_memory_mod
   Integer(int64), allocatable, public :: philox_request_d(:,:), philox_words_d(:,:)
   Real(Kind=Kind(0.d0)), allocatable, public :: philox_draws_d(:,:)
   Public :: Sync_to_device_i64, Sync_to_host_i64
-  Public :: Dev_resident_proposal
-  Integer, allocatable, public :: local_fl_d(:)
-  Complex(Kind=Kind(0.d0)), allocatable, public :: local_xy_d(:,:,:,:), local_factor_d(:,:,:)
-  Complex(Kind=Kind(0.d0)), allocatable, public :: local_ratio_d(:,:), local_command_d(:,:)
   Public :: Dev_resident_factor, Dev_resident_origin, Dev_resident_active, Dev_map_tables, Dev_unmap_tables
   Complex(Kind=Kind(0.d0)), allocatable, public :: group_hop(:,:,:,:,:), hop_work(:,:,:)
   Public :: Dev_resident_member, Dev_initial_target
@@ -620,11 +616,6 @@ contains
           If (stat/=0) Call Resident_error('measurement allocation failed'//trim(diagnostic))
        Endif
     Endif
-    If (s%with_local) Then
-       Allocate(local_fl_d(s%nfe),local_xy_d(n,2,s%nfe,s%width),local_factor_d(2,s%nfe,s%width), &
-            & local_ratio_d(s%nfe,s%width),local_command_d(2,s%width),stat=stat)
-       If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
-    Endif
     If (s%with_tau) Then
        nf=s%width*s%nfl
        Allocate(GT0_d(n,n,nf),G0T_d(n,n,nf),GTT_d(n,n,nf),G00_d(n,n,nf), &
@@ -653,9 +644,6 @@ contains
     Endif
     If (s%dense) Then
        !$omp target enter data map(alloc:group_hop,hop_work)
-    Endif
-    If (s%with_local) Then
-       !$omp target enter data map(alloc:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
     Endif
     If (s%with_philox) Then
        !$omp target enter data map(alloc:philox_request_d,philox_words_d,philox_draws_d)
@@ -805,28 +793,13 @@ contains
 
   !> @brief Validate a complete locked range used by one numerical operation.
   !> @details Indices refer to the physical reservation and are one-based.
-  Subroutine Dev_resident_active(first,width,accepting)
+  Subroutine Dev_resident_active(first,width)
     Integer, intent(in) :: first,width
-    Logical, intent(in), optional :: accepting
-    Logical :: proposal
     If (.not.allocated(mapped)) Call Resident_error('no mapping')
     If (width/=residence%shape%width) Call Resident_error('incomplete group')
     If (first<1 .or. first>size(mapped)-width+1) Call Resident_error('crossed group')
     If (mod(first-1,width)/=0) Call Resident_error('crossed group')
     If (.not.all(mapped(first:first+(width-1))%pending)) Call Resident_error('inactive range')
-    proposal=.false.
-    If (present(accepting)) proposal=accepting
-    If (any(mapped(first:first+(width-1))%proposal.neqv.proposal)) Call Resident_error('unfinished proposal')
-  End Subroutine
-
-  !> @brief Reserve the current group scratch between a proposal and its decision.
-  !> @details Ending the group, starting another ratio or accepting twice would lose ownership.
-  Subroutine Dev_resident_proposal(first,width,opening)
-    Integer, intent(in) :: first,width
-    Logical, intent(in) :: opening
-    Call Dev_resident_active(first,width,.not.opening)
-    If (.not.residence%shape%with_local) Call Resident_error('local scheme')
-    mapped(first:first+(width-1))%proposal=opening
   End Subroutine
 
   !> @brief Verify a member against the physical order of a group operation.
@@ -868,8 +841,7 @@ contains
 
   !> @brief Resolve a slot argument to the locked physical G range.
   !> @details Reject a host staging copy, a wrong flavour or a neighbouring group.
-  Integer Function Dev_resident_origin(g,n,nfl,width,accepting) Result(first)
-    Logical, intent(in), optional :: accepting
+  Integer Function Dev_resident_origin(g,n,nfl,width) Result(first)
     Integer, intent(in) :: n,nfl,width
     Complex(Kind=Kind(0.d0)), target, intent(in) :: g(*)
     If (.not.allocated(mapped)) Call Resident_error('no mapping')
@@ -877,7 +849,7 @@ contains
     If (width/=residence%shape%width) Call Resident_error('incomplete group')
     Do first=1,size(mapped),width
        If (same_address(G_d(1,1,1+(first-1)*nfl))) Then
-          Call Dev_resident_active(first,width,accepting)
+          Call Dev_resident_active(first,width)
           Return
        Endif
     Enddo
@@ -898,7 +870,6 @@ contains
     If (size(r)/=residence%shape%width) Call Resident_error('incomplete group')
     Do k=1,size(r)
        Call validate(r(k))
-       If (mapped(r(k)%pos)%proposal) Call Resident_error('unfinished proposal')
        If (.not.mapped(r(k)%pos)%pending .or. r(k)%pos-r(1)%pos/=k-1) Call Resident_error('wrong completion')
     Enddo
     !$omp taskwait
@@ -1010,10 +981,6 @@ contains
     If (residence%shape%with_philox) Then
        !$omp target exit data map(delete:philox_request_d,philox_words_d,philox_draws_d)
        Deallocate(philox_request_d,philox_words_d,philox_draws_d)
-    Endif
-    If (residence%shape%with_local) Then
-       !$omp target exit data map(delete:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
-       Deallocate(local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
     Endif
     If (residence%shape%measure_steps>0) Then
        !$omp target exit data map(delete:ob_scalar_d,ob_weight_d,Gw)

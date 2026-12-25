@@ -31,3 +31,8 @@ Started 2026-12-25 16:48. Merge conflicts: `qmc_sweep_mod` (Prepare_group: tip's
 - Guess: G is fetched into the host side of the resident arrays (no new buffer); four matrices per tau slice, also G00, which rarely changes.
 - Guess: Langevin, HMC and global MALA still stop, because their measurements sit in another schedule.
 - Width 1 was already one call after the merge of the open pull requests; only the comment changed.
+
+## S15 (the per-vertex route of a resident group is gone)
+- Guess: a model that the blocks refuse (no S0_slice_local, more than 8 sites per operator) has no resident route any more; it stops with the reason of Block_plan.
+- Guess: the audit counts blocks and visits; the exact byte count of the three transfers per vertex goes without a replacement.
+- Known broken, not repaired (tests are out of scope): testsuite/walkers/resident_gate.py, 62-slot-local-update-device, 85-resident, 91-rng-bench and philox_cases_mod still name gpu_vertex_uniforms or the removed counters.

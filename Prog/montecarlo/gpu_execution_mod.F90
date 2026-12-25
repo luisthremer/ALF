@@ -53,8 +53,8 @@ Module gpu_execution_mod
   Use gpu_wrap_mod, only: gpu_group_hop_init, gpu_group_slices, gpu_group_products, gpu_group_gemms, gpu_individual_slices
   Use gpu_wrap_mod, only: gpu_group_visits, gpu_wrap_hook, gpu_vb
   Use gpu_vxb_mod, only: vertex_passes=>n_pass, vertex_blocks=>n_blk
-  Use gpu_update_mod, only: gpu_individual_ratios, gpu_local_group_plan, gpu_group_ratios, gpu_group_updates, gpu_group_wraps, gpu_upd_enabled
-  Use gpu_update_block_mod, only: Block_plan, Block_setup, Block_finalize, block_on, block_slices, block_visits, block_launches
+  Use gpu_update_mod, only: gpu_individual_ratios, gpu_local_group_plan, gpu_upd_enabled
+  Use gpu_update_block_mod, only: Block_plan, Block_setup, Block_finalize, block_slices, block_visits, block_launches
   Use householder_qr_device_mod, only: gpu_individual_steps
   Use gpu_stab_mod, only: gpu_precision_map_bytes
   Use gpu_stab_group_mod, only: gpu_stab_group_plan, gpu_stab_group_setup, gpu_stab_group_pack, gpu_stab_group_finalize, &
@@ -106,6 +106,7 @@ Contains
     If (Accel_get_log('gpu_hopd')) Call Resident_error('resident hopping excludes gpu_hopd')
     Call gpu_local_group_plan(s)
     Call Block_plan(s,walker%sigma,no_blocks)
+    If (len_trim(no_blocks)>0) Call Resident_error('no block update: '//trim(no_blocks))
     If (.not.Local_update_on_device().or..not.Local_update_takes_group()) Call Resident_error('no resident local update')
     Call gpu_stab_group_plan(s)
     Call gpu_measure_group_plan(walker%sigma,s)
@@ -121,23 +122,15 @@ Contains
     Call gpu_measure_group_setup()
     If (s%with_tau) Call gpu_tau_group_setup()
     If (.not.gpu_upd_enabled()) Call Resident_error('resident updates disabled')
-    If (block_on) Then
-       Call Coverage_add('Sequential_scheme','resident decisions and updates in blocks',COV_DEVICE)
-       Call Coverage_add('Sequential_scheme','proposals',COV_ASSISTED,'host action, proposed fields and draws, one upload per slice')
-       Call info_line('GPU path (gpu_state): ACTIVE (resident groups, device decisions)')
-    Else
-       Call Coverage_add('Sequential_scheme','resident ratio and rank-one update',COV_DEVICE)
-       Call Coverage_add('Sequential_scheme','accept decision',COV_ASSISTED, &
-            & 'host action, proposal and legacy draws, device determinants and accepted updates')
-       Call info_line('GPU path (gpu_state): ACTIVE (resident groups, host decisions)')
-       Call info_line('Resident groups update vertex by vertex: '//trim(no_blocks))
-    Endif
+    Call Coverage_add('Sequential_scheme','resident decisions and updates in blocks',COV_DEVICE)
+    Call Coverage_add('Sequential_scheme','proposals',COV_ASSISTED,'host action, proposed fields and draws, one upload per slice')
+    Call info_line('GPU path (gpu_state): ACTIVE (resident groups, device decisions)')
     Call info_line('Walker groups, wrap and local update: one slot call per group')
     Call info_line('Walker groups, equal-time measurement: one slot call per group')
   End Subroutine
 
   !> @brief Hand over one owner's initial state, including both stack endpoints.
-  !> @details Fields remain current on the host through the per-vertex decision.
+  !> @details Fields stay current on the host: Commit_slice books every decision of the device.
   !> A checkpoint needs fields and the stream, never the stale host matrices.
   Subroutine Execution_upload(walker)
     Type(qmc_walker_t), intent(inout) :: walker
@@ -220,7 +213,7 @@ Contains
     Enddo
     If (residence%shape%with_local) Then
        Call resident_counts(calls,proposals)
-       ratios=gpu_group_ratios+block_visits
+       ratios=block_visits
        If (residence%shape%with_tau_solver) Call gpu_tau_group_finalize()
        Call gpu_measure_finalize()
        Call gpu_stab_group_finalize()
@@ -248,7 +241,7 @@ Contains
     Type(group_stab_stats_t) :: b
     Type(group_measure_stats_t) :: m
     Type(group_tau_stats_t) :: t
-    Integer(int64) :: groups,intervals,bins,eq,passes,blocks,ratio,traffic,per_bin
+    Integer(int64) :: groups,intervals,bins,eq,passes,blocks,ratio,per_bin
     Integer :: n,lo,hi,method
     Character(512) :: line
     b=gpu_stab_group_stats()
@@ -275,13 +268,8 @@ Contains
       If (s%dense.and.method==LA_BATCH_GROUP.and.gpu_group_gemms/=gpu_group_products) &
            & Call Resident_error('unverified dense products')
       ratio=Resident_product([s%nop],gpu_group_visits)
-      If (block_on) Then
-         If (block_slices/=gpu_group_visits.or.block_visits/=ratio.or.proposals/=ratio*s%width) &
-              & Call Resident_error('incomplete block updates')
-         ratio=0
-      Endif
-      If (gpu_group_ratios/=ratio.or.gpu_group_updates/=ratio.or.(.not.block_on.and.proposals/=ratio*s%width).or. &
-           & gpu_group_wraps/=ratio*s%nfe) Call Resident_error('incomplete local updates')
+      If (block_slices/=gpu_group_visits.or.block_visits/=ratio.or.proposals/=ratio*s%width) &
+           & Call Resident_error('incomplete block updates')
       If (b%steps/=2*intervals.or.b%cgr/=b%steps*s%nfe.or.b%qr/=2*(b%cgr+blocks).or. &
            & (b%qr-b%apply_q)*s%width/=b%member_q.or. &
            & b%decompose/=b%cgr+blocks) Call Resident_error('incomplete stabilisation')
@@ -290,9 +278,6 @@ Contains
       If (passes>0.and.(t%method/=method.or.t%width/=s%width)) Call Resident_error('unverified tau batch')
       If (t%passes/=passes.or.t%slices/=n*passes.or.t%samples/=m%tau.or.t%cgr/=blocks.or. &
            & t%lu/=blocks.or.t%inverse/=blocks.or.t%trsm/=blocks) Call Resident_error('incomplete time-displaced work')
-      traffic=Sync_bytes(SYNC_RUN,'resident local factors')+Sync_bytes(SYNC_RUN,'resident local determinants')+ &
-           & Sync_bytes(SYNC_RUN,'resident local decisions')
-      If (traffic/=Resident_product([s%width,3*s%nfe+2,16],ratio)) Call Resident_error('unaccounted local traffic')
       If (Sync_skipped()/=0.or.Sync_bytes(SYNC_RUN,'resident fetch G')/=0.or.Sync_bytes(SYNC_RUN,'resident fetch stack')/=0) &
            & Call Resident_error('unexpected resident transfer')
       If (m%scalar_bytes/=Sync_bytes(SYNC_RUN,'resident scalar measurements').or. &
@@ -301,19 +286,17 @@ Contains
            & Call Resident_error('unaccounted measurement traffic')
       If (any(individual_counts()-before/=0)) Call Resident_error('individual calls during resident work')
     End Associate
-    calls=[gpu_group_slices,gpu_group_ratios+block_visits,b%steps,m%eq,t%passes,m%tau]
-    Write(line,'(a,14(a,i0))') 'GPU resident batches',' qr=',b%qr,' cgr=',b%cgr,' flushes=',m%flush,' tau_samples=',m%tau, &
-         & ' hops=',gpu_group_products,' dense_gemm=',gpu_group_gemms,' updates=',gpu_group_updates,' wraps=',gpu_group_wraps, &
+    calls=[gpu_group_slices,block_visits,b%steps,m%eq,t%passes,m%tau]
+    Write(line,'(a,12(a,i0))') 'GPU resident batches',' qr=',b%qr,' cgr=',b%cgr,' flushes=',m%flush,' tau_samples=',m%tau, &
+         & ' hops=',gpu_group_products,' dense_gemm=',gpu_group_gemms, &
          & ' apply_q=',b%apply_q,' stab_gemm=',b%gemm,' trsm=',b%trsm+t%trsm,' lu=',b%lu+t%lu,' inverse=',t%inverse,' tau_cgr=',t%cgr
     Call info_line(line)
     If (b%member_q>0) Then
        Write(line,'(a,i0)') 'GPU resident individual device calls unmqr=',b%member_q
        Call info_line(line)
     Endif
-    If (block_on) Then
-       Write(line,'(a,3(a,i0))') 'GPU resident blocks',' slices=',block_slices,' visits=',block_visits,' launches=',block_launches
-       Call info_line(line)
-    Endif
+    Write(line,'(a,3(a,i0))') 'GPU resident blocks',' slices=',block_slices,' visits=',block_visits,' launches=',block_launches
+    Call info_line(line)
     Write(line,'(a,6(a,i0))') 'GPU resident measurements',' scalar=',m%scalar,' local=',m%vec,' corr=',m%corr, &
          & ' tau_corr=',m%tcorr,' reconstruction=',m%recon,' tau_solver_bytes=',t%bytes
     Call info_line(line)

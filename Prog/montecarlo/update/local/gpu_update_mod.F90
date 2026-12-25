@@ -73,8 +73,7 @@ Module gpu_update_mod
   Use device_memory_mod, only: Dev_map_gstore, Dev_map_rank, Dev_unmap_gstore, Dev_unmap_rank, g_d, nsigma_d, scr_vec, v_exp, &
        &                       v_meta, v_type, v_nmax, rk_g, rk_w, rk_c, rk_t, rk_p, G_st_d, Sync_to_device, Sync_to_host, &
        &                       Sync_to_device_i
-  Use device_memory_mod, only: G_mirror_t, Dev_check_updates, Sync_skipped, residence, Dev_resident_origin, Dev_resident_proposal, &
-       & local_fl_d, local_xy_d, local_factor_d, local_ratio_d, local_command_d, V_P, phase_d
+  Use device_memory_mod, only: G_mirror_t, Dev_check_updates, Sync_skipped, residence, Dev_resident_origin
   Use resident_layout_mod, only: resident_shape_t, Resident_error
   Use gpu_lowrank_mod, only: gpu_lr_pending
   Use gpu_state_mod, only: gpu_active, gpu_is_g_d, info_line, upd_cnt, v_nd
@@ -100,10 +99,9 @@ Module gpu_update_mod
   Private
   Public :: gpu_g_wrap, gpu_upd_enabled, gpu_upd_coverage, gpu_g_host, gpu_g_host_wrote, gpu_upd_finalize, Gpu_local_declare_settings
 
-  Public :: gpu_local_group_plan, gpu_group_uniforms, gpu_vertex_uniforms
+  Public :: gpu_local_group_plan, gpu_group_uniforms
   Integer(int64), public, protected :: gpu_group_uniform_count=0
   Integer(int64), public, protected :: gpu_individual_ratios=0
-  Integer(int64), public, protected :: gpu_group_ratios=0, gpu_group_updates=0, gpu_group_wraps=0
 
   Logical, Save :: checked = .false., enabled = .false.
   Logical, Save :: fault_upd = .false., fault_nsig = .false.     ! negative controls ALF_GPU_FAULT=upd|nsig (debug runs only)
@@ -504,9 +502,7 @@ Contains
     host_scheme_is_std = host_std
   end function host_scheme_is_std
 
-  !> @brief Check the standard per-vertex device variant before mapping.
-  !> @details No slice is prefetched. S0 and the legacy T0 draw stay at their
-  !> original positions in Update_slice, after all preceding updates.
+  !> @brief Check the moves and the operators of a resident group before mapping. Block_plan checks what the blocks need.
   Subroutine gpu_local_group_plan(s)
     Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Propose_S0, get_Sequential_MALA, get_Global_moves, &
          & get_Global_tau_moves, get_Global_MALA_moves, get_Global_tau_MALA_moves, get_N_Global_tau, get_N_Global_tau_MALA
@@ -530,29 +526,19 @@ Contains
        Enddo
     Enddo
     s%with_local=.true.
-    gpu_group_ratios=0
-    gpu_group_updates=0
-    gpu_group_wraps=0
     gpu_group_uniform_count=0
   End Subroutine
 
-  Integer Function local_origin(lanes,G,n,nfl,nw,op,nt,explicit_g,accepting) Result(first)
+  Integer Function local_origin(lanes,G,n,nfl,nw,nt) Result(first)
     Use field_state_mod, only: field_view_t, Fields_views_valid
     Type(field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n,nfl,nw,nt
-    Integer, intent(in), optional :: op
     Complex(Kind=Kind(0.d0)), intent(in) :: G(n,n,nfl,nw)
-    Logical, intent(in) :: explicit_g
-    Logical, intent(in), optional :: accepting
     Integer :: w,id
-    If (.not.residence%shape%with_local.or.explicit_g) Call Resident_error('local scheme')
-    first=Dev_resident_origin(G,n,nfl,nw,accepting)
+    If (.not.residence%shape%with_local) Call Resident_error('local scheme')
+    first=Dev_resident_origin(G,n,nfl,nw)
     If (.not.Fields_views_valid(lanes,nw,.true.)) Call Resident_error('wrong local owner')
-    ! Flush and pass validate the owner and slice even without a vertex.
     If (nt<1.or.nt>residence%shape%ltrot) Call Resident_error('local operator range')
-    If (present(op)) Then
-       If (op<1.or.op>residence%shape%nop) Call Resident_error('local operator range')
-    Endif
     Do w=1,nw
        id=residence%shape%first_id+((first-1)+(w-1))
        If (lanes(w)%logical_id/=id.or.lanes(w)%parameter_group/=residence%shape%parameter_group.or. &
@@ -565,138 +551,10 @@ Contains
     Enddo
   End Function
 
-  ! Only diagonal, discrete, rank-one operators reach this point. A full
-  ! determinant is returned for each computed flavour and owner. No element
-  ! of G is read on the host. The next vertex may depend on this decision.
-  Subroutine group_ratio(lanes,nfl,nw,first,op,nt,hs_new,prev,ratio)
-    Use field_state_mod, only: field_view_t
-    Type(field_view_t), intent(in) :: lanes(:)
-    Integer, intent(in) :: nfl,nw,first,op,nt
-    Complex(Kind=Kind(0.d0)), intent(in) :: hs_new(nw),prev(nw)
-    Complex(Kind=Kind(0.d0)), intent(out) :: ratio(nw)
-    Complex(Kind=Kind(0.d0)) :: z1,fl(nfl),total,ex
-    Integer :: w,fe,nf,nfe,k,p,plane
-    Call Dev_resident_proposal(first,nw,.true.)
-    nfe=N_FL_eff
-    Do w=1,nw
-       If (lanes(w)%updates%valid) Call Resident_error('unfinished proposal')
-       Do fe=1,nfe
-          nf=Calc_Fl_map(fe)
-          z1=Op_V(op,nf)%g*(Field_Phi(V_type(op),hs_new(w))-lanes(w)%sigma%Phi(op,nt))
-          local_factor_d(1,fe,w)=exp(z1*Op_V(op,nf)%E(1))
-          local_factor_d(2,fe,w)=exp(z1*Op_V(op,nf)%alpha)
-       Enddo
-    Enddo
-    Call Sync_to_device('resident local factors',size(local_factor_d),local_factor_d)
-    If (Sync_skipped()/=0) Call Resident_error('missing transfer')
-    !$omp target teams distribute parallel do private(w,fe,nf,p,plane,ex) OMP_TARGET_TL
-    Do k=0,nfe*nw-1
-       w=1+k/nfe
-       fe=1+mod(k,nfe)
-       nf=local_fl_d(fe)
-       p=V_P(1+V_meta(2,op,nf))
-       plane=nf+((first-1)+(w-1))*nfl
-       ex=local_factor_d(1,fe,w)
-       local_ratio_d(fe,w)=(ex-(ex-1.d0)*G_d(p,p,plane))*local_factor_d(2,fe,w)
-    Enddo
-    Call Sync_to_host('resident local determinants',size(local_ratio_d),local_ratio_d)
-    If (Sync_skipped()/=0) Call Resident_error('missing transfer')
-    Do w=1,nw
-       Do fe=1,nfe
-          fl(Calc_Fl_map(fe))=local_ratio_d(fe,w)
-       Enddo
-       If (reconstruction_needed) Call ham%weight_reconstruction(lanes(w)%sigma,fl)
-       total=product(fl)
-       total=(total**dble(N_SUN))*Field_Gama(V_type(op),hs_new(w))/lanes(w)%sigma%Gama(op,nt)
-       ratio(w)=total*prev(w)
-       Associate(work=>lanes(w)%updates)
-          work%vertex=op
-          work%slice=nt
-          work%proposed=hs_new(w)
-          work%valid=.true.
-          work%decision_phase=phase_d(nfl+1,first+(w-1))
-          work%gpu_counts%site_proposals=work%gpu_counts%site_proposals+1
-       End Associate
-    Enddo
-    gpu_group_ratios=gpu_group_ratios+1
-  End Subroutine
-
-  ! The field command is zero on rejection. Types 1 and 2 have no zero
-  ! spin. Read every accepted row and column before updating any G element.
-  ! The two synchronous regions also order this vertex before its successor.
-  Subroutine group_accept(lanes,n,nfl,nw,first,op,nt,hs_new,acc)
-    Use field_state_mod, only: field_view_t
-    Type(field_view_t), intent(in) :: lanes(:)
-    Integer, intent(in) :: n,nfl,nw,first,op,nt
-    Complex(Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
-    Logical, intent(in) :: acc(nw)
-    Complex(Kind=Kind(0.d0)) :: delta,temp
-    Integer :: lt,nfe,w,k,fe,nf,i,j,p,plane,owner,b
-    Logical :: skip_field,perturb
-    nfe=N_FL_eff
-    lt=residence%shape%ltrot
-    skip_field=fault_nsig
-    perturb=fault_upd
-    Do w=1,nw
-       Associate(work=>lanes(w)%updates)
-          If (.not.work%valid.or.work%vertex/=op.or.work%slice/=nt.or.work%proposed/=hs_new(w)) &
-               & Call Resident_error('mismatched proposal')
-          If (.not.lanes(w)%rng%idle()) Call Resident_error('pending decision')
-          local_command_d(1,w)=merge(hs_new(w),cmplx(0.d0,0.d0,kind(0.d0)),acc(w))
-          local_command_d(2,w)=work%decision_phase
-       End Associate
-    Enddo
-    Call Sync_to_device('resident local decisions',size(local_command_d),local_command_d)
-    If (Sync_skipped()/=0) Call Resident_error('missing transfer')
-    !$omp target teams distribute parallel do private(w,fe,nf,p,i,b,owner,plane,delta) OMP_TARGET_TL
-    Do k=0,n*nfe*nw-1
-       b=k/n
-       i=1+mod(k,n)
-       w=1+b/nfe
-       fe=1+mod(b,nfe)
-       If (real(local_command_d(1,w),kind(0.d0))==0.d0) cycle
-       nf=local_fl_d(fe)
-       p=V_P(1+V_meta(2,op,nf))
-       owner=first+(w-1)
-       plane=nf+(owner-1)*nfl
-       local_xy_d(i,1,fe,w)=G_d(i,p,plane)
-       local_xy_d(i,2,fe,w)=-G_d(p,i,plane)
-       If (i==p) Then
-          local_xy_d(i,2,fe,w)=1.d0-G_d(p,p,plane)
-          delta=local_factor_d(1,fe,w)-1.d0
-          local_ratio_d(fe,w)=-delta/(1.d0+(1.d0-G_d(p,p,plane))*delta)
-          If (perturb) local_ratio_d(fe,w)=local_ratio_d(fe,w)*(1.d0+1.d-6)
-          If (fe==1) Then
-             If (.not.skip_field) nsigma_d(op,nt+(owner-1)*lt)=local_command_d(1,w)
-             phase_d(nfl+1,owner)=local_command_d(2,w)
-          Endif
-       Endif
-    Enddo
-    !$omp target teams distribute parallel do collapse(2) private(w,fe,j,b,plane,temp) OMP_TARGET_TL
-    Do k=0,n*nfe*nw-1
-       Do i=1,n
-          b=k/n
-          j=1+mod(k,n)
-          w=1+b/nfe
-          fe=1+mod(b,nfe)
-          If (real(local_command_d(1,w),kind(0.d0))==0.d0) cycle
-          plane=local_fl_d(fe)+((first-1)+(w-1))*nfl
-          temp=local_ratio_d(fe,w)*local_xy_d(j,2,fe,w)
-          G_d(i,j,plane)=G_d(i,j,plane)+local_xy_d(i,1,fe,w)*temp
-       Enddo
-    Enddo
-    Call Dev_resident_proposal(first,nw,.false.)
-    Do w=1,nw
-       lanes(w)%updates%valid=.false.
-       If (.not.acc(w)) cycle
-       Associate(work=>lanes(w)%updates)
-          work%gpu_counts%site_accepted=work%gpu_counts%site_accepted+1
-          lanes(w)%sigma%f(op,nt)=hs_new(w)
-          phase_d(nfl+1,first+(w-1))=work%decision_phase
-       End Associate
-    Enddo
-    gpu_group_updates=gpu_group_updates+1
-  End Subroutine
+  !> The walkers of a resident group are updated in blocks only (Gpu_local_block).
+  Subroutine no_single_visit()
+    Call Resident_error('a resident group has no operation on a single vertex')
+  End Subroutine no_single_visit
 
   Subroutine check_owner(lanes, nw)
     Use field_state_mod, only: field_view_t
@@ -706,21 +564,6 @@ Contains
     if (.not.associated(lanes(1)%updates)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     call Dev_check_updates(lanes(1)%updates, lanes(1)%logical_id)
   End Subroutine check_owner
-
-  !> @brief Reserve the uniforms for one plain discrete proposal per owner.
-  !> @details The grouped plan excludes conditional gates. Each owner draws
-  !> T0 and the decision, plus a proposal choice for four-valued fields.
-  Subroutine gpu_vertex_uniforms(lanes,first,vertex_type)
-    Use field_state_mod, only: field_view_t
-    Type(field_view_t), intent(in) :: lanes(:)
-    Integer, intent(in) :: first,vertex_type
-    Integer :: demand(size(lanes))
-    Logical :: ok
-    If (vertex_type/=1.and.vertex_type/=2) Call Resident_error('invalid Philox vertex type')
-    demand=merge(2,3,vertex_type==1)
-    Call gpu_group_uniforms(lanes,first,demand,ok)
-    If (.not.ok) Call Resident_error('invalid or exhausted Philox group')
-  End Subroutine gpu_vertex_uniforms
 
   !> @brief Generate the requested uniforms together for a complete resident group.
   !> @details Validate every range before issuing work. The synchronous target
@@ -801,26 +644,7 @@ Contains
     Logical, intent(in) :: explicit_g
     Integer :: nf, nf_eff
     Logical :: fast_lr, bm
-    Integer :: first
-    If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,n_op,nt,explicit_g)
-       If (abs(dir)/=1.or.(wkind/=1.and.wkind/=2)) Call Resident_error('local operator direction')
-       ! Only the first wrap precedes a proposal. The grouped plan
-       ! permits types 1 and 2, plain proposals and unconditional T0.
-       ! Type 1 needs only T0 and the decision. Type 2 first chooses
-       ! a new field. Rejections and forced replay retire the same ticket.
-       If (wkind==merge(1,2,dir>0).and.residence%shape%with_philox) Then
-          Call gpu_vertex_uniforms(lanes,first,V_type(n_op))
-       Endif
-       If (wkind==2) return
-       Do nf_eff=1,N_FL_eff
-          nf=Calc_Fl_map(nf_eff)
-          Call k_site_wrap(G_d(1,1,nf+(first-1)*nfl),n,n,n_op,nt+(first-1)*residence%shape%ltrot,dir, &
-               & Op_V(n_op,nf)%P(1),V_meta(3,n_op,nf),V_type(n_op),nw,nfl,residence%shape%ltrot)
-          gpu_group_wraps=gpu_group_wraps+1
-       Enddo
-       Return
-    Endif
+    If (residence%shape%owners>0) Call no_single_visit()
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
           call Upgrade_wrap_host(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
@@ -911,12 +735,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Ratiotot, Z1
     Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, g_loc, Mat11, s1, s2, Mat(V_NMAX,V_NMAX)
     Integer :: nf, nf_eff, op_dim_nf, p1, m, k, t_new
-    Integer :: first
-    If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,n_op,nt,explicit_g)
-       Call group_ratio(lanes,nfl,nw,first,n_op,nt,hs_new,prev,ratio)
-       Return
-    Endif
+    If (residence%shape%owners>0) Call no_single_visit()
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
@@ -1042,12 +861,7 @@ Contains
     Complex (Kind=Kind(0.d0)) :: vii, xv, Zg
     Complex (Kind=Kind(0.d0)) :: Xm(V_NMAX,V_NMAX), Tm(V_NMAX,V_NMAX)
     Integer :: nf, nf_eff, op_dim_nf, p1, r2
-    Integer :: first
-    If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,n_op,nt,explicit_g,accepting=.true.)
-       Call group_accept(lanes,n,nfl,nw,first,n_op,nt,hs_new,acc)
-       Return
-    Endif
+    If (residence%shape%owners>0) Call no_single_visit()
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     if (.not. gpu_is_g_d(G)) then
        if (host_scheme_is_std()) then
@@ -1150,7 +964,7 @@ Contains
     Integer :: i
     Integer :: first
     If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,nt=1,explicit_g=.false.)
+       first=local_origin(lanes,G,n,nfl,nw,1)
        If (.not.gpu_upd_enabled()) Call Resident_error('local scheme disabled')
        If (all(point/=[LOCAL_SLICE_ENTER,LOCAL_SLICE_BEGIN,LOCAL_SLICE_END,LOCAL_SWEEP_END])) &
             & Call Resident_error('local scheme flush')
@@ -1223,7 +1037,7 @@ Contains
     Logical, intent(out) :: done
     Integer :: first,w
     If (residence%shape%owners>0) Then
-       first=local_origin(lanes,G,n,nfl,nw,nt=nt,explicit_g=.false.)
+       first=local_origin(lanes,G,n,nfl,nw,nt)
        If (propose_s0.or.n1/=1.or.n2/=residence%shape%nop.or.abs(dir)/=1) Call Resident_error('local action')
        Do w=1,nw
           If (lanes(w)%rng%uses_philox().neqv.residence%shape%with_philox) Call Resident_error('wrong generator mapping')
@@ -1261,7 +1075,7 @@ Contains
     Real (Kind=Kind(0.d0)), intent(out) :: weight(nw,nv)
     Logical, intent(out) :: accept(nw,nv)
     Integer :: first, w
-    first = local_origin(lanes, G, n, nfl, nw, nt=nt, explicit_g=.false.)
+    first = local_origin(lanes, G, n, nfl, nw, nt)
     If (abs(dir) /= 1) Call Resident_error('local operator direction')
     Call Block_slice(lanes, G, n, nfl, nw, first, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
          & ratio, weight, phase_after, accept)

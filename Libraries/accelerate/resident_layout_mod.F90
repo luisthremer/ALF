@@ -155,12 +155,6 @@ Contains
        Call array_bytes(p%work_bytes,[8,s%width],8,2)
        Call array_bytes(p%work_bytes,[4,s%width],8,1)
     Endif
-    If (s%with_local) Then
-       Call array_bytes(p%work_bytes,[s%nfe],4,1)
-       Call array_bytes(p%work_bytes,[s%n,2,s%nfe,s%width],16,1)
-       Call array_bytes(p%work_bytes,[s%nfe,s%width],16,3)
-       Call array_bytes(p%work_bytes,[2,s%width],16,1)
-    Endif
     If (s%with_tau) Then
        Call array_bytes(p%obs_bytes,[s%sites,s%times,s%bands,s%bands,nt],16,1)
        Call array_bytes(p%obs_bytes,[s%bands,nt],16,1)

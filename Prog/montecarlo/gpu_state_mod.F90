@@ -147,7 +147,7 @@ Module gpu_state_mod
   Use UDV_State_mod, only: UDV_State, UDV_LAYOUT
   Use comm_mod, only: is_root, comm_world_rank, comm_world_size, mpi_enabled
   Use io_adapter_mod, only: hdf5_enabled
-  Use device_memory_mod, only: Sync_skipped, local_fl_d, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
+  Use device_memory_mod, only: Sync_skipped, hop_start, hop_meta, hop_P, hop_Rval, hop_Cval, V_meta, V_type, V_P, V_exp, V_U, V_M, V_g, &
        &                       V_E, V_phi4, nsigma_d, nsigma_t, hop_gptr, hop_aux, vr_ptr, vr_ent, hop_At, hop_Ac, G_d, &
        &                       udv_U, udv_V, udv_D, udv_L, udw_U, udw_V, udw_D, udw_L, GT0_d, G0T_d, GTT_d, scr_c, scr_vec, &
        &                       scr_work, scr_r, scr_ipiv, V_NMAX, Sync_to_device, Sync_to_host, &
@@ -680,10 +680,6 @@ Contains
        Call Dev_resident_map(s)
     Endif
     Call Dev_map_tables()
-    If (s%with_local) Then
-       local_fl_d=Calc_Fl_map(1:s%nfe)
-       Call Sync_to_device_i('resident local flavours',s%nfe,local_fl_d)
-    Endif
     If (Sync_skipped()/=0) Call Resident_error('missing transfer')
     If (s%backend_bytes>0) Call la_batch_reserve(s%width,s%n,s%with_tau)
     gpu_active=.true.
