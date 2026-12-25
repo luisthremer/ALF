@@ -40,13 +40,14 @@ Module qmc_walker_mod
   !> left/right UDV propagations and the storage of UDV states at the
   !> stabilisation time slices.
   !>
-  !> Walker_alloc owns host scratch. The sweep prepares the group leader's
-  !> buffer before the slice loop. The device path owns the mapping and
+  !> Walker_alloc owns host scratch. The device path owns the mapping and
   !> passes its per-walker validity through walker%device.
   !>
   !> @details
-  !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. Test(Ndim,Ndim)
-  !>   holds a single flavour for precision checks.
+  !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. It points into
+  !>   the array of the walker's group (Group_make of qmc_group_mod), or, for
+  !>   a walker without a group, to an array of its own from Walker_alloc
+  !>   (owns_GR). Test(Ndim,Ndim) holds a single flavour for precision checks.
   !> - Phase, Phase_array(N_FL): total phase and phase per flavour.
   !> - udvl(N_FL_eff), udvr(N_FL_eff): current left and right propagations.
   !> - Storage: udvst(NSTM, N_FL_eff) holds the UDV states at the time slices
@@ -58,7 +59,7 @@ Module qmc_walker_mod
   !>
   !> Each walker owns sigma from initialisation through checkpoint, including
   !> any restart cache. Draws use explicit handles with no stream switching. Group
-  !> calls pass the walkers' fields directly (ADR 0012). A lane is transient.
+  !> calls pass the walkers' fields directly (ADR 0012).
   !--------------------------------------------------------------------
 
   Use iso_fortran_env, only: error_unit
@@ -79,27 +80,16 @@ Module qmc_walker_mod
   Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
-  Use device_memory_mod, only: Device_workspace, residence
+  Use device_memory_mod, only: Device_workspace
+  Use group_ctx_mod, only: Group_error
 
   Implicit none
   private
 
-  ! The first member owns the group's reusable buffer. Other members need no
-  ! allocation. Field and stream pointers are valid only until the scatter.
-  Type, public :: Group_workspace
-     Complex (Kind=Kind(0.d0)), allocatable :: green(:,:,:,:), phase(:)
-     Type(field_view_t), allocatable :: views(:)
-     ! active reserves this leader's buffers. member protects every walker
-     ! until its views are nullified, including members without buffers.
-     Logical, private :: active = .false., member = .false.
-   contains
-     procedure :: prepare => Group_prepare
-     procedure :: dealloc => Group_dealloc
-  End Type Group_workspace
-
   Type, public :: qmc_walker_t
      ! Green function and work arrays of the same shape
-     Complex (Kind=Kind(0.d0)), Dimension(:,:,:), Allocatable :: GR
+     Complex (Kind=Kind(0.d0)), pointer, contiguous           :: GR(:,:,:) => null()
+     Logical :: owns_GR = .false.  ! GR was allocated by Walker_alloc, not by a group
      Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: Test
      ! Phase: total and per flavour
      Complex (Kind=Kind(0.d0))                                :: Phase
@@ -122,12 +112,11 @@ Module qmc_walker_mod
      Type(Measure_workspace) :: measure
      Type(Device_workspace) :: device
      Type(CGR_workspace) :: cgr
-     Type(Group_workspace) :: batch
+     Logical :: in_slot = .false.  ! reserved by a slot call of its group
   end Type qmc_walker_t
 
-  public :: Walker_gather, Walker_scatter
   public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
-       &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_assert_ready
+       &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_bind_view, Walker_assert_ready, Walker_check_completion
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
        &    Walker_group_last
 
@@ -168,13 +157,18 @@ Module qmc_walker_mod
     !> Allocates the walker arrays for the model in Hamiltonian_main and
     !> sets the UDV states to the identity (or to the trial wave functions
     !> in the projector code). Walker_layout must have been called.
+    !> A walker without a group gets a Green function of its own.
     !--------------------------------------------------------------------
     Subroutine Walker_alloc(walker)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf, nf_eff, n
 
       allocate(walker%Phase_array(N_FL))
-      Allocate ( walker%Test(Ndim,Ndim), walker%GR(NDIM,NDIM,N_FL)  )
+      Allocate ( walker%Test(Ndim,Ndim) )
+      If (.not. associated(walker%GR)) then
+         Allocate ( walker%GR(Ndim,Ndim,N_FL) )
+         walker%owns_GR = .true.
+      Endif
       Call walker%cgr%alloc(Ndim)
       Call walker%measure%alloc(Ndim,N_FL,Symm,get_Ltau()==1)
       ALLOCATE(walker%udvl(N_FL_eff), walker%udvr(N_FL_eff), walker%udvst(walker%NSTM, N_FL_eff))
@@ -204,14 +198,14 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Releases everything Walker_layout and Walker_alloc allocated.
+    !> Releases everything Walker_layout and Walker_alloc allocated. The array of a group stays.
     !--------------------------------------------------------------------
     Subroutine Walker_dealloc(walker)
       Type (qmc_walker_t), intent(inout) :: walker
       Integer :: nf_eff, n
 
       Call Lowrank_assert_flushed("Walker_dealloc", walker%updates%pending)
-      Call walker%batch%dealloc()
+      If (walker%in_slot) Call Group_error("Group workspace in use")
       Call walker%device%dealloc()
       Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
@@ -224,7 +218,10 @@ Module qmc_walker_mod
          ENDDO
       ENDDO
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
-      DEALLOCATE(walker%GR, walker%TEST, walker%Stab_nt)
+      If (walker%owns_GR) Deallocate(walker%GR)
+      Nullify(walker%GR)
+      walker%owns_GR = .false.
+      DEALLOCATE(walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
       Call Clear_updates(walker%updates)
     end Subroutine Walker_dealloc
@@ -244,11 +241,11 @@ Module qmc_walker_mod
       Type(qmc_walker_t), pointer, intent(in) :: walker
       Type(field_view_t) :: view
       Call Walker_assert_ready(walker)
-      view = Bind_view(walker)
+      view = Walker_bind_view(walker)
     End Function Walker_view
 
-    ! The scalar caller or the entire group has been checked before binding.
-    Function Bind_view(walker) result(view)
+    !> @brief Walker_view without the check: Group_make binds a group once, Group_begin checks it before each slot call.
+    Function Walker_bind_view(walker) result(view)
       Type(qmc_walker_t), pointer, intent(in) :: walker
       Type(field_view_t) :: view
       view%sigma => walker%sigma
@@ -257,19 +254,19 @@ Module qmc_walker_mod
       view%updates => walker%updates
       view%logical_id = walker%logical_id
       view%parameter_group = walker%parameter_group
-    End Function Bind_view
+    End Function Walker_bind_view
 
     !> @brief Check owner identity and completion at a synchronous walker boundary.
-    !> @details Refuse a live group view, prepared draw, unconsumed ratio,
+    !> @details Refuse a walker reserved by a slot call of its group, a prepared draw, unconsumed ratio,
     !> rollback snapshot or pending low-rank update. This never changes state.
     Subroutine Walker_assert_ready(walker)
       Type(qmc_walker_t), intent(in) :: walker
-      If (walker%batch%member) Call Group_error("Group workspace in use")
-      Call Check_completion(walker)
+      If (walker%in_slot) Call Group_error("Group workspace in use")
+      Call Walker_check_completion(walker)
     end Subroutine Walker_assert_ready
 
-    ! Scatter also verifies completion while the group is still reserved.
-    Subroutine Check_completion(walker)
+    !> @brief The checks of Walker_assert_ready for a walker whose group is still reserved (Group_end).
+    Subroutine Walker_check_completion(walker)
       Type(qmc_walker_t), intent(in) :: walker
 
       If (.not.walker%rng%owns(walker%parameter_group,walker%logical_id)) Call Group_error("Wrong stream owner")
@@ -281,7 +278,7 @@ Module qmc_walker_mod
          If (work%saved .or. work%gsave_on) Call Group_error("Pending rollback")
          Call Lowrank_assert_flushed("Walker_assert_ready", work%pending)
       End associate
-    end Subroutine Check_completion
+    end Subroutine Walker_check_completion
 
     !--------------------------------------------------------------------
     !> @brief
@@ -446,107 +443,5 @@ Module qmc_walker_mod
       Integer, intent(in) :: ig
       Walker_group_last = ig * Walker_group_size()
     end function Walker_group_last
-
-    !> @brief Allocate one group buffer before entering the slice loop.
-    Subroutine Group_prepare(this, n, nfl, nw)
-      Use iso_fortran_env, only: int64
-      Class(Group_workspace), intent(inout) :: this
-      Integer, intent(in) :: n, nfl, nw
-      Integer :: status
-      Character(len=256) :: message
-
-      If (this%member) Call Group_error("Group workspace in use")
-      If (min(n,nfl,nw)<1) Call Group_error("Invalid group shape")
-      If (int(n,int64)>huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
-      If (allocated(this%views)) then
-         If (allocated(this%green)) then
-            If (.not.residence%shape%with_local.and.all(shape(this%green)==[n,n,nfl,nw])) return
-         Else
-            If (residence%shape%with_local.and.size(this%views)==nw) return
-         Endif
-         Call this%dealloc()
-      Endif
-      If (residence%shape%with_local) then
-         Allocate(this%phase(nw), this%views(nw), stat=status, errmsg=message)
-      Else
-         Allocate(this%green(n,n,nfl,nw), this%phase(nw), this%views(nw), stat=status, errmsg=message)
-      Endif
-      If (status/=0) Call Group_error(message)
-    end Subroutine Group_prepare
-
-    !> @brief Release the group's storage only after the slot has returned.
-    Subroutine Group_dealloc(this)
-      Class(Group_workspace), intent(inout) :: this
-      If (this%member) Call Group_error("Group workspace in use")
-      If (allocated(this%green)) Deallocate(this%green)
-      If (allocated(this%views)) Deallocate(this%phase, this%views)
-    end Subroutine Group_dealloc
-
-    Subroutine Group_error(message)
-      Character(len=*), intent(in) :: message
-      Write(error_unit,'(A)') trim(message)
-      Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    end Subroutine Group_error
-
-    !> @brief Gather G and the phases and bind views for one synchronous slot.
-    !> @details Keep the same TARGET live through Walker_scatter. A pointer
-    !> dummy requires association with the actual walkers, even in a reversed
-    !> section. INTENT(IN) protects the association, not the walker state.
-    Subroutine Walker_gather(group)
-      Type(qmc_walker_t), pointer, intent(in) :: group(:)
-      Integer :: iw
-      If (size(group)==0) Call Group_error("Empty group")
-      Do iw=1,size(group)
-         Call Walker_assert_ready(group(iw))
-      Enddo
-      Associate (work => group(1)%batch)
-         If (.not.allocated(work%views)) Call Group_error("Missing group workspace")
-         If (size(work%views)/=size(group)) Call Group_error("Wrong group shape")
-         If (allocated(work%green).eqv.residence%shape%with_local) Call Group_error("Wrong group storage")
-         If (allocated(work%green)) then
-            If (any(shape(work%green)/=[Ndim,Ndim,N_FL,size(group)])) Call Group_error("Wrong group shape")
-         Endif
-         work%active = .true.
-         Do iw=1,size(group)
-            group(iw)%batch%member=.true.
-            If (allocated(work%green)) work%green(:,:,:,iw) = group(iw)%GR
-            work%phase(iw) = group(iw)%Phase
-            group(1)%batch%views(iw) = Bind_view(group(iw))
-         Enddo
-      End associate
-    end Subroutine Walker_gather
-
-    !> @brief Drop every view and return G and, after an update, the phases.
-    Subroutine Walker_scatter(group, updated)
-      Type(qmc_walker_t), pointer, intent(in) :: group(:)
-      Logical, intent(in) :: updated
-      Integer :: iw
-      If (size(group)==0) Call Group_error("Empty group")
-      Associate (work => group(1)%batch)
-         If (.not.work%active) Call Group_error("Group workspace is idle")
-         If (.not.allocated(work%views)) Call Group_error("Missing group workspace")
-         If (size(work%views)/=size(group)) Call Group_error("Changed group width")
-         Do iw=1,size(group)
-            If (.not.group(iw)%batch%member) Call Group_error("Inactive group member")
-            Call Check_completion(group(iw))
-            If (work%views(iw)%logical_id /= group(iw)%logical_id .or. &
-                 & work%views(iw)%parameter_group /= group(iw)%parameter_group .or. &
-                 & .not.associated(work%views(iw)%updates,group(iw)%updates) .or. &
-                 & .not.associated(work%views(iw)%sigma,group(iw)%sigma) .or. &
-                 & .not.associated(work%views(iw)%report,group(iw)%report) .or. &
-                 & .not.associated(work%views(iw)%rng,group(iw)%rng)) Call Group_error("Changed group order")
-         Enddo
-         Do iw=1,size(group)
-            Nullify(group(1)%batch%views(iw)%updates)
-            Nullify(group(1)%batch%views(iw)%sigma,group(1)%batch%views(iw)%rng)
-            Nullify(group(1)%batch%views(iw)%report)
-            work%views(iw)%logical_id = -1
-            If (allocated(work%green)) group(iw)%GR(:,:,:) = work%green(:,:,:,iw)
-            If (updated) group(iw)%Phase = work%phase(iw)
-            group(iw)%batch%member=.false.
-         Enddo
-         work%active = .false.
-      End associate
-    end Subroutine Walker_scatter
 
 end Module qmc_walker_mod

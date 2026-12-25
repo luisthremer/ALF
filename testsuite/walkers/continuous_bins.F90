@@ -42,6 +42,7 @@ Program continuous_bins
   Use qmc_driver_mod, only: Restore_continuous_cache, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR
+  Use qmc_group_mod, only: walker_group_t, Group_make
   Use qmc_setup_mod, only: Setup_fields, Setup_continuous
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
@@ -54,7 +55,8 @@ Program continuous_bins
      End Function c_rename
   End Interface
   Integer, parameter :: nw = 4
-  Type(qmc_walker_t), allocatable :: walkers(:)
+  Type(qmc_walker_t), allocatable, target :: walkers(:)
+  Type(walker_group_t) :: groups(nw)
   Integer :: iw, nbins, ib, i, unit, nt
   Logical :: keep, resumed
   Real(Kind=Kind(0.d0)) :: step(nw)
@@ -95,6 +97,7 @@ Program continuous_bins
           Close(unit)
        Endif
        Call Setup_continuous(w)
+       Call Group_make(groups(iw), iw, iw, walkers(iw:iw))
        Call Walker_alloc(w)
        Call Walker_init_stack(w)
        Call Walker_init_GR(w)
@@ -116,8 +119,8 @@ Program continuous_bins
           If (get_HMC()) Call HMC_update(group, 1)
           If (get_Global_MALA_moves()) Call MALA_update(group, 1)
           If (get_Sequential()) then
-             Call Sweep_up(group)
-             Call Sweep_down(group)
+             Call Sweep_up(groups(iw))
+             Call Sweep_down(groups(iw))
           Endif
         End associate
         ! Observe counts before pooling and normalisation. A doubled
