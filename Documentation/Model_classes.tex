@@ -26,6 +26,7 @@ ham_U2    = 4.d0            ! For bilayer systems
 ham_Tperp = 1.d0            ! For bilayer systems
 Continuous  = .F.           ! For continuous HS decomposition
 ham_h0    = 0.d0            ! Pinning. Local magnetic field on site i=0, orbital=1
+Pin_slice = 0               ! 0: field on every time slice; n>0: exp(-ham_h0 S) on slice n only
 /
                
 \end{lstlisting}

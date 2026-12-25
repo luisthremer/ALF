@@ -869,7 +869,15 @@ case "$GPU_TARGET" in
       ;;
       amd)
         _alf_ven="matrix product of rocBLAS"
-        ALF_LIB="${ALF_LIB} -L${ROCM_PATH:-/opt/rocm}/lib -Wl,-rpath,${ROCM_PATH:-/opt/rocm}/lib -lrocblas -lamdhip64"
+        # rocBLAS of the installation that amdflang belongs to, unless ROCM_PATH names one
+        _alf_rocm="${ROCM_PATH:-}"
+        if [ -z "$_alf_rocm" ]; then
+          _alf_rocm="$(readlink -f "$(command -v amdflang)")"
+          while [ "${#_alf_rocm}" -gt 1 ] && [ ! -e "$_alf_rocm/lib/librocblas.so" ]; do _alf_rocm="$(dirname "$_alf_rocm")"; done
+          [ -e "$_alf_rocm/lib/librocblas.so" ] || _alf_rocm=/opt/rocm
+        fi
+        ALF_LIB="${ALF_LIB} -L$_alf_rocm/lib -Wl,-rpath,$_alf_rocm/lib -lrocblas -lamdhip64"
+        unset _alf_rocm
       ;;
     esac
     export ALF_LIB
