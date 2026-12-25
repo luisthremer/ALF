@@ -31,11 +31,12 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   via `Libraries/HDF5/install_hdf5.sh` into `Libraries/HDF5/<compiler>/` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
   Never uses a system HDF5.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
-  `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
-  `Upgrade2` (mode Final, every variant of the slot local_update) appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
-  `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
-  `Sequential_scheme`. Multi-rank traces use `trace_updates_<rank>.txt` to avoid concurrent writers.
-  Without the macro the local updates emit no trace.
+  `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision (local, vertex block, sequential and global-tau MALA,
+  global tau, global, HMC, global MALA, tempering) appends `walker group index move nt vertex Re(R) Im(R) weight draw decision
+  Re(phase) Im(phase)` to `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`). `testsuite/walkers/decision_trace.py A B`
+  names the first differing decision of two traces and the reason, whatever the order of the walkers in the files. Multi-rank traces use `trace_updates_<rank>.txt` to avoid concurrent writers.
+  Without the macro no update emits a trace. The test target `decision-trace` is `ALF.out` with this macro in the modules that
+  decide; `testsuite/walkers/decision_records.py` compares it with the stored decisions of the CPU code.
 - Decision files keep the columns `site toggle weight` in record mode and `site forced natural weight`
   for replay checks. A device-only comparison uses `-1 -1` for the final two fields. Filenames are
   `replay_decisions.txt` and `replay_check.txt`. Add `_<world rank>` before the extension for several

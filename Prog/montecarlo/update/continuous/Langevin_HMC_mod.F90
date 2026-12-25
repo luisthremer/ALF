@@ -578,6 +578,9 @@
         use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
         use Fields_mod, only: Fields
         use replay_mod, only: replay_mode, Replay_decision, REPLAY_HMC
+#ifdef ALF_TRACE_UPDATES
+        Use Trace_updates_mod, only: Trace_update_write, MOVE_HMC, MOVE_MALA_GLOBAL
+#endif
 
         Use slot_measure_mod, only: Measure_workspace
         Implicit none
@@ -816,6 +819,9 @@
               lanes(1)%sigma%f = nsigma_old%f
               Phase = Phase_old
            endif
+#ifdef ALF_TRACE_UPDATES
+           Call Trace_update_write(lanes(1)%report, MOVE_HMC, 0, 0, Ratiotot, Weight, ranf_val, TOGGLE, Phase)
+#endif
 
            ! The last leapfrog force may describe a rejected configuration.
            ! The caller refreshes it before any subsequent trajectory.
@@ -958,6 +964,10 @@
               this%Forces   = forces_old
               this%Forces_0 = forces_0_old
            endif
+#ifdef ALF_TRACE_UPDATES
+           Call Trace_update_write(lanes(1)%report, MOVE_MALA_GLOBAL, 0, 0, Ratiotot, Weight, ranf_val, TOGGLE, &
+                & merge(Phase, Phase_old, TOGGLE))
+#endif
 
            Z = Phase_old * Ratiotot/ABS(Ratiotot)
            Call Control_PrecisionP_MALA(lanes(1)%report%stats, Z,Phase)

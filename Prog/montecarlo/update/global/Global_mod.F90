@@ -56,6 +56,9 @@ Module Global_mod
       Use walker_report_mod, only: walker_report_t
       Use Random_Wrap, only: legacy_rng_t
       Use replay_mod, only: replay_mode, Replay_decision, REPLAY_GLOBAL
+#ifdef ALF_TRACE_UPDATES
+      Use Trace_updates_mod, only: Trace_update_write, MOVE_GLOBAL
+#endif
       use iso_fortran_env, only: output_unit, error_unit
 
       Implicit none
@@ -245,6 +248,9 @@ Module Global_mod
               else
                  nsigma%f = nsigma_old%f
               endif
+#ifdef ALF_TRACE_UPDATES
+              Call Trace_update_write(report, MOVE_GLOBAL, 0, 0, Ratiotot, Weight, ranf_val, TOGGLE, Phase_old)
+#endif
               Call Control_upgrade_Glob(report%stats, TOGGLE,size_clust)
            else
               nsigma%f = nsigma_old%f

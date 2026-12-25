@@ -48,15 +48,17 @@ class Controls(unittest.TestCase):
     def test_rejection(self):
         # The two histories end with the same decision. Losing a rejection
         # changes neither the number of accepts nor the final fields.
-        rows = ["1 1 1 0 0.1 0.2 0", "1 2 1 0 1.0 0.8 1"]
+        rows = ["0 0 1 local 1 1 1 0 0.1 0.2 0 1 0", "0 0 2 local 1 2 1 0 1.0 0.8 1 1 0"]
         events = read_events(rows)
         check_events(events, events, "ID 0")
         with self.assertRaisesRegex(ValueError, "decision count"):
             check_events(events, events[1:], "ID 0")
         with self.assertRaisesRegex(ValueError, "decision"):
-            check_events(events, read_events(["1 1 1 0 0.1 0.2 1", rows[1]]), "ID 0")
+            check_events(events, read_events(["0 0 1 local 1 1 1 0 0.1 0.2 1 1 0", rows[1]]), "ID 0")
         with self.assertRaisesRegex(ValueError, "nonfinite"):
-            read_events(["1 1 NaN 0 0.1 0.2 0"])
+            read_events(["0 0 1 local 1 1 NaN 0 0.1 0.2 0 1 0"])
+        with self.assertRaisesRegex(ValueError, "empty"):
+            read_events([])
 
 
 if __name__ == "__main__":

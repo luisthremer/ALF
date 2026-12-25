@@ -142,7 +142,7 @@ module upgrade_mod
         Use files_mod, only: str_to_upper
         use iso_fortran_env, only: error_unit
 #ifdef ALF_TRACE_UPDATES
-        Use Trace_updates_mod, only: Trace_update_write
+        Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL, MOVE_GLOBAL_TAU
 #endif
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Implicit none
@@ -194,7 +194,9 @@ module upgrade_mod
         Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
 
 #ifdef ALF_TRACE_UPDATES
-        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(lanes(1)%report,nt, n_op, Ratiotot, Weight, ranf_val, toggle)
+        ! With an explicit G the mode Final closes a global tau move (see explicit_g above), otherwise it is a sequential vertex.
+        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(lanes(1)%report, merge(MOVE_GLOBAL_TAU, MOVE_LOCAL, expl), &
+             & nt, n_op, Ratiotot, Weight, ranf_val, toggle, Phase)
 #endif
         If ( str_to_upper(mode) == "FINAL" )  then
            Call Control_upgrade(lanes(1)%report%stats,toggle)
@@ -224,7 +226,7 @@ module upgrade_mod
         Use Hamiltonian_main, only: Ndim, N_FL
         Use Control, only: Control_upgrade, Control_upgrade_eff
 #ifdef ALF_TRACE_UPDATES
-        Use Trace_updates_mod, only: Trace_update_write
+        Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL
 #endif
         Implicit none
         Type(field_view_t), intent(in) :: lanes(:)
@@ -255,7 +257,7 @@ module upgrade_mod
         Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
         Do w = 1, nw
 #ifdef ALF_TRACE_UPDATES
-           Call Trace_update_write(lanes(w)%report,nt, n_op, ratio(w), Weight(w), draw(w), toggle(w))
+           Call Trace_update_write(lanes(w)%report, MOVE_LOCAL, nt, n_op, ratio(w), Weight(w), draw(w), toggle(w), Phase(w))
 #endif
            Call Control_upgrade(lanes(w)%report%stats,toggle(w))
            Call Control_upgrade_eff(lanes(w)%report%stats,toggle(w))
