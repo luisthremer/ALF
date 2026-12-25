@@ -962,9 +962,8 @@ Many features were refused for groups on a GPU, and some also for groups on the 
 
 Every source file under `Prog/` and `Libraries/` was read at commit `26493240`.
 
-- The single shell existed only for the plain sequential sweep. Continuous updates and tempering used the first walker
-  of a group, and runs with several walkers were refused at start-up; global moves went through the walkers one at a
-  time.
+- The single shell existed only for the plain sequential sweep. Continuous updates, tempering and global moves were
+  written for one walker and looped over the group; for the first two, several walkers were refused at start-up.
 - On a device, one walker and a group had separate implementations, each with its own bookkeeping of what is resident.
 - The acceptance rule was written in `Final_decide` and again in the wrapping loops, the global moves, HMC and MALA,
   tempering and the C++ vertex-block kernel. Tempering used a different formula.

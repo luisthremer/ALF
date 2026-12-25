@@ -15,13 +15,13 @@ A review of every source file at `26493240` found that the earlier decisions hol
 
 - **Width.** One walker and a group take different routes: `Wrapgr_mod` calls `Upgrade2` for one walker and
   `Upgrade_group` otherwise; on a device the group route needs at least two walkers and the one-walker route
-  refuses more. Continuous updates and tempering use the first walker of a group and refuse several; global moves go
-  through the walkers one at a time.
+  refuses more. Continuous updates, tempering and global moves are written for one walker and loop over the group;
+  for the first two, several walkers are refused at start-up.
 - **Physics.** The acceptance rule is written in `Final_decide`, three more times in `Wrapgr_mod`, in `Global_mod`,
   `Langevin_HMC_mod`, `tempering_mod` (another formula) and in the C++ vertex-block kernel. The phase assembly has 14
   copies, the stabilisation step 3, each Wick formula 2 to 4, the sign and weight preamble of a measurement 17.
 - **Models.** Device groups run Hubbard-like models only (one-site vertices of type 1 or 2). One setting compares a
-  list with the model name. A model written from the template does not build.
+  list with the model name. A model written from the template as its header says does not build.
 - **Hardware.** No build runs on a GPU without a vendor library: dense products, triangular solves and QR have no
   vendor-free device code. The group route returns to the host three times per vertex.
 - **Scheduling.** Every OpenMP device region blocks, and module-wide scratch allows one group at a time.
