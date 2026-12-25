@@ -26,7 +26,7 @@ Program batched_linalg
   Use omp_lib, only: omp_is_initial_device
   Use device_memory_mod, only: Sync_bytes, SYNC_SETUP
   Use comm_mod, only: comm_init, comm_finalize
-  Use accelerate_mod, only: Accel_init
+  Use accelerate_mod, only: Accel_init, Accel_backend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use linalg_mod, only: la_zgemm, la_zunmqr, la_ztrsm, la_device_sync, la_device_finalize, &
        & la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch, &
@@ -39,13 +39,14 @@ Program batched_linalg
   Complex(dp) :: a(ld,cols,nw), b(ld,cols,nw), c(ld,cols,nw), expected(ld,cols,nw)
   Complex(dp) :: original(ld,cols,nw), tau(ld,nw), work(256), q(n,n), u(n,n), eye(n,n)
   Integer :: i,j,l,method,info(nw),ipiv(n,nw),ios,grouped,pivots(n,nw)
-  Logical :: initial
+  Logical :: initial,vendor_free
   Type(la_device_t) :: incomplete
   Call comm_init()
   Call Accel_init()
   !$omp target map(from:initial)
   initial=omp_is_initial_device()
   !$omp end target
+  vendor_free=Accel_backend()=='openmp_offload'
   grouped=merge(LA_BATCH_HOST,LA_BATCH_GROUP,initial)
   Write(*,'(a,l1)') 'initial device=',initial
   If (.not.initial) Call require(la_batch_available(),'incomplete device batch interface')
@@ -56,7 +57,12 @@ Program batched_linalg
   Call require(la_batch_workspace(nw,n,.false.)>=8_int64*n*nw+4*nw+16,'packed pivots, statuses and scratch')
   Call require(la_batch_workspace(nw,n,.true.)>=la_batch_workspace(nw,n,.false.),'larger QR reservation')
 #else
-  Call require(la_batch_workspace(nw,n,.false.)==merge(0,80,initial),'workspace')
+  If (vendor_free) Then
+     Call require(la_batch_workspace(nw,n,.false.)>=16_int64*3*n*n*nw+4*n*nw+4*nw,'reflector, permutation and statuses')
+     Call require(la_batch_workspace(nw,n,.true.)>la_batch_workspace(nw,n,.false.),'larger QR reservation')
+  Else
+     Call require(la_batch_workspace(nw,n,.false.)==merge(0,80,initial),'workspace')
+  Endif
 #endif
   Call la_batch_reserve(nw,n,.false.)
   Call products(1,'N','N')
@@ -129,7 +135,7 @@ Program batched_linalg
 #ifdef ALF_LA_ONEMKL
      Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==0,'strided calls must not copy pointer lists')
 #else
-     Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==384,'address list bytes')
+     Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==merge(0,384,vendor_free),'address list bytes')
 #endif
      Call require(Sync_bytes(SYNC_SETUP,'batch factor status')==48,'factor status bytes')
   Endif

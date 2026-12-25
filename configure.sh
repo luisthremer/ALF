@@ -328,7 +328,7 @@ fi
 # GPU=offload with ifx: the same checks, the same wrong results
 if [ "$GPU_TARGET" = "offload" ] && [ "$DEVEL_BUILD" = "1" ]; then
   case "$MACHINE" in
-    INTELLLVM|INTELX|SUPERMUCNG2|PVC)
+    SUPERMUCNG2|PVC|INTELLLVM|INTELX)
       printf "${RED}Error: GPU=offload with ifx does not allow Devel: its run-time checks give wrong results on the device (KNOWN_ISSUES MG16).${NC}\n" 1>&2
       rm -r "$tmpdir"
       return 1
@@ -878,7 +878,7 @@ case "$GPU_TARGET" in
     _alf_def="-DALF_GPU"
     _alf_prog=""
     case "$MACHINE" in
-      INTELLLVM|INTELX|SUPERMUCNG2|PVC)
+      SUPERMUCNG2|PVC|INTELLLVM|INTELX)
         _alf_drop='s/ -static / /g'
         if [ "${ALF_INTEL_AOT:-}" = "pvc" ]; then
           _alf_omp="-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc"
