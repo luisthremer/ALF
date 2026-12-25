@@ -15,10 +15,11 @@ Tracing must not change the run. Two checks, neither of which uses the trace:
   per walker and, in a GPU build, the same launches and bytes (slot_counts.txt, counted in every run). A shell that takes a
   loop over the walkers where it would have called the group once is caught here.
 
-Not judged: whether a variant computes the right thing (a propagator that does nothing gives a perfect trace).
+Not judged: whether a variant computes the right thing (a propagator that does nothing gives a perfect trace), and whether
+one walker has a code path of its own that calls the same slots (#558).
 
-Known differences are in GAPS, each with its issue (#505 is done, that one stays); each one that occurs is printed. A gap that has closed needs no change
-here. A route that the shell does not cover writes a row `untraced <name> issue <n>`. Each case names the ones it switches
+Known differences are in GAPS, each with its issue (#505 is done, that one stays); each one that occurs is printed. A gap
+that has closed needs no change here. A route that the shell does not cover writes a row `untraced <name> issue <n>`. Each case names the ones it switches
 on: one more or one less fails, and a pass says which they are.
 
 Routes: host (host variants; a GPU build runs them with its device path off), device (GPU builds, the default variants,

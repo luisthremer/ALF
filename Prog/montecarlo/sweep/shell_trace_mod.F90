@@ -83,6 +83,8 @@
 !> \verbatim
 !> grep -v '^#' shell_trace.txt | cut -d' ' -f1-6
 !> \endverbatim
+!> That is the order of the steps and slot calls, not the code between them: a separate route for one walker that calls the
+!> same slots leaves the same rows (luisthremer/ALF#558).
 !> The counts of a pass are those of its group. bytes: all copies between host and device (Sync_bytes). launches: a number
 !> with + is a lower bound, because only the propagation and force kernels count theirs. waits: - because no build counts
 !> them. A build without a device path writes 0 for all three.

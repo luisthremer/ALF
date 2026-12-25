@@ -53,8 +53,9 @@ if(NOT "${FLAG_LIST}" MATCHES "-D(PARALLEL_PARAMS|ALF_LA_CUDA|ALF_LA_HIP|ALF_LA_
   set(shell_trace_cases Hubbard Hubbard_projector Hubbard_projector_late Hubbard_submatrix Kondo Kondo_projector Z2_Matter
       Z2_Matter_tau_moves Hubbard_Plain_Vanilla tV LRC Spin_Peierls Hubbard_global Hubbard_HMC Hubbard_HMC_only Hubbard_Langevin Hubbard_MALA
       Hubbard_sequential_MALA Hubbard_global_tau_MALA)
-  if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|ALF_GPU)")
-    list(APPEND shell_trace_cases Hubbard_walker_parallel)     # what walker_parallel admits
+  # what walker_parallel admits; a build without OpenMP (ifx: configure.sh leaves -qopenmp out) refuses it at the start
+  if(NOT "${FLAG_LIST}" MATCHES "-D(MPI|ALF_GPU)" AND "${FLAG_LIST}" MATCHES "-fopenmp|-qopenmp|-fiopenmp|-mp($|;)")
+    list(APPEND shell_trace_cases Hubbard_walker_parallel)
   endif()
   set(shell_trace_faults planted-kind planted-picked planted-stab planted-operation)
   set(shell_trace_ranks 1)
