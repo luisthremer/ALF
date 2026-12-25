@@ -8,8 +8,10 @@ LOBS_EN, Ltau, number and width of the groups). Every width and every build is h
 digest is that of the columns without the walkers, for a comparison between widths and builds.
 
 Tracing must not change the run. Two checks, neither of which uses the trace:
-- output: every file of the run, HDF5 files included, has the same bytes as that of Prog/ALF.out (--plain), and info has the
-  same lines apart from times and git data;
+- output: every file of the run has the same bytes as that of Prog/ALF.out (--plain). HDF5 stores in each file when its
+  objects were made: in an .h5 file bytes may differ only inside such a time stamp (same_h5), and so may the digest of
+  that file in Langevin_step_<n>. info has the same lines
+  apart from times and git data;
 - route: the same program without the trace (word off) counts the same calls of every step, the same calls of slot measure
   per walker and, in a GPU build, the same launches and bytes (slot_counts.txt, counted in every run). A shell that takes a
   loop over the walkers where it would have called the group once is caught here.
@@ -260,6 +262,27 @@ def check(text, par, walkers, width, route, gpu, untraced=frozenset(), sequentia
 VARY = re.compile(r"TIME|CPU Time|[Gg]it|[Bb]ranch|commit|N_delay: candidates", re.I)
 
 
+def same_h5(one, two, now):
+    """Whether two HDF5 files agree byte for byte, except in 4-byte Unix times that lie within a day of now in both."""
+    if len(one) != len(two):
+        return False
+
+    def stamp(k):
+        return all(abs(int.from_bytes(f[k:k + 4], "little") - now) < 86400 for f in (one, two))
+    k = 0
+    while k < len(one):
+        if one[k:k + 4096] == two[k:k + 4096]:
+            k += 4096
+        elif one[k] == two[k]:
+            k += 1
+        else:
+            start = next((s for s in range(max(0, k - 3), k + 1) if stamp(s)), None)
+            if start is None:
+                return False
+            k = start + 4
+    return True
+
+
 def same_output(d, plain):
     """Every file of the plain run against the traced one; the number of files compared."""
     n = 0
@@ -276,7 +299,15 @@ def same_output(d, plain):
                     raise SystemExit("FAIL %s: info differs from the run without the trace: %s" % (d, [x for x in zip(a, b) if x[0] != x[1]][:2]))
                 continue  # info alone is no comparison of results
             n += 1
-            if not filecmp.cmp(one, two, shallow=False):
+            same = filecmp.cmp(one, two, shallow=False)
+            if not same and name.endswith(".h5"):
+                with open(one, "rb") as f, open(two, "rb") as g:
+                    same = same_h5(f.read(), g.read(), os.path.getmtime(one))
+            if not same and name.startswith("Langevin_step_") and any(f.endswith(".h5") for f in files):
+                # it names its checkpoint by a digest of confout_<n>.h5, time stamps included
+                a, b = (re.sub(r"(?m)^checkpoint [0-9A-F]{16} ", "checkpoint ", open(f).read()) for f in (one, two))
+                same = a == b
+            if not same:
                 raise SystemExit("FAIL %s: %s differs from the run without the trace" % (d, name))
     if n == 0:
         raise SystemExit("FAIL %s: no output file compared" % d)
@@ -398,7 +429,15 @@ def selftest():
     twice_served = [r[:5] + (r[5] + "," + r[5],) if r[2] == "stabilise" else r for r in two]
     assert problems(write(twice_served, 2), 2, 2), "walkers served twice are not reported"
     assert problems(write(good), untraced=["global_moves 465"]), "a missing untraced row is not reported"
-    print("PASS selftest: %d planted defects reported" % (len(faults) + 3))
+    # HDF5 files: a time stamp may differ, a result may not
+    now = 1800000000
+    data = bytes(range(256)) * 40
+    h5 = [data + t.to_bytes(4, "little") + data for t in (now - 1, now, now - 256, 5)]
+    assert same_h5(h5[0], h5[1], now) and same_h5(h5[0], h5[2], now) and same_h5(h5[1], h5[1], now)
+    changed = bytearray(h5[1])
+    changed[77] ^= 1
+    assert not same_h5(h5[0], bytes(changed), now) and not same_h5(h5[0], h5[3], now) and not same_h5(h5[0], h5[0] + b"x", now)
+    print("PASS selftest: %d planted defects reported" % (len(faults) + 6))
 
 
 def main():
