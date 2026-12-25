@@ -32,16 +32,33 @@
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 !
 
-!> @brief Ordered local Metropolis trace with per-walker pending records.
-!> @details ALF_TRACE_UPDATES controls production calls. A single rank writer
+!> @brief Ordered trace of every Metropolis decision with per-walker pending records.
+!> @details Compile-time debug facility: only a build with -DALF_TRACE_UPDATES calls it. A single rank writer
 !> appends rows in execution order. Each walker checks its own submission count.
+!>
+!> One row per decision, blank-separated, without blanks inside a field:
+!>   walker group index move nt vertex Re(ratio) Im(ratio) weight draw decision Re(phase) Im(phase)
+!> walker, group: logical ID and parameter group. index: 1, 2, ... per walker. move: a name of MOVE_NAMES.
+!> nt, vertex: 0 where the move has none (a move of the whole space-time lattice has neither, a global-tau MALA move
+!> no vertex). A global-tau move carries the last vertex of its ordered flip list. ratio: the complex ratio that enters
+!> the weight. draw: the uniform before a replay forces the comparison. phase: after the decision.
+!> NaN marks a number the caller does not have: the vertex-block kernel returns only its decisions and the phase at
+!> the end of the pass, tempering without determinants has no phase.
+!> Proposals dropped before an acceptance comparison (the T0 draw of Propose_S0, a global move with a vanishing T0) and
+!> Langevin steps are not decisions and write no row.
 Module Trace_updates_mod
   Use iso_fortran_env, only: int64, error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use walker_report_mod, only: walker_report_t, trace_event_t, Writes_complete
   Implicit none
   Private
-  Public :: Trace_init, Trace_update_write, Trace_flush, Trace_finish
+  Public :: Trace_init, Trace_update_write, Trace_block_write, Trace_flush, Trace_finish
+
+  Integer, parameter, public :: MOVE_LOCAL = 1, MOVE_VERTEX_BLOCK = 2, MOVE_MALA_SEQ = 3, MOVE_GLOBAL_TAU = 4, &
+       & MOVE_MALA_GTAU = 5, MOVE_GLOBAL = 6, MOVE_HMC = 7, MOVE_MALA_GLOBAL = 8, MOVE_TEMPERING = 9
+  Character(len=12), parameter :: MOVE_NAMES(9) = [Character(len=12) :: 'local', 'vertex_block', 'mala_seq', &
+       & 'global_tau', 'mala_gtau', 'global', 'hmc', 'mala_global', 'tempering']
+  Integer, parameter :: NUMBER_LEN = 24
 
   Integer :: trace_unit = -1
   Integer(int64) :: rows = 0
@@ -58,35 +75,88 @@ Contains
     rows=0
   End Subroutine Trace_init
 
-  !> @brief Stage the actual local decision, then drain that owner's pending row.
-  Subroutine Trace_update_write(report,nt,n_op,Ratiotot,Weight,ranf_val,toggle)
+  !> @brief Trace one decision whose ratio and weight the host has. Without Phase its columns are NaN.
+  Subroutine Trace_update_write(report,move,nt,n_op,Ratiotot,Weight,ranf_val,toggle,Phase)
     Type(walker_report_t), intent(inout) :: report
-    Integer, intent(in) :: nt,n_op
+    Integer, intent(in) :: move,nt,n_op
     Complex(Kind=Kind(0.d0)), intent(in) :: Ratiotot
     Real(Kind=Kind(0.d0)), intent(in) :: Weight,ranf_val
     Logical, intent(in) :: toggle
-
-    If (report%traced/=report%trace_written) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    report%trace = trace_event_t(nt,n_op,Ratiotot,Weight,ranf_val,toggle)
-    report%traced = report%traced+1
-    !$omp critical(alf_rank_trace)
-    Call Write_row(report%trace)
-    !$omp end critical(alf_rank_trace)
-    report%trace_written = report%trace_written+1
+    Complex(Kind=Kind(0.d0)), optional, intent(in) :: Phase
+    Real(Kind=Kind(0.d0)) :: draw
+    ! A replay forces most comparisons by writing +-huge over the uniform. Its event keeps the uniform itself.
+    draw = ranf_val
+    If (abs(ranf_val)>1.d0) draw = report%last%draw
+    Call Submit(report,move,trace_event_t(nt,n_op,Ratiotot,Weight,draw,toggle),.true.,Phase)
   End Subroutine Trace_update_write
 
-  Subroutine Write_row(event)
+  !> @brief Trace one decision of a vertex-block kernel: no ratio and weight, the phase only after the last vertex.
+  Subroutine Trace_block_write(report,nt,n_op,ranf_val,toggle,Phase)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: nt,n_op
+    Real(Kind=Kind(0.d0)), intent(in) :: ranf_val
+    Logical, intent(in) :: toggle
+    Complex(Kind=Kind(0.d0)), optional, intent(in) :: Phase
+    Call Submit(report,MOVE_VERTEX_BLOCK,trace_event_t(nt=nt,vertex=n_op,draw=ranf_val,accepted=toggle),.false.,Phase)
+  End Subroutine Trace_block_write
+
+  !> @brief Stage the event, then drain that owner's pending row.
+  Subroutine Submit(report,move,event,has_ratio,Phase)
+    Type(walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: move
     Type(trace_event_t), intent(in) :: event
+    Logical, intent(in) :: has_ratio
+    Complex(Kind=Kind(0.d0)), optional, intent(in) :: Phase
+
+    If (report%traced/=report%trace_written) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    If (move<1 .or. move>size(MOVE_NAMES)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+    report%trace = event
+    report%traced = report%traced+1
+    !$omp critical(alf_rank_trace)
+    Call Write_row(report,move,has_ratio,Phase)
+    !$omp end critical(alf_rank_trace)
+    report%trace_written = report%trace_written+1
+  End Subroutine Submit
+
+  Subroutine Write_row(report,move,has_ratio,Phase)
+    Type(walker_report_t), intent(in) :: report
+    Integer, intent(in) :: move
+    Logical, intent(in) :: has_ratio
+    Complex(Kind=Kind(0.d0)), optional, intent(in) :: Phase
+    Character(len=NUMBER_LEN) :: ratio(2),weight,after(2)
     Integer :: st
     If (trace_unit==-1) then
        Open(newunit=trace_unit,file=filename,status="unknown",position="append",action="write",iostat=st)
        If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Endif
-    Write(trace_unit,'(2(I8,1X),4(ES24.16,1X),I2)',iostat=st) event%nt,event%vertex,real(event%ratio,kind(0.d0)), &
-         & aimag(event%ratio),event%weight,event%draw,merge(1,0,event%accepted)
+    ratio = 'NaN'
+    weight = 'NaN'
+    after = 'NaN'
+    Associate (event => report%trace)
+       If (has_ratio) then
+          ratio(1) = Number(real(event%ratio,kind(0.d0)))
+          ratio(2) = Number(aimag(event%ratio))
+          weight = Number(event%weight)
+       Endif
+       If (present(Phase)) then
+          after(1) = Number(real(Phase,kind(0.d0)))
+          after(2) = Number(aimag(Phase))
+       Endif
+       Write(trace_unit,'(3(I0,1X),A,2(1X,I0),4(1X,A),1X,I1,2(1X,A))',iostat=st) report%logical_id, &
+            & report%parameter_group,report%traced,trim(MOVE_NAMES(move)),event%nt,event%vertex,trim(ratio(1)), &
+            & trim(ratio(2)),trim(weight),trim(Number(event%draw)),merge(1,0,event%accepted),trim(after(1)),trim(after(2))
+    End Associate
     If (st/=0) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     rows = rows+1
   End Subroutine Write_row
+
+  !> @brief 17 significant digits return the same double. E3 always writes the letter E (ES24.16 drops it for +100).
+  Function Number(x) result(text)
+    Real(Kind=Kind(0.d0)), intent(in) :: x
+    Character(len=NUMBER_LEN) :: text
+    Write(text,'(ES24.16E3)') x
+    text = adjustl(text)
+  End Function Number
 
   !> @brief Flush the rank writer at a completed bin.
   Subroutine Trace_flush()

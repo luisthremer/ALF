@@ -551,6 +551,15 @@ else()
   add_test(NAME 88-measure-schedule COMMAND 88-measure-schedule)
   set_tests_properties(88-measure-schedule PROPERTIES PASS_REGULAR_EXPRESSION "PASS: measurement schedule")
 
+  # The predicted phase of a move whose weight ratio under- or overflows, against its analytic value (luisthremer/ALF#526)
+  add_executable(89-predicted-phase 89-predicted-phase.F90)
+  target_compile_options(89-predicted-phase PRIVATE ${FLAG_LIST})
+  target_include_directories(89-predicted-phase PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(89-predicted-phase ${prog_objects} ${LIB_LIST})
+  add_test(NAME 89-predicted-phase COMMAND 89-predicted-phase)
+  set_tests_properties(89-predicted-phase PROPERTIES PASS_REGULAR_EXPRESSION "PASS: predicted phase")
+
   # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
   add_executable(77-spinmz-filename 77-spinmz-filename.F90)
   target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
