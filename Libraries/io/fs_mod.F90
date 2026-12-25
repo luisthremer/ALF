@@ -29,14 +29,14 @@
 !     - If you make substantial changes to the program we require you to either consider contributing
 !       to the ALF project or to mark your material in a reasonable way as different from the original version.
 
-!> @brief Folder listing, sync and digest for the restart preflight and publication (C side: alf_fs.c).
+!> @brief Folder listing, sync, append and digest for the restart preflight and publication (C side: alf_fs.c).
 Module fs_mod
   Use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long, c_int64_t, c_null_char
   Use, intrinsic :: iso_fortran_env, only: int64
   Implicit none
   Private
   Public :: List_directory, Sync_path, Rename_path, Remove_path, Digest_start, Digest_add, File_digest
-  Public :: Read_file, Write_file
+  Public :: Read_file, Write_file, Append_path, Truncate_path
 
   Interface
      Function alf_dir_list(path,buf,cap) Bind(C,name='alf_dir_list') Result(used)
@@ -61,6 +61,19 @@ Module fs_mod
        Character(kind=c_char), Intent(in) :: path(*)
        Integer(c_int) :: rc
      End Function alf_fsync
+     Function alf_append(path,data,n,old) Bind(C,name='alf_append') Result(rc)
+       Import :: c_char, c_int, c_int64_t
+       Character(kind=c_char), Intent(in) :: path(*), data(*)
+       Integer(c_int64_t), value :: n
+       Integer(c_int64_t), Intent(out) :: old
+       Integer(c_int) :: rc
+     End Function alf_append
+     Function alf_truncate(path,n) Bind(C,name='alf_truncate') Result(rc)
+       Import :: c_char, c_int, c_int64_t
+       Character(kind=c_char), Intent(in) :: path(*)
+       Integer(c_int64_t), value :: n
+       Integer(c_int) :: rc
+     End Function alf_truncate
      ! The C side works on uint64_t; int64 carries the same bits.
      Function alf_fnv1a64(hash,data,n) Bind(C,name='alf_fnv1a64') Result(next)
        Import :: c_char, c_long, c_int64_t
@@ -145,6 +158,25 @@ Contains
     Character(*), intent(in) :: path
     Sync_path = alf_fsync(trim(path)//c_null_char) == 0
   End Function Sync_path
+
+  !> @brief Append text to a file, creating it if needed, and bring it to the disk.
+  !> @param old  Length before; -1 if the file is new, -2 if it could not be opened and nothing changed.
+  !> @param ok   .false. if any byte may be missing. Part of the text may then be in the file.
+  Subroutine Append_path(path, text, old, ok)
+    Character(*), intent(in) :: path, text
+    Integer(int64), intent(out) :: old
+    Logical, intent(out) :: ok
+    Integer(c_int64_t) :: length
+    ok = alf_append(trim(path)//c_null_char, text, len(text,c_int64_t), length) == 0
+    old = length
+  End Subroutine Append_path
+
+  !> @brief Cut a file to a length.
+  Logical Function Truncate_path(path, length)
+    Character(*), intent(in) :: path
+    Integer(int64), intent(in) :: length
+    Truncate_path = alf_truncate(trim(path)//c_null_char, int(length,c_int64_t)) == 0
+  End Function Truncate_path
 
   !> @brief Start value of the FNV-1a 64 digest.
   Pure Integer(int64) Function Digest_start()

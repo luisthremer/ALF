@@ -63,6 +63,7 @@ module qmc_init_mod
   Use entanglement_mod, only: Init_Entanglement_replicas
   Use iso_fortran_env, only: error_unit
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_failed, io_hdf5_bin_keep, io_hdf5_bin_undo
+  Use text_bin_mod, only: Text_bin_failed, Text_bin_keep, Text_bin_undo
   Use program_variant_mod, only: parallel_params_enabled
   Use Langevin_HMC_mod, only: Langevin_history_select
   Use fs_mod, only: Remove_path
@@ -199,31 +200,33 @@ contains
     End Subroutine Finish_info
   end Subroutine QMC_finalize
 
-  !> @brief No checkpoint may count a bin that data.h5 does not hold (#266). Collective: if any rank that publishes
-  !> together with this one could not append, all of them set their data files back to the bins before this one and
+  !> @brief No checkpoint may count a bin that the measurement files do not hold (#266, #417). Collective: if any rank
+  !> that publishes together with this one could not append, all of them set their data files back to the bins before this one and
   !> the run stops. Under PARALLEL_PARAMS without restart sets every parameter set publishes on its own: its ranks
   !> only return lost = .true., so that the other sets are not killed between an append and their checkpoint.
   !> @param lost  .true.: publish nothing, run no further bin and pass the loss to QMC_finalize.
   Subroutine Check_bin_written(lost)
     Logical, intent(out) :: lost
+    Character(*), parameter :: files = trim(merge('data.h5              ','the measurement files',hdf5_enabled))
     Integer :: n, failed, comm
     Logical :: all_together
 
     lost = .false.
-    If (.not.hdf5_enabled) return
     all_together = .not.parallel_params_enabled .or. Set_writes_v2()
     comm = comm_world()
     If (.not.all_together) comm = Group_Comm
-    n = merge(1,0,io_hdf5_bin_failed())
+    n = merge(1,0,io_hdf5_bin_failed() .or. Text_bin_failed())
     Call comm_allreduce_sum_i4(n, failed, comm)
     If (failed==0) then
        Call io_hdf5_bin_keep()
+       Call Text_bin_keep()
        return
     Endif
     Call io_hdf5_bin_undo()
+    Call Text_bin_undo()
     Call comm_barrier(comm)
-    If (comm_rank(comm)==0) Write(error_unit,'(a)') 'ERROR: a bin could not be appended to data.h5; no checkpoint '// &
-         & 'is written. The previous checkpoint is kept and data.h5 is set back to the bins before this one.'
+    If (comm_rank(comm)==0) Write(error_unit,'(a)') 'ERROR: a bin could not be appended to '//files//'; no checkpoint '// &
+         & 'is written. The previous checkpoint is kept and '//files//' set back to the bins before this one.'
     Flush(error_unit)
     Call comm_barrier(comm)
     If (all_together) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -240,7 +243,7 @@ contains
             & 'ERROR: cannot remove stale Langevin_time_steps. Remove it before restarting.'
     Endif
     If (.not.lost .and. is_root(Group_Comm)) Write(error_unit,'(a)') 'ERROR: another parameter set could not append '// &
-         & 'a bin to its data.h5 (see above); the bins of this set are complete.'
+         & 'a bin to its measurement files (see above); the bins of this set are complete.'
     Flush(error_unit)
     Call comm_barrier(comm_world())
     Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)

@@ -1363,6 +1363,34 @@ if("${FLAG_LIST}" MATCHES "-DHDF5" AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
   endif()
 endif()
 
+# #417: the same for the text measurement files: the file layer alone, then ALF.out (builds that write text bins).
+add_executable(text-bin text_bin.F90 text_file_limit.c)
+target_link_libraries(text-bin ${LIB_LIST})
+target_compile_options(text-bin PRIVATE "$<$<COMPILE_LANGUAGE:Fortran>:${FLAG_LIST}>")
+target_include_directories(text-bin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+add_test(NAME text-bin COMMAND text-bin)
+set_tests_properties(text-bin PROPERTIES PASS_REGULAR_EXPRESSION "PASS: text bin" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+if(NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)" AND
+   NOT ("${FLAG_LIST}" MATCHES "-DTEMPERING" AND NOT "${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS"))
+  set(args_417 "")
+  if("${FLAG_LIST}" MATCHES "-D(MPI|PARALLEL_PARAMS)")
+    find_program(MPIEXEC_417 NAMES mpiexec mpirun)
+    set(flags_417 "-n")
+    execute_process(COMMAND ${MPIEXEC_417} --version OUTPUT_VARIABLE mpi_version_417 ERROR_QUIET)
+    if("${mpi_version_417}" MATCHES "Open MPI|OpenRTE")
+      set(flags_417 "--allow-run-as-root --oversubscribe -n")
+    endif()
+    set(args_417 --mpiexec ${MPIEXEC_417} "--mpiexec-flags=${flags_417}")
+  endif()
+  if("${FLAG_LIST}" MATCHES "-DPARALLEL_PARAMS")
+    list(APPEND args_417 --sets)
+  endif()
+  add_test(NAME restart-text-append COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/restart_text_append.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${args_417})
+  set_tests_properties(restart-text-append PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart text append" TIMEOUT 600
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
+endif()
+
 # #373: out_to_in moves only plain checkpoints. Trap even the first attempted move of a set.
 find_program(PYTHON_EXECUTABLE_373O NAMES python3)
 find_program(BASH_EXECUTABLE_373O NAMES bash)

@@ -46,6 +46,7 @@
 
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, ERROR_HAMILTONIAN
        Use io_adapter_mod, only: hdf5_enabled, io_hdf5_bin_latt, io_hdf5_bin_latt_local, io_hdf5_bin_vec
+       Use text_bin_mod, only: text_lines_t, Text_bin_append
        Use Lattices_v3, only: Unit_cell, Lattice
        use iso_fortran_env, only: output_unit, error_unit
        Implicit none
@@ -590,6 +591,59 @@
 
          end Subroutine  Obser_vec_measure
 
+         !> @brief Describe a lattice observable in <name>_info, unless the file exists.
+         Subroutine Write_lattice_info(path, observable, channel, Ntau, dtau, Latt, Latt_unit)
+           Character (len=*),         Intent(In) :: path, observable, channel
+           Integer,                   Intent(In) :: Ntau
+           Real    (Kind=Kind(0.d0)), Intent(In) :: dtau
+           Type (Lattice),            Intent(In) :: Latt
+           Type (Unit_cell),          Intent(In) :: Latt_unit
+
+           Type (text_lines_t) :: lines
+           Character (len=22+26*size(Latt_unit%Orb_pos_p, 2)) :: line
+           Character (len=20) :: label
+           Integer :: no
+           Logical :: File_exists
+
+           inquire(file=path, exist=File_exists)
+           if (File_exists) return
+           label = 'Observable';  label = adjustr(label);  Call lines%add(label//': '//observable)
+           label = 'Channel';     label = adjustr(label);  Call lines%add(label//': '//channel)
+           Call Add_integer('Ntau', Ntau)
+           Call Add_reals('dtau', [dtau])
+           Call lines%add('       ====== Bravais Lattice ======')
+           Call Add_integer('Unit cells', Latt%N)
+           Call Add_reals('L1', Latt%L1_p)
+           Call Add_reals('L2', Latt%L2_p)
+           Call Add_reals('a1', Latt%a1_p)
+           Call Add_reals('a2', Latt%a2_p)
+           Call lines%add('       ========= Unit cell =========')
+           Call Add_integer('Coordination number', Latt_unit%N_coord)
+           Call Add_integer('Number of orbitals', Latt_unit%Norb)
+           Call Add_integer('Ndim', size(Latt_unit%Orb_pos_p, 2))
+           do no = 1, Latt_unit%Norb
+              write(label, '("Orbital ",I0)') no
+              Call Add_reals(trim(label), Latt_unit%Orb_pos_p(no,:))
+           enddo
+           Call Text_bin_append(path, lines)
+
+         contains
+           Subroutine Add_integer(name, value)
+             Character (len=*), Intent(In) :: name
+             Integer,           Intent(In) :: value
+             write(line, '(A20, ": ", I10)') name, value
+             Call lines%add(trim(line))
+           End Subroutine Add_integer
+
+           Subroutine Add_reals(name, values)
+             Character (len=*),         Intent(In) :: name
+             Real    (Kind=Kind(0.d0)), Intent(In) :: values(:)
+             Character (len=22+26*size(values)) :: long_line
+             write(long_line, '(A20, ": ", *(E26.17E3))') name, values
+             Call lines%add(trim(long_line))
+           End Subroutine Add_reals
+         End Subroutine Write_lattice_info
+
 !--------------------------------------------------------------------
 
          Subroutine  Print_bin_Latt(Obs, Group_Comm)
@@ -606,8 +660,8 @@
            Complex (Kind=Kind(0.d0)), allocatable :: In_C(:), Out_C(:) 
            Character (len=64) :: File_pr,  File_suff
            Real    (Kind=Kind(0.d0))              :: x_p(2)
-           Character (len=64) :: File_aux, tmp_str
-           logical            :: File_exists
+           Character (len=128) :: line
+           Type (text_lines_t) :: lines
            Character (len=7), parameter  :: File_h5 = "data.h5"
            Character (len=64)            :: filename, groupname
            Integer         :: igroup
@@ -673,62 +727,34 @@
               !enddo
 
               if (obs_text_output) then
-              write(File_aux, '(A,A)') trim(File_pr), "_info"
-              inquire(file=File_aux, exist=File_exists)
-              if (.not.File_exists) then
-                 11 format(A20, ': ', A)
-                 12 format(A20, ': ', I10)
-                 13 format(A20, ': ', *(E26.17E3))
-                 14 format(A20, ': ')
-                 15 format((E26.17E3))
-                 open(10, file=File_aux, status='new')
-                 write(tmp_str, '(A, A)') trim(Obs%File_Latt), trim(File_suff)
-                 write(10, 11) 'Observable', trim(tmp_str)
-                 write(10, 11) 'Channel', trim(Obs%Channel)
-                 write(10, 12) 'Ntau', Ntau
-                 write(10, 13) 'dtau', Obs%dtau
-                 write(10, '(A)') '       ====== Bravais Lattice ======'
-                 write(10, 12) 'Unit cells', Obs%Latt%N
-                 write(10, 13) 'L1', Obs%Latt%L1_p
-                 write(10, 13) 'L2', Obs%Latt%L2_p
-                 write(10, 13) 'a1', Obs%Latt%a1_p
-                 write(10, 13) 'a2', Obs%Latt%a2_p
-                 write(10, '(A)') '       ========= Unit cell ========='
-                 write(10, 12) 'Coordination number', Obs%Latt_unit%N_coord
-                 write(10, 12) 'Number of orbitals', Obs%Latt_unit%Norb
-                 write(10, 12) 'Ndim', size(Obs%Latt_unit%Orb_pos_p, 2)
-                 do no = 1, Obs%Latt_unit%Norb
-                    write(tmp_str, '("Orbital ",I0)') no
-                    write(10, 14, advance='no') trim(tmp_str)
-                    do i = 1, size(Obs%Latt_unit%Orb_pos_p, 2)
-                       write(10, 15, advance='no') Obs%Latt_unit%Orb_pos_p(no,i)
-                    enddo
-                    write(10, *)
-                 enddo
-                 close(10)
-              endif
+              Call Write_lattice_info(trim(File_pr)//"_info", trim(Obs%File_Latt)//trim(File_suff), Obs%Channel, Ntau, Obs%dtau, &
+                   & Obs%Latt, Obs%Latt_unit)
 
-              Open(Unit=10, File=File_pr, status="unknown",  position="append")
               If ( Ntau == 1 ) then
-                 Write(10, '(E25.17E3, 2(I11))') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N
+                 Write(line, '(E25.17E3, 2(I11))') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N
+                 Call lines%add(trim(line))
               else
-                 Write(10, '(E25.17E3, 3(I11), E26.17E3)') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N, Ntau, Obs%dtau
+                 Write(line, '(E25.17E3, 3(I11), E26.17E3)') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N, Ntau, Obs%dtau
+                 Call lines%add(trim(line))
               endif
               Do no = 1, Obs%Latt_unit%Norb
-                 Write(10, '("(", E25.17E3, ",", E25.17E3, ")")')  Obs%Obs_Latt0(no)
+                 Write(line, '("(", E25.17E3, ",", E25.17E3, ")")') Obs%Obs_Latt0(no)
+                 Call lines%add(trim(line))
               enddo
               do I = 1, Obs%Latt%N
                  x_p = dble(Obs%Latt%listk(i,1))*Obs%Latt%b1_p + dble(Obs%Latt%listk(i,2))*Obs%Latt%b2_p
-                 Write(10, '(E25.17E3, 1x, E25.17E3)') X_p(1), X_p(2)
+                 Write(line, '(E25.17E3, 1x, E25.17E3)') X_p(1), X_p(2)
+                 Call lines%add(trim(line))
                  Do nt = 1, Ntau
                     do no = 1, Obs%Latt_unit%Norb
                        do no1 = 1, Obs%Latt_unit%Norb
-                          Write(10, '("(", E25.17E3, ",", E25.17E3, ")")') tmp(I,nt,no,no1)
+                          Write(line, '("(", E25.17E3, ",", E25.17E3, ")")') tmp(I,nt,no,no1)
+                          Call lines%add(trim(line))
                        enddo
                     enddo
                  enddo
               enddo
-              close(10)
+              Call Text_bin_append(File_pr, lines)
               endif
 
               if (hdf5_enabled) &
@@ -753,8 +779,8 @@
             Character (len=64) :: File_pr,  File_suff
             Integer :: Nt, no
             Real    (Kind=Kind(0.d0))              :: x_r(2)
-            Character (len=64) :: File_aux, tmp_str
-            logical            :: File_exists
+            Character (len=128) :: line
+            Type (text_lines_t) :: lines
             Character (len=7), parameter  :: File_h5 = "data.h5"
             Character (len=64)            :: filename, groupname
             Integer         :: igroup
@@ -789,57 +815,28 @@
                endif
 
                if (obs_text_output) then
-               write(File_aux, '(A,A)') trim(File_pr), "_info"
-               inquire(file=File_aux, exist=File_exists)
-               if (.not.File_exists) then
-                  11 format(A20, ': ', A)
-                  12 format(A20, ': ', I10)
-                  13 format(A20, ': ', *(E26.17E3))
-                  14 format(A20, ': ')
-                  15 format((E26.17E3))
-                  open(10, file=File_aux, status='new')
-                  write(tmp_str, '(A, A)') trim(Obs%File_Latt), trim(File_suff)
-                  write(10, 11) 'Observable', trim(tmp_str)
-                  write(10, 11) 'Channel', trim(Obs%Channel)
-                  write(10, 12) 'Ntau', Ntau
-                  write(10, 13) 'dtau', Obs%dtau
-                  write(10, '(A)') '       ====== Bravais Lattice ======'
-                  write(10, 12) 'Unit cells', Obs%Latt%N
-                  write(10, 13) 'L1', Obs%Latt%L1_p
-                  write(10, 13) 'L2', Obs%Latt%L2_p
-                  write(10, 13) 'a1', Obs%Latt%a1_p
-                  write(10, 13) 'a2', Obs%Latt%a2_p
-                  write(10, '(A)') '       ========= Unit cell ========='
-                  write(10, 12) 'Coordination number', Obs%Latt_unit%N_coord
-                  write(10, 12) 'Number of orbitals', Obs%Latt_unit%Norb
-                  write(10, 12) 'Ndim', size(Obs%Latt_unit%Orb_pos_p, 2)
-                  do no = 1, Obs%Latt_unit%Norb
-                     write(tmp_str, '("Orbital ",I0)') no
-                     write(10, 14, advance='no') trim(tmp_str)
-                     do i = 1, size(Obs%Latt_unit%Orb_pos_p, 2)
-                        write(10, 15, advance='no') Obs%Latt_unit%Orb_pos_p(no,i)
-                     enddo
-                     write(10, *)
-                  enddo
-                  close(10)
-               endif
+               Call Write_lattice_info(trim(File_pr)//"_info", trim(Obs%File_Latt)//trim(File_suff), Obs%Channel, Ntau, Obs%dtau, &
+                    & Obs%Latt, Obs%Latt_unit)
 
-               Open(Unit=10, File=File_pr, status="unknown",  position="append")
                If ( Ntau == 1 ) then
-                  Write(10, '(E25.17E3, 2(I11))') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N
+                  Write(line, '(E25.17E3, 2(I11))') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N
+                  Call lines%add(trim(line))
                else
-                  Write(10, '(E25.17E3, 3(I11), E26.17E3)') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N, Ntau, Obs%dtau
+                  Write(line, '(E25.17E3, 3(I11), E26.17E3)') Obs%Ave_sign, Obs%Latt_unit%Norb, Obs%Latt%N, Ntau, Obs%dtau
+                  Call lines%add(trim(line))
                endif
                do I = 1, Obs%Latt%N
                   x_r = dble(Obs%Latt%list(i,1))*Obs%Latt%a1_p + dble(Obs%Latt%list(i,2))*Obs%Latt%a2_p
-                  Write(10, '(E25.17E3, 1x, E25.17E3)') X_r(1), X_r(2)
+                  Write(line, '(E25.17E3, 1x, E25.17E3)') X_r(1), X_r(2)
+                  Call lines%add(trim(line))
                   Do nt = 1, Ntau
                      do no = 1, Obs%Latt_unit%Norb
-                        Write(10, '("(", E25.17E3, ",", E25.17E3, ")")') Obs%Obs_Latt(I,nt,no)
+                        Write(line, '("(", E25.17E3, ",", E25.17E3, ")")') Obs%Obs_Latt(I,nt,no)
+                        Call lines%add(trim(line))
                      enddo
                   enddo
                enddo
-               close(10)
+               Call Text_bin_append(File_pr, lines)
                endif
 
                if (hdf5_enabled) &
@@ -861,7 +858,8 @@
            ! Local
            Integer :: I
            Character (len=64) :: File_pr
-           Character (len=64) :: File_aux
+           Character (len=:), allocatable :: line
+           Type (text_lines_t) :: lines, info
            logical            :: File_exists
 
            Character (len=7), parameter  :: File_h5 = "data.h5"
@@ -887,28 +885,23 @@
               endif
 
               if (obs_text_output) then
-              write(File_aux, '(A,A)') trim(File_pr), "_info"
-              inquire(file=File_aux, exist=File_exists)
+              inquire(file=trim(File_pr)//"_info", exist=File_exists)
               if (.not.File_exists) then
-                 open(10, file=File_aux, status='new')
-                 write(10, '(A)') '====== Analysis Mode ======'
-                 write(10, '(A)') trim(Obs%analysis_mode)
+                 Call info%add('====== Analysis Mode ======')
+                 Call info%add(trim(Obs%analysis_mode))
                  if(allocated(Obs%description)) then
-                   write(10, '(A)') '====== Description ======'
+                   Call info%add('====== Description ======')
                    do i=1, size(Obs%description, 1)
-                     write(10, '(A)') trim(Obs%description(i))
+                     Call info%add(trim(Obs%description(i)))
                    enddo
                  endif
-                 close(10)
+                 Call Text_bin_append(trim(File_pr)//"_info", info)
               endif
-              Open (Unit=10,File=File_pr, status="unknown",  position="append")
-              !WRITE(10,*) size(Obs%Obs_vec,1)+1, (Obs%Obs_vec(I), I=1,size(Obs%Obs_vec,1)), Obs%Ave_sign
-              write(10, '(I10)', advance='no') size(Obs%Obs_vec,1)+1
-              do I=1,size(Obs%Obs_vec,1)
-                 write(10, '(" (",E25.17E3,",",E25.17E3,")")', advance='no') Obs%Obs_vec(I)
-              enddo
-              write(10, '(E26.17E3)') Obs%Ave_sign
-              close(10)
+              Allocate (character(36+54*size(Obs%Obs_vec,1)) :: line)
+              write(line, '(I10,*(" (",E25.17E3,",",E25.17E3,")"))') size(Obs%Obs_vec,1)+1, Obs%Obs_vec
+              write(line(11+54*size(Obs%Obs_vec,1):), '(E26.17E3)') Obs%Ave_sign
+              Call lines%add(line)
+              Call Text_bin_append(File_pr, lines)
               endif
 
               if (hdf5_enabled) &

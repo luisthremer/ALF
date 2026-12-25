@@ -29,6 +29,13 @@ channels are not affected. Run `Max_SAC.out` again, or recompute the function fr
 patch twice and leave out another, if there are at least three of them and their sizes differ. **Such results are wrong**
 and cannot be repaired from the bins. The same patch for all flavours, or two flavours, is not affected.
 
+### 2026-12-25 A full disk no longer loses text bins silently (#417)
+
+Builds without HDF5 did not check whether a bin reached the disk. On a full disk or quota **bins were lost or cut in the
+middle, ALF ended with status 0** and the checkpoint counted them. ALF now takes the bin back in all files and stops with a
+message; free some space, run `out_to_in.sh` and continue. The files of undisturbed runs are unchanged. To check old
+data compare the number of bins of the observables.
+
 ### 2026-12-22 Changing `Nwrap` on continuation (#340)
 
 When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the

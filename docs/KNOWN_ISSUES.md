@@ -12,7 +12,7 @@ fixed in a batch after each phase merge; **C** cosmetic or theoretical — fixed
 
 | ID | Issue | Class | Status |
 |---|---|---|---|
-| RS1 | Builds without HDF5: text measurement files are written without status checks; a full disk loses bins silently | A | open; own issue, after M4 |
+| RS1 | Builds without HDF5: text measurement files are written without status checks; a full disk loses bins silently | A | fixed in `spike2/bugs-core` ([#417](https://github.com/luisthremer/ALF/issues/417)): the bin is taken back in all files and the run stops; tests `text-bin`, `restart-text-append` |
 | RS2 | Analysis converters ignore a failed HDF5 append | C | open |
 | RS3 | `Langevin_time_steps` is not written crash-safely | C | open |
 | RS4 | A run killed between an append and the checkpoint counts one bin twice | C | open |
@@ -955,11 +955,14 @@ undefined variables stops there. Reproduction: a TEMPERING build with such check
 with `N_exchange_steps = 0` in the root `parameters`, `NSweep` at least `N_Tempering_frequency`. Older than #373.
 Fixed: `TOGGLE` starts as `.false.`, so the factorisations are rebuilt. Runs with exchange steps are unchanged.
 
-## RS1. Text measurement files: bins are lost without an error on a full disk (2026-12-22; class A; open)
+## RS1. Text measurement files: bins are lost without an error on a full disk (2026-12-22; class A; fixed 2026-12-25)
 
 Builds without HDF5 write the text measurement files (`Prog/observables/observables_mod.F90`, the three
 `Open(Unit=10, File=File_pr, ..., position="append")` blocks) without any status check. On a full disk
 bins are lost, ALF ends with status 0 and publishes the checkpoint. Tracked in [#417](https://github.com/luisthremer/ALF/issues/417).
+Fixed: `Libraries/io/text_bin_mod.F90` appends each file with checked `write`, `fsync` and `close`. If one file fails, all
+files of the bin are cut back to their old length, no checkpoint is published and the run ends with a non-zero status, as
+for `data.h5` (#266). Bins of older runs that are missing cannot be recovered; look for files with fewer bins than others.
 
 ## RS2. The analysis converters ignore a failed HDF5 append (2026-12-22; class C; open)
 

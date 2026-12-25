@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 /* Entry names of a folder without "." and "..", each NUL terminated. Returns
@@ -45,6 +47,45 @@ int alf_fsync(const char *path)
     rc = fsync(fd);
     if (close(fd)) rc = -1;
     return rc ? -1 : 0;
+}
+
+/* Append n bytes and bring them to the disk: 0 on success, -1 otherwise. old is
+   the length before, -1 if the file is new, -2 if it could not be opened (then
+   nothing changed). A file system without fsync is no failure, a full one is. */
+int alf_append(const char *path, const char *data, int64_t n, int64_t *old)
+{
+    struct stat info;
+    int existed = stat(path, &info) == 0;
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    int rc = 0;
+
+    *old = -2;
+    if (fd < 0) return -1;
+    if (existed && fstat(fd, &info)) {
+        close(fd);
+        return -1;
+    }
+    *old = existed ? (int64_t)info.st_size : -1;
+    while (n > 0) {
+        /* some systems refuse more than 2^31-1 bytes in one call */
+        ssize_t done = write(fd, data, n > 1073741824 ? (size_t)1073741824 : (size_t)n);
+        if (done < 0 && errno == EINTR) continue;
+        if (done <= 0) {
+            rc = -1;
+            break;
+        }
+        data += done;
+        n -= done;
+    }
+    if (!rc && fsync(fd) && errno != EINVAL && errno != ENOSYS && errno != ENOTSUP) rc = -1;
+    if (close(fd)) rc = -1;
+    return rc;
+}
+
+/* Cut a file to n bytes: 0 on success, -1 otherwise. */
+int alf_truncate(const char *path, int64_t n)
+{
+    return truncate(path, (off_t)n);
 }
 
 /* FNV-1a, 64 bit, continued from hash. Unsigned arithmetic wraps by definition. */
