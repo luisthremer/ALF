@@ -90,8 +90,9 @@ For anything that may run longer than about 10 minutes (simulation, full test ru
 - A pull request is merged with `--match-head-commit <full sha>`, and only when the independent review has no open finding
   and CI is green on exactly that head (a head with only ignored Markdown changes starts no "Tests"; the rule above
   applies to it).
-- Merges happen one after another. At most two unmerged branches per person or manager, unless the project owner sets
-  another limit for a programme (section 4; lifted for M5 and M6).
+- Merges happen one after another. At most two unmerged branches per person or manager. In M5 and M6 the limit on
+  workers is lifted (section 4) and each worker has its own branch, so more branches can be open at a time; they are
+  still merged one after another.
 - After a merged pull request GitHub deletes the branch. After a merge by hand, delete the branch yourself, and only
   when it is merged, no worktree has it checked out and no open pull request uses it.
 - A branch that goes away without a merged pull request (research, backup, abandoned work) gets an annotated tag first,

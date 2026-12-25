@@ -15,23 +15,25 @@ A review of every source file at `26493240` found that the earlier decisions hol
 
 - **Width.** One walker and a group take different routes: `Wrapgr_mod` calls `Upgrade2` for one walker and
   `Upgrade_group` otherwise; on a device the group route needs at least two walkers and the one-walker route
-  refuses more. Continuous updates, global moves and tempering use the first walker of a group and refuse several.
+  refuses more. Continuous updates and tempering use the first walker of a group and refuse several; global moves go
+  through the walkers one at a time.
 - **Physics.** The acceptance rule is written in `Final_decide`, three more times in `Wrapgr_mod`, in `Global_mod`,
   `Langevin_HMC_mod`, `tempering_mod` (another formula) and in the C++ vertex-block kernel. The phase assembly has 14
-  copies, the stabilisation step 3, each Wick formula 2 to 4, the sign and weight preamble 16 (one per `Obser`).
+  copies, the stabilisation step 3, each Wick formula 2 to 4, the sign and weight preamble of a measurement 17.
 - **Models.** Device groups run Hubbard-like models only (one-site vertices of type 1 or 2). One setting compares a
   list with the model name. A model written from the template does not build.
 - **Hardware.** No build runs on a GPU without a vendor library: dense products, triangular solves and QR have no
   vendor-free device code. The group route returns to the host three times per vertex.
-- **Scheduling.** Every device region blocks, and module-wide scratch allows one group at a time.
+- **Scheduling.** Every OpenMP device region blocks, and module-wide scratch allows one group at a time.
 
 ## Decision
 
-1. **One shell.** `Prog/main.F90` keeps the visible bin, sweep and group loops (0008). One sweep module holds the
-   order of all steps for every model, update scheme and width: exchange between replicas, global moves, continuous
-   updates, the pass up and down in imaginary time with local updates, stabilisation and measurements, and the
-   time-displaced walk. The order of a pass is data (a visit list, a measurement schedule), built once by the shell
-   and read by every slot variant. The shell contains no test on width, hardware, vendor or model.
+1. **One shell.** `Prog/main.F90` keeps the visible bin, sweep and group loops and the order of the steps of a sweep
+   (0008): exchange between replicas, global moves, continuous updates, the pass up and the pass down in imaginary
+   time. Each is one call that takes the group, for every model, update scheme and width. One sweep module holds the
+   order inside a pass: local updates, stabilisation, measurements and the time-displaced walk. That order is data (a
+   visit list, a measurement schedule), built once by the shell and read by every slot variant. `main.F90` and the
+   sweep module together are the shell. The shell contains no test on width, hardware, vendor or model.
 2. **Groups.** Every slot takes a group of $N \ge 1$ walkers through a group context that owns all state and scratch
    of that group. One walker is a group of one. A variant may treat $N = 1$ specially inside the slot. There is no
    separate one-walker algorithm, and no procedure for proposing one. If width one on the CPU is more than 5 % slower
@@ -68,9 +70,10 @@ A review of every source file at `26493240` found that the earlier decisions hol
    Overlap on the hardware is measured with a timeline; without overlap the cause is named in an issue.
 8. **Coverage.** All seven shipped models and every feature of ALF are in scope. One table on #407 has models and
    features as rows and CPU, generic GPU, Intel, NVIDIA and AMD as columns; a cell says works (with evidence), slow
-   default, refused (with issue) or untested. A feature that does not suit a device still runs through the same sweep
-   on its slow default, with the reason and the cost written down. Nothing is dropped silently, and nothing untested
-   is reported as working.
+   default, refused (with issue) or untested. A feature that does not suit groups or a device still runs through the
+   same sweep on its slow default; the reason and the cost are shown to the owner, who decides what happens to it.
+   A refusal is a temporary state: the run stops with a clear message and an issue number. Nothing is dropped
+   silently, and nothing untested is reported as working.
 
 ## The slots
 
@@ -89,6 +92,8 @@ Every slot works on a group context. "Generic" is the OpenMP-offload default.
 | `measure` | flavour completion, accumulation of the predefined formulas, a model's own observer, Fourier transform | `Measure_*_host` | shared formulas; a model's own formula gets the Green function on the host |
 | linear algebra (0003) | batched product, triangular solve, QR order, factor, apply, solve | LAPACK | vendor-free table |
 
+Where the generic column names work on the host, that part is a slow default in the sense of clause 5.
+
 ## Correctness
 
 - The default CPU results stay bitwise identical under [0009](0009-correctness-host-bitwise-devices-replay.md). Merging
@@ -98,17 +103,24 @@ Every slot works on a group context. "Generic" is the OpenMP-offload default.
   a time. Each must fail on CPU and GPU at widths 1 and 4. Both defaults share the broken source and still agree with
   each other, and a forced replay hides a wrong acceptance. The comparison is therefore made unforced against a
   stored decision record of the unbroken CPU code (slice, vertex, ratio, weight, draw, decision per walker).
+- A trace shows one sweep for all models, on CPU and GPU, at every width tested: the same sequence of shell steps
+  and slot calls, with the variant that ran in each slot.
 - The deviation of the Green function is checked inside a stabilisation block too, by a test-only step of the shell.
 - Every model has one complete, scientifically checked run on the CPU and on a real GPU, with limits fixed before the
-  data are seen. Independent references exist for Hubbard only today; LRC and Z2_Matter get one first, or the gap is
-  listed with its issue. The runs cover each feature at least once; what was not run is listed.
+  data are seen. Complete sampling runs against an independent reference exist for Hubbard only today; for all seven
+  models the energies and the bare action are checked at a fixed configuration. Every other model gets a reference
+  for its run first, or the gap is listed with its issue. The runs cover each feature at least once; what was not
+  run is listed.
 - A fix that changes results of a shipped model is a separate change with the owner's decision.
 
 ## What this changes
 
 - 0013 "Width one preserves the single-walker behaviour" and "for supported groups": replaced by clause 2 and 8.
-- 0011 "MALA, global moves and HMC determinants are host code by construction": they become steps of the shell on
-  the same slots; where a part stays on the host it is a listed slow default.
+- 0011, paragraph "Host code by construction" (the sweeps of sequential and global-tau MALA, the global moves, the
+  determinants of HMC and global MALA): they become steps of the shell on the same slots. Where a part stays on the
+  host it is registered as before and is a slow default. `coverage_strict` keeps its meaning: a strict run stops at
+  start-up if a step would run as a host variant; a host-assisted entry never stops it.
+- 0008 stays: the order of the steps of a sweep remains readable in `main.F90`.
 - 0001, 0002: the slot contract gains the two mandatory defaults; `openmp_offload` becomes a selectable technology.
 - 0005: no step may refuse a width or loop over walkers outside a slot.
 - 0010: the property stays and becomes one of the bare-action declarations; the vertex-block kernel loses its copy of

@@ -204,7 +204,9 @@ New code follows these rules. Existing code that breaks them is brought into lin
     ([0018](../adr/0018-one-universal-sweep.md))
 29. A feature that does not suit a device runs on a slow default, with the reason and the cost written down. A refusal
     names its issue. ([0018](../adr/0018-one-universal-sweep.md))
-30. Width one on the CPU becomes at most 5 % slower. ([0018](../adr/0018-one-universal-sweep.md))
+30. Width one on the CPU becomes at most 5 % slower than before the rewrite; a larger loss that remains after tuning
+    inside the slot is reported to the owner. This is the owner's bound for M5 and narrows rule 4 for this one case.
+    ([0018](../adr/0018-one-universal-sweep.md))
 31. A speed-up is chosen automatically from a property and the size, and keeps a general route behind it.
     ([0018](../adr/0018-one-universal-sweep.md))
 
@@ -959,17 +961,18 @@ Many features were refused for groups on a GPU, and some also for groups on the 
 
 Every source file under `Prog/` and `Libraries/` was read at commit `26493240`.
 
-- The single shell existed only for the plain sequential sweep. Continuous updates, global moves and tempering used the
-  first walker of a group, and runs with several walkers were refused at start-up.
+- The single shell existed only for the plain sequential sweep. Continuous updates and tempering used the first walker
+  of a group, and runs with several walkers were refused at start-up; global moves went through the walkers one at a
+  time.
 - On a device, one walker and a group had separate implementations, each with its own bookkeeping of what is resident.
 - The acceptance rule was written in `Final_decide` and again in the wrapping loops, the global moves, HMC and MALA,
   tempering and the C++ vertex-block kernel. Tempering used a different formula.
 - The phase assembly had 14 copies, the stabilisation step 3, each Wick formula 2 to 4, and the sign and weight preamble
-  of a measurement 16.
+  of a measurement 17.
 - A model name was tested in one place, the list `gpu_vxb_host`.
 - No dense linear algebra routine had a vendor-free device version. The vertex-block update was off without a vendor
   kernel.
-- The group route made three blocking host transfers per vertex and group. Every device region blocked, and module-wide
+- The group route made three blocking host transfers per vertex and group. Every OpenMP device region blocked, and module-wide
   scratch allowed one group at a time.
 - A model written from the template did not build if one followed the header of the template, and no test covered it.
 
