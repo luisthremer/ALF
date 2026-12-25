@@ -613,14 +613,14 @@ else()
   set_tests_properties(slot-measure-symm-release PROPERTIES PASS_REGULAR_EXPRESSION "Measurement workspace: release")
   set_tests_properties(slot-measure-symm-short PROPERTIES PASS_REGULAR_EXPRESSION "Measurement workspace: wrong shape")
 
-  # Ticket #320 (KNOWN_ISSUES RA1): host variants that serve one walker stop a call with a walker group of two themselves
+  # Ticket #320 (KNOWN_ISSUES RA1): a slot operation stops a malformed walker group itself. The low-rank cases (#503) first
+  # check a well-formed group of two against closed forms.
   add_executable(82-slot-group-guards 82-slot-group-guards.F90)
   target_compile_options(82-slot-group-guards PRIVATE ${FLAG_LIST})
   target_include_directories(82-slot-group-guards PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(82-slot-group-guards ${prog_objects} ${LIB_LIST})
-  foreach(case lowrank-wrap:lowrank_update_mod lowrank-ratio:lowrank_update_mod lowrank-accept:lowrank_update_mod
-               lowrank-flush:lowrank_update_mod gstore:slot_local_update_mod measure-eq:measure_mod
+  foreach(case gstore:slot_local_update_mod measure-eq:measure_mod
                measure-tau:measure_mod)   # measure: the host variant takes a group whose field count must equal nw
     string(REPLACE ":" ";" case_args "${case}")
     list(GET case_args 0 case_name)
@@ -630,8 +630,23 @@ else()
       FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
   endforeach()
 
-  set_tests_properties(slot-group-guard-lowrank-wrap slot-group-guard-lowrank-ratio slot-group-guard-lowrank-accept
-    slot-group-guard-lowrank-flush slot-group-guard-gstore PROPERTIES PASS_REGULAR_EXPRESSION "requires one walker")
+  set_tests_properties(slot-group-guard-gstore PROPERTIES PASS_REGULAR_EXPRESSION "requires one walker")
+  foreach(case "lowrank-wrap:one view per walker" "lowrank-ratio:update state for every walker"
+               "lowrank-accept:update state for every walker" "lowrank-flush:a separate update state for every walker")
+    string(REPLACE ":" ";" case_args "${case}")
+    list(GET case_args 0 case_name)
+    list(GET case_args 1 case_message)
+    if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 83-walker-group)
+      add_test(NAME slot-group-guard-${case_name}
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:82-slot-group-guards> ${MPIEXEC_POSTFLAGS} ${case_name})
+    else()
+      add_test(NAME slot-group-guard-${case_name} COMMAND 82-slot-group-guards ${case_name})
+    endif()
+    set_tests_properties(slot-group-guard-${case_name} PROPERTIES
+      PASS_REGULAR_EXPRESSION "Low-rank update of a walker group requires ${case_message}"
+      FAIL_REGULAR_EXPRESSION "NOT STOPPED;NOT ACCEPTED" ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp" TIMEOUT 60)
+  endforeach()
 
   # luisthremer/ALF#327: one slot call per walker group. The host variant standard and Wrapgr_group with nw > 1 against the
   # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a field count mismatch stops
