@@ -83,16 +83,18 @@ Contains
   End Subroutine Decide_part
 
   !> @brief Whether two parameter sets exchange their fields.
-  !> @param[in] ratio, ratio_p   weight ratio of both sets, each as prefactor (1) and logarithm (2)
+  !> @details Every set samples |Re W|, so the weight is the product of the two ratios |Re W(new) / Re W(old)|. The ratio of
+  !> the moduli, |W(new) / W(old)|, would be another ensemble as soon as the weights are complex.
+  !> @param[in] ratio, ratio_p   |Re W(new) / Re W(old)| of both sets, each as prefactor (1) and logarithm (2)
   Subroutine Decide_exchange(report, kind, position, ratio, ratio_p, draw, weight, accept)
     Type (walker_report_t), intent(inout) :: report
     Integer, intent(in) :: kind
     Integer (int64), intent(in) :: position
-    Complex (dp), intent(in) :: ratio(2), ratio_p(2)
+    Real (dp), intent(in) :: ratio(2), ratio_p(2)
     Real (dp), intent(inout) :: draw
     Real (dp), intent(out) :: weight
     Logical, intent(out) :: accept
-    weight = abs(ratio(1)*ratio_p(1)*exp(ratio_p(2)+ratio(2)))
+    weight = ratio(1)*ratio_p(1)*exp(ratio_p(2)+ratio(2))
     If (replay_mode /= 0) Call Replay_decision(report, kind, weight, draw, position)
     Call Rule_decide(weight, draw, accept)
   End Subroutine Decide_exchange

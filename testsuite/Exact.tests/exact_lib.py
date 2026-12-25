@@ -32,20 +32,13 @@ def run_alf(exe, start, edits, label, keep=False):
         open(os.path.join(d, "seeds"), "w").write("\n".join(map(str, seeds)) + "\n")
         print("%s: fresh seeds from ALF_TEST_SEED=%s: %s" % (label, os.environ["ALF_TEST_SEED"], " ".join(map(str, seeds[:8]))))
     p = os.path.join(d, "parameters")
-    t = open(p).read()
     accel = {k: v for k, v in edits.items() if k in ("Sequential_scheme", "N_delay", "rng")}   # acceleration file (ADR 0004)
     edits = {k: v for k, v in edits.items() if k not in accel}
     if accel:
         edits["Accel_file"] = '"accel"'
         with open(os.path.join(d, "accel"), "w") as f:
             f.write("&ACCEL\n" + "".join("%s = %s\n" % kv for kv in accel.items()) + "/\n")
-    for k, v in edits.items():
-        t, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % re.escape(k), r"\g<1>%s" % v, t)
-        if n == 0:   # key of &VAR_QMC that the Start file does not list
-            t, n = re.subn(r"(?m)^(Ltau\s*=)", "%s = %s\n\\g<1>" % (k, v), t, count=1)
-        if n == 0:
-            sys.exit("cannot set %s" % k)
-    open(p, "w").write(t)
+    set_parameters(p, edits)
     if selected:
         path = Path(d)
         seed = int((path / "seeds").read_text().split()[1260 if rehearsal else 160])
@@ -59,13 +52,25 @@ def run_alf(exe, start, edits, label, keep=False):
         return d
     return launch(exe, d)
 
-def launch(exe, d):
+def set_parameters(p, edits):
+    """Apply namelist edits {name: value} to the parameter file p."""
+    t = open(p).read()
+    for k, v in edits.items():
+        t, n = re.subn(r"(?mi)^(%s\s*=\s*)[^\s!]+" % re.escape(k), r"\g<1>%s" % v, t)
+        if n == 0:   # key of &VAR_QMC that the Start file does not list
+            t, n = re.subn(r"(?m)^(Ltau\s*=)", "%s = %s\n\\g<1>" % (k, v), t, count=1)
+        if n == 0:
+            sys.exit("cannot set %s" % k)
+    open(p, "w").write(t)
+
+def launch(exe, d, sets=None):
     """Run exe in d as the build needs it (ticket #91); the run's output ends up in d.  $ALF_TEST_BUILD (set by
     CMakeLists.txt from the build flags): serial (default) or MPI: one process in d; TEMPERING: two processes, one parameter set
     each (mpi_per_parameter_set = 1, the exchange steps of the parameters on: two chains at the same parameters, so the exchange
     is a valid move and the result is the serial one); PARALLEL_PARAMS: one process.  With tempering the model reads
     d/Temp_<g>/parameters (copied there with the acceleration file) and writes into d/Temp_<g>; the output of set 0 is moved to d.
-    $ALF_TEST_MPIEXEC: the MPI launcher with its process-count flag."""
+    $ALF_TEST_MPIEXEC: the MPI launcher with its process-count flag.  sets (TEMPERING): one dictionary of edits per parameter
+    set; the output then stays in Temp_<g>."""
     build = os.environ.get("ALF_TEST_BUILD", "serial")
     nproc = 1
     if build in ("TEMPERING", "PARALLEL_PARAMS"):
@@ -74,19 +79,21 @@ def launch(exe, d):
         if n != 1:
             sys.exit("cannot set mpi_per_parameter_set")
         open(p, "w").write(t)
-        nproc = 2 if build == "TEMPERING" else 1
+        nproc = len(sets) if sets else 2 if build == "TEMPERING" else 1
         for g in range(nproc):
             os.mkdir(os.path.join(d, "Temp_%d" % g))
             for f in ("parameters", "accel"):
                 if os.path.exists(os.path.join(d, f)):
                     shutil.copy(os.path.join(d, f), os.path.join(d, "Temp_%d" % g))
+            if sets:
+                set_parameters(os.path.join(d, "Temp_%d" % g, "parameters"), sets[g])
     cmd = [exe]
     if build != "serial":
         cmd = os.environ.get("ALF_TEST_MPIEXEC", "mpiexec -n").split() + [str(nproc), exe]
     r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     if r.returncode != 0:
         print(r.stdout[-2000:]); sys.exit("ALF.out failed in %s (rc %d): %s" % (d, r.returncode, " ".join(cmd)))
-    if build in ("TEMPERING", "PARALLEL_PARAMS"):
+    if build in ("TEMPERING", "PARALLEL_PARAMS") and not sets:
         for f in os.listdir(os.path.join(d, "Temp_0")):
             os.replace(os.path.join(d, "Temp_0", f), os.path.join(d, f))
     return d

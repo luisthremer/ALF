@@ -64,7 +64,7 @@ module tempering_mod
   Use Global_mod, only: Det_phase, Compute_Ratio_Global
   Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Group_Comm
   Use weight_phase_mod, only: Assemble_phase
-  Use move_decision_mod, only: Decide_exchange
+  Use move_decision_mod, only: Decide_exchange, Move_weight
   Use Control, only: Control_upgrade_Temp
   Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
   Use Fields_mod, only: Fields
@@ -346,7 +346,8 @@ contains
         Complex (Kind=Kind(0.d0)) :: Ratiotot, Phase_old, Phase_new
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
         Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
-        Complex (Kind=Kind(0.d0)) :: Ratio(2), Ratio_p(2), Phase_array(N_FL)
+        ! W(new)/W(old) = Ratio(1) exp(Ratio(2)), |Re W(new) / Re W(old)| = Ratio(3) exp(Ratio(2)); _p: of the partner
+        Complex (Kind=Kind(0.d0)) :: Ratio(3), Ratio_p(3), Phase_array(N_FL)
         Logical :: TOGGLE
         Integer, allocatable :: List_partner(:), List_masters(:)
 
@@ -431,11 +432,13 @@ contains
 
               log_T0_Proposal_ratio = 0.d0
               Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
-                   &            Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio)
+                   &            Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio(1:2))
+              Ratio(3) = Move_weight(Phase_old, Ratio(1), 1.d0, 1.d0)
 
            else
               Ratio(1) = 1.0d0 !!! @FAKHER @JONAS double check please
               Ratio(2) = ham%Get_Delta_S0_global(nsigma, nsigma_old)
+              Ratio(3) = 1.0d0
            endif
 
            !  Acceptace/rejection decision taken on master node after receiving information from slave
@@ -446,7 +449,8 @@ contains
               else if (IRANK == List_Partner(I) ) Then
                  CALL comm_recv(Ratio_p, I, I+1024)
                  ranf_val = rng%uniform()
-                 Call Decide_exchange(report, REPLAY_TEMPER, rng%position(), Ratio, Ratio_p, ranf_val, Weight, TOGGLE)
+                 Call Decide_exchange(report, REPLAY_TEMPER, rng%position(), real([Ratio(3), Ratio(2)], Kind(0.d0)), &
+                      & real([Ratio_p(3), Ratio_p(2)], Kind(0.d0)), ranf_val, Weight, TOGGLE)
 #ifdef ALF_TRACE_UPDATES
                  ! The rank that decides writes the row. Without determinants the phase is not known here.
                  if (Tempering_calc_det) then

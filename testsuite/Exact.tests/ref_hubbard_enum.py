@@ -11,9 +11,9 @@ Weight of a configuration f:   w(f) = prod_{i,t} gamma(f_it) * det(1 + B_up(L)..
 Equal-time Green function at tau = 0 (no checkerboard, no symmetrisation): <c_i c^+_j> = [(1 + B(L)...B(1))^-1]_ij, so GRC_ij = <c^+_i c_j> = delta_ij - G_ji.
 Observables as in Obser: Kin = sum_s sum_ij T_ij GRC_s,ij, Pot = U sum_i GRC_up,ii GRC_dn,ii, Part = sum_s sum_i GRC_s,ii, Ener = Kin + Pot;
 expectation <O> = sum_f w(f) O(f) / sum_f w(f)  (this is what the sign-weighted QMC estimator converges to).
-usage: ref_hubbard_enum.py  -> prints the numbers that are hard-coded in hubbard_enum_vs_qmc.py
+usage: ref_hubbard_enum.py  -> prints the numbers that are hard-coded in hubbard_enum_vs_qmc.py and tempering_vs_enum.py
 """
-import itertools, math, sys
+import cmath, itertools, math, sys
 
 S6 = math.sqrt(6.0)
 PHI = {-2: -math.sqrt(2 * (3 + S6)), -1: -math.sqrt(2 * (3 - S6)), 1: math.sqrt(2 * (3 - S6)), 2: math.sqrt(2 * (3 + S6))}
@@ -76,6 +76,36 @@ def enumerate_hubbard(T, U, beta, L):
     out["avg_sign"] = Z / acc["Zabs"]
     return out
 
+def enumerate_density(T, U, beta, L, N=2):
+    """The density decoupling (Mz = .F., N_FL = 1, N colours): H_int = (U/N) sum_i (n_i - N/2)^2, one flavour with
+    B(t) = exp(diag(phi(f_i,t) g)) exp(-dtau T), g = sqrt(-dtau U / N), complex weight
+    w(f) = prod gamma(f_it) [prod exp(-g phi(f_it) / 2) det(1 + B(L)...B(1))]^N.  Pot = U (N-1) sum_i GRC_ii^2 (two-body part)."""
+    n = len(T); dtau = beta / L; g = cmath.sqrt(-dtau * U / N)
+    E = expm(T, -dtau)
+    slices = []
+    for f in itertools.product((-2, -1, 1, 2), repeat=n):
+        a = 1.0; x = 0.0
+        for y in f:
+            a *= GAM[y]; x += PHI[y]
+        slices.append((a * cmath.exp(-0.5 * g * x * N), [[cmath.exp(PHI[f[i]] * g) * E[i][j] for j in range(n)] for i in range(n)]))
+    acc = dict.fromkeys(("Kin", "Pot", "Part", "Ener"), 0.0); Z = 0.0; Zre = 0.0
+    for conf in itertools.product(slices, repeat=L):
+        w, B = conf[0]
+        for a, B1 in conf[1:]:
+            w *= a; B = mm(B1, B)
+        dt, G = det_inv([[B[i][j] + (1.0 if i == j else 0.0) for j in range(n)] for i in range(n)])
+        w *= dt ** N
+        C = [[(1.0 if i == j else 0.0) - G[j][i] for j in range(n)] for i in range(n)]
+        kin = N * sum(T[i][j] * C[i][j] for i in range(n) for j in range(n))
+        pot = U * (N - 1) * sum(C[i][i] ** 2 for i in range(n))
+        part = N * sum(C[i][i] for i in range(n))
+        Z += w; Zre += abs(w.real)
+        for k, v in (("Kin", kin), ("Pot", pot), ("Part", part), ("Ener", kin + pot)):
+            acc[k] += w * v
+    out = {k: (v / Z).real for k, v in acc.items()}
+    out["avg_sign"] = Z.real / Zre
+    return out
+
 # the reference cases of the tests (label: (T matrix, U, beta, L)).  The 4-site ring has four distinct bonds T_ij = -t = -1 (ALF's chain with L1 = 2 has
 # the bond twice and its Kin observable counts it twice: KNOWN_ISSUES T15-1; odd rings are not available in the ladder code, so it is not used).
 RING4 = lambda mu: [[-mu if i == j else (-1.0 if (i - j) % 4 in (1, 3) else 0.0) for j in range(4)] for i in range(4)]
@@ -85,7 +115,14 @@ CASES = {
     "atom_U4_mu05": ([[-0.5]], 4.0, 1.0, 8),          # one site; the t = 0 test has two independent sites: all values x 2
 }
 
+DENSITY_CASES = {    # tempering_vs_enum.py
+    "ring4_density_U4_mu03": (RING4(0.3), 4.0, 1.0, 2),
+    "ring4_density_U4_mu10": (RING4(1.0), 4.0, 1.0, 2),
+}
+
 if __name__ == "__main__":
+    for k, (T, U, beta, L) in DENSITY_CASES.items():
+        print(k, {a: float("%.12g" % b) for a, b in enumerate_density(T, U, beta, L).items()})
     for k, (T, U, beta, L) in CASES.items():
         r = enumerate_hubbard(T, U, beta, L)
         print(k, {a: float("%.12g" % b) for a, b in r.items()})
