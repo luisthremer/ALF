@@ -1,5 +1,9 @@
 # Optimisation ideas for ALF on the GPU
 
+This file is the register of milestone **M6 (speed)**. Milestone M5 is the architecture: one sweep for all models, walker
+groups and two defaults per slot ([ADR 0018](../adr/0018-one-universal-sweep.md), state in
+[#407](https://github.com/luisthremer/ALF/issues/407)). M6 starts from the slots that M5 fixes.
+
 The one list of optimisation ideas, merged 2026-12-05 from:
 [GRILL_NOTES.md](../archive/reports/readability/GRILL_NOTES.md) (GN),
 [GPU_DESIGN_PRINCIPLES_RESEARCH.md](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md) (RES),
@@ -17,6 +21,24 @@ database, Kanban cards up to 2026-12-03; cards are cited by their key). From now
 Status words: open, measured, done, rejected, parked (owner postponed). An idea that is measured but has an open next
 step stays in its level. Closed ideas are in the last section, so nobody repeats them. "GPU/CPU node" is the throughput
 of one GPU node over one CPU node.
+
+**Method of M6** (project owner, 2026-12-25). Correctness comes before speed.
+1. Profile first. Then remove the largest measured cost.
+2. Make one change at a time. Each has a switch and a measurement before and after.
+3. General improvements come before special fast paths, because every model can gain from them.
+4. A fast path is chosen automatically from a property of the model and the size, and keeps a general route behind it.
+5. Stop when every stage has a measured gap to its hardware limit and three further attempts in a row gain less than 2 %.
+6. No model may become slower than today without the owner's agreement.
+
+**Targets of M6.**
+- Pinned Hubbard at L = 44, beta = 22, U = 5.25, dtau = 0.1: within 20 % of the standalone prototype on the same hardware,
+  then beyond it. Compare the sweep time without ALF's extra measurements. The prototype reached 1,556 walker-sweeps/h on
+  one MI210 with 16 walkers over 3 sweeps, 1,539 over 100 and 1,492 over 300, and 4,853 on one Max 1550 node with 128
+  walkers (one run of 2 sweeps, about 4,750 by the slowest tile). For planning use 1,490 to 1,540 and about 4,750.
+- The prototype pins one site in the first time slice only. ALF's `ham_h0` is a static field in every slice. Check whether
+  ALF can represent the same case; if not, use the closest one and state the difference.
+- Every other model: the gain against today's ALF, the speed against ALF's own CPU build on the same node, and the gap to
+  the hardware limit.
 
 ---
 
@@ -86,6 +108,17 @@ before/after table and a LEVERAGES row per fix (T2, T18); metric = efficiency pe
 Owner Q36: optimisation and profiling must not be forgotten. Status: open. Sources: [CG §1, §2, T2, T8, T9, T18](phase2/CG_ALF_PLAN.md),
 [GN Q36](../archive/reports/readability/GRILL_NOTES.md), PAGE T2, SP-T2, SP-REP, PK-T8.
 
+**L3.13 Walker group size and layout per backend.** One large group in one library call, or several groups side by side on
+independent queues (streams). MI210, L = 44: 16 walkers in one group 1,421 walker-sweeps/h, 2 x 8 (streams x walkers) 1,556,
+4 x 4 1,555, so 2 x 8 and 4 x 4 tie. A second stream hides about 3.6 s per sweep of work limited by latency. Max 1550: one
+large group per tile is best, and a second stream hurts. At 16 walkers it takes 1.14 to 1.25 s per walker-sweep of 48 slices,
+against 1.26 for 4 processes x 4, 1.29 for 2 x 8 on a split tile and 1.43 for two groups of 8 in one process; 22 walkers take
+0.93. These Intel times are single runs, and a neighbour tile moves them by up to about 10 %.
+Valid for: L = 44, equal-time measurements only, 2.7 GiB per walker (at most 18 walkers on an MI210, 22 on a tile).
+Does not carry over: the numbers themselves. ALF's memory per walker, its measurements and smaller lattices shift the best
+layout, so it is a setting per backend, matrix size and memory. Several groups at once need the group context of ADR 0018.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
 ---
 
 ## L2 New variant (same algorithm, new kernel)
@@ -128,9 +161,13 @@ replay on the device; both variants kept, switch in the debug namelist. Owner 2 
 (G17, G19). The P2.13 vertex-block kernel already decides in every thread. Status: open, partly done. Sources:
 [GN Q35](../archive/reports/readability/GRILL_NOTES.md), [RES §4 Q5](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md),
 [LEV 21](LEVERAGES.md), PAGE P2.17, G17, G19.
+Note 2026-12-25: under ADR 0018 the decision formula has one home. A device kernel uses that rule and keeps no copy of it. The
+block form is L2.24.
 
 **L2.7 Device residency: remaining host paths (P2.17).** Owner: "WE NEED TO SPEED UP THE CODE, but in a general way!"
-Inventory of every host<->device transfer (running). Left: observables of Z2_Matter; projector tau pass (G16); Langevin/HMC/MALA with Ltau = 1 (G17); `gpu_supported` refusals (G8); Global_moves copy and
+Inventory of every host<->device transfer (running). [Correction 2026-12-25: no inventory is running. The list below predates the
+walker groups. The review at `26493240` found three blocking host transfers per vertex and group in the group route; what runs where is
+kept in the coverage table on #407.] Left: observables of Z2_Matter; projector tau pass (G16); Langevin/HMC/MALA with Ltau = 1 (G17); `gpu_supported` refusals (G8); Global_moves copy and
 HMC/MALA host storage rebuild per sweep (T18). A host fallback costs ~10x, silently (E3). Done since 8488890f (`Predefined_Obs_Recon_mod.F90`): device observables for Plain_Vanilla and the `Calc_Fl` reconstruction (G15).
 P2.20 profile (tag `archive/cm/dev/p2-20-vertex-speed`, `P2_20_REPORT.md`): Spin_Peierls L24 Ltau = 1 on the vertex-block kernel is 3.0-4.4x faster than before but still 0.45x of a CPU node; its sweep is ~59 % tau pass and ~25 % update, so the update alone caps it at ~0.6x. Open cards: G19b (kernel limits: rank up to 8, N up to 8, N_FL > 1; no stock model needs it today) and G19c (models with slice-coupled S0, Z2_Matter and LRC: the up-front proposal is invalid, needs S0 on the device or per-block host round trips). Status: open. Sources: PAGE P2.17,
 G8, G15, G16, G17, [CG E3, T18](phase2/CG_ALF_PLAN.md).
@@ -201,6 +238,98 @@ hopping 4.9x slower at Ndim <= 800: extend the HIP group-product kernel (one pat
 (sp12-precision) is 3.2-4.17 with nvfortran FMA contraction and 1.05 with `-Mnofma` (limit 2.0). Candidate: no FMA in the
 ratio/accept and wrap arithmetic on NVIDIA; cost to be measured. Status: input for the speed phase. Sources: KNOWN_ISSUES G12.
 
+Entries L2.24 to L2.29 and L3.13 were added on 2026-12-25 from a standalone prototype for the pinned Hubbard model. Unless an
+entry says otherwise, its numbers are for L = 44 (n = 1936 sites), beta = 22, complex FP64 and 8 walkers on one MI210. "Alone"
+means the technique added on its own to a baseline of 46.95 s per sweep of 8 walkers. All techniques together gave 23.58 s and,
+after further tuning, 21.8 s. The gains are not additive and are not predictions for ALF, whose baseline is different.
+
+**L2.24 Blocks of updates decided on the device.** One kernel holds the current Green function on the sites of a block, visits the
+proposals in order, applies each accepted one to the block at once, and returns the factors for one matrix update. It is the
+same Markov chain as the sequential update. A block of 64 takes about 0.14 ms on the MI210 whatever the number of walkers, and
+0.20 to 0.23 ms on a Max 1550 tile. The block size depends on width and matrix size; only 32 and 64 were compared (older code):
+L = 24 with 32 walkers 30.1 sweeps/s for 64 against 27.0 for 32; one walker 4.5 against 5.6; L = 16 with 8 walkers 74.5 against
+89.5; L = 32 favours 64. So choose it from both.
+Valid for: decision inputs that are known on the device before the block starts, one site per vertex, a field with four values,
+one stored spin.
+Does not carry over: several sites per vertex (the block needs the union of the sites and a small matrix per vertex), continuous
+fields (factors per proposal instead of a table), several flavours or complex weights (one block per flavour and the phase in
+the same decision). A bare action that is host code needs the decisions on the host, with two transfers per block. There is no
+on/off measurement of the block alone. M5 builds the slot (ADR 0018); M6 tunes it. See also L2.6 and L2.10.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**L2.25 Grouped updates with a low-rank flush at the measured rank.** The Green function stays fixed over several blocks (panels).
+Each panel first brings its own rows and columns up to date, only accepted columns are kept, and one product applies them all.
+Alone 1.13x (41.46 s). Flushing with the measured rank instead of a fixed one gives another 0.6 to 1.4 %. Best setting: 8 panels
+of 64 with a rank cap of 0.4 times the number of proposals. With 2 x 8 walkers, 6, 10 and 12 panels take 37.3 to 37.7 s against
+36.8 s; a cap of 0.31 costs 18 % at 1 x 8. Reason: below rank 64 a flush costs one pass over the matrix whatever its rank, and
+above 128 it is arithmetic.
+Valid for: acceptance 1/3 and n = 1936. A walker above the cap is finished separately, so the cap never changes the result.
+Does not carry over: the setting. The best group depends on acceptance times sites, and the measured rank costs one host round
+trip per group. Compare L3.5 (`N_delay`), where larger blocks did not help ALF's own CUDA build.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**L2.26 Blocked QR with compact WY.** Factor in narrow panels, collect the reflectors as $I - V T V^\dagger$ and apply them by matrix
+products, both for the trailing update and to form Q. Forming Q this way made the sweep 1.135x faster (53.04 to 46.72 s; reported
+7.7x for the isolated kernel, best width 128). The blocked factorisation alone gave another 1.15x (40.73 s). Panels have 8
+columns, 16 for n <= 1024.
+Valid for: large n. The columns are sorted once by scaled norm and the scales are kept apart; this is not true column pivoting.
+Does not carry over: small matrices (at n = 37 the blocked form of Q is 3 to 4 times slower), and STAB3 and LOG builds, whose
+pivoted QR is a different step. This is where the gain for ALF's equal-time Green function must come from. See also L2.1, L2.2.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**L2.27 QR solve in place of an LU solve.** Factor, apply $Q^\dagger$ to the right-hand side in the same loop, then one triangular solve.
+MI210: alone 1.04x (44.95 s), on the merged solver 23.4 to 22.4 s, although it needs more arithmetic, because the pivoted LU
+launches very many small kernels. The deviation of the Green function was about half. Max 1550: no gain at 8 walkers, about 2 to
+12 % at 16.
+Does not carry over: ALF's equal-time Green function. It already solves by QR in the default, STAB3 and LOG builds
+(`cgr1_mod.F90`). The gain applies to the time-displaced inverse, the projector and STAB1/2 only. The default CPU results must
+stay bitwise identical, so the CPU default keeps its LU where it has one.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**L2.28 Fewer waits and transfers.** The prototype decides a block without a host round trip, reads the largest pending rank once per
+group of panels and submits up to 4 slices ahead, with no barrier between walker groups. It allocates nothing in the loop, because
+the library workspace is sized before the start. ALF today makes three blocking host transfers per vertex and group in the group
+route, and no device region runs without a wait (`26493240`).
+Valid for: groups that own their state and scratch, and results that the host reads only after their producer has finished.
+Does not carry over: a gain in percent, because the prototype never had ALF's transfer pattern. Models whose bare action or
+flavour reconstruction is host code keep two transfers per block. See also L2.3, L2.5 and L1.5.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**L2.29 Separable (Kronecker) hopping.** If the hopping is a sum of a part along x and a part along y, its exponential is three passes
+of dense L x L products instead of one n x n product. It is exact, not an extra Trotter step (2.2e-16 against the series). MI210:
+alone 1.33x (35.40 s), the largest single gain. Max 1550: hand-written line kernels lose to the plain dense product (2.37 against
+1.89 s) unless tuned; as library products the hopping wins (1.53 against 1.99 s at 8 walkers). With 16 work-items per hardware
+thread the line kernels win again (1.11 against 1.21 s at 16 walkers).
+Valid for: a separable, translation-invariant hopping that is the same in every slice. The route is chosen automatically from that
+property and the size; a dense or checkerboard route stays behind it for disorder, twists per site and general graphs.
+Does not carry over: small lattices. The whole fast path, not the hopping alone, breaks even near L = 16 (0.99x at L = 16, 1.11x
+at 24, 1.43x at 32, 2.08x at 44, 8 walkers) and was slower at L = 8. The gain of the hopping by size was not measured on the MI210.
+See also L2.15.
+Status: open. Source: standalone prototype, measured on MI210 / Max 1550.
+
+**Do not repeat without a new reason.** Tried in the prototype, at L = 44 unless stated:
+- A deliberate phase offset between streams: 0.1 to 1.9 % slower. Streams in phase already overlap.
+- One stream per walker, or a deeper queue of slices: slower (1,176 against 1,200 walker-sweeps/h), and no change.
+- Groups of 4, 16 or 31 panels: 3.1, 2.5 and 10.9 % slower than 8.
+- Own kernels for the panel update on accepted sites only: 24.67 against 23.58 s.
+- One barrier per decision step in the block kernel: no gain.
+- Hopping kernels that load ahead, and a host thread that draws numbers ahead: 0.3 and 0.2 %.
+- Hopping in five passes over 44 x 44 tiles: 5 % slower.
+- A triangular product for R V: the gain is eaten by an extra copy.
+- Half storage of the Green function by its parity identity: hopping 2.16x slower, flush only 1.07x.
+- Max 1550: 16-column QR panels, oneMKL panels, several processes per tile: all slower (but see L3.7 for ALF's own build).
+- Max 1550: FP64 on the matrix engines: 6.7 against 13.5 TFLOP/s.
+- Stack paging to the host, a changed power cap, HIP graphs: ruled out by an estimate, not run. L2.8 stays open for systems that
+  do not fit into device memory.
+- Tracing with rocprofv3 to find idle time: the readback of the rank stalls under the tracer.
+
+**Caution: a rocBLAS triangular solve returns wrong results.** `ctrsm` and `ztrsm` with side left, conjugate transpose and a non-unit
+diagonal return success, but the diagonal is not conjugated. This was seen on an MI210 with rocBLAS 5.5.0 (ROCm 7.14 pre-release)
+for many orders from 33 to 384; other versions were not tested. It showed up only as a larger deviation of the Green function.
+Workaround: form T by the plain solve and apply $T^\dagger$ as a product. Call sites in ALF at `26493240`: the time-displaced solves in
+`gpu_tau_mod.F90` (lines 605 and 864), and the block reflector in `gpu_stab_group_mod.F90` (line 330), which a future HIP batch
+variant would hit. At line 605 the diagonal is real, so no harm is expected there. Test the call at start-up before relying on it.
+
 ---
 
 ## L1 Algorithm research
@@ -208,16 +337,20 @@ ratio/accept and wrap arithmetic on NVIDIA; cost to be measured. Status: input f
 **L1.1 Batching beyond W1 (goal W2).** Settled: the goal is B2 = same model and size, different couplings per walker
 (Op_V/Op_T/fields per walker, reached through the walker); first implementation B1. Different sizes or models run as separate
 PARALLEL_PARAMS MPI groups, each with its own acceleration profile and batch size (e.g. L = 32 x4 walkers + L = 76 x1). B3
-dropped. N_walkers = 1 switches batching off. Batch dimension options: flavours, vertex blocks, walkers; decide before the main
+dropped. N_walkers = 1 switches batching off. [Correction 2026-12-25: this no longer holds. One walker is a group of one and takes
+the same route; width one is handled specially only inside a slot (ADR 0018).] Batch dimension options: flavours, vertex blocks, walkers; decide before the main
 loop is frozen. Status: open. Sources: [GN Q34 (rounds 6-8)](../archive/reports/readability/GRILL_NOTES.md),
 [RES P5, §4 Q4](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
 **L1.13 Tempering inside a walker group.** Replicas with different couplings could share one walker group (W2), so the exchange happens inside the process instead of over MPI (owner, 2026-12-05). Exchange must be its own algorithm step. If the temperature differs, $L_{trot}$ differs: owner requirement: walkers with fewer time slices must never wait for walkers with more (otherwise the group runs at the speed of its longest walker and the short ones idle). Options: group only walkers with equal $L_{trot}$, or let each walker advance through its own slices asynchronously and synchronise only at the exchange. Status: open. Sources: [GN Q50](../archive/reports/readability/GRILL_NOTES.md).
 
-**L1.2 Walker batching: evidence and state.** Walker finished (T12 B0+B1) but serial: 0.35 vs MPS 1.66 sweeps/s. E1: batched
+**L1.2 Walker batching: evidence and state.** Walker finished (T12 B0+B1) but serial: 0.35 vs MPS 1.66 sweeps/s. [Correction
+2026-12-25: groups of walkers now run together on the device, but only for plain sequential sweeps with the standard update and
+one-site vertices, in serial builds at finite temperature. On the CPU most steps still loop over the walkers.] E1: batched
 ZGEMM N = 576 44.5 -> 58 TFLOP/s. P2.16 tV prototype: yes, but only with 16-32 walkers per tile (Max 1550 5.8/4.6/2.8/1.7x at
 L = 16/24/32/40; A30 10/6/3.5/2.2x; large L limited by flush GEMM traffic). Intel Hubbard L = 28: batching can touch <= ~15 %
-(QR host-assisted). Next: G18b (into the ALF sweep), Langevin/HMC/MALA and tempering per walker. Status: open (prototype
+(QR host-assisted). Next: G18b (into the ALF sweep), Langevin/HMC/MALA and tempering per walker. [Correction 2026-12-25:
+the next step is M5: every slot takes a group of any width, for every update and model (ADR 0018, #407). Then L2.24 and L3.13.] Status: open (prototype
 measured). Note: PAGE's "B2/B3" (stream per walker / batched wraps) is not FI's B2/B3. Sources: [CG I1, T12, E1](phase2/CG_ALF_PLAN.md),
 [LEV 15](LEVERAGES.md), PAGE T12, P2.16, G18b, SP-T12-B2/B3, SP-T12-f, PK-P2.9.10, [RM P2.9.6](phase2/ROADMAP.md).
 
@@ -227,7 +360,7 @@ Status: open / parked (PK-I10). Sources: [CG I10](phase2/CG_ALF_PLAN.md), [IDEAS
 
 **L1.4 Slot boundaries and fusion across slots.** Settled: slot = one algorithmic step (library for $O($N^3$)$, fused kernels for
 $O($N^2$)$ glue). If fusing two slots pays off, the slot boundary was wrong: merge them into a coarser slot. Slot boundaries are a
-measured result and get revisited. Open: how do we know what is best? Status: open. Sources: [GN Q32](../archive/reports/readability/GRILL_NOTES.md), [RES P4, §4 Q1](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
+measured result and get revisited. [Note 2026-12-25: M5 fixes the set of slots (ADR 0018); a later change needs a measurement.] Open: how do we know what is best? Status: open. Sources: [GN Q32](../archive/reports/readability/GRILL_NOTES.md), [RES P4, §4 Q1](../archive/reports/readability/GPU_DESIGN_PRINCIPLES_RESEARCH.md).
 
 **L1.5 Residency contract and bytes per sweep.** One owner of device memory; each variant declares its host copies; a CI check
 that fails when bytes moved per sweep grow; run Intel tests with `OMP_TARGET_OFFLOAD=MANDATORY` (a missing `dispatch` drops
@@ -292,7 +425,8 @@ Risks: Mz = .T.-type decoupling (judge by error per GPU second), maybe smaller N
 - **Kondo/tV vertex update on the device, true rank-k delayed update** (P2.11): Kondo GPU/CPU node L = 24 0.42 -> 2.58. Done.
   [LEV 19](LEVERAGES.md), PAGE P2.11.
 - **Native CUDA/SYCL vertex-block kernel** (P2.13): `k_vertices` 3.0-3.4x (A30), 2.5x (Max 1550); Kondo L = 24 2.57 -> 3.20. The OpenMP
-  rewrite was slower and reverted; items 2-3 dropped. Done. [LEV 21](LEVERAGES.md), PAGE P2.13.
+  rewrite was slower and reverted; items 2-3 dropped. Done. [LEV 21](LEVERAGES.md), PAGE P2.13. Note 2026-12-25: the kernel holds
+  its own copy of the acceptance decision, which M5 replaces by the shared rule (ADR 0018).
 - **Device observables + tau pass for all models** (P2.18): Max L = 24 GPU/CPU node Kondo Ltau1 0.54 -> 4.18, tV Ltau1 0.39 -> 1.22,
   tV Ltau0 0.54 -> 0.89, Spin_Peierls 0.096 -> 0.15. In review (covers P2.11-F1, Kondo tau on the device). PAGE P2.18, P2.11-F1.
 - **Spin_Peierls vertex-block gating** (G19a, `S0_slice_local`): 3.0x (L = 24), 4.4x (L = 16). Done. tV scatter change (G18a): -2..-4 %,
