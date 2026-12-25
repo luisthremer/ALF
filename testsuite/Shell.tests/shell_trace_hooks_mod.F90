@@ -33,16 +33,21 @@
 !> @brief Hooks of the traced main program (luisthremer/ALF#516): they plant a wrong variant and turn the trace of the
 !> sweep shell on.
 !>
-!> @details CMakeLists.txt inserts the two calls into a copy of Prog/main.F90, before and after QMC_init. The word after
-!> the program name selects a fault:
+!> @details CMakeLists.txt inserts the three calls into a copy of Prog/main.F90: before and after QMC_init and before
+!> QMC_finalize. The last one writes the route of the run in numbers (slot_counts.txt), from counters that do not depend on
+!> the trace. The word after the program name is off (the same program without the trace, for a comparison of these numbers)
+!> or selects a fault:
 !>  * planted-kind    slot measure gets a variant of kind vendor, which the acceleration file then chooses
 !>  * planted-picked  slot measure gets a second host variant; the acceleration file chooses host, but the dispatcher is
 !>                    pointed at the planted one behind the back of the registry
+!>  * planted-operation  a slot module offers an operation that the trace does not know: the run must stop
 !>  * planted-stab    the same for stab_scheme with a variant of kind vendor
 !> The planted variants call the host variants, so the run itself is right and only the trace can tell.
 !--------------------------------------------------------------------
 module shell_trace_hooks_mod
-  Use shell_trace_mod, only: Shell_trace_open
+  Use shell_trace_mod, only: Shell_trace_open, Shell_trace_require
+  Use shell_trace_ops_mod, only: Operations_check_known, Operations_remember, Operations_compare
+  Use device_path_mod, only: Slot_timer_counts
   Use slot_measure_mod, only: Measure_add, Measure_pick, Measure_workspace
   Use measure_mod, only: Measure_eq_host, Measure_tau_host
   Use stabilisation_mod, only: g_check_t, stab_begin_if, stab_step_if, Stab_variant_add, Stab_pick, Stab_begin, Stab_step
@@ -52,7 +57,7 @@ module shell_trace_hooks_mod
   Use accel_config_mod, only: ACCEL_STABLE, VK_VENDOR
   Implicit none
   private
-  public :: Hook_before_init, Hook_after_init
+  public :: Hook_before_init, Hook_after_init, Hook_at_end
 
   procedure(stab_begin_if), pointer :: real_begin => null()
   procedure(stab_step_if), pointer :: real_step => null()
@@ -85,11 +90,37 @@ contains
        Call Stab_variant_add('householder_qr', 'planted', planted_begin, planted_step, .false., kind=VK_VENDOR)
        Call Stab_pick('householder_qr', 'planted')
     End select
-    ! one file per process
-    file = 'shell_trace.txt'
-    If (comm_world_rank() > 0) Write(file,'(A,I0,A)') 'shell_trace_', comm_world_rank(), '.txt'
+    If (fault() == 'off') return
+    Call Operations_check_known()
+    If (fault() == 'planted-operation') Call Shell_trace_require('slot_measure_mod', 'Measure_planted')
+    Call Operations_remember()
+    file = per_process('shell_trace')
     Call Shell_trace_open(trim(file))
+    Call Operations_compare()
   end Subroutine Hook_after_init
+
+  Subroutine Hook_at_end(walkers)
+    Type (qmc_walker_t), intent(in) :: walkers(:)
+    Character (len=32) :: file
+    Integer :: u, iw
+    file = per_process('slot_counts')
+    Open (newunit=u, file=trim(file), status='replace', action='write')
+    Call Slot_timer_counts(u)
+    ! slot measure counts its calls per walker in every run
+    Do iw = 1, size(walkers)
+       Write(u,'(A,I0,2(A,I0))') 'walker ', iw, ' measure equal time ', walkers(iw)%report%equal_count, ' displaced ', &
+            & walkers(iw)%report%tau_count
+    Enddo
+    Close(u)
+  end Subroutine Hook_at_end
+
+  !> One file per process: the name alone for the first one.
+  Function per_process(name) result(file)
+    Character (len=*), intent(in) :: name
+    Character (len=32) :: file
+    file = name//'.txt'
+    If (comm_world_rank() > 0) Write(file,'(2A,I0,A)') name, '_', comm_world_rank(), '.txt'
+  end Function per_process
 
   Subroutine planted_begin(walker, dir)
     Type (qmc_walker_t), intent(inout) :: walker

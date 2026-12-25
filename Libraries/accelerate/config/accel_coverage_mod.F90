@@ -45,6 +45,7 @@ module accel_coverage_mod
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
        &    Coverage_report, Coverage_write_host_build, Coverage_set_path, Coverage_assisted, Coverage_use_routine
 
+  public :: Coverage_is_watched
   public :: Coverage_picked, Coverage_running, Coverage_watch, Coverage_call, Coverage_untraced
 
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
@@ -57,9 +58,9 @@ module accel_coverage_mod
   Character (len=*), parameter, public :: WATCH_VARIANT = 'watched_'
 
   abstract interface
-     subroutine call_seen_if(slot, slice, nw, walkers)
+     subroutine call_seen_if(slot, slice, nw, n, walkers)
        Character (len=*), intent(in) :: slot
-       Integer, intent(in) :: slice, nw, walkers(:)
+       Integer, intent(in) :: slice, nw, n, walkers(n)
      end subroutine call_seen_if
      subroutine untraced_seen_if(name, issue)
        Character (len=*), intent(in) :: name
@@ -77,6 +78,7 @@ module accel_coverage_mod
   Character (len=NLEN) :: p_slot(MAXS), p_variant(MAXS)
   Integer :: p_kind(MAXS)
   Logical :: p_by_name(MAXS)
+  Logical :: p_watched(MAXS) = .false.      ! the pointers of the slot lead through the wrappers of the trace
 
   Logical :: path_active = .true.     ! the device path of this run is active (else every slot works on host data)
   Integer :: n_ent = 0
@@ -290,10 +292,13 @@ contains
     Logical, intent(in) :: on_device, by_name
     Integer, intent(in) :: kind
     Integer :: i
-    If (index(variant, WATCH_VARIANT) > 0) return        ! the trace's own wrapper around the variant that runs
     Do i = 1, n_pick
        If (p_slot(i) == slot) exit
     Enddo
+    If (index(variant, WATCH_VARIANT) > 0 .and. i <= n_pick) then   ! the trace's own wrapper around the variant that runs
+       p_watched(i) = .true.
+       return
+    Endif
     If (i > MAXS) then
        Write(error_unit,'(A)') ' Error: too many slots for the device coverage'
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
@@ -304,7 +309,18 @@ contains
     p_kind(i) = kind
     If (kind == 0) p_kind(i) = merge(VK_OFFLOAD, VK_CPU, on_device)
     p_by_name(i) = by_name
+    p_watched(i) = .false.
   end Subroutine Coverage_picked
+
+  !> @brief Whether the dispatcher of \p slot points at the wrappers of the trace (WATCH_VARIANT) and not directly at a variant.
+  Logical Function Coverage_is_watched(slot)
+    Character (len=*), intent(in) :: slot
+    Integer :: i
+    Coverage_is_watched = .false.
+    Do i = 1, n_pick
+       If (p_slot(i) == slot) Coverage_is_watched = p_watched(i)
+    Enddo
+  end Function Coverage_is_watched
 
   !> @brief The variant that the dispatcher of \p slot calls now, and whether it may: \p problem is empty, or says what is
   !> wrong with the names of the slot and the variant (not registered, not the one the settings name, or a kind this build
@@ -366,11 +382,12 @@ contains
   end Subroutine Coverage_watch
 
   !> @brief The dispatch of \p slot calls its variant now, for \p nw walkers with the logical numbers \p walkers.
-  !> \p slice: the time slice of the call. Costs one test when nothing watches.
-  Subroutine Coverage_call(slot, slice, nw, walkers)
+  !> \p slice: the time slice of the call. Costs one test when nothing watches. \p walkers has its size \p n as an
+  !> argument: nvfortran can pass a wrong descriptor for an expression to an assumed-shape dummy (KNOWN_ISSUES MG8).
+  Subroutine Coverage_call(slot, slice, nw, n, walkers)
     Character (len=*), intent(in) :: slot
-    Integer, intent(in) :: slice, nw, walkers(:)
-    If (coverage_watched) Call on_call(slot, slice, nw, walkers)
+    Integer, intent(in) :: slice, nw, n, walkers(n)
+    If (coverage_watched) Call on_call(slot, slice, nw, n, walkers)
   end Subroutine Coverage_call
 
   !> @brief A route starts that the trace of the shell does not cover: its \p name and the \p issue that will move it to

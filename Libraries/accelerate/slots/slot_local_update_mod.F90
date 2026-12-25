@@ -69,6 +69,7 @@
 module slot_local_update_mod
   use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use accel_coverage_mod, only: WATCH_VARIANT
   use iso_fortran_env, only: error_unit
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
@@ -169,6 +170,7 @@ contains
     i = variants%add('Sequential_scheme', name, status, on_device, takes_group, grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
+    if (index(name, WATCH_VARIANT) == 1) procs(i) = procs(variants%chosen)   ! a watched variant keeps every operation of the one it wraps
     procs(i)%wrap   => wrap
     procs(i)%ratio  => ratio
     procs(i)%accept => accept

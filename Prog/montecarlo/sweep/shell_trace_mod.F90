@@ -74,7 +74,8 @@
 !>             needs, a slot call outside a step, and a variant that is not the one the settings name or that this build
 !>             cannot have (Coverage_running).
 !>
-!> untraced <name> issue <n>: a route ran that the shell does not cover yet; one row per route and pass. Slot calls that it
+!> untraced <name> issue <n>: something ran that has no rows; one row per name and pass. A name slot:operation, and
+!> cgr_phase, is a part of a slot call that has its row. Any other name is a route that the shell does not cover yet; slot calls it
 !> makes outside a pass have no rows. The routes that run inside wrap (moves on a time slice, MALA vertices) can take the
 !> place of Sequential_scheme; a wrap step with such a route is not wrong without it.
 !>
@@ -90,16 +91,21 @@ module shell_trace_mod
 
   Use iso_fortran_env, only: int64, error_unit
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use accel_coverage_mod, only: Coverage_running, Coverage_watch, WATCH_VARIANT
-  Use accel_config_mod, only: NLEN, VLEN, ACCEL_STABLE, Accel_get_str
+  Use accel_coverage_mod, only: Coverage_running, Coverage_watch, Coverage_is_watched, WATCH_VARIANT
+  Use accel_config_mod, only: NLEN, VLEN, MAXS, VK_CPU, VK_VENDOR, ACCEL_STABLE, Accel_get_str, Accel_slot_kinds
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, &
        & Propagate_slice_takes_group, Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_update_add, &
        & Local_update_pick, Local_update_on_device, Local_update_takes_group
-  Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
+  Use slot_propagate_mod, only: propagate_slice_if
+  Use slot_local_update_mod, only: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
+  Use slot_walker_sync_mod, only: walker_sync_g_if, Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
        & Walker_sync_add, Walker_sync_pick, Walker_sync_on_device
-  Use stabilisation_mod, only: g_check_t, Stab_begin, Stab_step, Stab_resident_begin, Stabilise_resident, &
+  Use weight_phase_mod, only: g_check_t
+  Use qmc_group_mod, only: walker_group_t
+  Use stabilisation_mod, only: stab_op_t, stab_apply_if, stab_begin_if, stab_step_if, Stab_apply, Stab_apply_add, Stab_begin, Stab_step, Stab_resident_begin, Stabilise_resident, &
        & Stab_resident_tau_reset, Stab_resident_tau_wrap, Stab_variant_add, Stab_group_add, Stab_pick
-  Use time_displaced_mod, only: Tau_workspace, tau_check_t, tau_member_t, Tau_step_begin, Tau_step_slice, Tau_step_stab, &
+  Use time_displaced_mod, only: Tau_workspace, tau_check_t, tau_member_t, tau_begin_if, tau_slice_if, tau_stab_if, &
+       & tau_end_if, Tau_step_begin, Tau_step_slice, Tau_step_stab, &
        & Tau_step_end, Tau_resident_slice, Tau_resident_stab, Tau_step_add, Tau_step_pick, Tau_step_on_device
   Use device_memory_mod, only: Device_workspace
   Use UDV_State_mod, only: UDV_State
@@ -109,7 +115,7 @@ module shell_trace_mod
 
   Implicit none
   private
-  public :: Shell_trace_open, Shell_trace_close, Shell_trace_enter, Shell_trace_leave
+  public :: Shell_trace_open, Shell_trace_close, Shell_trace_enter, Shell_trace_leave, Shell_trace_require
 
   Logical, protected, public :: shell_trace_on = .false.
 
@@ -146,26 +152,85 @@ module shell_trace_mod
   Integer :: n_rows = 0
   Integer :: wrapped = 0                         ! walkers served by the wrap steps of the running visit
   Integer, parameter :: MAXU = 16
+  Logical :: route_ran = .false.                 ! a route outside the shell ran since the last pass
   Integer :: n_untraced = 0
-  Character (len=SLEN) :: untraced(MAXU) = ''
+  Character (len=2*SLEN) :: untraced(MAXU) = ''
   Integer(int64) :: bytes0 = 0, launches0 = 0
   Integer :: n_attached = 0
 
+  ! interfaces that the slot modules keep to themselves
+  abstract interface
+     subroutine pass_if(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+       import :: field_view_t
+       Type (field_view_t), intent(in) :: lanes(:)
+       Integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
+       Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+       Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nw)
+       Logical, intent(in) :: propose_s0
+       Logical, intent(out) :: done
+     end subroutine pass_if
+     subroutine sync_group_if(group, point, first)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(in) :: group(:)
+       Integer, intent(in) :: point
+       Integer, intent(out) :: first
+     end subroutine sync_group_if
+     subroutine group_begin_if(group, first, dir)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, dir
+     end subroutine group_begin_if
+     subroutine group_step_if(group, first, nst, dir)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, nst, dir
+     end subroutine group_step_if
+     subroutine group_reset_if(group, first)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first
+     end subroutine group_reset_if
+     subroutine group_wrap_if(group, first, ntau, ntau1)
+       import :: qmc_walker_t
+       Type (qmc_walker_t), intent(inout) :: group(:)
+       Integer, intent(in) :: first, ntau, ntau1
+     end subroutine group_wrap_if
+     subroutine group_tau_slice_if(members, first, t, interval)
+       import :: tau_member_t
+       Type (tau_member_t), intent(in) :: members(:)
+       Integer, intent(in) :: first, t, interval
+     end subroutine group_tau_slice_if
+     subroutine group_tau_stab_if(members, first, nst, chk)
+       import :: tau_member_t, tau_check_t
+       Type (tau_member_t), intent(in) :: members(:)
+       Integer, intent(in) :: first, nst
+       Type (tau_check_t), intent(out) :: chk(:,:,:)
+     end subroutine group_tau_stab_if
+  end interface
+
   ! what the pointers of the slots pointed at when the wrappers were put in
-  procedure(watch_propagate), pointer :: next_propagate => null()
-  procedure(watch_ratio), pointer :: next_ratio => null()
-  procedure(watch_pass), pointer :: next_pass => null()
-  procedure(watch_sync_g), pointer :: next_sync_g => null()
-  procedure(watch_sync_group), pointer :: next_sync_group => null()
-  procedure(watch_stab_begin), pointer :: next_stab_begin => null()
-  procedure(watch_stab_step), pointer :: next_stab_step => null()
-  procedure(watch_group_begin), pointer :: next_group_begin => null()
-  procedure(watch_group_step), pointer :: next_group_step => null()
-  procedure(watch_tau_begin), pointer :: next_tau_begin => null()
-  procedure(watch_tau_slice), pointer :: next_tau_slice => null()
-  procedure(watch_tau_stab), pointer :: next_tau_stab => null()
-  procedure(watch_group_tau_slice), pointer :: next_group_tau_slice => null()
-  procedure(watch_group_tau_stab), pointer :: next_group_tau_stab => null()
+  ! (an abstract interface for each: nvfortran crashes in the call of a pointer declared with the wrapper that calls it)
+  procedure(propagate_slice_if), pointer :: next_propagate => null()
+  procedure(local_ratio_if), pointer :: next_ratio => null()
+  procedure(pass_if), pointer :: next_pass => null()
+  procedure(local_wrap_if), pointer :: next_wrap => null()
+  procedure(local_accept_if), pointer :: next_accept => null()
+  procedure(local_flush_if), pointer :: next_flush => null()
+  procedure(walker_sync_g_if), pointer :: next_sync_g => null()
+  procedure(sync_group_if), pointer :: next_sync_group => null()
+  procedure(stab_begin_if), pointer :: next_stab_begin => null()
+  procedure(stab_step_if), pointer :: next_stab_step => null()
+  procedure(stab_apply_if), pointer :: next_stab_apply => null()
+  procedure(group_reset_if), pointer :: next_tau_reset => null()
+  procedure(group_wrap_if), pointer :: next_tau_wrap => null()
+  procedure(group_begin_if), pointer :: next_group_begin => null()
+  procedure(group_step_if), pointer :: next_group_step => null()
+  procedure(tau_begin_if), pointer :: next_tau_begin => null()
+  procedure(tau_slice_if), pointer :: next_tau_slice => null()
+  procedure(tau_stab_if), pointer :: next_tau_stab => null()
+  procedure(tau_end_if), pointer :: next_tau_end => null()
+  procedure(group_tau_slice_if), pointer :: next_group_tau_slice => null()
+  procedure(group_tau_stab_if), pointer :: next_group_tau_stab => null()
 
 contains
 
@@ -185,12 +250,52 @@ contains
     in_pass = .false.
     step_now = NO_STEP
     n_untraced = 0
+    route_ran = .false.
     If (.not. allocated(rows)) allocate(rows(16))
     n_rows = 0
+    Call check_slots()
     Call attach()
-    Call Coverage_watch(.true., note_call, note_untraced)
+    Call Coverage_watch(.true., note_call, note_route)
     shell_trace_on = .true.
   end Subroutine Shell_trace_open
+
+  !> Every slot of the registry must be one this module knows how to trace, or says that it does not.
+  Subroutine check_slots()
+    Integer :: n, i
+    Character (len=NLEN) :: s(MAXS)
+    Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
+    Call Accel_slot_kinds(n, s, has, placed)
+    Do i = 1, n
+       Select case (s(i))
+       Case ('propagate_slice', 'Sequential_scheme', 'measure', 'walker_sync', 'stab_scheme', 'time_displaced')  ! rows
+       Case ('langevin_forces')                   ! part of the untraced routes Langevin, HMC, MALA
+       Case ('cgr_phase')                         ! untraced, inside stab_scheme (note_stab_parts)
+       Case default
+          Call Shell_trace_require('', trim(s(i)))
+       End select
+    Enddo
+  end Subroutine check_slots
+
+  !> @brief Stops unless this module knows \p operation, a procedure pointer of the slot module \p module_name: it has a
+  !> wrapper or a note here, or is one of the operations whose calls are not traced and are listed as such.
+  !> @details The names come from outside: the traced program calls this for every procedure pointer that its build finds in
+  !> the source of the slot modules (testsuite/Shell.tests/slot_operations.py). An operation that is new to a slot stops
+  !> the trace here and is not passed over in silence.
+  Subroutine Shell_trace_require(module_name, operation)
+    Character (len=*), intent(in) :: module_name, operation
+    Select case (operation)
+    Case ('Propagate_slice', 'Local_ratio', 'Local_pass', 'chosen_eq', 'chosen_tau', 'Walker_sync_g', 'Walker_sync_group', &
+         & 'Stab_apply', 'Stab_begin', 'Stab_step', 'Stab_resident_begin', 'Stabilise_resident', 'Tau_step_begin', &
+         & 'Tau_step_slice', 'Tau_step_stab', 'Tau_step_end', 'Tau_resident_slice', 'Tau_resident_stab')     ! rows
+    Case ('Local_wrap', 'Local_accept', 'Local_flush', 'Stab_resident_tau_reset', 'Stab_resident_tau_wrap')   ! untraced rows
+    Case ('Forces_pass', 'Forces_reset', 'Forces_on_device_now')               ! part of the routes Langevin, HMC, MALA (#465)
+    Case ('Walker_to_host', 'Walker_to_device', 'Walker_host_sweep')           ! copies around a sweep (#508): no rows
+    Case default
+       Write(error_unit,'(5A)') ' Error: the shell trace does not know ', operation, ' of ', module_name, &
+            & ': give it a wrapper in shell_trace_mod, or list it there as not traced'
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    End select
+  end Subroutine Shell_trace_require
 
   !> @brief Turns the trace off and closes its file. The wrappers stay in place and only pass calls on.
   Subroutine Shell_trace_close()
@@ -251,6 +356,7 @@ contains
     Flush(unit)
     in_pass = .false.
     n_untraced = 0
+    route_ran = .false.
   end Subroutine Shell_trace_leave
 
   !> Wrap steps per slice: 1 if the last one served the whole group, else the number of its walkers.
@@ -264,11 +370,22 @@ contains
     Enddo
   end Function wraps_per_visit
 
-  !> A route outside the shell runs: one row, once per pass.
+  !> A route outside the shell runs. Its slot calls outside a pass are its own.
+  Subroutine note_route(name, issue)
+    Character (len=*), intent(in) :: name
+    Integer, intent(in) :: issue
+    route_ran = .true.
+    If (step_now == TRACE_WRAP) then
+       Where (needs(:,TRACE_WRAP) == 'Sequential_scheme') seen = .true.
+    Endif
+    Call note_untraced(name, issue)
+  end Subroutine note_route
+
+  !> Something ran that has no rows: one untraced row, once per pass.
   Subroutine note_untraced(name, issue)
     Character (len=*), intent(in) :: name
     Integer, intent(in) :: issue
-    If (step_now == TRACE_WRAP) Where (needs(:,TRACE_WRAP) == 'Sequential_scheme') seen = .true.
+    If (.not. shell_trace_on) return
     If (any(untraced(1:n_untraced) == name) .or. n_untraced == MAXU) return
     n_untraced = n_untraced + 1
     untraced(n_untraced) = name
@@ -277,23 +394,24 @@ contains
   end Subroutine note_untraced
 
   !> The dispatch of \p slot calls its variant. Under walker_parallel stab_scheme is called by several threads.
-  Subroutine note_call(slot, slice, nw, walkers)
+  Subroutine note_call(slot, slice, nw, n, walkers)
     Character (len=*), intent(in) :: slot
-    Integer, intent(in) :: slice, nw, walkers(:)
+    Integer, intent(in) :: slice, nw, n, walkers(n)
     If (.not. shell_trace_on) return
     !$omp critical (shell_trace_note)
-    Call add_call(slot, slice, nw, walkers)
+    Call add_call(slot, slice, nw, n, walkers)
     !$omp end critical (shell_trace_note)
   end Subroutine note_call
 
-  Subroutine add_call(slot, slice, nw, walkers)
+  Subroutine add_call(slot, slice, nw, n, walkers)
     Character (len=*), intent(in) :: slot
-    Integer, intent(in) :: slice, nw, walkers(:)
+    Integer, intent(in) :: slice, nw, n, walkers(n)
     Type (row_t), allocatable :: more(:)
     Integer :: i
     Logical :: once
+    Integer :: number(1)          ! named arrays, no array expressions, as arguments: nvfortran (KNOWN_ISSUES MG8)
     If (.not. in_pass) then
-       If (n_untraced == 0) Write(unit,'(3A)') '# WRONG: call of slot ', slot, ' outside a pass'
+       If (.not. route_ran) Write(unit,'(3A)') '# WRONG: call of slot ', slot, ' outside a pass'
        return
     Endif
     Where (needs(:,step_now) == slot) seen = .true.
@@ -309,7 +427,9 @@ contains
           call move_alloc(more, rows)
        Endif
        n_rows = n_rows + 1
-       rows(i) = row_t(step=step_now, slot=slot)
+       rows(i)%step = step_now
+       rows(i)%slot = slot
+       rows(i)%calls = 0
        allocate(rows(i)%slices(0), rows(i)%walkers(0), rows(i)%widths(0))
        Call Coverage_running(slot, rows(i)%variant, rows(i)%kind, rows(i)%problem)
        If (step_now == NO_STEP .and. len_trim(rows(i)%problem) == 0) rows(i)%problem = 'slot call outside a step'
@@ -317,22 +437,29 @@ contains
     ! one call per walker and step, except where the step itself is a loop over vertices or slices
     once = .not. (slot == 'Sequential_scheme' .or. step_now == TRACE_TAU_M .or. step_now == TRACE_TAU_P)
     rows(i)%calls = rows(i)%calls + 1
-    Call collect(rows(i)%slices, [slice], .true.)
-    Call collect(rows(i)%widths, [nw], .true.)
-    Call collect(rows(i)%walkers, walkers, .not. once)
+    number(1) = slice
+    Call collect(rows(i)%slices, 1, number, .true.)
+    number(1) = nw
+    Call collect(rows(i)%widths, 1, number, .true.)
+    Call collect(rows(i)%walkers, n, walkers, .not. once)
   end Subroutine add_call
 
   !> Appends the numbers \p new to \p list, with \p distinct only those that are not in it.
-  Subroutine collect(list, new, distinct)
+  Subroutine collect(list, n, new, distinct)
     Integer, allocatable, intent(inout) :: list(:)
-    Integer, intent(in) :: new(:)
+    Integer, intent(in) :: n, new(n)
     Logical, intent(in) :: distinct
-    Integer :: i
-    Do i = 1, size(new)
+    Integer, allocatable :: longer(:)
+    Integer :: i, m
+    Do i = 1, n
+       m = size(list)
        If (distinct) then
           If (any(list == new(i))) cycle
        Endif
-       list = [list, new(i)]
+       allocate(longer(m+1))
+       longer(1:m) = list
+       longer(m+1) = new(i)
+       call move_alloc(longer, list)
     Enddo
   end Subroutine collect
 
@@ -379,26 +506,31 @@ contains
   ! ---------------------------------------------------------------- the wrappers
 
   !> Puts a wrapper before the variant of every slot that is a bare procedure pointer, unless it is there already. The
-  !> slot keeps its answers on where it works and whether it takes a group.
+  !> slot keeps its answers on where it works and whether it takes a group, and the new variant starts as a copy of the one
+  !> it wraps (WATCH_VARIANT in the *_add routines): an operation without a wrapper stays what it is in production, so the
+  !> shell takes the same route with the trace as without it.
   Subroutine attach()
     Character (len=len(WATCH_VARIANT)+12) :: name
     Character (len=NLEN) :: scheme
     n_attached = n_attached + 1
     Write(name,'(A,I0)') WATCH_VARIANT, n_attached
-    If (.not. associated(Propagate_slice, watch_propagate)) then
+    If (.not. Coverage_is_watched('propagate_slice')) then
        next_propagate => Propagate_slice
        Call Propagate_slice_add(trim(name), watch_propagate, ACCEL_STABLE, Propagate_slice_on_device(), &
             & takes_group=Propagate_slice_takes_group())
        Call Propagate_slice_pick(trim(name))
     Endif
-    If (.not. associated(Local_ratio, watch_ratio)) then
+    If (.not. Coverage_is_watched('Sequential_scheme')) then
+       next_wrap => Local_wrap
        next_ratio => Local_ratio
+       next_accept => Local_accept
+       next_flush => Local_flush
        next_pass => Local_pass
-       Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
+       Call Local_update_add(trim(name), watch_wrap, watch_ratio, watch_accept, watch_flush, ACCEL_STABLE, &
             & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group())
        Call Local_update_pick(trim(name))
     Endif
-    If (.not. associated(Walker_sync_g, watch_sync_g)) then
+    If (.not. Coverage_is_watched('walker_sync')) then
        next_sync_g => Walker_sync_g
        If (associated(Walker_sync_group)) then
           next_sync_group => Walker_sync_group
@@ -410,34 +542,40 @@ contains
        Endif
        Call Walker_sync_pick(trim(name))
     Endif
-    If (.not. associated(Stab_step, watch_stab_step)) then
+    If (.not. Coverage_is_watched('stab_scheme')) then
        scheme = Accel_get_str('stab_scheme')
        next_stab_begin => Stab_begin
        next_stab_step => Stab_step
        Call Stab_variant_add(trim(scheme), trim(name), watch_stab_begin, watch_stab_step, .false.)
+       If (associated(Stab_apply)) then
+          next_stab_apply => Stab_apply
+          Call Stab_apply_add(trim(scheme), trim(name), watch_stab_apply)
+       Endif
        If (associated(Stabilise_resident)) then
           next_group_begin => Stab_resident_begin
           next_group_step => Stabilise_resident
           If (associated(Stab_resident_tau_reset)) then
-             Call Stab_group_add(trim(scheme), trim(name), watch_group_begin, watch_group_step, Stab_resident_tau_reset, &
-                  & Stab_resident_tau_wrap)
+             next_tau_reset => Stab_resident_tau_reset
+             next_tau_wrap => Stab_resident_tau_wrap
+             Call Stab_group_add(trim(scheme), trim(name), watch_group_begin, watch_group_step, watch_tau_reset, watch_tau_wrap)
           Else
              Call Stab_group_add(trim(scheme), trim(name), watch_group_begin, watch_group_step)
           Endif
        Endif
        Call Stab_pick(trim(scheme), trim(name))
     Endif
-    If (.not. associated(Tau_step_slice, watch_tau_slice)) then
+    If (.not. Coverage_is_watched('time_displaced')) then
        next_tau_begin => Tau_step_begin
        next_tau_slice => Tau_step_slice
        next_tau_stab => Tau_step_stab
+       next_tau_end => Tau_step_end
        If (associated(Tau_resident_slice)) then
           next_group_tau_slice => Tau_resident_slice
           next_group_tau_stab => Tau_resident_stab
-          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, Tau_step_end, ACCEL_STABLE, &
+          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, watch_tau_end, ACCEL_STABLE, &
                & Tau_step_on_device(), watch_group_tau_slice, watch_group_tau_stab)
        Else
-          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, Tau_step_end, ACCEL_STABLE, &
+          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, watch_tau_end, ACCEL_STABLE, &
                & Tau_step_on_device())
        Endif
        Call Tau_step_pick(trim(name))
@@ -453,15 +591,16 @@ contains
     Do i = 1, size(group)
        ids(i) = group(i)%logical_id
     Enddo
-    Call note_call(slot, slice, nw, ids)
+    Call note_call(slot, slice, nw, size(ids), ids)
   end Subroutine note_group
 
   !> A call that does not name its walkers.
   Subroutine note_nameless(slot, slice, nw)
     Character (len=*), intent(in) :: slot
     Integer, intent(in) :: slice, nw
-    Integer :: none(0)
-    Call note_call(slot, slice, nw, none)
+    Integer :: none(1)
+    none = 0
+    Call note_call(slot, slice, nw, 0, none)
   end Subroutine note_nameless
 
   Subroutine note_lanes(slot, slice, nw, lanes)
@@ -472,7 +611,7 @@ contains
     Do i = 1, size(lanes)
        ids(i) = lanes(i)%logical_id
     Enddo
-    Call note_call(slot, slice, nw, ids)
+    Call note_call(slot, slice, nw, size(ids), ids)
   end Subroutine note_lanes
 
   Subroutine watch_propagate(G, n, nfl, nw, t, dir)
@@ -494,6 +633,39 @@ contains
     Call next_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
   end Subroutine watch_ratio
 
+  !> The operations around a ratio: they have no rows, but the trace says that they ran.
+  Subroutine note_update_parts()
+    Call note_untraced('Sequential_scheme:wrap+accept+flush', 502)
+  end Subroutine note_update_parts
+
+  Subroutine watch_wrap(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: field(nw)
+    Logical, intent(in) :: explicit_g
+    Call note_update_parts()
+    Call next_wrap(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+  end Subroutine watch_wrap
+
+  Subroutine watch_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op, nt
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw)
+    Logical, intent(in) :: acc(nw), explicit_g
+    Call note_update_parts()
+    Call next_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+  end Subroutine watch_accept
+
+  Subroutine watch_flush(lanes, G, n, nfl, nw, point)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, point
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Call note_update_parts()
+    Call next_flush(lanes, G, n, nfl, nw, point)
+  end Subroutine watch_flush
+
   Subroutine watch_pass(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
     Type (field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
@@ -511,7 +683,7 @@ contains
     Logical, intent(out) :: on_dev
     Integer :: id(1)
     id(1) = walker%logical_id
-    Call note_call('walker_sync', NO_SLICE, 1, id)
+    Call note_call('walker_sync', NO_SLICE, 1, 1, id)
     Call next_sync_g(walker, point, on_dev)
   end Subroutine watch_sync_g
 
@@ -528,7 +700,7 @@ contains
     Integer, intent(in) :: dir
     Integer :: id(1)
     id(1) = walker%logical_id
-    Call note_call('stab_scheme', NO_SLICE, 1, id)
+    Call note_call('stab_scheme', NO_SLICE, 1, 1, id)
     Call next_stab_begin(walker, dir)
   end Subroutine watch_stab_begin
 
@@ -538,9 +710,43 @@ contains
     Type (g_check_t), intent(inout) :: chk(:)
     Integer :: id(1)
     id(1) = walker%logical_id
-    Call note_call('stab_scheme', walker%Stab_nt(nst), 1, id)
+    Call note_call('stab_scheme', walker%Stab_nt(nst), 1, 1, id)
+    Call note_stab_parts()
     Call next_stab_step(walker, nst, dir, chk)
   end Subroutine watch_stab_step
+
+  !> The slot cgr_phase chooses inside a stabilisation step how the determinant phase is found. It has no call of its own.
+  Subroutine note_stab_parts()
+    Call note_untraced('cgr_phase', 513)
+  end Subroutine note_stab_parts
+
+  Subroutine watch_stab_apply(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    If (size(ops) == 1) then                     ! the reset at the start of a sweep
+       Call note_group('stab_scheme', NO_SLICE, size(group%walkers), group%walkers)
+    Else
+       Call note_group('stab_scheme', group%walkers(1)%Stab_nt(ops(1)%to), size(group%walkers), group%walkers)
+       Call note_stab_parts()
+    Endif
+    Call next_stab_apply(group, ops, chk)
+  end Subroutine watch_stab_apply
+
+  !> The right propagation of the resident tau walk.
+  Subroutine watch_tau_reset(group, first)
+    Type (qmc_walker_t), intent(inout) :: group(:)
+    Integer, intent(in) :: first
+    Call note_untraced('stab_scheme:tau_reset+tau_wrap', 515)
+    Call next_tau_reset(group, first)
+  end Subroutine watch_tau_reset
+
+  Subroutine watch_tau_wrap(group, first, ntau, ntau1)
+    Type (qmc_walker_t), intent(inout) :: group(:)
+    Integer, intent(in) :: first, ntau, ntau1
+    Call note_untraced('stab_scheme:tau_reset+tau_wrap', 515)
+    Call next_tau_wrap(group, first, ntau, ntau1)
+  end Subroutine watch_tau_wrap
 
   Subroutine watch_group_begin(group, first, dir)
     Type (qmc_walker_t), intent(inout) :: group(:)
@@ -553,6 +759,7 @@ contains
     Type (qmc_walker_t), intent(inout) :: group(:)
     Integer, intent(in) :: first, nst, dir
     Call note_group('stab_scheme', group(1)%Stab_nt(nst), size(group), group)
+    Call note_stab_parts()
     Call next_group_step(group, first, nst, dir)
   end Subroutine watch_group_step
 
@@ -586,6 +793,13 @@ contains
     Call note_nameless('time_displaced', nt1, 1)
     Call next_tau_stab(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
   end Subroutine watch_tau_stab
+
+  Subroutine watch_tau_end(work, device)
+    Type (Device_workspace), intent(inout) :: device
+    Type (Tau_workspace), target, intent(inout) :: work
+    Call note_nameless('time_displaced', NO_SLICE, 1)
+    Call next_tau_end(work, device)
+  end Subroutine watch_tau_end
 
   Subroutine watch_group_tau_slice(members, first, t, interval)
     Type (tau_member_t), intent(in) :: members(:)

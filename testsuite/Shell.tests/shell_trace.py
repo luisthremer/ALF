@@ -5,8 +5,14 @@ The program is a copy of Prog/main.F90 that turns the trace on (shell_trace_hook
 groups of 1, 2 and 4 and as two groups of 2. A row of the trace is a slot call that took place. The rows (pass, visit, step,
 slot, slice, walkers) must be the ones that `expected` derives from the parameters alone (Beta, Dtau, Theta, Nwrap, LOBS_ST,
 LOBS_EN, Ltau, number and width of the groups). Every width and every build is held against the same list; the printed
-digest is that of the columns without the walkers, for a comparison between widths and builds. The run must also leave the
-same bytes as Prog/ALF.out (--plain), so that tracing changes nothing.
+digest is that of the columns without the walkers, for a comparison between widths and builds.
+
+Tracing must not change the run. Two checks, neither of which uses the trace:
+- output: every file of the run, HDF5 files included, has the same bytes as that of Prog/ALF.out (--plain), and info has the
+  same lines apart from times and git data;
+- route: the same program without the trace (word off) counts the same calls of every step, the same calls of slot measure
+  per walker and, in a GPU build, the same launches and bytes (slot_counts.txt, counted in every run). A shell that takes a
+  loop over the walkers where it would have called the group once is caught here.
 
 Not judged: whether a variant computes the right thing (a propagator that does nothing gives a perfect trace).
 
@@ -63,7 +69,10 @@ SINGLE = {  # routes that refuse groups, or that need no second width: groups of
     "Hubbard_global_tau_MALA": dict(CONT, Global_tau_MALA_moves=True, Nt_sequential_start=1, Nt_sequential_end=16),
 }
 CASES.update(SINGLE)
+CASES["Hubbard_walker_parallel"] = dict(Model="Hubbard")
 CASES["Hubbard_tempering"] = dict(Model="Hubbard", N_Tempering_frequency=1)
+PARTS = {"Sequential_scheme:wrap+accept+flush 502", "cgr_phase 513"}  # inside the slot calls of every sweep
+RESIDENT_TAU = "stab_scheme:tau_reset+tau_wrap 515"
 UNTRACED = {  # case -> the routes it runs outside the shell, with their issues
     "Hubbard_global": {"global_moves 465"}, "Hubbard_HMC": {"HMC 465"}, "Hubbard_HMC_only": {"HMC 465"},
     "Hubbard_Langevin": {"Langevin 465"}, "Hubbard_MALA": {"MALA 465"},
@@ -82,7 +91,6 @@ GAPS = {  # (route, step) -> why its rows may be missing or stand outside a step
     ("resident", "stab_begin"): "#513: the resident route returns before the timer call",
     ("resident", "stabilise"): "#513: the resident route returns before the timer call",
     ("resident", "tau_m"): "#515: the resident route returns before the timer call",
-    ("all", "tau_p"): "#506: the projector walk propagates without a slot",
 }
 
 
@@ -224,9 +232,6 @@ def check(text, par, walkers, width, route, gpu, untraced=frozenset(), sequentia
             notes.add("no row for sync (%s)" % GAPS.get((route, "sync"), "no issue"))
         if (route, "sync") in GAPS:
             want = [w for w in want if w[2] != "sync"]
-    if ("tau_p", "time_displaced") not in {(r["step"], r["slot"]) for r in rows} and any(w[2] == "tau_p" for w in want):
-        notes.add("no time_displaced in tau_p (%s)" % GAPS["all", "tau_p"])
-        want = [w for w in want if w[2:4] != ("tau_p", "time_displaced")]
     if got != want:
         i = next((k for k, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
         bad.append("row %d is %s, expected %s" % (i + 1, got[i] if i < len(got) else None, want[i] if i < len(want) else None))
@@ -238,8 +243,11 @@ def check(text, par, walkers, width, route, gpu, untraced=frozenset(), sequentia
         bad.append("%d count lines" % len(counts))
     if not gpu and any(not re.fullmatch(r"# counts pass \d+ launches 0 bytes 0 waits 0", c) for c in counts):
         bad.append("a build without a device path counts device work: " + counts[0])
-    if set(ran) != set(untraced):
-        bad.append("routes outside the shell: %s, expected %s" % (sorted(set(ran)), sorted(untraced)))
+    untraced = set(untraced) | (PARTS if sweeps else set())
+    if route == "resident" and par["Ltau"] == 1:
+        untraced.add(RESIDENT_TAU)
+    if set(ran) != untraced:
+        bad.append("untraced: %s, expected %s" % (sorted(set(ran)), sorted(untraced)))
     kinds = {r["kind"] for r in rows}
     if route == "host" and kinds & {"offload", "vendor"}:
         bad.append("kinds %s on the host route" % sorted(kinds))
@@ -247,6 +255,44 @@ def check(text, par, walkers, width, route, gpu, untraced=frozenset(), sequentia
         bad.append("a host variant in the wrap step of a device route")
     digest = hashlib.sha256("\n".join(" ".join(map(str, k[:5])) for k in got).encode()).hexdigest()[:12]
     return bad, sorted(notes), digest
+
+
+VARY = re.compile(r"TIME|CPU Time|[Gg]it|[Bb]ranch|commit|N_delay: candidates", re.I)
+
+
+def same_output(d, plain):
+    """Every file of the plain run against the traced one; the number of files compared."""
+    n = 0
+    for root, _, files in os.walk(plain):
+        for name in files:
+            if name in ("stdout", "accel", "parameters", "seeds", "RUNNING", "info_git"):
+                continue
+            one, two = os.path.join(root, name), os.path.join(d, os.path.relpath(os.path.join(root, name), plain))
+            if not os.path.exists(two):
+                raise SystemExit("FAIL %s: no file %s" % (d, name))
+            if name == "info":
+                a, b = ([x for x in open(f, errors="replace") if not VARY.search(x)] for f in (one, two))
+                if a != b:
+                    raise SystemExit("FAIL %s: info differs from the run without the trace: %s" % (d, [x for x in zip(a, b) if x[0] != x[1]][:2]))
+                continue  # info alone is no comparison of results
+            n += 1
+            if not filecmp.cmp(one, two, shallow=False):
+                raise SystemExit("FAIL %s: %s differs from the run without the trace" % (d, name))
+    if n == 0:
+        raise SystemExit("FAIL %s: no output file compared" % d)
+    return n
+
+
+def same_route(d, off, processes):
+    """The counters of the run with the trace against those of the same program without it."""
+    for name in ["slot_counts.txt"] + ["slot_counts_%d.txt" % p for p in range(1, processes)]:
+        with open(os.path.join(d, name)) as f, open(os.path.join(off, name)) as g:
+            on, without = f.read().splitlines(), g.read().splitlines()
+        if not without or not without[0].startswith("sweep "):
+            raise SystemExit("FAIL %s: no counters" % off)
+        if on != without:
+            raise SystemExit("FAIL %s: the trace changes the route: %s with it, without it %s" % (
+                d, *map(list, zip(*[(x, y) for x, y in zip(on, without) if x != y]))))
 
 
 def trace(a, name, walkers, width, route, fault=None):
@@ -262,6 +308,8 @@ def trace(a, name, walkers, width, route, fault=None):
     scheme = "submatrix" if "submatrix" in name else "standard"
     text = with_group(with_scheme(with_walkers(text, walkers), scheme, 3), width, a.gpu_build and route == "host")
     label = "%s_%s_%dx%d%s" % (name, route, walkers // width, width, "_" + fault if fault else "")
+    if name == "Hubbard_walker_parallel":
+        text = text.replace("walker_group_size =", "allow_experimental = .true.; walker_parallel = .true.; walker_group_size =", 1)
     extra = {"resident": "gpu_resident = .true.\nallow_experimental = .true.\n"}.get(route, "")
 
     def run(program, d, words):
@@ -280,26 +328,20 @@ def trace(a, name, walkers, width, route, fault=None):
                 f.write(settings[:settings.rindex("/")] + more + "/\n")
         cmd = (a.launcher.split() if a.launcher else []) + [os.path.abspath(program)] + words
         with open(os.path.join(d, "stdout"), "w") as out:
-            rc = subprocess.run(cmd, cwd=d, stdout=out, stderr=subprocess.STDOUT, env=dict(os.environ, OMP_NUM_THREADS="1")).returncode
-        if rc != 0:
+            rc = subprocess.run(cmd, cwd=d, stdout=out, stderr=subprocess.STDOUT, env=dict(os.environ, OMP_NUM_THREADS="2" if name == "Hubbard_walker_parallel" else "1")).returncode
+        if rc != 0 and fault != "planted-operation":
             with open(os.path.join(d, "stdout"), errors="replace") as f:
                 print("".join(f.readlines()[-15:]))
             raise SystemExit("FAIL %s: exit code %d" % (d, rc))
     d = os.path.join(a.work, label)
     run(a.program, d, [fault] if fault else [])
-    if a.plain and not fault:
+    if not fault:
         run(a.plain, d + "_plain", [])
-        n = 0
-        for root, _, files in os.walk(d + "_plain"):
-            for name in files:
-                if re.fullmatch(r".*(info|stdout|accel|parameters|seeds|RUNNING|info_git)|.*\.h5", name):
-                    continue
-                n += 1
-                same = os.path.join(d, os.path.relpath(os.path.join(root, name), d + "_plain"))
-                if not os.path.exists(same) or not filecmp.cmp(os.path.join(root, name), same, shallow=False):
-                    raise SystemExit("FAIL %s: %s differs from the run without the trace" % (d, name))
-        if n == 0:
-            raise SystemExit("FAIL %s: no output file compared" % d)
+        same_output(d, d + "_plain")
+        run(a.program, d + "_off", ["off"])
+        if os.path.exists(os.path.join(d + "_off", "shell_trace.txt")):
+            raise SystemExit("FAIL %s: the word off does not turn the trace off" % d)
+        same_route(d, d + "_off", 2 if a.tempering else 1)
     texts = []
     for name in ["shell_trace.txt"] + (["shell_trace_1.txt"] if a.tempering else []):
         with open(os.path.join(d, name)) as f:
@@ -313,7 +355,8 @@ def selftest():
 
     def write(rows, width=1):
         body = ["%d %d %s %s %s %s %d 1 v cpu ok" % (r + (width,)) for r in rows]
-        return "\n".join(HEADER + body + ["# counts pass %d launches 0 bytes 0 waits 0" % (i + 1) for i in range(rows[-1][0])]) + "\n"
+        return "\n".join(HEADER + body + ["# counts pass %d launches 0 bytes 0 waits 0" % (i + 1) for i in range(rows[-1][0])] +
+                         ["untraced %s issue %s" % tuple(u.split()) for u in sorted(PARTS)]) + "\n"
     good = expected(par, 1, 1)
     # the first pass by hand: beta 1, dtau 0.1, Nwrap 4, measurements on slices 2 to 8; p propagate, v vertices
     hand = "b pv pvsm pvsm pvSsm pvsm pvsm pvsm pvSsm pv pvS".split()
@@ -364,13 +407,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("repo"); ap.add_argument("program"); ap.add_argument("work")
     ap.add_argument("--case", choices=sorted(CASES))
-    ap.add_argument("--plain", help="the program without the trace: its output must be the same")
+    ap.add_argument("--plain", default=os.path.join(HERE, "..", "..", "Prog", "ALF.out"), help="the program without the trace")
     ap.add_argument("--gpu-build", action="store_true")
     ap.add_argument("--resident", action="store_true", help="also the groups kept on the device")
     ap.add_argument("--tempering", action="store_true", help="two replicas on two processes")
-    ap.add_argument("--fault", choices=("planted-kind", "planted-picked", "planted-stab"))
+    ap.add_argument("--fault", choices=("planted-kind", "planted-picked", "planted-stab", "planted-operation"))
     ap.add_argument("--launcher")
     a = ap.parse_args()
+    if a.fault == "planted-operation":
+        d = os.path.join(a.work, "Hubbard_host_1x1_planted-operation")
+        try:
+            trace(a, "Hubbard", 1, 1, "host", a.fault)
+        except FileNotFoundError:  # stopped before the trace file was made
+            with open(os.path.join(d, "stdout"), errors="replace") as f:
+                if "does not know Measure_planted of slot_measure_mod" in f.read():
+                    return print("PASS planted-operation: the run stops and names it")
+        raise SystemExit("FAIL: an operation that the trace does not know does not stop the run")
     if a.fault:
         slot, name = ("stab_scheme", "householder_qr/planted") if a.fault == "planted-stab" else ("measure", "planted")
         for case in ("Hubbard", "Kondo"):
@@ -389,6 +441,8 @@ def main():
             runs_.append(("device", 1, 1))
         if a.resident and name == "Hubbard":
             runs_ += [("resident",) + x for x in LAYOUTS if x[1] > 1]
+        if name == "Hubbard_walker_parallel":
+            runs_ = [r for r in runs_ if r[2] > 1]
         if name in SINGLE or a.tempering:
             runs_ = [r for r in runs_ if r[1:] == (1, 1)]
         for route, walkers, width in runs_:
@@ -398,8 +452,8 @@ def main():
                 loops = sorted({r["step"] + ":" + r["slot"] for r in read(text)[0] if r["nw"] != str(width) and r["slot"] != "walker_sync"})
                 print("%s %-23s %-8s groups %d width %d steps %s%s" % ("FAIL" if bad else "PASS", name, route, walkers // width, width,
                       digest, " loop over the walkers: " + " ".join(loops) if loops else ""))
-                if name in UNTRACED:
-                    print("  with %d untraced steps: %s" % (len(UNTRACED[name]), ", ".join("%s (#%s)" % tuple(u.split()) for u in sorted(UNTRACED[name]))))
+                ran = sorted(set(read(text)[2]))
+                print("  with %d untraced: %s" % (len(ran), ", ".join("%s (#%s)" % tuple(u.split()) for u in ran)))
                 for line in ["  WRONG " + b for b in bad] + ["  difference: " + n for n in notes]:
                     print(line)
                 failed = failed or bool(bad)

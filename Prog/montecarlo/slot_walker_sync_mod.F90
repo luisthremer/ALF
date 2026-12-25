@@ -56,6 +56,7 @@ module slot_walker_sync_mod
   Use qmc_walker_mod, only: qmc_walker_t
   Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   Use accel_config_mod, only: Accel_declare_slot, Accel_get_str, ACCEL_STABLE
+  use accel_coverage_mod, only: WATCH_VARIANT
   Implicit none
   private
   public :: walker_sync_if
@@ -152,6 +153,7 @@ contains
     logical, intent(in) :: on_device
     integer :: i
     i = variants%add('walker_sync', name, status, on_device)
+    if (index(name, WATCH_VARIANT) == 1) procs(i) = procs(variants%chosen)   ! a watched variant keeps every operation of the one it wraps
     procs(i)%to_host => to_host
     procs(i)%to_device => to_device
     procs(i)%host_sweep => host_sweep

@@ -64,7 +64,7 @@ module stabilisation_mod
   Use UDV_State_mod, only: UDV_LAYOUT
   Use Hamiltonian_main, only: N_FL, Ltrot
   Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str, VK_VENDOR
-  Use accel_coverage_mod, only: Coverage_picked
+  Use accel_coverage_mod, only: Coverage_picked, WATCH_VARIANT
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
@@ -185,6 +185,7 @@ module stabilisation_mod
      procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
   Integer :: n_var = 0
+  Integer :: k_var = 0             ! the variant Stab_pick chose
   Type (variant_t), allocatable :: var(:)
 
 contains
@@ -221,6 +222,7 @@ contains
     If (.not. allocated(var)) allocate(var(8))
     If (n_var == size(var)) var = [var, var]
     n_var = n_var + 1
+    If (index(name, WATCH_VARIANT) == 1) var(n_var) = var(k_var)   ! a watched variant keeps every operation of the one it wraps
     var(n_var)%scheme = scheme
     var(n_var)%name = name
     var(n_var)%on_device = on_device
@@ -343,6 +345,7 @@ contains
        Enddo
     endif
     If (k == 0) call fail('stab_scheme = '//trim(s)//' has no such variant in this build')
+    k_var = k
     Stab_apply => var(k)%apply
     Stab_begin => var(k)%begin
     Stab_step => var(k)%step
