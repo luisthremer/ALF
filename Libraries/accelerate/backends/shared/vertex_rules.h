@@ -3,7 +3,7 @@
 // The rules of a local update for the C++ kernels: ratio assembly, acceptance weight, decision, phase. The rules are in
 // Libraries/common/vertex_rules.inc, which Fortran includes too (vertex_rules_mod): change a rule there, not here (ADR 0018).
 // Plain doubles, no state, no library beyond fabs and sqrt. A kernel source sets VX_DEV, VX_FABS and VX_SQRT for its
-// language before the include, as for alf_vxb_body.h; without them this is host C++.
+// language before the include; without them this is host C++.
 #pragma once
 
 #ifndef VX_DEV

@@ -144,7 +144,7 @@
           Complex (Kind=Kind(0.d0)) :: proposed = (0.d0,0.d0)
           ! Total phase supplied by the owning decision before a grouped accept.
           Complex (Kind=Kind(0.d0)) :: decision_phase = (1.d0,0.d0)
-          ! Device proposal and rollback log. Mapped arrays stay in device_memory_mod.
+          ! Device proposal and rollback log. The mapped arrays belong to the device group.
           Integer(int64) :: device_revision = -1
           Integer :: device_owner = -1
           Logical :: vtx_acc = .false.                    ! the update of the current vertex was accepted (deferred wrap of the fast path)

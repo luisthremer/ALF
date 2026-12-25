@@ -16,7 +16,6 @@
 !> - The HMC and MALA steps of qmc_driver_mod test get_sequential() for the measurements after the last update.
 !> - Tau_m and Tau_p test the name of the update scheme for the equal-time measurements and their weight.
 !> - Restore_continuous_cache (qmc_driver_mod) takes Ltau, the projector and the window from the settings.
-!> - The device audit in gpu_execution_mod counts the slices from the window itself.
 !>
 !> | Walk            | Runs                                                              | Equal time                |
 !> |-----------------|-------------------------------------------------------------------|---------------------------|

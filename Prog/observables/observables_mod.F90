@@ -147,20 +147,6 @@
 
        Private :: Set_copy_layout, Set_reset, Set_release, Obs_allocation_error
 
-       !> Fourier transform of a tau-resolved lattice observable (Ntau > 1) in Print_bin_Latt, set by the device variant of
-       !> the slot measure (gpu_measure_mod) when the device path is active; null otherwise (then the host transform runs).
-       !> Y(nk, j) = sum_nr exp(-i k.r) X(nr, j) / Ns for the ns x m matrix X = Obs_Latt(:, :, :, :).
-       Abstract Interface
-          Subroutine Obs_FT_hook_t(X, Y, Latt, ns, m)
-            Import :: Lattice
-            Integer, Intent(In) :: ns, m
-            Complex (Kind=Kind(0.d0)), Intent(In)    :: X(ns, m)
-            Complex (Kind=Kind(0.d0)), Intent(Inout) :: Y(ns, m)
-            Type (Lattice), Intent(In) :: Latt
-          End Subroutine Obs_FT_hook_t
-       End Interface
-       Procedure (Obs_FT_hook_t), Pointer :: Obs_FT_hook => null()
-
        Contains
 
        Subroutine Obs_allocation_error(message)
@@ -657,10 +643,6 @@
               write(File_pr ,'(A,I0,A,A,A)') "Temp_",igroup,"/",trim(Obs%File_Latt),trim(File_suff )
               write(filename ,'(A,I0,A,A)') "Temp_",igroup,"/",trim(File_h5)
               endif
-              If (associated(Obs_FT_hook) .and. Ntau > 1) then
-                 ! GPU path: one GEMM with the phase table (summation order differs from the host loop: rounding level)
-                 Call Obs_FT_hook(Obs%Obs_Latt, Tmp, Obs%Latt, Ns, Ntau*Obs%Latt_unit%Norb*Obs%Latt_unit%Norb)
-              else
               ! The  temporary arrays are needed to avoid a buf in the GCC  16.1.0  compiler on Mac Silicon
               ! phase table built before the parallel region; every (tau, orbital pair) transform is independent, so the
               ! threads (OMP_NUM_THREADS, 1 when unset) give the same numbers as the serial loop
@@ -681,7 +663,6 @@
               !$OMP END DO
               deallocate(In_C, Out_C)
               !$OMP END PARALLEL
-              endif
 
               !do nt = 1, Ntau
               !   do no = 1, Obs%Latt_unit%Norb

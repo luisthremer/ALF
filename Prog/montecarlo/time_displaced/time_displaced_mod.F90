@@ -30,7 +30,7 @@
 !>    (GT0), (G0T) as Control_Precision_tau compares them (GR = the G that begin received). TAU_M books chk
 !>    (Control_Precision_tau_vals).
 !>  * Tau_step_end(work): releases what begin set up.
-!> Host variant: tau_m_mod (host). Device variant: gpu_tau_mod (openmp_offload, GPU builds), on device arrays.
+!> Host variant: tau_m_mod (host). Device variant: dev_tau_mod (GPU builds).
 !> The slot sits in Prog (not Libraries/accelerate/slots): its arguments are UDV_State objects.
 !--------------------------------------------------------------------
 module time_displaced_mod
@@ -59,7 +59,7 @@ module time_displaced_mod
   !> @brief Exclusive storage for one time-displaced pass.
   !> @details Both schemes use four matrices and a private right propagation.
   !> Only the selected scheme allocates its other temporaries. The device
-  !> variant still uses the mapped arrays of device_memory_mod.
+  !> variant keeps its arrays in the group (dev_group_mod).
   Type, public :: Tau_workspace
      Integer, private :: state = unallocated_work
      Class(UDV_State), allocatable :: right(:)

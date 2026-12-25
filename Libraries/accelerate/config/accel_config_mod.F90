@@ -575,11 +575,8 @@ contains
   end Function Accel_backend_tag
 
   !> @brief The build's backend cannot run \p feature (in its Backend_install); \p reason is what the device path reports.
-  !> Features asked today: device_required (a run without an OpenMP device stops the device path), stab3 (STAB3 layout on
-  !> the device), global_tau (global tau moves), dimer_corr (device dimer correlation),
-  !> philox (public runs with rng = "philox"), philox_builds (Philox only in builds without Tempering, parallel
-  !> parameters, HDF5, STAB1/2/3 and LOG), philox_individual (Philox with individual walkers on the device path only with
-  !> plain sequential sweeps at finite temperature, in serial builds).
+  !> Features asked today: philox (public runs with rng = "philox"), philox_builds (Philox only in builds without Tempering,
+  !> parallel parameters, HDF5, STAB1/2/3 and LOG).
   Subroutine Accel_declare_limit(feature, reason)
     Character (len=*), intent(in) :: feature, reason
     If (n_lim == MAXL) Call fail_decl('too many backend limits')

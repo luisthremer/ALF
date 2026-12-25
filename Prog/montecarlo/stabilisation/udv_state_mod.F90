@@ -535,7 +535,7 @@ CONTAINS
           ENDDO
        endif
 #if defined(QR_PREPIVOT)
-       ! Test-only (default off): the CPU oracle of the pre-pivoted decomposition of the GPU path (gpu_stab_mod, la_zqrpp):
+       ! Test-only (default off): the CPU oracle of the pre-pivoted decomposition of the GPU path (dev_stack_mod):
        ! sort the columns by 2-norm (stable, descending) and factor them unpivoted. IPVT gets ZGEQP3 semantics (column j of
        ! A*P is column IPVT(j) of A), so Pivot_Phase, ZLAPMR/T below are unchanged.
        block

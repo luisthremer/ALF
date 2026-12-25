@@ -8,13 +8,7 @@ The QR factorisation stays batched. Green reconstruction and the doubled tau sol
 For the resident component tests set `ZES_ENABLE_SYSMAN=1` before launch so the selected device can report free memory.
 CTest sets it for these tests. An unavailable query stops setup.
 
-Several walkers (`N_walkers > 1`, #402): resident groups, and individual walkers with the same plain sequential sweeps
-at finite temperature, in the serial build with plain files and the default stabilisation. The backend declares the
-limits `walkers_builds` (MPI, HDF5, STAB1/2/3, LOG builds) and `walkers_plain` (without resident groups: projector,
-`Propose_S0`, global and global-tau moves, the schemes `delayed`, `submatrix`, `auto`, continuous fields, operators on
-more than one site). Run on the Intel Max 1550 with `DEBUG` and `REPLAY` builds only: four walkers, groups of 1, 2
-and 4, Hubbard (Mz and SU(2)) on 4x4 and 8x8 sites. No other model, no import with several walkers, no production
-build and no other Intel card was run.
+The runs listed below used the former separate GPU route. The device engine has not run on this card.
 
 Philox (`rng = "philox"`, #421): one walker per process draws on its host stream, in serial and MPI builds with plain
 files and the default stabilisation. The backend declares the limit `philox_builds` for every other build (tempering,
@@ -40,10 +34,6 @@ Not refused and not run on the card: models other than Hubbard and Spin_Peierls,
 import or a changed `Nwrap` with anything but Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with
 one walker, a build without `ALF_INTEL_AOT=pvc`, other Intel cards.
 
-- `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label, limits and settings, and fills the kernel table from `sycl_kernels_mod` (`Backend_start`).
+- `accel_backend_sycl_onemkl_mod.F90`: the SYCL/oneMKL backend: installs the device variants of the `la_*` routines (adapters to `linalg_onemkl_mod`), its label and limits.
 - `linalg_onemkl_mod.F90`: oneMKL implementations of the `la_*` routines, including device scratch, pivots and per-member status for grouped calls.
-- `sycl_kernels_mod.F90`: the backend's kernels of the kernel table: correlations (`sb_corr`), the asynchronous block path of the submatrix update (`sb_blk_*`, provisional, moved as is), the vertex-kernel queue (`sb_vxb_init`); settings `sycl_*`.
-- `alfsb_mod.F90`: Fortran interfaces of the `libalfsb.so` kernels (`alfsb_*`), used by `sycl_kernels_mod`.
 - `linalg_sycl_shim.cpp`: SYCL queue, free-memory query and oneMKL calls behind a C interface. Strided calls complete before the next OpenMP region.
-- `linalg_sycl_blk.cpp`: SYCL kernels and GEMM of the asynchronous block path (in `libalfsb.so`).
-- `alf_vxb_sycl.cpp`: SYCL vertex-block kernel (in `libalfsb.so`).

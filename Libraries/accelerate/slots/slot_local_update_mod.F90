@@ -57,12 +57,9 @@
 !>        LOCAL_SLICE_END / LOCAL_SWEEP_END bracket the vertex loop of a slice (the end also flushes; LOCAL_SWEEP_END
 !>        after the last slice of a sweep, slice 1 on the way down); LOCAL_SLICE_ENTER (first call of
 !>        a slice), LOCAL_G_SAVE, then LOCAL_G_RESTORE on rejection or LOCAL_G_COMMIT on acceptance.
-!>   Local_pass (optional, lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
-!>        the whole vertex loop of a slice in one go (device vertex blocks); a variant without it reports done = .false.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
-!> The operations serve a group of any width; only the device mirror of one walker is served walker by walker
-!> (Update_one_call of slice_update_mod).
+!> The operations serve a group of any width.
 !> Variants: standard (host, upgrade_mod), delayed, submatrix, auto (host, lowrank_update_mod), offered by
 !> Lowrank_declare_settings. A slot call is one indirect call. How to add a slot: docs/ai/DESIGN.md (Adding a variant or a slot).
 !--------------------------------------------------------------------

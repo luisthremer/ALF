@@ -305,11 +305,11 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     !> @brief
     !> Changes the stabilisation interval to Nwrap between two sweeps (spec #2, story 59): rebuilds Stab_nt and the
-    !> storage udvst for the new layout, then the left storage from the current fields as Walker_init_stack does.
+    !> storage udvst for the new layout, then the left storage from the current fields as at the start of a run.
     !> Does nothing if the layout does not change, so the sweeps themselves never pay for a variable Nwrap.
     !> @details
     !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
-    !> walker is then bit for bit the walker a run started with this Nwrap would have after Walker_init_stack.
+    !> walker is then bit for bit the walker a run started with this Nwrap would have.
     !> Host storage only: with a device-resident stack (walker%device%stack_on_device) a change of the layout stops the run (the
     !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
     !--------------------------------------------------------------------

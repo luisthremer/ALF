@@ -236,10 +236,8 @@ contains
 !> @brief
 !> Offers the host variants of the slot local_update (acceleration key Sequential_scheme): standard (upgrade_mod)
 !> first, the default, then delayed, submatrix and auto (this module), declares the slot and the setting N_delay.
-!> host_suffix: in a GPU build the device variants (gpu_update_mod, offered first) carry the plain names, so the host
-!> variants are offered as standard_host, delayed_host, ... (host_suffix = '_host'); without it the plain names
-!> (acceleration file, ADR 0004). Called once at start-up, before Accel_check (Setup_accel; tests without Setup_accel
-!> call it and Local_update_pick(name)).
+!> Called once at start-up of a CPU build, before Accel_check (Setup_accel; tests without Setup_accel call it and
+!> Local_update_pick(name)). A GPU build offers the device variants under the same names instead (dev_engine_mod).
 !> @details
 !> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init). The slot is declared
 !> here, not only in Accel_declare_slots, because N_delay needs its variants declared.

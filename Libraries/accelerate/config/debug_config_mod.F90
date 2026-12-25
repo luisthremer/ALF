@@ -46,16 +46,14 @@ module debug_config_mod
   public :: Debug_build, Replay_build_only, Debug_read_file, Debug_load, Debug_check_env, Debug_get, Debug_is, Debug_declare_env
   public :: Debug_write_info, Debug_banner
 
-  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 14
+  Integer, parameter :: NLEN = 24, MAXE = 32, NKEY = 3
   Character (len=*), parameter :: TXT_RED = achar(27)//'[1;31m', TXT_OFF = achar(27)//'[0m'
 
   ! name, kind ('s' string, 'l' logical), allowed values ('' = any, else ', '-separated)
   Character (len=NLEN), parameter :: key_name(NKEY) = [ Character (len=NLEN) :: &
-       & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', 'gpu_fault_tau', &
-       & 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'generic_kernels', 'queue_count', 'sync_skip' ]
-  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l', 's', 's', 's', 's', 's', 's', 's', 's', 'l', 'l', 's' ]
-  Character (len=24), parameter :: key_allowed(NKEY) = [ Character (len=24) :: &
-       & 'record, replay', 'det', '', '', '', '', '', '', '', '', '', '', '', '' ]
+       & 'replay', 'cgr_fault', 'cgr_phase_check' ]
+  Character (len=1), parameter :: key_kind(NKEY) = [ 's', 's', 'l' ]
+  Character (len=24), parameter :: key_allowed(NKEY) = [ Character (len=24) :: 'record, replay', 'det', '' ]
 
   ! environment variables that moved (or were removed): name, where it went (env_to: 'd' debug namelist key, 'a' acceleration
   ! file, 'p' parameters file &VAR_QMC, ' ' removed), the name there, the first character of the value that acts (' ' = any
@@ -69,14 +67,13 @@ module debug_config_mod
        & 'ALF_GPU_TR', 'ALF_GPU_VB', 'ALF_GPU_HOPD', 'ALF_GPU_HOSTFT', 'ALF_GPU_VXB', 'ALF_GPU_VXB_M', &
        & 'ALF_GPU_VXB_NT', 'ALF_GPU_VXB_NAT', 'ALF_SHM_CHUNK_SIZE_GB', 'ALF_UNSTABLE_THRESHOLD', 'ALF_GPU_NS' ]
   Character (len=1), parameter :: env_to(NENV) = [ Character (len=1) :: &
-       & 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', 'd', ' ', 'd', 'a', &
-       & 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'p', ' ' ]
+       & 'd', 'd', 'd', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 'd', ' ', ' ', 'a', &
+       & 'a', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 'a', 'p', ' ' ]
   Character (len=24), parameter :: env_key(NENV) = [ Character (len=24) :: &
-       & 'replay', 'cgr_fault', 'cgr_phase_check', 'gpu_selftest', 'gpu_fault', 'gpu_fault_stab', &
-       & 'gpu_fault_tau', 'gpu_noupdate', 'gpu_noobs', 'gpu_vxb_dbg', 'gpu_uprof', 'cgr_phase_check', &
-       & '', 'queue_count', 'cgr_phase', 'cgr_phase', 'gpu_disable', 'gpu_tl', &
-       & 'gpu_tr', 'gpu_vb', 'gpu_hopd', 'gpu_hostft', 'gpu_vxb', 'gpu_vxb_m', &
-       & 'gpu_vxb_nt', 'gpu_vxb_nat', 'shm_chunk_gb', 'Unstable_threshold', '' ]
+       & 'replay', 'cgr_fault', 'cgr_phase_check', '', '', '', '', '', &
+       & '', '', '', 'cgr_phase_check', '', '', 'cgr_phase', 'cgr_phase', &
+       & '', '', '', '', '', '', '', '', &
+       & '', '', 'shm_chunk_gb', 'Unstable_threshold', '' ]
   Character (len=1), parameter :: env_acts(NENV) = [ &
        & ' ', ' ', '2', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '2', ' ', '1', ' ', &
        & ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' ]

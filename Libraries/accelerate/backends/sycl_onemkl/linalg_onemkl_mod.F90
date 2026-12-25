@@ -60,11 +60,11 @@ module linalg_onemkl_mod
   use onemkl_blas_omp_offload_lp64, only: zgemm, dgemm, ztrsm
   use linalg_mod, only: la_qrpp_order, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_count, SYNC_H2D, Sync_to_host_i, Sync_skipped
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_device_i, Sync_to_host_i
   use iso_fortran_env, only: error_unit, int64
   implicit none
   private
-  public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize, om_get_queue
+  public :: om_zgemm, om_zgemm_cr, om_ztrsm, om_zgeqrf, om_zunmqr, om_zgetrf, om_zgetri, om_zqrpp, om_finalize
 
   public :: om_sync, om_free_bytes, om_batch_workspace, om_batch_reserve
   public :: om_batch_gemm, om_batch_trsm, om_batch_geqrf, om_batch_getrf, om_batch_getri
@@ -74,7 +74,7 @@ module linalg_onemkl_mod
   integer, save :: ndev = -1            ! number of offload devices, queried once
   logical, save :: inited = .false.     ! interop queue handed to the shim
   integer(omp_interop_kind), save :: iop = omp_interop_none
-  type(c_ptr), save :: qsave = c_null_ptr  ! the sycl::queue* handed to the shim (also used by gpu_lowrank's block path)
+  type(c_ptr), save :: qsave = c_null_ptr  ! the sycl::queue* handed to the shim
   complex(kind=kind(0.d0)), allocatable, target, save :: dws(:)    ! device scratchpad of the shim calls
   integer(c_int64_t), allocatable, target, save :: dpiv(:)         ! device int64 pivots (oneMKL USM API)
   complex(kind=kind(0.d0)), allocatable, target, save :: dscr(:)   ! column permutation scratch of om_zqrpp
@@ -279,7 +279,6 @@ contains
     allocate(probe(1))
     probe = (0.d0, 0.d0)
     !$omp target enter data map(to: probe)
-    call Sync_count('backend, pointer-kind probe', SYNC_H2D, 16_int64)
     !$omp target data use_device_addr(probe)
     rc = alfsh_ptr_kind(c_loc(probe(1)))
     !$omp end target data
@@ -287,13 +286,6 @@ contains
     if (rc /= 2) call om_fail('OpenMP default device and SYCL queue device differ', __LINE__)
     inited = .true.
   end subroutine om_init
-
-  !> The sycl::queue* of the OpenMP runtime (default device) that every shim call uses; initialises the backend if needed.
-  !> Used by the asynchronous block path of gpu_lowrank_mod (libalfsb, linalg_sycl_blk.cpp), which must use the same in-order queue.
-  type(c_ptr) function om_get_queue()
-    call om_init()
-    om_get_queue = qsave
-  end function om_get_queue
 
   !> End of run: frees the device scratch and the interop object (nothing if the backend was never used)
   subroutine om_finalize()
@@ -557,7 +549,6 @@ contains
     complex(kind=kind(0.d0)), intent(in) :: a(*)
     integer, intent(inout) :: info(*)
     integer :: i,j,last
-    integer(int64) :: before
     last=int(ext2(n,n,lda)+(count-1)*sa)
     !$omp target teams distribute parallel do map(alloc:a(1:last),bstatus(1:count)) private(j)
     do i=1,count
@@ -570,9 +561,7 @@ contains
       enddo
     enddo
     !$omp end target teams distribute parallel do
-    before=Sync_skipped()
-    call Sync_to_host_i('batch factor status',count,bstatus)
-    if (Sync_skipped()/=before) call om_fail('missing batch status',__LINE__)
+    call Sync_to_host_i(count,bstatus)
     if (any(info(1:count)/=0.and.info(1:count)/=bstatus(1:count))) call om_fail('inconsistent batch status',__LINE__)
     info(1:count)=bstatus(1:count)
   end subroutine
@@ -909,7 +898,7 @@ contains
     call ensure_dscr(m*n)
     call k_colnorms(m, n, a, lda, dnrm)
     ! D->H: n column norms for the host sort
-    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
+    call Sync_to_host_r(n, dnrm)
     do j = 1, n
       if (not_finite(dnrm(j))) then
         info = -101
@@ -932,7 +921,7 @@ contains
   subroutine upd_to_i(n, ipvt)
     integer, intent(in) :: n
     integer, intent(in) :: ipvt(n)
-    call Sync_to_device_i('backend, pivot order', n, ipvt)
+    call Sync_to_device_i(n, ipvt)
   end subroutine upd_to_i
 
   !> nrm(j) = 2-norm of column j of the device matrix A (scaled by the largest modulus; NaN if an entry is NaN or Inf)

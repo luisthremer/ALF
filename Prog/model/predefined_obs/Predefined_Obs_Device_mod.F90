@@ -265,7 +265,7 @@ contains
 !--------------------------------------------------------------------
 !> @brief Equal-time Green function helper (Predefined_Obs_GRC): .true. if the helper must not form GRC (RUN: the device
 !> steps read G itself). RECORD forms it (.false.), so a formula of the model that reads GRC outside the helpers changes
-!> the observables with G, which the recording sees (gpu_measure_mod: G read outside the helpers).
+!> the observables with G, which the recording sees (dev_measure_mod: G read outside the helpers).
 !--------------------------------------------------------------------
   logical function Obs_dev_grc()
     integer :: k

@@ -347,7 +347,7 @@
 
         End Subroutine Hop_mod_Symm
 !--------------------------------------------------------------------
-!> Device mirror (P2.4 step 1b): read-only accessors used by gpu_state_mod (no caller without a device path).
+!> Read-only accessors used by dev_group_mod (no caller without a device path).
 !> Hop_mod_gpu_ncheck: number of hopping elements per flavour (size(Op_T,1)).
 !--------------------------------------------------------------------
         Integer function Hop_mod_gpu_ncheck()

@@ -59,12 +59,12 @@ module linalg_cuda_mod
   use iso_c_binding, only: c_ptr, c_int, c_size_t, c_null_ptr, c_loc, c_associated
   use iso_c_binding, only: c_intptr_t, c_long_long, c_sizeof
   use linalg_mod, only: LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
-  use device_memory_mod, only: Sync_to_device_addr, Sync_skipped
+  use device_memory_mod, only: Sync_to_device_addr
   use iso_fortran_env, only: error_unit, int64
   use omp_lib, only: omp_target_is_present, omp_get_default_device
   use openacc, only: acc_get_cuda_stream, acc_async_sync
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  use device_memory_mod, only: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i, Sync_count, SYNC_H2D
+  use device_memory_mod, only: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i
   implicit none
   private
   public :: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri
@@ -243,14 +243,13 @@ contains
   subroutine cu_init()
     integer(c_int) :: d
     if (inited) return
-    ! the handles must live on the device of the OpenMP data (gpu_state_mod sets the default device per MPI rank)
+    ! the handles must live on the device of the OpenMP data (dev_group_mod sets the default device per MPI rank)
     call chk(cudaGetDevice(d), 'cudaGetDevice')
     if (d /= omp_get_default_device()) call chk(cudaSetDevice(int(omp_get_default_device(), c_int)), 'cudaSetDevice')
     allocate(cab(2), rab(2), dinfo(LA_NSLOT))
     rab(1) = 1.d0; rab(2) = 0.d0
     dinfo = 0
     !$omp target enter data map(to: dinfo)
-    call Sync_count('backend, cuSOLVER info slots', SYNC_H2D, 4_int64*size(dinfo))
 #if defined(ALF_LA_TEST_BADSTREAM)
     ! negative control of 56-cuda-order only: a created stream, not ordered against the target regions
     call chk(cudaStreamCreate(hstream), 'cudaStreamCreate')
@@ -284,7 +283,7 @@ contains
     if (.not. inited) return
     call chk(cudaStreamSynchronize(hstream), 'cudaStreamSynchronize')
     if (islot == 0) return
-    call Sync_to_host_i('backend, cuSOLVER info slots', islot, dinfo)
+    call Sync_to_host_i(islot, dinfo)
     h = dinfo(1:islot)
     do i = 1, islot
       if (h(i) < 0 .or. (h(i) > 0 .and. .not. islot_tol(i))) then
@@ -431,7 +430,6 @@ contains
     integer, intent(in) :: count
     complex(dp), target, optional, intent(in) :: b(*)
     integer(int64), optional, intent(in) :: sb
-    integer(int64) :: before
     integer :: i,entries
     if (.not.allocated(bstatus)) call cu_fail('unreserved batch')
     if (count>size(bstatus)) call cu_fail('batch exceeds reservation')
@@ -449,19 +447,14 @@ contains
        !$omp end target data
        entries=2*count
     endif
-    before=Sync_skipped()
-    call Sync_to_device_addr('batch address lists',entries,baddr)
-    if (Sync_skipped()/=before) call cu_fail('missing batch addresses')
+    call Sync_to_device_addr(entries,baddr)
   end subroutine
 
   subroutine batch_status(info,count)
     integer, intent(in) :: count
     integer, intent(out) :: info(*)
-    integer(int64) :: before
     call la_cuda_sync()
-    before=Sync_skipped()
-    call Sync_to_host_i('batch factor status',count,bstatus)
-    if (Sync_skipped()/=before) call cu_fail('missing batch status')
+    call Sync_to_host_i(count,bstatus)
     info(1:count)=bstatus(1:count)
   end subroutine
 
@@ -809,7 +802,7 @@ contains
       endif
     enddo
     ! D->H: n column norms for the host sort of la_zqrpp
-    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
+    call Sync_to_host_r(n, dnrm)
     nrm(1:n) = dnrm(1:n)
   end subroutine cu_colnorms
 
@@ -820,7 +813,7 @@ contains
     integer(c_int), intent(inout) :: ipvt(n)
     integer :: i, j
     ! H->D: the n-entry permutation
-    call Sync_to_device_i('backend, pivot order', n, ipvt)
+    call Sync_to_device_i(n, ipvt)
     call grow_c(dscr, m*n)
     !$omp target teams distribute parallel do collapse(2)
     do j = 1, n

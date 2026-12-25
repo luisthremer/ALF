@@ -392,7 +392,7 @@ module Control
 !--------------------------------------------------------------------
 !> @brief
 !> Second half of Control_PrecisionG, the precision guard of every stabilisation scheme: judges values reduced by the
-!> scheme's variant (Control_G_deviation on the host, a device reduction in gpu_stab_mod).
+!> scheme's variant (Control_G_deviation on the host, a device reduction in dev_stack_mod).
 !> @details
 !> XMAX = max |A-B| and XSUM = sum |A-B| over the Ndim x Ndim entries (entries that are NaN or Inf in A or B
 !> excluded), NNanA / NNanB = number of entries of A (new G) / B (wrapped G) that are NaN or Inf. Same messages,

@@ -44,17 +44,17 @@
 !> The slots of the algorithm steps (slots/slot_<step>_mod.F90) are re-exported here: the algorithm calls the slot (one
 !> indirect call), each variant offers itself with <Slot>_add during Setup_accel, Accel_declare_slots declares every slot
 !> with its variants to the acceleration settings, and Accel_dispatch fills every slot with the variant the acceleration
-!> file names (accel_config_mod). Accel_start (first step of Accel_dispatch) lets the backend fill the kernel table
-!> (accel_kernels_mod) with its own kernels, unless the debug key generic_kernels is set. Slots today: propagate_slice (slot_propagate_mod), measure
+!> file names (accel_config_mod). Slots today: propagate_slice (slot_propagate_mod), measure
 !> (slot_measure_mod), local_update (acceleration key Sequential_scheme, slot_local_update_mod).
 !--------------------------------------------------------------------
 module accelerate_mod
-  use accel_backend_mod, only: Backend_install, Backend_start, BACKEND_NAME
-  use debug_config_mod, only: Debug_is
+  use accel_backend_mod, only: Backend_install, BACKEND_NAME
 #if defined(ALF_OMP_OFFLOAD)
   use iso_c_binding, only: c_ptr
   use linalg_mod, only: la_set_mapped_probe
-  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
+  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices, omp_is_initial_device
+  use iso_fortran_env, only: error_unit
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 #endif
   use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
        &                        Propagate_slice_on_device
@@ -100,13 +100,25 @@ contains
   end function Accel_mapped
 #endif
 
-  !> @brief Lets the backend install its own kernels in the kernel table (accel_kernels_mod), once, after the acceleration
-  !> settings are read (Accel_check). The debug key generic_kernels = .true. skips it: every generic kernel runs.
+  !> @brief Once, before the first target region of the run: stops an offload build whose target regions would run on the host.
+  !> @details The OpenMP runtime does that without a message when the driver of the card is missing. A probe region says where
+  !> it runs. A build without offload flags has nothing to check.
   subroutine Accel_start()
+#if defined(ALF_OMP_OFFLOAD)
+    integer :: host
+#endif
     if (started) return
     started = .true.
-    ! the offload backend has no kernel of its own to skip; its start is the check that a device runs the target regions
-    if (BACKEND_NAME == 'openmp_offload' .or. .not. Debug_is('generic_kernels', '.true.')) call Backend_start()
+#if defined(ALF_OMP_OFFLOAD)
+    host = 1
+    !$omp target map(tofrom: host)
+    host = merge(1, 0, omp_is_initial_device())
+    !$omp end target
+    if (host == 0) return
+    write(error_unit,'(A)') ' Error: this GPU build found no offload device: its target regions run on the host '// &
+         & '(issue #495). Check the driver of the card and OMP_TARGET_OFFLOAD.'
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+#endif
   end subroutine Accel_start
 
   !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.

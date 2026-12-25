@@ -46,16 +46,13 @@ module accel_backend_mod
   use linalg_mod, only: la_device_t, la_set_device, la_not_finite, la_qrpp_order, la_zgeqrf
   use linalg_cuda_mod, only: cu_batch_workspace, cu_batch_reserve, cu_gemm_batch, cu_trsm_batch, &
        & cu_geqrf_batch, cu_getrf_batch, cu_getri_batch
-  use linalg_cuda_mod, only: cu_free_bytes, cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
+  use linalg_cuda_mod, only: cu_zgemm, cu_zgemm_cr, cu_ztrsm, cu_zgeqrf, cu_zunmqr, cu_zgetrf, cu_zgetri, &
        &                     cu_qrpp_on_device, cu_colnorms, cu_permute_cols, la_cuda_sync, la_cuda_finalize
-  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_config_mod, only: Accel_set_backend_label
   use accel_coverage_mod, only: Coverage_declare_assisted
-  use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
-  use iso_c_binding, only: c_ptr, c_null_ptr
-  use openacc, only: acc_get_cuda_stream, acc_async_sync
   implicit none
   private
-  public :: Backend_install, Backend_start, BACKEND_NAME
+  public :: Backend_install, BACKEND_NAME
 
   character(len=*), parameter :: BACKEND_NAME = 'cuda'
 contains
@@ -63,7 +60,6 @@ contains
   !> @brief Installs the cuBLAS/cuSOLVER variants, the stream wait (sync) and the end of run (finalize).
   subroutine Backend_install()
     type(la_device_t) :: t
-    type(accel_kernels_t) :: k
     t%batch_gemm => cu_gemm_batch
     t%batch_geqrf => cu_geqrf_batch
     t%batch_trsm => cu_trsm_batch
@@ -83,26 +79,8 @@ contains
     t%finalize => la_cuda_finalize
     call la_set_device(t)
     call Accel_set_backend_label('CUDA (OpenMP offload)', 'CUDA')
-    call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #536)')
-    ! public runs with rng = "philox" (#374): individual walkers are tested with plain sequential sweeps only
-    call Accel_declare_limit('philox_individual', &
-         & 'Philox with individual walkers is tested with plain sequential sweeps at finite temperature only'// &
-         & ' (issue #421)')
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
-    k = Kernels_get()
-    k%free_bytes => cu_free_bytes
-    k%vxb_stream => cu_vxb_stream      ! the native vertex-block kernel runs on the OpenMP runtime's CUDA stream
-    call Kernels_install(k)
   end subroutine Backend_install
-
-  !> vxb_stream: the CUDA stream of the OpenMP runtime (moved from gpu_vxblock_mod by ticket #35)
-  type(c_ptr) function cu_vxb_stream()
-    cu_vxb_stream = transfer(acc_get_cuda_stream(acc_async_sync), c_null_ptr)
-  end function cu_vxb_stream
-
-  !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
-  subroutine Backend_start()
-  end subroutine Backend_start
 
   logical function d_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
     character(len=1), intent(in) :: transa, transb

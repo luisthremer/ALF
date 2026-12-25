@@ -40,8 +40,7 @@ Module slice_update_mod
   !> Every vertex of the sequential range is one visit of the whole group. The moves on one time slice (global tau) and
   !> both kinds of MALA take one walker after the other (luisthremer/ALF#521); their walkers may leave G behind different
   !> vertices, so the shell keeps a place for each.
-  !> Wrap_slice calls the shell for a group: the synchronisation, the brackets of a slot call, and for the device mirror
-  !> of one walker (Update_one_call) the shell once per walker.
+  !> Wrap_slice calls the shell for a group, with the brackets of a slot call around it.
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t, Fields_views_valid

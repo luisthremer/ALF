@@ -118,8 +118,7 @@ Module qmc_driver_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Parallel tempering: every walker of the group exchanges its configuration with the neighbouring parameter set
-    !> (host code; the slot walker_sync makes the walker current on the host and hands it back).
+    !> Parallel tempering: every walker of the group exchanges its configuration with the neighbouring parameter set.
     !--------------------------------------------------------------------
     Subroutine Tempering_step(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)
@@ -134,8 +133,7 @@ Module qmc_driver_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Global moves on the whole space-time configuration of every walker of the group (host code, bracketed by
-    !> walker_sync as Tempering_step).
+    !> Global moves on the whole space-time configuration of every walker of the group.
     !--------------------------------------------------------------------
     Subroutine Global_step(group)
       Type (qmc_walker_t), target, intent(inout) :: group(:)

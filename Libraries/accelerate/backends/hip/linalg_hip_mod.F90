@@ -40,7 +40,7 @@
 !>    presync hook (deferred synchronisation, hip_async = .false. switches it off); the plugin then synchronises before every
 !>    OpenMP launch and device copy (alf_hip_kernels.hip.cpp).
 !>  - QR: own blocked Householder QR / Q-apply for m <= 2304 (alf_hip_qr.hip.cpp; LAPACK reflector convention, so the
-!>    tracked det(U) of gpu_stab_mod holds); larger m, trans = 'T', or hip_qr = .false.: hipSOLVER.
+!>    tracked det(U) holds); larger m, trans = 'T', or hip_qr = .false.: hipSOLVER.
 !>  - Device scratch (solver work, norms) is owned here and grows on demand; the caller's work/lwork are not used.
 !--------------------------------------------------------------------
 #if defined(ALF_LA_HIP)
@@ -256,7 +256,7 @@ contains
     integer(kind=8) :: bits
     call ensure_dnrm(n)
     call hk_colnorms(m, n, a, lda, dnrm)
-    call Sync_to_host_r('backend, non-finite check', n, dnrm)
+    call Sync_to_host_r(n, dnrm)
     has_nonfinite = .false.
     do j = 1, n
        bits = transfer(dnrm(j), 0_8)
@@ -438,7 +438,7 @@ contains
     call ensure_dnrm(n)
     call hk_colnorms(m, n, a, lda, dnrm)
     ! D->H: n column norms for the host sort
-    call Sync_to_host_r('backend, column norms (host sort)', n, dnrm)
+    call Sync_to_host_r(n, dnrm)
     do j = 1, n
        bits = transfer(dnrm(j), 0_8)
        if (iand(bits, int(z'7FF0000000000000', 8)) == int(z'7FF0000000000000', 8)) then
@@ -460,7 +460,7 @@ contains
        ipvt(j+1) = kk
     enddo
     ! H->D: the n-entry permutation
-    call Sync_to_device_i('backend, pivot order', n, ipvt)
+    call Sync_to_device_i(n, ipvt)
     call hk_permute_cols(m, n, a, lda, ipvt)
     call lh_zgeqrf(m, n, a, lda, tau, info)
   end subroutine lh_zqrpp
@@ -496,7 +496,7 @@ contains
     integer(c_int) :: rc
     info = 0
     if (n <= 0) return
-    ! shortcut: A must be stored contiguously (lda = n; the only caller, gpu_tau_mod, does); a 2-D copy kernel lifts this
+    ! shortcut: A must be stored contiguously (lda = n; the callers do); a 2-D copy kernel lifts this
     if (lda /= n) call lh_fail('la_zgetri on the device needs lda = n', __LINE__)
     call lh_init()
     call ensure_z(dscr, n*n)

@@ -47,15 +47,7 @@ Module qmc_sweep_mod
   !> place of its walker loop, so that a batched variant replaces that loop by one slot call with nw = size(group).
   !> The group (walker_group_t of qmc_group_mod) holds its walkers and its context. Scalar steps use the walkers
   !> directly, batched steps the Green functions and views of the context (group_ctx_mod).
-  !> The measurement calls (slot Measure_eq, Tau_m, Tau_p) are the points where a
-  !> device variant may hold the Green function on the device: before each host reader of walker%GR the sweep
-  !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
-  !> One slot call per group (luisthremer/ALF#327): Wrap_slice hands the group to the slots propagate_slice and
-  !> local_update in one call each, for every model and every update setting (Update_slice of slice_update_mod); only a
-  !> variant that serves one walker per call gets one call per walker (Update_one_call names it, the info file
-  !> prints it for walker_group_size > 1). Measure_slice does the same for the slot
-  !> measure (Sweep_group_measure_plan). Every other case, and every group of one walker, runs the loop over the
-  !> walkers below, unchanged.
+  !> Every step is one slot call for the whole group, at every width: one walker is a group of one.
   !> The steps are in slice_update_mod, slice_stabilise_mod, slice_measure_mod and tau_walk_mod (same folder).
   !--------------------------------------------------------------------
 

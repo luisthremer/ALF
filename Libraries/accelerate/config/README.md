@@ -68,30 +68,8 @@ is declared `ACCEL_EXPERIMENTAL`.
 
 ## Settings that were environment variables (ticket #18)
 
-The GPU tuning switches are settings of the acceleration file. Experimental (they need `allow_experimental = .true.`): `gpu_tl`,
-`gpu_tr`, `gpu_vb`, `gpu_hopd`, `gpu_vxb`, `gpu_vxb_m`, `gpu_vxb_nt`, `gpu_vxb_nat` (0: no native kernel, so no vertex blocks), and the variant `lu` of the slot `cgr_phase`
-(`tracked` is the default, host and device). Not experimental: `gpu_disable` (run the host path), `gpu_hostft`, `gpu_meas_symm_fact` (Symm half step of the device measurement by the
-group kernels instead of two dense products; faster only at large N, ticket #57), `sycl_asyncblk`,
-`sycl_blkfuse`, `sycl_blkpf`, `sycl_obscorr`, `hip_qr`, `hip_async`, `shm_chunk_gb`, `gpu_vxb_host` (below).
-
-`gpu_fuse_n` (ticket #154, integer, default 32, experimental; 0 = off): for `Ndim <= gpu_fuse_n` the device path runs chains
-of small kernels as one target region each, because a kernel start costs more than the work of a small matrix: the slices
-of a stabilisation interval (`gpu_wrapur_slices` / `gpu_wrapul_slices`), all hopping groups of a product, the hopping of
-`propagate_slice`, the operator wrap and forces of a Langevin slice, the steps of `dev_decompose` and of CGR between the
-library calls, the reset and copy of a UDV slot. Same element operations in the same order (one thread per column / row,
-or one serial region); with gfortran GPU=host the output files are byte-identical to the per-kernel path. A chain is fused
-only where no backend kernel of the kernel table replaces one of its kernels. Not measured on a GPU yet.
-
-`gpu_vxb_host` (ticket #56, text, default empty = off): a list of Hamiltonian names (`ham_name`, separated by commas or
-blanks, any case), for example `gpu_vxb_host = "tV, Kondo"`. For a model it names, and only where the device vertex blocks
-are active (N_FL = 1, `Sequential_scheme = "auto"`), the vertex chain of each block runs on one host core instead of the
-device kernel (same body, `alf_vxb_hostexec.cpp`); the flush GEMMs stay on the device. Like `gpu_hostft` it is an optional
-host switch: the DEVICE COVERAGE box lists it as host-assisted with the setting's value, and `coverage_strict` does not stop
-the run. The info file says when the list does not name the model or the vertex blocks are not active. Per model, because
-it pays off only where measured: Max 1550 tV and Kondo faster, A30 slower (numbers in PR #73). The host object is built
-portable; `VXH_ARCH=-march=native` at build time makes the chain faster on the build host's CPU (see `Libraries/Modules/Makefile`).
-`ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10), `ALFSB_COUNT` is `queue_count` of the debug namelist
-(was `sycl_count`; `ALF_HIP_KERNELS=0` is `generic_kernels = .true.`, ticket #35).
+The tuning switches of the former separate GPU route (`gpu_*`, `sycl_*`) went with it; their variables stop the run as removed.
+`ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10).
 Every old variable stops the run with the name of its new place (`Debug_check_env`). The "GPU INFO" box of `ALF.out` lists each
 setting with its source (file or untuned default) and "experimental".
 
