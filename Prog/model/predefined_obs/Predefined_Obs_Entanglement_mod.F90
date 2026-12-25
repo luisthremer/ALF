@@ -43,6 +43,7 @@
     Module Predefined_Obs_Entanglement
 
       Use Observables, only: Obser_Vec
+      Use Predefined_Obs_common, only: Obs_count_sign
       Use entanglement_mod, only: Calc_Mutual_Inf_indep, Calc_Mutual_Inf_gen_fl, Calc_Mutual_Inf_gen_all, &
            &                      Calc_Renyi_Ent_indep,  Calc_Renyi_Ent_gen_fl,  Calc_Renyi_Ent_gen_all
 
@@ -72,8 +73,7 @@
 
         Renyi = Calc_Renyi_Ent_indep(GRC, List, Nsites, N_SUN)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi* ZP*ZS
         
       end Subroutine Predefined_Obs_scal_Renyi_Ent_indep
@@ -90,8 +90,7 @@
 
         Renyi = Calc_Renyi_Ent_gen_fl(GRC, List, Nsites, N_SUN)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi* ZP*ZS
         
       end Subroutine Predefined_Obs_scal_Renyi_Ent_gen_fl
@@ -108,8 +107,7 @@
 
         Renyi = Calc_Renyi_Ent_gen_all(GRC, List, Nsites)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi* ZP*ZS
         
       end Subroutine Predefined_Obs_scal_Renyi_Ent_gen_all
@@ -126,8 +124,7 @@
 
         call Calc_Mutual_Inf_indep(GRC, List_A, Nsites_A, List_B, Nsites_B, N_SUN, Renyi_A, Renyi_B, Renyi_AB)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi_A* ZP*ZS
         Obs%Obs_vec(2)   = Obs%Obs_vec(2) + Renyi_B* ZP*ZS
         Obs%Obs_vec(3)   = Obs%Obs_vec(3) + Renyi_AB* ZP*ZS
@@ -146,8 +143,7 @@
 
         call Calc_Mutual_Inf_gen_fl(GRC, List_A, Nsites_A, List_B, Nsites_B, N_SUN, Renyi_A, Renyi_B, Renyi_AB)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi_A* ZP*ZS
         Obs%Obs_vec(2)   = Obs%Obs_vec(2) + Renyi_B* ZP*ZS
         Obs%Obs_vec(3)   = Obs%Obs_vec(3) + Renyi_AB* ZP*ZS
@@ -166,8 +162,7 @@
 
         call Calc_Mutual_Inf_gen_all(GRC, List_A, Nsites_A, List_B, Nsites_B, Renyi_A, Renyi_B, Renyi_AB)
         
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+        Call Obs_count_sign(Obs, ZS)
         Obs%Obs_vec(1)   = Obs%Obs_vec(1) + Renyi_A* ZP*ZS
         Obs%Obs_vec(2)   = Obs%Obs_vec(2) + Renyi_B* ZP*ZS
         Obs%Obs_vec(3)   = Obs%Obs_vec(3) + Renyi_AB* ZP*ZS

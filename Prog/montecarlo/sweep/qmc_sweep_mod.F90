@@ -59,6 +59,8 @@ Module qmc_sweep_mod
   !--------------------------------------------------------------------
 
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready, Walker_gather, Walker_scatter
+  Use measure_schedule_mod, only: measure_walk_t, Measure_schedule_build, Measure_walk, LOCAL_UP, LOCAL_DOWN, LOCAL_TAU, &
+       &                         WALK_TAU_M, WALK_TAU_P
   Use lowrank_update_mod, only: Lowrank_assert_flushed
   Use stabilisation_mod, only: Stab_begin, Stabilise, Stab_resident_begin, Stabilise_resident
   Use Hamiltonian_main, only: ham, Ltrot, Thtrot, Projector, Ndim, N_FL
@@ -77,7 +79,7 @@ Module qmc_sweep_mod
        &                     get_N_Global_tau, get_Sequential_MALA, get_Delta_t_MALA_sequential, &
        &                     get_Max_Force_MALA_sequential, get_N_Global_tau_MALA, &
        &                     get_delta_t_MALA_global_tau, get_Max_Force_MALA_global_tau, &
-       &                     get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap
+       &                     get_Nwrap
 
   Implicit none
   private
@@ -88,7 +90,8 @@ Module qmc_sweep_mod
 
   contains
 
-    !> @brief Check the opt-in host group after all model and update defaults have been applied.
+    !> @brief Build the measurement schedule and check the opt-in host group, after all model and update defaults have
+    !> been applied.
     !> @details No device variant, collective or legacy RNG access may run in a worker region.
     !> A model must explicitly certify concurrent measurement hooks.
     Subroutine Sweep_parallel_setup()
@@ -102,6 +105,7 @@ Module qmc_sweep_mod
       Logical :: one_call
       Character(len=128) :: reason
 
+      Call Measure_schedule_build(Ltrot, Projector)
       host_workers = 0
       If (get_N_walkers() == 1) return
       If (.not. Accel_get_log('walker_parallel')) return
@@ -236,6 +240,7 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1, iw
       Logical :: wrap_batch, measure_batch
+      Type (measure_walk_t) :: walk
 
       Call Slot_timer_start(ST_SWEEP)
       Call Prepare_group(group,wrap_batch,measure_batch)
@@ -247,6 +252,7 @@ Module qmc_sweep_mod
       ! Set the right storage to 1
       Call Stab_begin_group(group, +1)
 
+      walk = Measure_walk(LOCAL_UP)
       NST = 1
       DO NTAU = 0, LTROT-1
          NTAU1 = NTAU + 1
@@ -257,7 +263,7 @@ Module qmc_sweep_mod
             NST = NST + 1
          ENDIF
 
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1, measure_batch)
+         IF (walk%at(NTAU1)) Call Measure_slice(group, NTAU1, measure_batch)
       ENDDO
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_up
@@ -274,19 +280,22 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: NST, NTAU, NTAU1
       Logical :: wrap_batch, measure_batch
+      Type (measure_walk_t) :: walk, tau
 
       Call Slot_timer_start(ST_SWEEP)
       Call Prepare_group(group,wrap_batch,measure_batch)
       Call Stab_begin_group(group, -1)
 
+      walk = Measure_walk(LOCAL_DOWN)
+      tau  = Measure_walk(LOCAL_TAU)
       NST = group(1)%NSTM-1
       DO NTAU = LTROT,1,-1
          NTAU1 = NTAU - 1
          Call Wrap_slice(group, NTAU, -1, wrap_batch)
-         IF (NTAU1.GE. get_LOBS_ST() .AND. NTAU1.LE. get_LOBS_EN() ) Call Measure_slice(group, NTAU1, measure_batch)
+         IF (walk%at(NTAU1)) Call Measure_slice(group, NTAU1, measure_batch)
          IF ( group(1)%Stab_nt(NST) == NTAU1 .AND. NTAU1.NE.0 ) THEN
             Call Stabilise_group(group, NST, -1)
-            IF( get_Ltau() == 1 .and. Projector .and. group(1)%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<group(1)%Stab_nt(NST+1) ) &
+            IF( tau%kind == WALK_TAU_P .and. group(1)%Stab_nt(NST)<=THTROT+1 .and. THTROT+1<group(1)%Stab_nt(NST+1) ) &
                  & Call Tau_p_group(group, NST, SYNC_G_TAU_P_STAB)
             NST = NST -1
          ENDIF
@@ -295,7 +304,7 @@ Module qmc_sweep_mod
       !Calculate and compare green functions on time slice 0.
       Call Stabilise_group(group, 0, -1)
 
-      IF ( get_Ltau() == 1 .and. .not. Projector ) Call Tau_m_group(group)
+      IF ( tau%kind == WALK_TAU_M ) Call Tau_m_group(group)
       ! When Nwrap > Thtrot+1, the smallest Stab_nt(1)=Nwrap already exceeds
       ! THTROT+1, so the backward-loop condition Stab_nt(NST)<=THTROT+1 was
       ! never met and tau_p was not called above.  At this point GR has just
@@ -303,7 +312,7 @@ Module qmc_sweep_mod
       ! udvl/udvr are set up such that CGRP reproduces GR.  The storage
       ! udvst(1..Nstm) contains fresh left propagations from the backward
       ! sweep, so calling tau_p with NST_IN=0 is correct here.
-      IF ( get_LTAU() == 1 .and. Projector .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
+      IF ( tau%kind == WALK_TAU_P .and. group(1)%Stab_nt(1) > THTROT+1 ) Call Tau_p_group(group, 0, SYNC_G_TAU_P_END)
       Call Slot_timer_stop(ST_SWEEP)
     end Subroutine Sweep_down
 
@@ -481,11 +490,13 @@ Module qmc_sweep_mod
       Integer,             intent(in)    :: nst, sync
       Integer :: iw
       Logical :: on_dev
+      Type (measure_walk_t) :: walk
+      walk = Measure_walk(LOCAL_TAU)
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_TAUP)
          Call Walker_sync_g(group(iw), sync, on_dev)
          Call tau_p (group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%cgr, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvl, group(iw)%udvr, group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, &
-              &       group(iw)%STAB_NT, NST,  get_LOBS_ST(), get_LOBS_EN() )
+              &       group(iw)%STAB_NT, NST,  walk%first, walk%last )
          Call Slot_timer_stop(ST_TAUP)
          Call Walker_assert_ready(group(iw))
       Enddo
@@ -497,16 +508,18 @@ Module qmc_sweep_mod
       Type (qmc_walker_t), target, intent(inout) :: group(:)
       Integer :: iw,first
       Logical :: on_dev
+      Type (measure_walk_t) :: walk
       If (residence%shape%with_local) then
          Call Walker_sync_group(group,SYNC_G_TAU_M,first)
          Call Device_group_tau(group,first)
          Return
       Endif
+      walk = Measure_walk(LOCAL_TAU)
       Do iw = 1, size(group)
          Call Slot_timer_start(ST_TAUM)
          Call Walker_sync_g(group(iw), SYNC_G_TAU_M, on_dev)
          Call TAU_M(group(iw)%tau, group(iw)%Langevin_HMC, group(iw)%device, group(iw)%measure, [Walker_view(group(iw))],  group(iw)%udvst, group(iw)%GR, group(iw)%PHASE, group(iw)%NSTM, get_Nwrap(), group(iw)%STAB_NT, &
-              &      get_LOBS_ST(), get_LOBS_EN() )
+              &      walk%first, walk%last )
          Call Slot_timer_stop(ST_TAUM)
          Call Walker_assert_ready(group(iw))
       Enddo

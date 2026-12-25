@@ -127,6 +127,12 @@
           procedure :: print_bin   => print_bin_latt
        end type Obser_Latt
 
+!>  Obs_count_sign (scalar, local, lattice observable): one observable or a whole list
+       Interface Obs_count_sign
+          Module procedure Count_sign_vec, Count_sign_latt_local, Count_sign_latt
+       End Interface Obs_count_sign
+       Private :: Count_sign_vec, Count_sign_latt_local, Count_sign_latt
+
        ! A set owns all accumulator targets. Never assign one set to another:
        ! copying the pointer components of the channels would alias the sums.
        Type :: observable_set
@@ -511,6 +517,73 @@
 
 !--------------------------------------------------------------------
 
+!> @brief
+!> Weight and sign of one measurement: the only place that computes them.
+!>
+!> @details
+!> A sample O of a configuration with the phase Phase = e^{i phi} enters the sums as O*ZP*ZS, and the average sign
+!> as Re(ZS) (Obs_count_sign), so that < O > = sum(O*ZP*ZS)/sum(ZS):
+!> ZP = Phase/Re(Phase),  ZS = Re(Phase)/|Re(Phase)| * Mc_step_weight.
+!> Obser and ObserT of a model call it once and hand ZP and ZS to the Predefined_Obs routines.
+!> @param [IN]  Phase           phase of the configuration
+!> @param [IN]  Mc_step_weight  weight of the configuration in Monte Carlo time (Langevin: the running time step, else 1)
+!> @param [OUT] ZP, ZS          factors of the sample
+!--------------------------------------------------------------------
+         Subroutine Obs_weights(Phase, Mc_step_weight, ZP, ZS)
+           Implicit none
+           Complex (Kind=Kind(0.d0)), Intent(In)  :: Phase
+           Real    (Kind=Kind(0.d0)), Intent(In)  :: Mc_step_weight
+           Complex (Kind=Kind(0.d0)), Intent(Out) :: ZP, ZS
+
+           ZP = Phase/Real(Phase, kind(0.D0))
+           ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
+           ZS = ZS*Mc_step_weight
+         End Subroutine Obs_weights
+
+!--------------------------------------------------------------------
+!> @brief
+!> Obs_count_sign( Obs, ZS [, NT] ): count one measurement and add its sign, for one observable or every element of a list.
+!>
+!> @details
+!> Without NT every call counts (scalar, local and equal-time observables). Time-displaced observables pass the
+!> displacement NT: one pass over all displacements is one measurement, so only NT = 0 counts.
+!> The lattice helpers of Predefined_Obs (Green, SpinSUN, SpinMz, Den) call it for their own observables.
+!--------------------------------------------------------------------
+         Elemental Subroutine Count_sign_vec(Obs, ZS)
+           Implicit none
+           Type (Obser_Vec),          Intent(InOut) :: Obs
+           Complex (Kind=Kind(0.d0)), Intent(In)    :: ZS
+
+           Obs%N        = Obs%N + 1
+           Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+         End Subroutine Count_sign_vec
+
+         !> @brief Obs_count_sign for a local observable.
+         Elemental Subroutine Count_sign_latt_local(Obs, ZS)
+           Implicit none
+           Type (Obser_Latt_Local),   Intent(InOut) :: Obs
+           Complex (Kind=Kind(0.d0)), Intent(In)    :: ZS
+
+           Obs%N        = Obs%N + 1
+           Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+         End Subroutine Count_sign_latt_local
+
+         !> @brief Obs_count_sign for an equal-time or (with NT) time-displaced observable.
+         Elemental Subroutine Count_sign_latt(Obs, ZS, NT)
+           Implicit none
+           Type (Obser_Latt),         Intent(InOut) :: Obs
+           Complex (Kind=Kind(0.d0)), Intent(In)    :: ZS
+           Integer,                   Intent(In), Optional :: NT
+
+           If ( present(NT) ) then
+              If ( NT /= 0 ) return
+           endif
+           Obs%N        = Obs%N + 1
+           Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
+         End Subroutine Count_sign_latt
+
+!--------------------------------------------------------------------
+
          Subroutine Obser_vec_measure(obs, value, Phase)
            Implicit none
 
@@ -520,18 +593,14 @@
             !Local
            Complex (Kind=Kind(0.d0)) :: ZP, ZS
 
-           obs%N = obs%N + 1
-
            if ( present(Phase) ) then
-              ZP = PHASE/Real(Phase, kind(0.D0))
-              ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-              obs%Ave_sign  = obs%Ave_sign + real(ZS, kind(0.D0))
+              Call Obs_weights(Phase, 1.d0, ZP, ZS)
               obs%obs_vec   = obs%obs_vec + value *ZS*ZP
            else
-              obs%Ave_sign  = obs%Ave_sign + 1.d0
+              ZS = cmplx(1.d0, 0.d0, kind(0.d0))
               obs%obs_vec   = obs%obs_vec  + value
            endif
+           Call Obs_count_sign(obs, ZS)
 
          end Subroutine  Obser_vec_measure
 

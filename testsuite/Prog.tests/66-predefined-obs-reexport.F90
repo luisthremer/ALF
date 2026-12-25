@@ -13,6 +13,7 @@ Program predefined_obs_reexport_test
        &                    Predefined_Obs_scal_Renyi_Ent, Predefined_Obs_scal_Mutual_Inf, &
        &                    Predefined_Obs_dimer_kin0_eq, Predefined_Obs_dimer_kin_eq, Predefined_Obs_dimer0_eq, &
        &                    Predefined_Obs_dimer_eq, Predefined_Obs_dimer_tau, Predefined_Obs_Cotunneling
+  Use Predefined_Obs, only: Obs_weights, Obs_count_sign   ! every model calls them (luisthremer/ALF#458)
   Implicit none
   Type (Obser_Vec)  :: Obs_s
   Type (Obser_Latt) :: Obs_l
