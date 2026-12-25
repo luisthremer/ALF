@@ -285,7 +285,8 @@ Contains
       If (b%steps/=2*intervals.or.b%cgr/=b%steps*s%nfe.or.b%qr/=2*(b%cgr+blocks).or. &
            & (b%qr-b%apply_q)*s%width/=b%member_q.or. &
            & b%decompose/=b%cgr+blocks) Call Resident_error('incomplete stabilisation')
-      If (m%eq/=eq*groups.or.m%tau/=(n+1_int64)*passes.or.m%flush/=bins) Call Resident_error('incomplete measurements')
+      If (m%eq/=eq*groups.or.m%tau/=(n+1_int64)*passes.or. &
+           & m%flush/=merge(0_int64,bins,m%on_host)) Call Resident_error('incomplete measurements')
       If (passes>0.and.(t%method/=method.or.t%width/=s%width)) Call Resident_error('unverified tau batch')
       If (t%passes/=passes.or.t%slices/=n*passes.or.t%samples/=m%tau.or.t%cgr/=blocks.or. &
            & t%lu/=blocks.or.t%inverse/=blocks.or.t%trsm/=blocks) Call Resident_error('incomplete time-displaced work')

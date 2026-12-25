@@ -55,8 +55,8 @@ Module slice_measure_mod
 
     !> @brief Equal-time measurement on slice ntau1 (slot measure: Symm, reconstruction, ham%Obser) of every walker of
     !> the group. On the host every group, also one of a single walker, is one call with the views in the group order.
-    !> Sweep_group_measure_plan selects the loop (one call per walker with a single view) only where a device holds the
-    !> Green function of one walker at a time.
+    !> A resident group is one call too, at every width. Sweep_group_measure_plan selects the loop (one call per walker
+    !> with a single view) only where a device holds the Green function of one walker at a time (gpu_state_mod).
     !> Stops if a walker has no observable set: only isolated slot tests may measure into the arrays of the model.
     Subroutine Measure_slice(group, ntau1, one_call)
       Logical, intent(in) :: one_call

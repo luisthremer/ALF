@@ -25,3 +25,9 @@ Started 2026-12-25 16:48. Merge conflicts: `qmc_sweep_mod` (Prepare_group: tip's
 - Guess: one module instance `stab_work` (type stab_work_t in the new group_work_mod), not one per group; two groups in flight need a second instance.
 - Skipped: the interior check of the plan (advance copies of both factors, green into scratch), because it is test-only and tests were excluded.
 - Left broken: tests 89-stab-group (uses the removed Stab_resident_begin / Stabilise_resident) and any test naming `gs_*`.
+
+## S17a (measurement of a resident group)
+- Guess: the slow default is all or nothing: if either the equal-time or the time-displaced plan has no device form, both are measured on the host.
+- Guess: G is fetched into the host side of the resident arrays (no new buffer); four matrices per tau slice, also G00, which rarely changes.
+- Guess: Langevin, HMC and global MALA still stop, because their measurements sit in another schedule.
+- Width 1 was already one call after the merge of the open pull requests; only the comment changed.

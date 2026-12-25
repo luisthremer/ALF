@@ -108,6 +108,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
      Integer :: width=0
      Integer(int64) :: eq=0, tau=0, scalar=0, vec=0, corr=0, tcorr=0, recon=0, flush=0
      Integer(int64) :: scalar_bytes=0, weight_bytes=0, bin_bytes=0
+     Logical :: on_host=.false.      ! the host variant measures on fetched Green functions
   End type
   Type(group_measure_stats_t) :: m_counts
   Integer(int64), public, protected :: gpu_individual_eq=0,gpu_individual_tau=0, gpu_scalar_map_bytes=0
@@ -117,6 +118,7 @@ Use measure_mod, only: Measure_eq_host, Measure_tau_host
 
   Logical, Save :: m_eq = .false., m_tau = .false.   ! the eq / tau plan runs on the device
   Logical, Save :: m_dev = .false., m_tdev = .false. ! device pools allocated
+  Logical, Save :: m_fetch = .false.                 ! resident group: G goes to the host, the host variant measures
   Logical, Save :: m_fault = .false., m_symm = .false.
   Logical, Save :: symm_built = .false.
   Logical, Save :: m_msf = .false.                 ! gpu_meas_symm_fact: Symm of the measurement by the group kernels (gpu_symm_copy)
@@ -271,10 +273,8 @@ Contains
     If (s%n/=Ndim.or.s%nfl/=N_FL.or.s%nfe/=N_FL_eff.or.s%ltrot/=Ltrot.or.s%nop/=size(nsigma%f,1).or. &
          & s%ltrot/=size(nsigma%f,2)) Call Resident_error('wrong measurement dimensions')
     If (.not.Measure_on_device()) Call Resident_error('host measurement variant')
-    If (.not.obs_helpers_only.or.Debug_is('gpu_noobs','1')) Call Resident_error('device helpers required')
     If (s%with_tau.neqv.(get_Ltau()==1)) Call Resident_error('inconsistent measurement pass')
     If (get_Langevin().or.get_HMC().or.get_Global_MALA_moves()) Call Resident_error('force measurement schedule')
-    If (Symm.and.td_symm_active) Call Resident_error('time-dependent measurement')
     Call Observable_owner_bounds(m_first,last)
     m_owners=last-m_first+1
     If (m_first/=s%first_id.or.m_owners/=s%owners.or.m_owners<1) Call Resident_error('wrong measurement directory')
@@ -287,12 +287,28 @@ Contains
     m_nfl=s%nfl
     reason=''
     treason=''
-    Call record_plans(nsigma,eq_ok,tau_ok,reason,treason)
-    If (.not.eq_ok) Call Resident_error('equal-time plan: '//trim(reason))
-    If (s%with_tau.and..not.tau_ok) Call Resident_error('time-displaced plan: '//trim(treason))
+    m_fetch=.false.
+    If (.not.obs_helpers_only) Then
+       reason='the model reads G outside the Predefined_Obs helpers (no Predefined_Obs_set_helpers_only)'
+    Elseif (Debug_is('gpu_noobs','1')) Then
+       reason='ALF_GPU_NOOBS=1 (debug)'
+    Elseif (Symm.and.td_symm_active) Then
+       reason='time-dependent Symm half step'
+    Else
+       Call record_plans(nsigma,eq_ok,tau_ok,reason,treason)
+       If (eq_ok) reason=''
+       If (.not.eq_ok.and.len_trim(reason)==0) reason='no equal-time plan'
+       If (eq_ok.and.s%with_tau.and..not.tau_ok) reason='time-displaced plan: '//trim(treason)
+       If (eq_ok.and.maxval(obs_plan_hi)<1) reason='empty measurement plan'
+    Endif
+    If (len_trim(reason)>0) Then
+       ! The default for any model: both kinds of measurement on the host. The mirror arrays on the host are the staging.
+       m_fetch=.true.
+       m_reason=reason
+       Return
+    Endif
     m_tau=tau_ok
     s%measure_steps=maxval(obs_plan_hi)
-    If (s%measure_steps<1) Call Resident_error('empty measurement plan')
     Do k=1,s%measure_steps
        Associate(step=>obs_steps(k))
          Select case(step%knd)
@@ -321,6 +337,16 @@ Contains
   !> @details Model bookkeeping uses explicit destinations. Only reduced
   !> scalars and the corresponding weights cross the device boundary.
   Subroutine gpu_measure_group_setup()
+    If (m_fetch) Then
+       If (.not.gpu_active.or.m_dev) Call Resident_error('unplanned measurement')
+       m_counts=group_measure_stats_t()
+       m_counts%width=residence%shape%width
+       m_counts%on_host=.true.
+       Obs_FT_hook=>null()
+       Call info_line('GPU observables: the Green functions of a group go to the host once per slice, reason: '//trim(m_reason))
+       Call Coverage_add('measure','measurement on fetched Green functions',COV_ASSISTED,trim(m_reason))
+       Return
+    Endif
     Associate(s=>residence%shape)
       If (.not.gpu_active.or.s%measure_steps<=0.or.m_dev.or..not.m_eq) Call Resident_error('unplanned measurement')
       If (s%owners/=m_owners.or.s%first_id/=m_first.or.s%measure_steps/=maxval(obs_plan_hi).or. &
@@ -378,6 +404,14 @@ Contains
           If (any(dest%tau%owner_slot/=slot)) Call Resident_error('crossed tau destination')
        Endif
     Enddo
+  End Subroutine
+
+  !> One matrix per flavour and walker from the resident arrays to the host arrays of the same name.
+  Subroutine fetch_group(n,nfl,nw,G)
+    Integer, intent(in) :: n,nfl,nw
+    Complex(Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
+    Call Sync_to_host('resident G for the host measurement',size(G),G)
+    Call check_measure_sync()
   End Subroutine
 
   Integer Function group_lane(slot) Result(w)
@@ -1250,6 +1284,12 @@ Contains
     If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     If (residence%shape%owners>0) Then
        first=Dev_resident_origin(G,n,nfl,nw)
+       If (m_fetch) Then
+          Call fetch_group(n,nfl,nw,G)
+          Call Measure_eq_host(measure,lanes,G,n,nfl,nw,phase,ntau,weight)
+          m_counts%eq=m_counts%eq+1
+          Return
+       Endif
        Call check_group(lanes,nw,first)
        Call measure%reset(n,nfl,m_symm,.false.)
        Call measure_eq_group(lanes,G,n,nfl,nw,first,phase,ntau,weight)
@@ -1321,6 +1361,15 @@ Contains
     If (residence%shape%owners>0) Then
        ! Finite-temperature sequential passes start at slice zero.
        If (t0/=0.or.nt/=t) Call Resident_error('wrong measurement time')
+       If (m_fetch) Then
+          Call fetch_group(n,nfl,nw,GT0)
+          Call fetch_group(n,nfl,nw,G0T)
+          Call fetch_group(n,nfl,nw,G00)
+          Call fetch_group(n,nfl,nw,GTT)
+          Call Measure_tau_host(measure,lanes,GT0,G0T,G00,GTT,n,nfl,nw,phase,nt,t,t0,weight,with_eq)
+          m_counts%tau=m_counts%tau+1
+          Return
+       Endif
        Call measure%reset(n,nfl,m_symm,.true.)
        Call measure_tau_group(lanes,GT0,G0T,G00,GTT,n,nfl,nw,phase,nt,t,weight,with_eq)
        measure%g00_same=.false.
@@ -2857,7 +2906,7 @@ Contains
     if (allocated(o_jc)) deallocate(o_jc)
     if (allocated(ob_ti)) deallocate(ob_ti, ob_te, ob_tc, ob_tg, ob_tx, ob_w)
     if (allocated(m_eslot)) deallocate(m_eslot, m_tslot)
-    m_eq = .false.; m_tau = .false.
+    m_eq = .false.; m_tau = .false.; m_fetch = .false.
     m_first = 0; m_owners = 1
     call Obs_dev_reset()
   End Subroutine gpu_measure_finalize
