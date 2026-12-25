@@ -814,8 +814,10 @@ folders, or supply plain inputs alone.
 `equal_count` counts equal-time measurement calls. `tau_count` counts time-displaced passes
 regardless of the number of displacements. Both count scheduled events independently of sign
 or acceptance. At publication, `Check_counters` requires the four counters to equal the
-values restored at startup plus the increments computed independently by `Sweep_schedule`
-and the number of completed bins and sweeps. A difference stops publication. At startup
+values restored at startup plus the increments that the measurement schedule of the run
+(`measure_schedule_mod`, `Measure_per_sweep`) gives for the number of completed bins and sweeps.
+The sweep reads the same schedule, so this check finds a skipped or repeated measurement but not a
+wrong schedule; the test `88-measure-schedule` compares the schedule with counts worked out by hand. A difference stops publication. At startup
 require nonnegative counts, `bins <= sweeps`, zero measurement counts for zero sweeps and
 `tau_count <= 2*sweeps`. The current `NSweep` and measurement interval need not describe
 earlier segments.
