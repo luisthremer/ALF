@@ -511,12 +511,9 @@
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
           Complex (Kind=Kind(0.d0)) :: ZB, ZBsum, ZQB, Zkin, Zpot, Zrho, Zener
           Real    (Kind=Kind(0.d0)) :: q, q_next, Qsum, Q2sum, dQ2sum, QQ(Ltrot/2+1)
-          Integer :: I, b, n, k, nt
+          Integer :: b, n, k, nt
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           allocate(GRC(Ndim,Ndim,N_FL))
           
@@ -524,10 +521,7 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
           ! Own formulas: the bond kinetic energy from the Green function, and the phonon from the fields alone
           ZBsum = cmplx(0.d0, 0.d0, kind(0.D0)); ZQB = ZBsum
@@ -613,9 +607,7 @@
           !Locals
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS * Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           ! Compute observables
           Call Predefined_Obs_tau_Green_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT, N_SUN, ZS, ZP, dest_tau(1) )

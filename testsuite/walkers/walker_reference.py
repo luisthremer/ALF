@@ -148,8 +148,6 @@ def check_info(text, rc, case, n, width, bins, gpu):
         reason = None
         if case.spin:
             reason = "a vertex that is not diagonal with a discrete field (type 1 or 2)"
-        elif case.scheme != "standard":
-            reason = f"Sequential_scheme = {scheme} serves one walker per call"
         elif case.edits.get("Global_tau_moves"):
             reason = "global tau moves"
         expect("Walker groups, wrap and local update", f"loop over the walkers ({reason})" if reason else one)

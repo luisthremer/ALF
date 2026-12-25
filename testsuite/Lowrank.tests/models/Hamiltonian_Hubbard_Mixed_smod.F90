@@ -714,10 +714,7 @@
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
           Integer :: I,J, nf, dec, I1, no_I
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           allocate(GRC(Ndim,Ndim,N_FL))
           
@@ -732,10 +729,7 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -779,10 +773,7 @@
 
           If (abs(ham_h0) >= Eps_small ) then
             ! Compute local observables.
-            Do I = 1,Size(dest_local,1)
-               dest_local(I)%N         =  dest_local(I)%N + 1
-               dest_local(I)%Ave_sign  =  dest_local(I)%Ave_sign + Real(ZS,kind(0.d0))
-            Enddo
+            Call Obs_count_sign(dest_local, ZS)
             Do I = 1,Latt%N
                do no_I = 1,Latt_unit%Norb
                   I1 = Invlist(I,no_I)
@@ -845,9 +836,7 @@
           !Locals
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS * Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           ! Standard two-point correlations
 

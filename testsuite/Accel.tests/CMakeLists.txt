@@ -61,6 +61,34 @@ else()
 endif()
 set_tests_properties(accel-backend PROPERTIES PASS_REGULAR_EXPRESSION "accel-backend: OK" TIMEOUT 60)
 
+# A la_* routine without a device variant stops on mapped data instead of using the host copy (M5.07). Only GPU builds install
+# the probe; the test needs omp_lib.
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  add_executable(la-guard la-guard.F90)
+  target_compile_options(la-guard PRIVATE ${FLAG_LIST})
+  target_include_directories(la-guard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(la-guard ${LIB_LIST})
+  foreach(mode host zgemm zgemm_cr ztrsm zgetrf zgetri zgeqrf zunmqr zqrpp batch
+          zgemm_cr-b zgetrf-ipiv zgetri-ipiv zqrpp-ipvt)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME la-guard-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:la-guard> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME la-guard-${mode} COMMAND la-guard ${mode})
+    endif()
+    string(REGEX REPLACE "-.*" "" routine ${mode})
+    set(regex "la_${routine}: an operand is mapped on the device.*issue #453")
+    if(mode STREQUAL "host")
+      set(regex "la-guard: OK")
+    elseif(mode STREQUAL "batch")
+      set(regex "la_ztrsm: an operand is mapped on the device.*issue #453")
+    endif()
+    # ctest: a fail expression outranks the pass expression
+    set_tests_properties(la-guard-${mode} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}"
+      FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endforeach()
+endif()
+
 # The one rule file of the local update (Libraries/common/vertex_rules.inc, #407, ADR 0018) as compiled by Fortran and by
 # C++, against each other and against the expressions of Final_decide and Std_ratio. Own strict floating-point flags instead
 # of FLAG_LIST: the comparison is bit for bit. vertex-rules-mutant is the control: with ALF_MUTATE_ACCEPT the same program

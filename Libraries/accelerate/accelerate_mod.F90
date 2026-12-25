@@ -51,6 +51,11 @@
 module accelerate_mod
   use accel_backend_mod, only: Backend_install, Backend_start, BACKEND_NAME
   use debug_config_mod, only: Debug_is
+#if defined(ALF_OMP_OFFLOAD)
+  use iso_c_binding, only: c_ptr
+  use linalg_mod, only: la_set_mapped_probe
+  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
+#endif
   use slot_propagate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_declare, Propagate_slice_pick, &
        &                        Propagate_slice_on_device, Propagate_slice_takes_group
   use slot_measure_mod, only: Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, Measure_on_device, &
@@ -79,15 +84,32 @@ contains
   subroutine Accel_init()
     if (installed) return
     call Backend_install()
+#if defined(ALF_OMP_OFFLOAD)
+    call la_set_mapped_probe(Accel_mapped)      ! a la_* routine without a device variant stops on mapped data
+#endif
     installed = .true.
   end subroutine Accel_init
+
+#if defined(ALF_OMP_OFFLOAD)
+  !> @brief .true. if p is mapped on the offload device; .false. when the default device is the host (every address is
+  !> "present" there).
+  logical function Accel_mapped(p)
+    type(c_ptr), intent(in) :: p
+    integer :: device
+    device = omp_get_default_device()
+    Accel_mapped = .false.
+    if (device < 0 .or. device >= omp_get_num_devices()) return
+    Accel_mapped = omp_target_is_present(p, device) /= 0
+  end function Accel_mapped
+#endif
 
   !> @brief Lets the backend install its own kernels in the kernel table (accel_kernels_mod), once, after the acceleration
   !> settings are read (Accel_check). The debug key generic_kernels = .true. skips it: every generic kernel runs.
   subroutine Accel_start()
     if (started) return
     started = .true.
-    if (.not. Debug_is('generic_kernels', '.true.')) call Backend_start()
+    ! the offload backend has no kernel of its own to skip; its start is the check that a device runs the target regions
+    if (BACKEND_NAME == 'openmp_offload' .or. .not. Debug_is('generic_kernels', '.true.')) call Backend_start()
   end subroutine Accel_start
 
   !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.

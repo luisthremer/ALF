@@ -1,0 +1,1377 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Vendor-free device variants of the la_* routines (GPU=offload): OpenMP offload directives only, no library, no C++.
+!>
+!> @details
+!> Offload_table returns the complete device table of linalg_mod. A single call is a group of one: every operation has one
+!> implementation (the *_core routines) for `count` matrices at a fixed distance.
+!>  - A routine runs here when its operands are mapped on the offload device. It returns .false. when none is mapped (the
+!>    host call follows) and stops the run when some are and others are not (a missing map).
+!>  - Kernels are flat loops on a combined construct. Each thread sums in a fixed order, so a repeated run gives the same
+!>    bits. Complex arithmetic is written out in real numbers: no merge on complex values and no complex division
+!>    (KNOWN_ISSUES G5, CDSELECT note in linalg_cuda_mod), no reduction inside a kernel (gfortran amdgcn).
+!>  - The largest of some magnitudes is found on their bit patterns: for numbers >= 0 the 64-bit integers have the same order,
+!>    and a NaN is above every number. So a NaN is never compared (no trap with -ffpe-trap=invalid) and never lost.
+!>  - Every target region is synchronous, so la_device_sync has nothing to wait for.
+!>  - QR has the LAPACK storage (R and the reflectors in A, tau), because the callers read R and tau. Only qr_factor_core and
+!>    qr_apply_core know how the factorisation is done: panels of QR_BLOCK columns, then a compact WY update with the matrix
+!>    product of this module. Another factorisation, stored T factors or a fused "factor and apply Q^H to a right-hand
+!>    side" replace these two and leave the callers as they are.
+!>  - LU has partial pivoting with the pivot rule of LAPACK (largest |re|+|im|), column by column.
+!>  - Work space (the reflector block and two products per member) belongs to this module, grows on demand and is freed by
+!>    la_device_finalize. Not thread-safe (one set per process), as the other backends.
+!> Column pivoting (la_zgeqp3 of the STAB3 and LOG builds) is not in the device table and stays on the host.
+!--------------------------------------------------------------------
+#include "../../omp_capabilities.inc"
+module linalg_offload_mod
+  use iso_c_binding, only: c_ptr, c_loc
+  use iso_fortran_env, only: int64, error_unit
+#if defined(ALF_OMP_OFFLOAD)
+  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
+#endif
+  use linalg_mod, only: la_device_t, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
+  use device_memory_mod, only: Sync_to_host_i
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  implicit none
+  private
+  public :: Offload_table, Offload_on_host, Offload_norm_order
+
+  integer, parameter :: dp = kind(0.d0), i8 = int64
+  integer(i8), parameter :: INFBITS = int(z'7FF0000000000000', i8)      !< bits of +Inf; |x| is NaN or Inf from here on
+  integer(i8), parameter :: NANBITS = int(z'7FF8000000000000', i8)
+  integer, parameter :: QR_BLOCK = 32        !< columns of one QR panel
+  integer, parameter :: TRSM_BLOCK = 32      !< order of one diagonal block of the triangular solve
+  logical, save :: host_run = .false.
+  ! device work space
+  complex(dp), allocatable, save :: wrk_v(:), wrk_w(:), wrk_x(:), wrk_t(:), wrk_g(:), wrk_copy(:)
+  real(dp), allocatable, save :: wrk_norm(:)
+  integer, allocatable, save :: wrk_stat(:), wrk_perm(:)
+contains
+
+  !> @brief The device table with every la_* variant of this module.
+  !> @details decompose_unmqr stays empty: the resident group forms Q with its compact reflector (la_decompose_q_members).
+  function Offload_table() result(t)
+    type(la_device_t) :: t
+    t%gemm => of_zgemm
+    t%gemm_cr => of_zgemm_cr
+    t%trsm => of_ztrsm
+    t%getrf => of_zgetrf
+    t%getri => of_zgetri
+    t%geqrf => of_zgeqrf
+    t%unmqr => of_zunmqr
+    t%qrpp => of_zqrpp
+    t%batch_gemm => of_gemm_batch
+    t%batch_trsm => of_trsm_batch
+    t%batch_geqrf => of_geqrf_batch
+    t%batch_getrf => of_getrf_batch
+    t%batch_getri => of_getri_batch
+    t%batch_workspace => of_batch_workspace
+    t%batch_reserve => of_batch_reserve
+    t%sync => of_sync
+    t%finalize => of_finalize
+  end function Offload_table
+
+  !> @brief Tests only: run the kernels on the host too when there is no offload device.
+  !> @details Without it, on a machine without a device, a single call returns to the host BLAS/LAPACK and a grouped call stops.
+  subroutine Offload_on_host(on)
+    logical, intent(in) :: on
+    host_run = on
+  end subroutine Offload_on_host
+
+  ! ---------------------------------------------------------------- operands, work space
+
+  subroutine of_fail(msg)
+    character(len=*), intent(in) :: msg
+    write(error_unit,'(2A)') 'linalg_mod OpenMP offload backend: ', msg
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end subroutine of_fail
+
+  logical function present_at(p)
+    type(c_ptr), intent(in) :: p
+#if defined(ALF_OMP_OFFLOAD)
+    present_at = omp_target_is_present(p, omp_get_default_device()) /= 0
+#else
+    present_at = .false.
+#endif
+  end function present_at
+
+  !> .false. if the target regions run on the host: no device, or a build without offload flags
+  logical function has_device()
+#if defined(ALF_OMP_OFFLOAD)
+    has_device = omp_get_default_device() < omp_get_num_devices()
+#else
+    has_device = .false.
+#endif
+  end function has_device
+
+  !> The grouped calls of linalg_mod have no host route once a backend is installed: without a device they stop here
+  subroutine need_device(rname)
+    character(len=*), intent(in) :: rname
+    if (.not. (has_device() .or. host_run)) call of_fail(rname//': grouped call, but there is no offload device (issue #495)')
+  end subroutine need_device
+
+  !> .true. if all operands are on the device, .false. if none is; stops on a mix
+  logical function on_device(rname, p)
+    character(len=*), intent(in) :: rname
+    type(c_ptr), intent(in) :: p(:)
+    integer :: i, np
+    if (.not. has_device()) then
+      on_device = host_run
+      return
+    endif
+    np = 0
+    do i = 1, size(p)
+      if (present_at(p(i))) np = np + 1
+    enddo
+    if (np > 0 .and. np < size(p)) &
+         & call of_fail(rname//': some operands are mapped on the device, others are not (missing map)')
+    on_device = np > 0
+  end function on_device
+
+  !> last element used by count matrices of rows x cols
+  integer(i8) pure function last(rows, cols, ld, stride, count)
+    integer, intent(in) :: rows, cols, ld, count
+    integer(i8), intent(in) :: stride
+    last = (count-1)*stride + int(cols-1,i8)*ld + rows
+  end function last
+
+  subroutine grow_c(x, n)
+    complex(dp), allocatable, intent(inout) :: x(:)
+    integer(i8), intent(in) :: n
+    if (allocated(x)) then
+      if (size(x,kind=i8) >= n) return
+      call free_c(x)
+    endif
+    allocate(x(max(n,1_i8)))
+    !$omp target enter data map(alloc: x)
+  end subroutine grow_c
+
+  subroutine free_c(x)
+    complex(dp), allocatable, intent(inout) :: x(:)
+    if (.not. allocated(x)) return
+    !$omp target exit data map(delete: x)
+    deallocate(x)
+  end subroutine free_c
+
+  subroutine grow_i(x, n)
+    integer, allocatable, intent(inout) :: x(:)
+    integer(i8), intent(in) :: n
+    if (allocated(x)) then
+      if (size(x,kind=i8) >= n) return
+      call free_i(x)
+    endif
+    allocate(x(max(n,1_i8)))
+    !$omp target enter data map(alloc: x)
+  end subroutine grow_i
+
+  subroutine free_i(x)
+    integer, allocatable, intent(inout) :: x(:)
+    if (.not. allocated(x)) return
+    !$omp target exit data map(delete: x)
+    deallocate(x)
+  end subroutine free_i
+
+  !> work space of the block reflector: order m of Q, nc other dimension of the matrix it is applied to
+  subroutine reserve_reflector(m, nc, count)
+    integer, intent(in) :: m, nc, count
+    call grow_c(wrk_v, int(m,i8)*QR_BLOCK*count)
+    call grow_c(wrk_w, int(nc,i8)*QR_BLOCK*count)
+    call grow_c(wrk_x, int(nc,i8)*QR_BLOCK*count)
+    call grow_c(wrk_t, int(QR_BLOCK,i8)*QR_BLOCK*count)
+    call grow_c(wrk_g, int(QR_BLOCK,i8)*QR_BLOCK*count)
+  end subroutine reserve_reflector
+
+  !> @brief Device bytes of the grouped calls for matrices of order n (2n with doubled_qr).
+  integer(int64) function of_batch_workspace(count, n, doubled_qr) result(bytes)
+    integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    integer(i8) :: nn
+    nn = batch_order(n, doubled_qr)
+    bytes = count*(16*(3*nn*QR_BLOCK + 2*int(QR_BLOCK,i8)*QR_BLOCK) + 4*nn + 4)
+  end function of_batch_workspace
+
+  integer(i8) function batch_order(n, doubled_qr)
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    batch_order = 1
+    if (present(n)) batch_order = n
+    if (present(doubled_qr)) then
+      if (doubled_qr) batch_order = 2*batch_order
+    endif
+  end function batch_order
+
+  !> @brief Allocates the work space of_batch_workspace counts, before the first grouped call.
+  subroutine of_batch_reserve(count, n, doubled_qr)
+    integer, intent(in) :: count
+    integer, optional, intent(in) :: n
+    logical, optional, intent(in) :: doubled_qr
+    integer :: nn
+    nn = int(batch_order(n, doubled_qr))
+    call reserve_reflector(nn, nn, count)
+    call grow_i(wrk_perm, int(nn,i8)*count)
+    call grow_i(wrk_stat, int(count,i8))
+  end subroutine of_batch_reserve
+
+  !> Every target region of this module is synchronous
+  subroutine of_sync()
+  end subroutine of_sync
+
+  subroutine of_finalize()
+    call free_c(wrk_v); call free_c(wrk_w); call free_c(wrk_x)
+    call free_c(wrk_t); call free_c(wrk_g); call free_c(wrk_copy)
+    call free_i(wrk_stat); call free_i(wrk_perm)
+    if (allocated(wrk_norm)) then
+      !$omp target exit data map(delete: wrk_norm)
+      deallocate(wrk_norm)
+    endif
+  end subroutine of_finalize
+
+  !> sign of the imaginary part and the element steps (row, column) of op(A)
+  subroutine op_steps(op, ld, sgn, row, col)
+    character(len=1), intent(in) :: op
+    integer, intent(in) :: ld
+    real(dp), intent(out) :: sgn
+    integer(i8), intent(out) :: row, col
+    sgn = 1.d0
+    row = 1
+    col = ld
+    select case (op)
+    case ('N', 'n')
+    case ('T', 't', 'C', 'c')
+      row = ld
+      col = 1
+      if (op == 'C' .or. op == 'c') sgn = -1.d0
+    case default
+      call of_fail('unknown op '//op)
+    end select
+  end subroutine op_steps
+
+  ! ---------------------------------------------------------------- matrix product
+
+  !> C(i,j) = alpha sum_l A(i,l) B(l,j) + beta C(i,j) for count members. Element (i,l), counted from 0, of member w of A is
+  !> a(oa + w*sa + i*ra + l*ca), its imaginary part has the sign sga; B and C likewise. la, lb, lc: extents of the arrays.
+  !> beta = 0: C is not read.
+  subroutine gemm_core(count, m, n, k, alpha, a, la, oa, sa, ra, ca, sga, b, lb, ob, sb, rb, cb, sgb, beta, &
+       &               c, lc, oc, sc, rc, cc)
+    integer, intent(in) :: count, m, n, k
+    integer(i8), intent(in) :: la, oa, sa, ra, ca, lb, ob, sb, rb, cb, lc, oc, sc, rc, cc
+    complex(dp), intent(in) :: alpha, beta, a(la), b(lb)
+    real(dp), intent(in) :: sga, sgb
+    complex(dp), intent(inout) :: c(lc)
+    integer :: w, i, j, l
+    integer(i8) :: ia, ib, ic
+    real(dp) :: alr, ali, ber, bei, sr, si, ar, ai, br, bi, cr, ci
+    logical :: keep
+    if (min(count, m, n) <= 0) return
+    alr = dble(alpha); ali = aimag(alpha)
+    ber = dble(beta); bei = aimag(beta)
+    keep = ber /= 0.d0 .or. bei /= 0.d0
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b, c) &
+    !$omp& private(ia, ib, ic, sr, si, ar, ai, br, bi, cr, ci, l)
+    do w = 0, count-1
+      do j = 0, n-1
+        do i = 0, m-1
+          ia = oa + w*sa + i*ra
+          ib = ob + w*sb + j*cb
+          sr = 0.d0
+          si = 0.d0
+          do l = 0, k-1
+            ar = dble(a(ia + l*ca))
+            ai = sga*aimag(a(ia + l*ca))
+            br = dble(b(ib + l*rb))
+            bi = sgb*aimag(b(ib + l*rb))
+            sr = sr + ar*br - ai*bi
+            si = si + ar*bi + ai*br
+          enddo
+          ic = oc + w*sc + i*rc + j*cc
+          cr = alr*sr - ali*si
+          ci = alr*si + ali*sr
+          if (keep) then
+            ar = dble(c(ic))
+            ai = aimag(c(ic))
+            cr = cr + ber*ar - bei*ai
+            ci = ci + ber*ai + bei*ar
+          endif
+          c(ic) = cmplx(cr, ci, dp)
+        enddo
+      enddo
+    enddo
+  end subroutine gemm_core
+
+  !> op(A) op(B) with the arguments of the BLAS and a distance per operand
+  subroutine gemm_op(count, ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc)
+    integer, intent(in) :: count, m, n, k, lda, ldb, ldc
+    character(len=1), intent(in) :: ta, tb
+    integer(i8), intent(in) :: sa, sb, sc
+    complex(dp), intent(in) :: alpha, beta, a(*), b(*)
+    complex(dp), intent(inout) :: c(*)
+    real(dp) :: sga, sgb
+    integer(i8) :: ra, ca, rb, cb, la, lb
+    call op_steps(ta, lda, sga, ra, ca)
+    call op_steps(tb, ldb, sgb, rb, cb)
+    la = (count-1)*sa + (m-1)*ra + max(k-1,0)*ca + 1
+    lb = (count-1)*sb + (n-1)*cb + max(k-1,0)*rb + 1
+    call gemm_core(count, m, n, k, alpha, a, la, 1_i8, sa, ra, ca, sga, b, lb, 1_i8, sb, rb, cb, sgb, beta, &
+         &         c, last(m, n, ldc, sc, count), 1_i8, sc, 1_i8, int(ldc,i8))
+  end subroutine gemm_op
+
+  !> @brief la_zgemm on the device.
+  logical function of_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+    character(len=1), intent(in) :: transa, transb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    complex(dp), intent(in) :: alpha, beta
+    complex(dp), intent(in) :: a(lda,*), b(ldb,*)
+    complex(dp), intent(inout) :: c(ldc,*)
+    integer :: method
+    of_zgemm = .false.
+    if (min(m, n) <= 0) return
+    call of_gemm_batch(transa, transb, m, n, k, alpha, a, lda, 0_i8, b, ldb, 0_i8, beta, c, ldc, 0_i8, 1, method)
+    of_zgemm = method /= LA_BATCH_UNAVAILABLE
+  end function of_zgemm
+
+  !> @brief la_zgemm_batch on the device; also the single call (count = 1).
+  subroutine of_gemm_batch(ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc, count, method)
+    character, intent(in) :: ta, tb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc, count
+    integer(i8), intent(in) :: sa, sb, sc
+    complex(dp), target, intent(in) :: alpha, beta, a(*), b(*)
+    complex(dp), target, intent(inout) :: c(*)
+    integer, intent(out) :: method
+    integer(i8) :: la, lb, lc
+    method = LA_BATCH_UNAVAILABLE
+    if (count > 1) call need_device('matrix product')
+    if (.not. on_device('matrix product', [c_loc(a(1)), c_loc(b(1)), c_loc(c(1))])) return
+    if (index('Nn', ta) > 0) then
+      la = last(m, max(k,1), lda, sa, count)
+    else
+      la = last(max(k,1), m, lda, sa, count)
+    endif
+    if (index('Nn', tb) > 0) then
+      lb = last(max(k,1), n, ldb, sb, count)
+    else
+      lb = last(n, max(k,1), ldb, sb, count)
+    endif
+    lc = last(m, n, ldc, sc, count)
+    if (.not. span('matrix product', count, [c_loc(a(la)), c_loc(b(lb)), c_loc(c(lc))])) return
+    call gemm_op(count, ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc)
+    method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_gemm_batch
+
+  !> The last used elements are mapped too. A single call with a short map stops, a group is reported as unavailable.
+  logical function span(rname, count, p)
+    character(len=*), intent(in) :: rname
+    integer, intent(in) :: count
+    type(c_ptr), intent(in) :: p(:)
+    integer :: i
+    span = .true.
+    if (.not. has_device()) return
+    do i = 1, size(p)
+      if (.not. present_at(p(i))) span = .false.
+    enddo
+    if (.not. span .and. count == 1) call of_fail(rname//': an operand is mapped in part only')
+  end function span
+
+  !> @brief la_zgemm_cr on the device: C = A B with a real B.
+  logical function of_zgemm_cr(m, n, k, a, lda, b, ldb, c, ldc)
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    complex(dp), intent(in) :: a(lda,*)
+    real(dp), intent(in) :: b(ldb,*)
+    complex(dp), intent(inout) :: c(ldc,*)
+    of_zgemm_cr = .false.
+    if (min(m, n) <= 0) return
+    call gemm_cr_checked(m, n, k, a, lda, b, ldb, c, ldc, of_zgemm_cr)
+  end function of_zgemm_cr
+
+  subroutine gemm_cr_checked(m, n, k, a, lda, b, ldb, c, ldc, done)
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    complex(dp), target, intent(in) :: a(lda,*)
+    real(dp), target, intent(in) :: b(ldb,*)
+    complex(dp), target, intent(inout) :: c(ldc,*)
+    logical, intent(out) :: done
+    done = on_device('la_zgemm_cr', [c_loc(a(1,1)), c_loc(b(1,1)), c_loc(c(1,1))])
+    if (.not. done) return
+    done = span('la_zgemm_cr', 1, [c_loc(a(m,max(k,1))), c_loc(b(max(k,1),n)), c_loc(c(m,n))])
+    call gemm_cr_core(m, n, k, a, lda, last(m, max(k,1), lda, 0_i8, 1), b, ldb, last(max(k,1), n, ldb, 0_i8, 1), &
+         &            c, ldc, last(m, n, ldc, 0_i8, 1))
+  end subroutine gemm_cr_checked
+
+  subroutine gemm_cr_core(m, n, k, a, lda, la, b, ldb, lb, c, ldc, lc)
+    integer, intent(in) :: m, n, k, lda, ldb, ldc
+    integer(i8), intent(in) :: la, lb, lc
+    complex(dp), intent(in) :: a(la)
+    real(dp), intent(in) :: b(lb)
+    complex(dp), intent(inout) :: c(lc)
+    integer :: i, j, l
+    integer(i8) :: da, db, dc
+    real(dp) :: sr, si, br
+    da = lda; db = ldb; dc = ldc
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b, c) private(sr, si, br, l)
+    do j = 1, n
+      do i = 1, m
+        sr = 0.d0
+        si = 0.d0
+        do l = 1, k
+          br = b(l + (j-1)*db)
+          sr = sr + dble(a(i + (l-1)*da))*br
+          si = si + aimag(a(i + (l-1)*da))*br
+        enddo
+        c(i + (j-1)*dc) = cmplx(sr, si, dp)
+      enddo
+    enddo
+  end subroutine gemm_cr_core
+
+  ! ---------------------------------------------------------------- triangular solve
+
+  !> Solves T X = B in place for count members: T(p,q) = a(1 + w*sa + p*tp + q*tq) with the sign sg of the imaginary part, order
+  !> nt, upper or lower; X(p,r) = b(1 + w*sb + p*bp + r*br), nr right-hand sides. Diagonal blocks of TRSM_BLOCK rows with
+  !> one thread per right-hand side, then the product that removes the block from the other rows.
+  subroutine trsm_core(count, nt, nr, upper, unit, a, la, sa, tp, tq, sg, b, lb, sb, bp, br)
+    integer, intent(in) :: count, nt, nr
+    logical, intent(in) :: upper, unit
+    integer(i8), intent(in) :: la, sa, tp, tq, lb, sb, bp, br
+    complex(dp), intent(in) :: a(la)
+    real(dp), intent(in) :: sg
+    complex(dp), intent(inout) :: b(lb)
+    integer :: w, r, p, q, s, lo, hi, q1, q2, r1, r2, done, nblk
+    integer(i8) :: ia, ib, bits
+    real(dp) :: xr, xi, tr, ti, yr, yi, big, den
+    done = 0
+    do while (done < nt)
+      nblk = min(TRSM_BLOCK, nt - done)
+      if (upper) then                          ! last rows first; rows 0..lo-1 are left
+        hi = nt - 1 - done
+        lo = hi - nblk + 1
+        r1 = 0
+        r2 = lo - 1
+      else
+        lo = done
+        hi = lo + nblk - 1
+        r1 = hi + 1
+        r2 = nt - 1
+      endif
+      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b) &
+      !$omp& private(s, p, q, q1, q2, ia, ib, xr, xi, tr, ti, yr, yi, big, den, bits)
+      do w = 0, count-1
+        do r = 0, nr-1
+          ib = 1 + w*sb + r*br
+          do s = 0, nblk-1
+            if (upper) then
+              p = hi - s
+              q1 = p + 1
+              q2 = hi
+            else
+              p = lo + s
+              q1 = lo
+              q2 = p - 1
+            endif
+            ia = 1 + w*sa + p*tp
+            xr = dble(b(ib + p*bp))
+            xi = aimag(b(ib + p*bp))
+            do q = q1, q2
+              tr = dble(a(ia + q*tq))
+              ti = sg*aimag(a(ia + q*tq))
+              yr = dble(b(ib + q*bp))
+              yi = aimag(b(ib + q*bp))
+              xr = xr - (tr*yr - ti*yi)
+              xi = xi - (tr*yi + ti*yr)
+            enddo
+            if (.not. unit) then
+              tr = dble(a(ia + p*tq))
+              ti = sg*aimag(a(ia + p*tq))
+              bits = max(transfer(abs(tr), 0_i8), transfer(abs(ti), 0_i8))
+              if (bits > 0) then
+                big = transfer(bits, 0.d0)
+                tr = tr/big
+                ti = ti/big
+                den = tr*tr + ti*ti
+                yr = (xr*tr + xi*ti)/den
+                yi = (xi*tr - xr*ti)/den
+                xr = yr/big
+                xi = yi/big
+              else                             ! zero diagonal: NaN, as 0/0, without the division (no trap)
+                xr = transfer(NANBITS, 0.d0)
+                xi = xr
+              endif
+            endif
+            b(ib + p*bp) = cmplx(xr, xi, dp)
+          enddo
+        enddo
+      enddo
+      if (r2 >= r1) then
+        !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b) &
+        !$omp& private(q, ia, ib, xr, xi, tr, ti, yr, yi)
+        do w = 0, count-1
+          do r = 0, nr-1
+            do p = r1, r2
+              ia = 1 + w*sa + p*tp
+              ib = 1 + w*sb + r*br
+              xr = dble(b(ib + p*bp))
+              xi = aimag(b(ib + p*bp))
+              do q = lo, hi
+                tr = dble(a(ia + q*tq))
+                ti = sg*aimag(a(ia + q*tq))
+                yr = dble(b(ib + q*bp))
+                yi = aimag(b(ib + q*bp))
+                xr = xr - (tr*yr - ti*yi)
+                xi = xi - (tr*yi + ti*yr)
+              enddo
+              b(ib + p*bp) = cmplx(xr, xi, dp)
+            enddo
+          enddo
+        enddo
+      endif
+      done = done + nblk
+    enddo
+  end subroutine trsm_core
+
+  !> op(A) X = B (left) or X op(A) = B (right, solved as op(A)^T X^T = B^T), B is m x n
+  subroutine trsm_op(count, side, uplo, trans, diag, m, n, a, lda, sa, b, ldb, sb)
+    integer, intent(in) :: count, m, n, lda, ldb
+    character(len=1), intent(in) :: side, uplo, trans, diag
+    integer(i8), intent(in) :: sa, sb
+    complex(dp), intent(in) :: a(*)
+    complex(dp), intent(inout) :: b(*)
+    real(dp) :: sg
+    integer(i8) :: row, col, lb
+    logical :: upper, unit, plain
+    call op_steps(trans, lda, sg, row, col)
+    plain = index('Nn', trans) > 0
+    upper = index('Uu', uplo) > 0
+    unit = index('Uu', diag) > 0
+    lb = last(m, n, ldb, sb, count)
+    if (index('Ll', side) > 0) then
+      call trsm_core(count, m, n, upper .eqv. plain, unit, a, last(m, m, lda, sa, count), sa, row, col, sg, &
+           &         b, lb, sb, 1_i8, int(ldb,i8))
+    else
+      call trsm_core(count, n, m, upper .neqv. plain, unit, a, last(n, n, lda, sa, count), sa, col, row, sg, &
+           &         b, lb, sb, int(ldb,i8), 1_i8)
+    endif
+  end subroutine trsm_op
+
+  !> @brief la_ztrsm on the device: every side, triangle, op and diagonal.
+  logical function of_ztrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
+    character(len=1), intent(in) :: side, uplo, transa, diag
+    integer, intent(in) :: m, n, lda, ldb
+    complex(dp), intent(in) :: alpha
+    complex(dp), intent(in) :: a(lda,*)
+    complex(dp), intent(inout) :: b(ldb,*)
+    of_ztrsm = .false.
+    if (min(m, n) <= 0) return
+    call trsm_checked(side, uplo, transa, diag, m, n, alpha, a, lda, 0_i8, b, ldb, 0_i8, 1, of_ztrsm)
+  end function of_ztrsm
+
+  subroutine trsm_checked(side, uplo, trans, diag, m, n, alpha, a, lda, sa, b, ldb, sb, count, done)
+    character(len=1), intent(in) :: side, uplo, trans, diag
+    integer, intent(in) :: m, n, lda, ldb, count
+    integer(i8), intent(in) :: sa, sb
+    complex(dp), intent(in) :: alpha
+    complex(dp), target, intent(in) :: a(*)
+    complex(dp), target, intent(inout) :: b(*)
+    logical, intent(out) :: done
+    integer :: nt
+    done = on_device('triangular solve', [c_loc(a(1)), c_loc(b(1))])
+    if (.not. done) return
+    nt = n
+    if (index('Ll', side) > 0) nt = m
+    done = span('triangular solve', count, [c_loc(a(last(nt, nt, lda, sa, count))), c_loc(b(last(m, n, ldb, sb, count)))])
+    if (.not. done) return
+    if (alpha /= (1.d0,0.d0)) call scale_core(count, m, n, dble(alpha), aimag(alpha), b, last(m, n, ldb, sb, count), ldb, sb)
+    call trsm_op(count, side, uplo, trans, diag, m, n, a, lda, sa, b, ldb, sb)
+  end subroutine trsm_checked
+
+  subroutine scale_core(count, m, n, alr, ali, b, lb, ldb, sb)
+    integer, intent(in) :: count, m, n, ldb
+    real(dp), intent(in) :: alr, ali
+    integer(i8), intent(in) :: lb, sb
+    complex(dp), intent(inout) :: b(lb)
+    integer :: w, i, j
+    integer(i8) :: ib, db
+    real(dp) :: xr, xi
+    db = ldb
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: b) private(ib, xr, xi)
+    do w = 0, count-1
+      do j = 0, n-1
+        do i = 1, m
+          ib = i + w*sb + j*db
+          xr = dble(b(ib))
+          xi = aimag(b(ib))
+          b(ib) = cmplx(alr*xr - ali*xi, alr*xi + ali*xr, dp)
+        enddo
+      enddo
+    enddo
+  end subroutine scale_core
+
+  !> @brief la_ztrsm_batch on the device: square, upper, non-unit.
+  subroutine of_trsm_batch(side, trans, n, a, lda, sa, b, ldb, sb, count, method)
+    character, intent(in) :: side, trans
+    integer, intent(in) :: n, lda, ldb, count
+    integer(i8), intent(in) :: sa, sb
+    complex(dp), target, intent(in) :: a(*)
+    complex(dp), target, intent(inout) :: b(*)
+    integer, intent(out) :: method
+    logical :: done
+    call need_device('triangular solve')
+    call trsm_checked(side, 'U', trans, 'N', n, n, (1.d0,0.d0), a, lda, sa, b, ldb, sb, count, done)
+    method = LA_BATCH_UNAVAILABLE
+    if (done) method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_trsm_batch
+
+  ! ---------------------------------------------------------------- QR
+
+  !> A = Q R for count m x n matrices: reflectors below the diagonal, R above, tau(1 + w*st + j), as ZGEQRF
+  subroutine qr_factor_core(count, m, n, a, la, lda, sa, tau, lt, st)
+    integer, intent(in) :: count, m, n, lda
+    integer(i8), intent(in) :: la, sa, lt, st
+    complex(dp), intent(inout) :: a(la), tau(lt)
+    integer :: j, j0, jb, k, nc
+    k = min(m, n)
+    call reserve_reflector(m, n, count)
+    do j0 = 0, k-1, QR_BLOCK
+      jb = min(QR_BLOCK, k - j0)
+      do j = j0, j0+jb-1
+        call reflector(count, m, j, a, la, int(lda,i8), sa, tau, lt, st)
+        call reflect_panel(count, m, j, j0+jb-1, a, la, int(lda,i8), sa, tau, lt, st)
+      enddo
+      nc = n - j0 - jb
+      if (nc <= 0) cycle
+      call block_reflector(count, m, j0, jb, a, la, int(lda,i8), sa, tau, lt, st)
+      call apply_block(count, .true., .true., m-j0, nc, jb, a, la, 1 + j0 + int(j0+jb,i8)*lda, int(lda,i8), sa)
+    enddo
+  end subroutine qr_factor_core
+
+  !> Reflector H = I - tau v v^H of column j (from 0) with H^H a(j:,j) = (beta, 0, ...), beta real (ZLARFG). All sizes are
+  !> scaled with the largest entry, so entries of any size are safe.
+  subroutine reflector(count, m, j, a, la, lda, sa, tau, lt, st)
+    integer, intent(in) :: count, m, j
+    integer(i8), intent(in) :: la, lda, sa, lt, st
+    complex(dp), intent(inout) :: a(la), tau(lt)
+    integer :: w, i
+    integer(i8) :: ia, rest, bits
+    real(dp) :: ar, ai, big, s, x, beta, er, ei, den, pr, pi, xr, xi
+    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, tau) &
+    !$omp& private(i, ia, ar, ai, big, rest, bits, s, x, beta, er, ei, den, pr, pi, xr, xi)
+    do w = 0, count-1
+      ia = 1 + w*sa + j*lda
+      ar = dble(a(ia + j))
+      ai = aimag(a(ia + j))
+      rest = 0
+      do i = j+1, m-1
+        rest = max(rest, transfer(abs(dble(a(ia + i))), 0_i8), transfer(abs(aimag(a(ia + i))), 0_i8))
+      enddo
+      if (rest > 0 .or. transfer(abs(ai), 0_i8) > 0) then
+        bits = max(rest, transfer(abs(ar), 0_i8), transfer(abs(ai), 0_i8))
+        big = transfer(bits, 0.d0)
+        s = (ar/big)**2 + (ai/big)**2
+        do i = j+1, m-1
+          x = dble(a(ia + i))/big
+          s = s + x*x
+          x = aimag(a(ia + i))/big
+          s = s + x*x
+        enddo
+        beta = sqrt(s)                         ! in units of big, from here to the end of the branch
+        ar = ar/big
+        ai = ai/big
+        beta = -sign(beta, ar)
+        tau(1 + w*st + j) = cmplx((beta - ar)/beta, -ai/beta, dp)
+        er = ar - beta
+        ei = ai
+        den = er*er + ei*ei
+        pr = er/den
+        pi = -ei/den
+        do i = j+1, m-1
+          xr = dble(a(ia + i))/big
+          xi = aimag(a(ia + i))/big
+          a(ia + i) = cmplx(xr*pr - xi*pi, xr*pi + xi*pr, dp)
+        enddo
+        a(ia + j) = cmplx(beta*big, 0.d0, dp)
+      else
+        tau(1 + w*st + j) = cmplx(0.d0, 0.d0, dp)
+      endif
+    enddo
+  end subroutine reflector
+
+  !> H_j^H applied to the columns j+1..jlast of the panel, one thread per column
+  subroutine reflect_panel(count, m, j, jlast, a, la, lda, sa, tau, lt, st)
+    integer, intent(in) :: count, m, j, jlast
+    integer(i8), intent(in) :: la, lda, sa, lt, st
+    complex(dp), intent(inout) :: a(la)
+    complex(dp), intent(in) :: tau(lt)
+    integer :: w, l, i
+    integer(i8) :: iv, ic
+    real(dp) :: sr, si, vr, vi, xr, xi, tr, ti
+    if (jlast <= j) return
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, tau) &
+    !$omp& private(i, iv, ic, sr, si, vr, vi, xr, xi, tr, ti)
+    do w = 0, count-1
+      do l = j+1, jlast
+        iv = 1 + w*sa + j*lda
+        ic = 1 + w*sa + l*lda
+        sr = dble(a(ic + j))                   ! v^H a, v(j) = 1
+        si = aimag(a(ic + j))
+        do i = j+1, m-1
+          vr = dble(a(iv + i))
+          vi = aimag(a(iv + i))
+          xr = dble(a(ic + i))
+          xi = aimag(a(ic + i))
+          sr = sr + vr*xr + vi*xi
+          si = si + vr*xi - vi*xr
+        enddo
+        tr = dble(tau(1 + w*st + j))           ! times conj(tau)
+        ti = -aimag(tau(1 + w*st + j))
+        xr = tr*sr - ti*si
+        xi = tr*si + ti*sr
+        a(ic + j) = cmplx(dble(a(ic + j)) - xr, aimag(a(ic + j)) - xi, dp)
+        do i = j+1, m-1
+          vr = dble(a(iv + i))
+          vi = aimag(a(iv + i))
+          a(ic + i) = cmplx(dble(a(ic + i)) - (vr*xr - vi*xi), aimag(a(ic + i)) - (vr*xi + vi*xr), dp)
+        enddo
+      enddo
+    enddo
+  end subroutine reflect_panel
+
+  !> Compact WY form of the reflectors j0..j0+jb-1: H_j0 ... = I - V T V^H. V ((m-j0) x jb, unit diagonal and zeros written
+  !> out) in wrk_v, T (upper, QR_BLOCK x QR_BLOCK storage) in wrk_t
+  subroutine block_reflector(count, m, j0, jb, a, la, lda, sa, tau, lt, st)
+    integer, intent(in) :: count, m, j0, jb
+    integer(i8), intent(in) :: la, lda, sa, lt, st
+    complex(dp), intent(in) :: a(la), tau(lt)
+    integer(i8) :: nv, sv, st2
+    nv = m - j0
+    sv = nv*jb
+    st2 = QR_BLOCK*QR_BLOCK
+    call copy_reflectors(count, m-j0, jb, a, la, 1 + j0 + j0*lda, lda, sa, wrk_v, size(wrk_v,kind=i8), sv)
+    call gemm_core(count, jb, jb, m-j0, (1.d0,0.d0), wrk_v, size(wrk_v,kind=i8), 1_i8, sv, nv, 1_i8, -1.d0, &
+         &         wrk_v, size(wrk_v,kind=i8), 1_i8, sv, 1_i8, nv, 1.d0, (0.d0,0.d0), &
+         &         wrk_g, size(wrk_g,kind=i8), 1_i8, st2, 1_i8, int(QR_BLOCK,i8))
+    call triangular_factor(count, j0, jb, tau, lt, st, wrk_g, wrk_t, count*st2)
+  end subroutine block_reflector
+
+  subroutine copy_reflectors(count, nv, jb, a, la, oa, lda, sa, v, lv, sv)
+    integer, intent(in) :: count, nv, jb
+    integer(i8), intent(in) :: la, oa, lda, sa, lv, sv
+    complex(dp), intent(in) :: a(la)
+    complex(dp), intent(inout) :: v(lv)
+    integer :: w, p, i
+    integer(i8) :: iv
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, v) private(iv)
+    do w = 0, count-1
+      do p = 0, jb-1
+        do i = 0, nv-1
+          iv = 1 + w*sv + p*int(nv,i8) + i
+          if (i > p) then
+            v(iv) = a(oa + w*sa + p*lda + i)
+          else if (i == p) then
+            v(iv) = cmplx(1.d0, 0.d0, dp)
+          else
+            v(iv) = cmplx(0.d0, 0.d0, dp)
+          endif
+        enddo
+      enddo
+    enddo
+  end subroutine copy_reflectors
+
+  !> T from g = V^H V: T(p,p) = tau_p, T(q,p) = -tau_p sum_r T(q,r) g(r,p), q <= r < p (ZLARFT). One thread per member.
+  subroutine triangular_factor(count, j0, jb, tau, lt, st, g, t, ls)
+    integer, intent(in) :: count, j0, jb
+    integer(i8), intent(in) :: lt, st, ls
+    complex(dp), intent(in) :: tau(lt), g(ls)
+    complex(dp), intent(inout) :: t(ls)
+    integer :: w, p, q, r
+    integer(i8) :: o
+    real(dp) :: tr, ti, sr, si, xr, xi, gr, gi
+    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: tau, g, t) &
+    !$omp& private(p, q, r, o, tr, ti, sr, si, xr, xi, gr, gi)
+    do w = 0, count-1
+      o = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
+      do p = 0, jb-1
+        tr = dble(tau(1 + w*st + j0 + p))
+        ti = aimag(tau(1 + w*st + j0 + p))
+        do q = 0, p-1
+          sr = 0.d0
+          si = 0.d0
+          do r = q, p-1
+            xr = dble(t(o + q + r*QR_BLOCK))
+            xi = aimag(t(o + q + r*QR_BLOCK))
+            gr = dble(g(o + r + p*QR_BLOCK))
+            gi = aimag(g(o + r + p*QR_BLOCK))
+            sr = sr + xr*gr - xi*gi
+            si = si + xr*gi + xi*gr
+          enddo
+          t(o + q + p*QR_BLOCK) = cmplx(-(tr*sr - ti*si), -(tr*si + ti*sr), dp)
+        enddo
+        t(o + p + p*QR_BLOCK) = cmplx(tr, ti, dp)
+        do q = p+1, jb-1
+          t(o + q + p*QR_BLOCK) = cmplx(0.d0, 0.d0, dp)
+        enddo
+      enddo
+    enddo
+  end subroutine triangular_factor
+
+  !> C <- (I - V op(T) V^H) C (left; C is nv x nc) or C (I - V op(T) V^H) (right; C is nc x nv), op(T) = T^H if adj.
+  !> V and T from block_reflector; C starts at element oc.
+  subroutine apply_block(count, left, adj, nv, nc, jb, c, lc, oc, ldc, sc)
+    integer, intent(in) :: count, nv, nc, jb
+    logical, intent(in) :: left, adj
+    integer(i8), intent(in) :: lc, oc, ldc, sc
+    complex(dp), intent(inout) :: c(lc)
+    complex(dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
+    integer(i8), parameter :: u = 1, nt = QR_BLOCK
+    integer(i8) :: lv, lw, lt, v, sv, sw, rt, ct, k
+    real(dp) :: sg
+    lv = size(wrk_v,kind=i8); lw = size(wrk_w,kind=i8); lt = size(wrk_t,kind=i8)
+    v = nv
+    k = jb
+    sv = v*jb
+    sw = int(nc,i8)*jb
+    call op_steps(merge('C', 'N', adj), QR_BLOCK, sg, rt, ct)
+    if (left) then                             ! W (jb x nc) = V^H C, X = op(T) W, C = C - V X
+      call gemm_core(count, jb, nc, nv, one, wrk_v, lv, u, sv, v, u, -1.d0, c, lc, oc, sc, u, ldc, 1.d0, zero, &
+           &         wrk_w, lw, u, sw, u, k)
+      call gemm_core(count, jb, nc, jb, one, wrk_t, lt, u, nt*nt, rt, ct, sg, wrk_w, lw, u, sw, u, k, 1.d0, zero, &
+           &         wrk_x, size(wrk_x,kind=i8), u, sw, u, k)
+      call gemm_core(count, nv, nc, jb, -one, wrk_v, lv, u, sv, u, v, 1.d0, wrk_x, size(wrk_x,kind=i8), u, sw, u, k, 1.d0, &
+           &         one, c, lc, oc, sc, u, ldc)
+    else                                       ! W (nc x jb) = C V, X = W op(T), C = C - X V^H
+      k = nc
+      call gemm_core(count, nc, jb, nv, one, c, lc, oc, sc, u, ldc, 1.d0, wrk_v, lv, u, sv, u, v, 1.d0, zero, &
+           &         wrk_w, lw, u, sw, u, k)
+      call gemm_core(count, nc, jb, jb, one, wrk_w, lw, u, sw, u, k, 1.d0, wrk_t, lt, u, nt*nt, rt, ct, sg, zero, &
+           &         wrk_x, size(wrk_x,kind=i8), u, sw, u, k)
+      call gemm_core(count, nc, nv, jb, -one, wrk_x, size(wrk_x,kind=i8), u, sw, u, k, 1.d0, wrk_v, lv, u, sv, v, u, -1.d0, &
+           &         one, c, lc, oc, sc, u, ldc)
+    endif
+  end subroutine apply_block
+
+  !> C <- op(Q) C (left) or C op(Q) (right), Q = H_1 ... H_k from qr_factor_core, C is m x n
+  subroutine qr_apply_core(count, left, adj, m, n, k, a, la, lda, sa, tau, lt, st, c, lc, ldc, sc)
+    integer, intent(in) :: count, m, n, k, lda, ldc
+    logical, intent(in) :: left, adj
+    integer(i8), intent(in) :: la, sa, lt, st, lc, sc
+    complex(dp), intent(in) :: a(la), tau(lt)
+    complex(dp), intent(inout) :: c(lc)
+    integer :: nq, nc, b, nblk, j0, jb
+    integer(i8) :: oc
+    nq = merge(m, n, left)
+    nc = merge(n, m, left)
+    call reserve_reflector(nq, nc, count)
+    nblk = (k + QR_BLOCK - 1)/QR_BLOCK
+    do b = 0, nblk-1
+      j0 = b*QR_BLOCK                          ! Q^H C and C Q: first block first
+      if (left .neqv. adj) j0 = (nblk-1-b)*QR_BLOCK
+      jb = min(QR_BLOCK, k - j0)
+      call block_reflector(count, nq, j0, jb, a, la, int(lda,i8), sa, tau, lt, st)
+      if (left) then
+        oc = 1 + j0
+      else
+        oc = 1 + int(j0,i8)*ldc
+      endif
+      call apply_block(count, left, adj, nq-j0, nc, jb, c, lc, oc, int(ldc,i8), sc)
+    enddo
+  end subroutine qr_apply_core
+
+  !> @brief la_zgeqrf on the device.
+  logical function of_zgeqrf(m, n, a, lda, tau, work, lwork, info)
+    integer, intent(in) :: m, n, lda, lwork
+    complex(dp), intent(inout) :: a(lda,*)
+    complex(dp), intent(inout) :: tau(*), work(*)
+    integer, intent(out) :: info
+    of_zgeqrf = .false.
+    if (lwork == -1 .or. min(m, n) <= 0) return
+    call geqrf_checked(m, n, a, lda, 0_i8, tau, 0_i8, 1, of_zgeqrf)
+    if (of_zgeqrf) info = 0
+  end function of_zgeqrf
+
+  subroutine geqrf_checked(m, n, a, lda, sa, tau, st, count, done)
+    integer, intent(in) :: m, n, lda, count
+    integer(i8), intent(in) :: sa, st
+    complex(dp), target, intent(inout) :: a(*), tau(*)
+    logical, intent(out) :: done
+    integer(i8) :: la, lt
+    done = on_device('QR', [c_loc(a(1)), c_loc(tau(1))])
+    if (.not. done) return
+    la = last(m, n, lda, sa, count)
+    lt = (count-1)*st + min(m, n)
+    done = span('QR', count, [c_loc(a(la)), c_loc(tau(lt))])
+    if (done) call qr_factor_core(count, m, n, a, la, lda, sa, tau, lt, st)
+  end subroutine geqrf_checked
+
+  !> @brief la_zgeqrf_batch on the device. A zero column gives tau = 0 and a zero diagonal, as in LAPACK.
+  subroutine of_geqrf_batch(n, a, lda, sa, tau, st, count, info, method)
+    integer, intent(in) :: n, lda, count
+    integer(i8), intent(in) :: sa, st
+    complex(dp), target, intent(inout) :: a(*), tau(*)
+    integer, intent(out) :: info(*), method
+    logical :: done
+    call need_device('QR')
+    call geqrf_checked(n, n, a, lda, sa, tau, st, count, done)
+    method = LA_BATCH_UNAVAILABLE
+    if (.not. done) return
+    info(1:count) = 0
+    method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_geqrf_batch
+
+  !> @brief la_zunmqr on the device: both sides, op N or C.
+  logical function of_zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork, info)
+    character(len=1), intent(in) :: side, trans
+    integer, intent(in) :: m, n, k, lda, ldc, lwork
+    complex(dp), intent(in) :: a(lda,*), tau(*)
+    complex(dp), intent(inout) :: c(ldc,*), work(*)
+    integer, intent(out) :: info
+    of_zunmqr = .false.
+    if (lwork == -1 .or. min(m, n, k) <= 0) return
+    call unmqr_checked(side, trans, m, n, k, a, lda, tau, c, ldc, of_zunmqr)
+    if (of_zunmqr) info = 0
+  end function of_zunmqr
+
+  subroutine unmqr_checked(side, trans, m, n, k, a, lda, tau, c, ldc, done)
+    character(len=1), intent(in) :: side, trans
+    integer, intent(in) :: m, n, k, lda, ldc
+    complex(dp), target, intent(in) :: a(*), tau(*)
+    complex(dp), target, intent(inout) :: c(*)
+    logical, intent(out) :: done
+    logical :: left
+    integer(i8) :: la, lc
+    done = on_device('la_zunmqr', [c_loc(a(1)), c_loc(tau(1)), c_loc(c(1))])
+    if (.not. done) return
+    if (index('NnCc', trans) == 0) call of_fail('la_zunmqr: op must be N or C')
+    left = index('Ll', side) > 0
+    la = last(merge(m, n, left), k, lda, 0_i8, 1)
+    lc = last(m, n, ldc, 0_i8, 1)
+    done = span('la_zunmqr', 1, [c_loc(a(la)), c_loc(tau(k)), c_loc(c(lc))])
+    call qr_apply_core(1, left, index('Cc', trans) > 0, m, n, k, a, la, lda, 0_i8, tau, int(k,i8), 0_i8, c, lc, ldc, 0_i8)
+  end subroutine unmqr_checked
+
+  ! ---------------------------------------------------------------- pre-pivoted QR
+
+  !> @brief la_zqrpp on the device: column norms, order by counting, permutation and QR.
+  !> @details One download: the n pivots, which are valid on the device and on the host afterwards. info = -101 (A unchanged)
+  !> for a NaN or Inf entry, as the host variant.
+  logical function of_zqrpp(m, n, a, lda, ipvt, tau, work, lwork, info)
+    integer, intent(in) :: m, n, lda, lwork
+    complex(dp), intent(inout) :: a(lda,*)
+    integer, intent(out) :: ipvt(*)
+    complex(dp), intent(inout) :: tau(*), work(*)
+    integer, intent(out) :: info
+    of_zqrpp = .false.
+    if (min(m, n) <= 0 .or. m < n) return
+    call qrpp_checked(m, n, a, lda, ipvt, tau, info, of_zqrpp)
+  end function of_zqrpp
+
+  subroutine qrpp_checked(m, n, a, lda, ipvt, tau, info, done)
+    integer, intent(in) :: m, n, lda
+    complex(dp), target, intent(inout) :: a(*), tau(*)
+    integer, target, intent(inout) :: ipvt(*)
+    integer, intent(inout) :: info
+    logical, intent(out) :: done
+    integer(i8) :: la
+    done = on_device('la_zqrpp', [c_loc(a(1)), c_loc(tau(1)), c_loc(ipvt(1))])
+    if (.not. done) return
+    la = last(m, n, lda, 0_i8, 1)
+    done = span('la_zqrpp', 1, [c_loc(a(la)), c_loc(tau(n)), c_loc(ipvt(n))])
+    if (allocated(wrk_norm)) then
+      if (size(wrk_norm) < n) then
+        !$omp target exit data map(delete: wrk_norm)
+        deallocate(wrk_norm)
+      endif
+    endif
+    if (.not. allocated(wrk_norm)) then
+      allocate(wrk_norm(n))
+      !$omp target enter data map(alloc: wrk_norm)
+    endif
+    call column_norms(1, m, n, a, la, lda, 0_i8, wrk_norm)
+    call Offload_norm_order(1, n, wrk_norm, ipvt)
+    call Sync_to_host_i('backend, pivot order', n, ipvt)
+    if (ipvt(1) == 0) then
+      info = -101
+      return
+    endif
+    call grow_c(wrk_copy, int(m,i8)*n)
+    call permute_columns(m, n, a, la, lda, ipvt, wrk_copy, size(wrk_copy,kind=i8))
+    call qr_factor_core(1, m, n, a, la, lda, 0_i8, tau, int(n,i8), 0_i8)
+    info = 0
+  end subroutine qrpp_checked
+
+  !> nrm(j,w) = 2-norm of column j, scaled with its largest entry; NaN if the column has a NaN or Inf entry (bit test)
+  subroutine column_norms(count, m, n, a, la, lda, sa, nrm)
+    integer, intent(in) :: count, m, n, lda
+    integer(i8), intent(in) :: la, sa
+    complex(dp), intent(in) :: a(la)
+    real(dp), intent(inout) :: nrm(n,count)
+    integer :: w, j, i
+    integer(i8) :: o, bits, da
+    real(dp) :: big, s, x
+    da = lda
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, nrm) &
+    !$omp& private(i, o, bits, big, s, x)
+    do w = 1, count
+      do j = 1, n
+        o = (w-1)*sa + (j-1)*da
+        bits = 0
+        do i = 1, m
+          bits = max(bits, transfer(abs(dble(a(o + i))), 0_i8), transfer(abs(aimag(a(o + i))), 0_i8))
+        enddo
+        if (bits >= INFBITS) then
+          nrm(j,w) = transfer(NANBITS, 0.d0)
+        else if (bits > 0) then
+          big = transfer(bits, 0.d0)
+          s = 0.d0
+          do i = 1, m
+            x = dble(a(o + i))/big
+            s = s + x*x
+            x = aimag(a(o + i))/big
+            s = s + x*x
+          enddo
+          nrm(j,w) = big*sqrt(s)
+        else
+          nrm(j,w) = 0.d0
+        endif
+      enddo
+    enddo
+  end subroutine column_norms
+
+  !> @brief Order of the columns by descending norm, equal norms in column order: the integers of la_qrpp_order.
+  !> @details Each column counts the columns that come before it, so no sort and no host round trip is needed. A member with
+  !> a NaN or Inf norm gets ipvt = 0 in every entry. Arrays of the device (mapped by the caller).
+  subroutine Offload_norm_order(count, n, nrm, ipvt)
+    integer, intent(in) :: count, n
+    real(dp), intent(in) :: nrm(n,count)
+    integer, intent(inout) :: ipvt(n,count)
+    integer :: w, j, i, before, nf
+    integer(i8) :: x, y
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: nrm, ipvt) &
+    !$omp& private(i, before, nf, x, y)
+    do w = 1, count
+      do j = 1, n
+        x = transfer(abs(nrm(j,w)), 0_i8)
+        before = 0
+        nf = 0
+        do i = 1, n
+          y = transfer(abs(nrm(i,w)), 0_i8)
+          if (y >= INFBITS) nf = nf + 1
+          if (y > x) before = before + 1
+          if (i < j) then
+            if (y == x) before = before + 1
+          endif
+        enddo
+        if (nf > 0) then
+          ipvt(j,w) = 0
+        else
+          ipvt(before+1,w) = j
+        endif
+      enddo
+    enddo
+  end subroutine Offload_norm_order
+
+  !> A(:,j) <- A(:,ipvt(j))
+  subroutine permute_columns(m, n, a, la, lda, ipvt, x, lx)
+    integer, intent(in) :: m, n, lda, ipvt(n)
+    integer(i8), intent(in) :: la, lx
+    complex(dp), intent(inout) :: a(la), x(lx)
+    integer :: i, j
+    integer(i8) :: da
+    da = lda
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, x, ipvt)
+    do j = 1, n
+      do i = 1, m
+        x(i + (j-1)*int(m,i8)) = a(i + (ipvt(j)-1)*da)
+      enddo
+    enddo
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, x)
+    do j = 1, n
+      do i = 1, m
+        a(i + (j-1)*da) = x(i + (j-1)*int(m,i8))
+      enddo
+    enddo
+  end subroutine permute_columns
+
+  ! ---------------------------------------------------------------- LU and inverse
+
+  !> P A = L U for count m x n matrices; ipiv(k,w) and stat(w) as IPIV and INFO of ZGETRF
+  subroutine lu_core(count, m, n, a, la, lda, sa, ipiv, np, stat)
+    integer, intent(in) :: count, m, n, lda, np
+    integer(i8), intent(in) :: la, sa
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(inout) :: ipiv(np,count), stat(count)
+    integer :: k, w, i, j, p
+    integer(i8) :: o, d, big, x
+    real(dp) :: xr, xi, yr, yi, den, s
+    d = lda
+    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: stat)
+    do w = 1, count
+      stat(w) = 0
+    enddo
+    do k = 1, min(m, n)
+      ! pivot of column k
+      !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv, stat) private(i, p, o, big, x)
+      do w = 1, count
+        o = (w-1)*sa + (k-1)*d
+        p = k
+        big = transfer(abs(dble(a(o + k))) + abs(aimag(a(o + k))), 0_i8)
+        do i = k+1, m
+          x = transfer(abs(dble(a(o + i))) + abs(aimag(a(o + i))), 0_i8)
+          if (x > big) then
+            big = x
+            p = i
+          endif
+        enddo
+        ipiv(k,w) = p
+        if (big == 0 .and. stat(w) == 0) stat(w) = k
+      enddo
+      ! exchange of the rows k and p
+      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv) &
+      !$omp& private(o, p, xr, xi)
+      do w = 1, count
+        do j = 1, n
+          p = ipiv(k,w)
+          if (p /= k) then
+            o = (w-1)*sa + (j-1)*d
+            xr = dble(a(o + k))
+            xi = aimag(a(o + k))
+            a(o + k) = a(o + p)
+            a(o + p) = cmplx(xr, xi, dp)
+          endif
+        enddo
+      enddo
+      if (k == m) cycle
+      ! column k of L
+      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a) &
+      !$omp& private(o, x, s, xr, xi, yr, yi, den)
+      do w = 1, count
+        do i = k+1, m
+          o = (w-1)*sa + (k-1)*d
+          yr = dble(a(o + k))
+          yi = aimag(a(o + k))
+          x = max(transfer(abs(yr), 0_i8), transfer(abs(yi), 0_i8))
+          if (x > 0) then
+            s = transfer(x, 0.d0)
+            yr = yr/s
+            yi = yi/s
+            den = yr*yr + yi*yi
+            xr = dble(a(o + i))
+            xi = aimag(a(o + i))
+            a(o + i) = cmplx(((xr*yr + xi*yi)/den)/s, ((xi*yr - xr*yi)/den)/s, dp)
+          endif
+        enddo
+      enddo
+      if (k == n) cycle
+      ! the rest of the matrix
+      !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a) private(o, xr, xi, yr, yi)
+      do w = 1, count
+        do j = k+1, n
+          do i = k+1, m
+            o = (w-1)*sa
+            xr = dble(a(o + i + (k-1)*d))
+            xi = aimag(a(o + i + (k-1)*d))
+            yr = dble(a(o + k + (j-1)*d))
+            yi = aimag(a(o + k + (j-1)*d))
+            a(o + i + (j-1)*d) = cmplx(dble(a(o + i + (j-1)*d)) - (xr*yr - xi*yi), &
+                 &                     aimag(a(o + i + (j-1)*d)) - (xr*yi + xi*yr), dp)
+          enddo
+        enddo
+      enddo
+    enddo
+  end subroutine lu_core
+
+  !> C = A^-1 from the factors of lu_core; stat(w) = first zero diagonal element of U (C is then not usable), else 0
+  subroutine inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, perm, stat)
+    integer, intent(in) :: count, n, lda, ldc
+    integer(i8), intent(in) :: la, sa, lc, sc
+    complex(dp), intent(in) :: a(la)
+    integer, intent(in) :: ipiv(n,count)
+    complex(dp), intent(inout) :: c(lc)
+    integer, intent(inout) :: perm(n,count), stat(count)
+    integer :: w, i, j, p
+    integer(i8) :: o, d, dc
+    d = lda
+    dc = ldc
+    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv, perm, stat) private(i, j, p, o)
+    do w = 1, count
+      stat(w) = 0
+      do i = 1, n
+        perm(i,w) = i
+        o = (w-1)*sa + (i-1)*d + i
+        if (stat(w) == 0) then
+          if (dble(a(o)) == 0.d0 .and. aimag(a(o)) == 0.d0) stat(w) = i
+        endif
+      enddo
+      do i = 1, n
+        p = ipiv(i,w)
+        j = perm(i,w)
+        perm(i,w) = perm(p,w)
+        perm(p,w) = j
+      enddo
+    enddo
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: c, perm) private(o)
+    do w = 1, count
+      do j = 1, n
+        do i = 1, n
+          o = (w-1)*sc + (j-1)*dc + i
+          if (perm(i,w) == j) then
+            c(o) = cmplx(1.d0, 0.d0, dp)
+          else
+            c(o) = cmplx(0.d0, 0.d0, dp)
+          endif
+        enddo
+      enddo
+    enddo
+    call trsm_op(count, 'L', 'L', 'N', 'U', n, n, a, lda, sa, c, ldc, sc)
+    call trsm_op(count, 'L', 'U', 'N', 'N', n, n, a, lda, sa, c, ldc, sc)
+  end subroutine inverse_core
+
+  !> @brief la_zgetrf on the device; info as ZGETRF (one integer comes back).
+  logical function of_zgetrf(m, n, a, lda, ipiv, info)
+    integer, intent(in) :: m, n, lda
+    complex(dp), intent(inout) :: a(lda,*)
+    integer, intent(out) :: ipiv(*), info
+    integer :: status(1)
+    of_zgetrf = .false.
+    if (min(m, n) <= 0) return
+    call getrf_checked(m, n, a, lda, 0_i8, ipiv, 1, status, of_zgetrf)
+    if (of_zgetrf) info = status(1)
+  end function of_zgetrf
+
+  subroutine getrf_checked(m, n, a, lda, sa, ipiv, count, info, done)
+    integer, intent(in) :: m, n, lda, count
+    integer(i8), intent(in) :: sa
+    complex(dp), target, intent(inout) :: a(*)
+    integer, target, intent(inout) :: ipiv(*)
+    integer, intent(inout) :: info(*)
+    logical, intent(out) :: done
+    integer(i8) :: la
+    integer :: np
+    done = on_device('LU', [c_loc(a(1)), c_loc(ipiv(1))])
+    if (.not. done) return
+    la = last(m, n, lda, sa, count)
+    np = min(m, n)
+    done = span('LU', count, [c_loc(a(la)), c_loc(ipiv(np*count))])
+    if (.not. done) return
+    call grow_i(wrk_stat, int(count,i8))
+    call lu_core(count, m, n, a, la, lda, sa, ipiv, np, wrk_stat)
+    call Sync_to_host_i('batch factor status', count, wrk_stat)
+    info(1:count) = wrk_stat(1:count)
+  end subroutine getrf_checked
+
+  !> @brief la_zgetri on the device (solve with the unit matrix, then copied into A).
+  logical function of_zgetri(n, a, lda, ipiv, work, lwork, info)
+    integer, intent(in) :: n, lda, lwork
+    complex(dp), intent(inout) :: a(lda,*)
+    integer, intent(in) :: ipiv(*)
+    complex(dp), intent(inout) :: work(*)
+    integer, intent(out) :: info
+    integer :: status(1)
+    of_zgetri = .false.
+    if (lwork == -1 .or. n <= 0) return
+    call getri_checked(n, a, lda, ipiv, status, of_zgetri)
+    if (of_zgetri) info = status(1)
+  end function of_zgetri
+
+  subroutine getri_checked(n, a, lda, ipiv, info, done)
+    integer, intent(in) :: n, lda
+    complex(dp), target, intent(inout) :: a(*)
+    integer, target, intent(in) :: ipiv(*)
+    integer, intent(inout) :: info(1)
+    logical, intent(out) :: done
+    integer(i8) :: la
+    done = on_device('la_zgetri', [c_loc(a(1)), c_loc(ipiv(1))])
+    if (.not. done) return
+    la = last(n, n, lda, 0_i8, 1)
+    done = span('la_zgetri', 1, [c_loc(a(la)), c_loc(ipiv(n))])
+    call grow_c(wrk_copy, int(n,i8)*n)
+    call grow_i(wrk_perm, int(n,i8))
+    call grow_i(wrk_stat, 1_i8)
+    call inverse_core(1, n, a, la, lda, 0_i8, ipiv, wrk_copy, int(n,i8)*n, n, 0_i8, wrk_perm, wrk_stat)
+    call Sync_to_host_i('batch factor status', 1, wrk_stat)
+    info(1) = wrk_stat(1)
+    if (info(1) == 0) call copy_square(n, wrk_copy, a, la, lda)
+  end subroutine getri_checked
+
+  subroutine copy_square(n, x, a, la, lda)
+    integer, intent(in) :: n, lda
+    integer(i8), intent(in) :: la
+    complex(dp), intent(in) :: x(n,n)
+    complex(dp), intent(inout) :: a(la)
+    integer :: i, j
+    integer(i8) :: d
+    d = lda
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, x)
+    do j = 1, n
+      do i = 1, n
+        a(i + (j-1)*d) = x(i,j)
+      enddo
+    enddo
+  end subroutine copy_square
+
+  !> @brief la_zgetrf_batch on the device: a singular member keeps its own positive info.
+  subroutine of_getrf_batch(n, a, lda, sa, ipiv, count, info, method)
+    integer, intent(in) :: n, lda, count
+    integer(i8), intent(in) :: sa
+    complex(dp), target, intent(inout) :: a(*)
+    integer, target, intent(out) :: ipiv(*)
+    integer, intent(out) :: info(*), method
+    logical :: done
+    call need_device('LU')
+    call getrf_checked(n, n, a, lda, sa, ipiv, count, info, done)
+    method = LA_BATCH_UNAVAILABLE
+    if (done) method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_getrf_batch
+
+  !> @brief la_zgetri_batch on the device, out of place.
+  subroutine of_getri_batch(n, a, lda, sa, ipiv, c, ldc, sc, count, info, method)
+    integer, intent(in) :: n, lda, ldc, count
+    integer, target, intent(in) :: ipiv(*)
+    integer(i8), intent(in) :: sa, sc
+    complex(dp), target, intent(in) :: a(*)
+    complex(dp), target, intent(inout) :: c(*)
+    integer, intent(out) :: info(*), method
+    integer(i8) :: la, lc
+    method = LA_BATCH_UNAVAILABLE
+    call need_device('inverse')
+    if (.not. on_device('inverse', [c_loc(a(1)), c_loc(ipiv(1)), c_loc(c(1))])) return
+    la = last(n, n, lda, sa, count)
+    lc = last(n, n, ldc, sc, count)
+    if (.not. span('inverse', count, [c_loc(a(la)), c_loc(ipiv(n*count)), c_loc(c(lc))])) return
+    call grow_i(wrk_perm, int(n,i8)*count)
+    call grow_i(wrk_stat, int(count,i8))
+    call inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, wrk_perm, wrk_stat)
+    call Sync_to_host_i('batch factor status', count, wrk_stat)
+    info(1:count) = wrk_stat(1:count)
+    method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_getri_batch
+end module linalg_offload_mod

@@ -32,14 +32,14 @@ class MeasureWeight(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
-        os.makedirs(os.path.join(self.root, chk.FOLDER))
-        self.write(chk.SKIP[0], OLD)
+        for folder in chk.FOLDERS:
+            os.makedirs(os.path.join(self.root, folder))
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def write(self, name, text):
-        with open(os.path.join(self.root, chk.FOLDER, name), "w") as f:
+    def write(self, name, text, folder=chk.FOLDERS[0]):
+        with open(os.path.join(self.root, folder, name), "w") as f:
             f.write(text)
 
     def lines(self):
@@ -57,11 +57,12 @@ class MeasureWeight(unittest.TestCase):
         self.write("Hamiltonian_A_smod.F90", "  x = 1\n  ZP = phase / REAL ( &\n     & Phase, 8)\n")
         self.assertEqual(self.lines(), [2])
 
-    def test_template_without_the_formula_is_reported(self):
-        self.write(chk.SKIP[0], NEW)
-        r = chk.findings(self.root)
-        self.assertEqual(len(r), 1)
-        self.assertIn("remove it from SKIP", r[0])
+    def test_template_and_test_models_are_scanned(self):
+        for folder, name in [(chk.FOLDERS[0], "Hamiltonian_##NAME##_smod.F90")] + [(f, "Hamiltonian_T_smod.F90") for f in chk.FOLDERS[1:]]:
+            self.write(name, OLD, folder)
+        found = chk.findings(self.root)
+        self.assertEqual(sorted({x.rsplit(":", 2)[0].rsplit("/", 1)[0] for x in found}), sorted(chk.FOLDERS))
+        self.assertEqual(len(found), 3 * len(chk.FOLDERS))
 
     def test_repository_is_clean(self):
         self.assertEqual(chk.findings(os.path.abspath(os.path.join(HERE, "..", ".."))), [])

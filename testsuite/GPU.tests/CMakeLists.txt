@@ -911,6 +911,49 @@ else()
   endif()
 
   # GPU=amd only: device path of linalg_mod against the host path (own HIP QR and hipSOLVER), mixed presence must stop
+  # Times of the la_* of any GPU build; ctest only checks that the program still builds and runs
+  add_executable(92-linalg-bench 92-linalg-bench.F90)
+  target_compile_options(92-linalg-bench PRIVATE ${FLAG_LIST})
+  target_include_directories(92-linalg-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(92-linalg-bench ${LIB_LIST})
+  if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME linalg-bench-runs COMMAND 92-linalg-bench 8 3 1)
+    set_tests_properties(linalg-bench-runs PROPERTIES PASS_REGULAR_EXPRESSION "linalg bench done"
+      FAIL_REGULAR_EXPRESSION "NaN in an output" TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
+  # Vendor-free la_* (backend openmp_offload) against BLAS/LAPACK: the device code on the host (GPU=host) or on the card
+  # (GPU=offload). The other builds do not contain the module.
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+    add_executable(55-linalg-offload 55-linalg-offload.F90)
+    target_compile_options(55-linalg-offload PRIVATE ${FLAG_LIST})
+    target_include_directories(55-linalg-offload PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_link_libraries(55-linalg-offload ${LIB_LIST})
+    set(offload_run $<TARGET_FILE:55-linalg-offload>)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      set(offload_run ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS} ${offload_run} ${MPIEXEC_POSTFLAGS})
+    endif()
+    add_test(NAME linalg-offload COMMAND ${offload_run})
+    set_tests_properties(linalg-offload PROPERTIES PASS_REGULAR_EXPRESSION "linalg offload test PASSED" TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1")
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET")
+      set_tests_properties(linalg-offload PROPERTIES FAIL_REGULAR_EXPRESSION "initial device=T")
+      add_test(NAME linalg-offload-mixed COMMAND ${offload_run} mixed)
+      set_tests_properties(linalg-offload-mixed PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "some operands are mapped on the device" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+      # without a device: the kernels on the host only when asked for; a grouped call and a whole run stop (#495)
+      add_test(NAME linalg-offload-host COMMAND ${offload_run} host)
+      set_tests_properties(linalg-offload-host PROPERTIES TIMEOUT 600 PASS_REGULAR_EXPRESSION "linalg offload test PASSED"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_TARGET_OFFLOAD=DISABLED")
+      add_test(NAME linalg-offload-grouped COMMAND ${offload_run} grouped)
+      set_tests_properties(linalg-offload-grouped PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_TARGET_OFFLOAD=DISABLED"
+        PASS_REGULAR_EXPRESSION "no offload device.*issue #495" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+      if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
+        add_test(NAME offload-no-device COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/offload_no_device.py ${PROG_DIR}/ALF.out
+          ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+        set_tests_properties(offload-no-device PROPERTIES TIMEOUT 300)
+      endif()
+    endif()
+  endif()
   if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
     add_executable(55-linalg-hip 55-linalg-hip.F90)
     target_compile_options(55-linalg-hip PRIVATE ${FLAG_LIST})

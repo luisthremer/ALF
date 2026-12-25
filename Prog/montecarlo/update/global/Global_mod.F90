@@ -120,7 +120,7 @@ Module Global_mod
         Type(walker_report_t), intent(inout) :: report
         COMPLEX (Kind=Kind(0.d0)),                                INTENT(INOUT) :: Phase
         CLASS   (UDV_State), DIMENSION(:), ALLOCATABLE,           INTENT(INOUT) :: udvl, udvr
-        COMPLEX (Kind=Kind(0.d0)), Dimension(:,:,:),  allocatable,INTENT(INOUT) :: GR
+        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         CLASS(UDV_State), Dimension(:,:), ALLOCATABLE,            INTENT(INOUT) :: udvst
         INTEGER, dimension(:),   allocatable,                     INTENT(IN)    :: Stab_nt
         Integer,                                                  INTENT(IN)    :: N_Global
