@@ -115,7 +115,7 @@ module slot_measure_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -227,7 +227,9 @@ contains
     logical, intent(in) :: on_device
     logical, intent(in), optional :: takes_group   ! .true.: serves a walker group (nw > 1) in one call (default .false.)
     integer :: i
-    i = variants%add('measure', name, status, on_device, takes_group)
+    i = variants%add('measure', name, status, on_device, takes_group, grows=.true.)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%eq => eq
     procs(i)%tau => tau
   end subroutine Measure_add

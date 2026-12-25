@@ -147,7 +147,7 @@ module slot_local_update_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -165,7 +165,9 @@ contains
     procedure(local_pass_if), optional :: pass
     logical, intent(in), optional :: takes_group
     integer :: i
-    i = variants%add('Sequential_scheme', name, status, on_device, takes_group)
+    i = variants%add('Sequential_scheme', name, status, on_device, takes_group, grows=.true.)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%wrap   => wrap
     procs(i)%ratio  => ratio
     procs(i)%accept => accept

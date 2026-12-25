@@ -56,10 +56,12 @@ module accel_config_mod
   public :: Accel_declare_flag, Accel_declare_number, Accel_declare_real, Accel_declare_text
   public :: Accel_read_file, Accel_load, Accel_check
   public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real, Accel_get_text
-  public :: Accel_write_info, Accel_slot_rows
+  public :: Accel_write_info, Accel_slot_rows, Accel_slot_kinds, Accel_variant_kind
   public :: Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
+  !> Kinds of a variant: host code; generic OpenMP offload without a vendor library; needs a vendor library (ADR 0018).
+  Integer, parameter, public :: VK_CPU = 1, VK_OFFLOAD = 2, VK_VENDOR = 3
 
   Integer, parameter, public :: NLEN = 64, VLEN = 256, MAXS = 64   ! public: the widths of the rows of Accel_slot_rows
   Integer, parameter :: ULEN = 512
@@ -78,6 +80,7 @@ module accel_config_mod
   Integer :: n_var = 0
   Character (len=NLEN) :: var_slot(MAXS), var_name(MAXS)
   Integer :: var_status(MAXS)
+  Integer :: var_kind(MAXS)               ! VK_* of the declaration, 0: derived (kind_of)
   Integer :: var_dev(MAXS)                ! -1: the slot has no host/device meaning, 0: host variant, 1: device variant
 
   ! the acceleration file
@@ -115,10 +118,11 @@ contains
   end Subroutine Accel_declare_slot
 
   !> @brief Declares variant \p variant of \p slot with status ACCEL_STABLE or ACCEL_EXPERIMENTAL.
-  Subroutine Accel_declare_variant(slot, variant, status, on_device)
+  Subroutine Accel_declare_variant(slot, variant, status, on_device, kind)
     Character (len=*), intent(in) :: slot, variant
     Integer,           intent(in) :: status
     Logical, intent(in), optional :: on_device   !< works on device-resident data (device coverage); absent: not a host/device slot
+    Integer, intent(in), optional :: kind        !< VK_*; absent: derived from on_device and the build's backend
     If (find_set(slot) == 0) Call fail_decl('variant '//variant//' of the undeclared slot '//slot)
     If (find_var(slot, variant) > 0) Return
     If (n_var == MAXS) Call fail_decl('too many variants')
@@ -126,6 +130,8 @@ contains
     var_slot(n_var) = slot
     var_name(n_var) = lower(variant)
     var_status(n_var) = status
+    var_kind(n_var) = 0
+    If (present(kind)) var_kind(n_var) = kind
     var_dev(n_var) = -1
     If (present(on_device)) var_dev(n_var) = merge(1, 0, on_device)
   end Subroutine Accel_declare_variant
@@ -491,6 +497,48 @@ contains
        Endif
     Enddo
   end Subroutine Accel_slot_rows
+
+  !> @brief Kind of variant number \p k: the declared one, else VK_CPU for a variant that does not work on the device,
+  !> VK_OFFLOAD for a device variant of the host or openmp_offload backend and VK_VENDOR for one of any other backend. The
+  !> backend (tag of Accel_set_backend_label) is read here, not at the declaration.
+  Integer Function kind_of(k)
+    Integer, intent(in) :: k
+    kind_of = var_kind(k)
+    If (kind_of > 0) return
+    kind_of = VK_CPU
+    If (var_dev(k) /= 1) return
+    Select case (trim(Accel_backend_tag()))
+    Case ('HOST', 'OMP'); kind_of = VK_OFFLOAD
+    Case default;         kind_of = VK_VENDOR
+    End Select
+  end Function kind_of
+
+  !> @brief Kind (VK_*) of variant \p variant of \p slot; 0 if it is not declared.
+  Integer Function Accel_variant_kind(slot, variant)
+    Character (len=*), intent(in) :: slot, variant
+    Integer :: k
+    Accel_variant_kind = 0
+    k = find_var(slot, variant)
+    If (k > 0) Accel_variant_kind = kind_of(k)
+  end Function Accel_variant_kind
+
+  !> @brief Every declared slot (with or without a host/device meaning) and the kinds it has variants of: has(VK_*, i).
+  Subroutine Accel_slot_kinds(n, slot, has)
+    Integer, intent(out) :: n
+    Character (len=NLEN), intent(out) :: slot(MAXS)
+    Logical, intent(out) :: has(VK_CPU:VK_VENDOR, MAXS)
+    Integer :: i, k
+    n = 0
+    has = .false.
+    Do i = 1, n_set
+       If (set_kind(i) /= KIND_SLOT) cycle
+       n = n + 1
+       slot(n) = set_name(i)
+       Do k = 1, n_var
+          If (trim(var_slot(k)) == trim(set_name(i))) has(kind_of(k), n) = .true.
+       Enddo
+    Enddo
+  end Subroutine Accel_slot_kinds
 
   !> @brief The build's backend names itself (in its Backend_install): \p label for the GPU INFO box, \p tag for the
   !> backend line of a GPU run (e.g. a short upper-case name). Not called: the host backend.

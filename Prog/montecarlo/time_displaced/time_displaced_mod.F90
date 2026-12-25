@@ -143,7 +143,7 @@ module time_displaced_mod
      procedure(tau_resident_stab_if), pointer, nopass :: group_stab => null()
   end type proc_t
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -251,7 +251,9 @@ contains
     Logical, intent(in) :: on_device
     Integer :: i
     if (present(group_slice) .neqv. present(group_stab)) call tau_error('incomplete grouped variant')
-    i = variants%add('time_displaced', name, status, on_device, present(group_slice))
+    i = variants%add('time_displaced', name, status, on_device, present(group_slice), grows=.true.)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     if (present(group_slice)) then
        procs(i)%group_slice => group_slice
        procs(i)%group_stab => group_stab

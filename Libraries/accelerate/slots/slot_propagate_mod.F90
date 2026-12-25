@@ -72,7 +72,7 @@ module slot_propagate_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -85,7 +85,9 @@ contains
     logical, intent(in) :: on_device
     logical, intent(in), optional :: takes_group
     integer :: i
-    i = variants%add('propagate_slice', name, status, on_device, takes_group)
+    i = variants%add('propagate_slice', name, status, on_device, takes_group, grows=.true.)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%p => proc
   end subroutine Propagate_slice_add
 

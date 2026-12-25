@@ -117,7 +117,7 @@ module slot_forces_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
@@ -131,7 +131,9 @@ contains
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     integer :: i
-    i = variants%add('langevin_forces', name, status, on_device)
+    i = variants%add('langevin_forces', name, status, on_device, grows=.true.)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%pass => pass
     procs(i)%reset => reset
     procs(i)%now => now
