@@ -102,11 +102,11 @@ Module gpu_tau_mod
   Use gpu_measure_mod, only: gpu_measure_tau_dev, gpu_measure_register_tau
   Use resident_layout_mod, only: resident_shape_t, Resident_error
   Use device_memory_mod, only: residence, Dev_resident_active, gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check, &
-       & gs_a,gs_b,gs_c,gs_perm,Sync_bytes,Sync_skipped,SYNC_SETUP,SYNC_RUN
+       & Sync_bytes,Sync_skipped,SYNC_SETUP,SYNC_RUN
   Use time_displaced_mod, only: Tau_resident_slice, Tau_resident_stab, tau_member_t
   Use stabilisation_mod, only: Stab_resident_tau_reset, Stab_resident_tau_wrap
   Use gpu_wrap_mod, only: gpu_tau_slice_group
-  Use gpu_stab_group_mod, only: gpu_qrpp_group, gpu_apply_q_group
+  Use gpu_stab_group_mod, only: gpu_qrpp_group, gpu_apply_q_group, stab_work
   Use gpu_stab_mod, only: gpu_column_deviation, gpu_tpup_entry, is_nonfinite
   Use linalg_mod, only: la_batch_available, la_zgetrf_batch, la_zgetri_batch, la_ztrsm_batch, &
        & LA_BATCH_GROUP, LA_BATCH_HOST, LA_BATCH_SINGLE
@@ -768,8 +768,10 @@ Contains
          & Call Resident_error('invalid tau stabilisation')
     Do fe=1,N_FL_eff
        nf=Calc_Fl_map(fe)
-       Call solve_tau_group(Ndim,nw,first,nst,fe,nf)
-       Call finish_tau_group(Ndim,nw,first,nf,chk(:,nf,:))
+       Associate(k=>stab_work)
+         Call solve_tau_group(Ndim,nw,first,nst,fe,nf,k%a,k%b,k%c,k%perm)
+         Call finish_tau_group(Ndim,nw,first,nf,chk(:,nf,:),k%a,k%b,k%c)
+       End Associate
        tau_counts%cgr=tau_counts%cgr+1
     Enddo
   End Subroutine
@@ -793,8 +795,10 @@ Contains
 
   ! CGR2_2 with one extended system per walker. The right work and
   ! stored left factors use physical indices. All temporaries start at one.
-  Subroutine solve_tau_group(n,nw,first,nst,fe,nf)
+  Subroutine solve_tau_group(n,nw,first,nst,fe,nf,gs_a,gs_b,gs_c,gs_perm)
     Integer, intent(in) :: n,nw,first,nst,fe,nf
+    Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw)
+    Integer, intent(inout) :: gs_perm(n,nw)
     Integer :: n2,i,j,w,e,e0,ne,method,info(nw),br
     Integer(int64) :: pitch
     Complex(dp) :: upper,lower
@@ -877,8 +881,9 @@ Contains
 
   ! Reuse the N by N work arrays for the three propagated matrices.
   ! The original G remains resident and unchanged throughout the pass.
-  Subroutine finish_tau_group(n,nw,first,nf,chk)
+  Subroutine finish_tau_group(n,nw,first,nf,chk,gs_a,gs_b,gs_c)
     Integer, intent(in) :: n,nw,first,nf
+    Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw)
     Type(tau_check_t), intent(out) :: chk(:,:)
     Integer :: i,j,k,w,p,r,nfl,br,na,nb
     Real(dp) :: xmax,xsum

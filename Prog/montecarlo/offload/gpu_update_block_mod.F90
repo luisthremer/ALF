@@ -66,6 +66,7 @@ Module gpu_update_block_mod
   Use Operator_mod, only: Operator
   Use Fields_mod, only: Fields, Field_Phi, Field_Gama
   Use field_state_mod, only: field_view_t
+  Use group_work_mod, only: Map_z, Map_d, Map_i
   Implicit none
   Private
   Public :: Block_plan, Block_setup, Block_finalize, Block_slice, block_on
@@ -337,40 +338,6 @@ Contains
     Call map_z(enter, size(new_field), new_field)
     Call map_i(enter, size(vertex), vertex)
   End Subroutine map_all
-
-  ! Explicit shapes: a component of a derived type is never mapped itself.
-  Subroutine map_z(enter, m, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: m
-    Complex (dp), intent(inout) :: x(m)
-    If (enter) Then
-       !$omp target enter data map(to: x)
-    Else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine map_z
-
-  Subroutine map_d(enter, m, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: m
-    Real (dp), intent(inout) :: x(m)
-    If (enter) Then
-       !$omp target enter data map(to: x)
-    Else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine map_d
-
-  Subroutine map_i(enter, m, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: m
-    Integer, intent(inout) :: x(m)
-    If (enter) Then
-       !$omp target enter data map(to: x)
-    Else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine map_i
 
   !> Tables of a direction: blocks, positions, sizes, kinds of wrap.
   Subroutine load_direction(dir)

@@ -71,7 +71,7 @@ module stabilisation_mod
   private
 
   public :: g_check_t, stab_begin_if, stab_step_if
-  public :: Stab_group_add, Stab_resident_begin, Stabilise_resident, Stabilise_finish
+  public :: Stab_group_add, Stabilise_finish, Stab_run, Stab_whole_steps
   public :: Stab_resident_tau_reset, Stab_resident_tau_wrap
   public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
   public :: STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, STAB_STORE, STAB_GREEN, stab_op_t, stab_apply_if, walker_ops_if
@@ -132,16 +132,6 @@ module stabilisation_mod
        Integer, intent(in) :: nst, dir
        Type (g_check_t), intent(inout) :: chk(:)
      end subroutine stab_step_if
-     subroutine group_begin_if(group, first, dir)
-       import :: qmc_walker_t
-       Type(qmc_walker_t), intent(inout) :: group(:)
-       Integer, intent(in) :: first, dir
-     end subroutine group_begin_if
-     subroutine group_step_if(group, first, nst, dir)
-       import :: qmc_walker_t
-       Type(qmc_walker_t), intent(inout) :: group(:)
-       Integer, intent(in) :: first, nst, dir
-     end subroutine group_step_if
      subroutine group_tau_reset_if(group, first)
        import :: qmc_walker_t
        Type(qmc_walker_t), intent(inout) :: group(:)
@@ -157,11 +147,9 @@ module stabilisation_mod
   !> The slot: the chosen variant of the chosen scheme (null until Stab_pick, and for a variant that offers whole steps
   !> only).
   procedure(stab_apply_if), pointer, protected :: Stab_apply => null()
-  !> Whole steps of the chosen variant, for one walker and for a resident group.
+  !> Whole steps of the chosen variant, for one walker (Stab_whole_steps).
   procedure(stab_begin_if), pointer, protected :: Stab_begin => null()
   procedure(stab_step_if),  pointer, protected :: Stab_step  => null()
-  procedure(group_begin_if), pointer, protected :: Stab_resident_begin => null()
-  procedure(group_step_if), pointer, protected :: Stabilise_resident => null()
   procedure(group_tau_reset_if), pointer, protected :: Stab_resident_tau_reset => null()
   procedure(group_tau_wrap_if), pointer, protected :: Stab_resident_tau_wrap => null()
 
@@ -179,8 +167,6 @@ module stabilisation_mod
      procedure(stab_begin_if), pointer, nopass :: begin => null()
      procedure(stab_step_if),  pointer, nopass :: step  => null()
      procedure(stab_apply_if), pointer, nopass :: apply => null()
-     procedure(group_begin_if), pointer, nopass :: group_begin => null()
-     procedure(group_step_if), pointer, nopass :: group_step => null()
      procedure(group_tau_reset_if), pointer, nopass :: tau_reset => null()
      procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
@@ -230,6 +216,34 @@ contains
     var(n_var)%step => step
   end subroutine Stab_variant_add
 
+  !> @brief The operations \p ops for the group with the chosen variant: its slot procedure, or its whole steps.
+  subroutine Stab_run(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    If (associated(Stab_apply)) then
+       call Stab_apply(group, ops, chk)
+    else
+       call Stab_whole_steps(group, ops, chk)
+    endif
+  end subroutine Stab_run
+
+  !> @brief The lists of Stab_begin_ops and Stab_step_ops with Stab_begin and Stab_step, one walker after the other: for a
+  !> variant whose steps are not taken apart.
+  subroutine Stab_whole_steps(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    Integer :: iw
+    Do iw = 1, size(group%walkers)
+       If (ops(1)%what == STAB_RESET) then
+          call Stab_begin(group%walkers(iw), merge(1, -1, ops(1)%side == 'r'))
+       else
+          call Stab_step(group%walkers(iw), ops(1)%to, ops(1)%to-ops(1)%from, chk(:,iw))
+       endif
+    Enddo
+  end subroutine Stab_whole_steps
+
   !> @brief Offers the slot procedure of an existing variant. The sweep then uses it and not the whole steps.
   subroutine Stab_apply_add(scheme, name, apply)
     Character (len=*), intent(in) :: scheme, name
@@ -240,25 +254,17 @@ contains
     var(k)%apply => apply
   end subroutine Stab_apply_add
 
-  !> @brief Offer grouped execution on an existing variant.
-  !> @details The same variant owns the right factor for the tau pass.
-  !> Picking a variant without grouped operations clears these pointers.
-  subroutine Stab_group_add(scheme, name, begin, step, tau_reset, tau_wrap)
+  !> @brief Offer the right factor of a resident group for the tau pass on an existing variant.
+  !> @details Picking a variant without these operations clears the pointers.
+  subroutine Stab_group_add(scheme, name, tau_reset, tau_wrap)
     Character (len=*), intent(in) :: scheme, name
-    procedure(group_begin_if) :: begin
-    procedure(group_step_if) :: step
-    procedure(group_tau_reset_if), optional :: tau_reset
-    procedure(group_tau_wrap_if), optional :: tau_wrap
+    procedure(group_tau_reset_if) :: tau_reset
+    procedure(group_tau_wrap_if) :: tau_wrap
     Integer :: k
     k = find_variant(scheme, name)
     If (k == 0) call fail('unknown grouped stabilisation variant '//name)
-    var(k)%group_begin => begin
-    var(k)%group_step => step
-    If (present(tau_reset) .neqv. present(tau_wrap)) call fail('incomplete grouped tau stabilisation')
-    If (present(tau_reset)) then
-       var(k)%tau_reset => tau_reset
-       var(k)%tau_wrap => tau_wrap
-    endif
+    var(k)%tau_reset => tau_reset
+    var(k)%tau_wrap => tau_wrap
   end subroutine Stab_group_add
 
   !> @brief Declares stab_scheme with every offered scheme to the acceleration settings (before Accel_check). Default:
@@ -346,8 +352,6 @@ contains
     Stab_apply => var(k)%apply
     Stab_begin => var(k)%begin
     Stab_step => var(k)%step
-    Stab_resident_begin => var(k)%group_begin
-    Stabilise_resident => var(k)%group_step
     Stab_resident_tau_reset => var(k)%tau_reset
     Stab_resident_tau_wrap => var(k)%tau_wrap
     call Coverage_picked('stab_scheme', trim(s)//'/'//trim(var(k)%name), var(k)%on_device, var(k)%kind, present(variant))

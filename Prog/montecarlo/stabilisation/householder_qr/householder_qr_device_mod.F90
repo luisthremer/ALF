@@ -48,10 +48,12 @@
 !> walker%GR call gpu_g_host (the measurement, Tau_m and Tau_p points of the sweep).
 !--------------------------------------------------------------------
 module householder_qr_device_mod
-  Use stabilisation_mod, only: g_check_t, Stab_variant_add, Stab_group_add
+  Use stabilisation_mod, only: g_check_t, stab_op_t, Stab_variant_add, Stab_group_add, Stab_apply_add, Stab_whole_steps
+  Use qmc_group_mod, only: walker_group_t
+  Use device_memory_mod, only: residence
   Use UDV_State_mod, only: UDV_LAYOUT
   Use iso_fortran_env, only: int64
-  Use gpu_stab_group_mod, only: gpu_stab_group_begin, gpu_stab_group_step, gpu_stab_group_tau_reset, gpu_stab_group_tau_wrap
+  Use gpu_stab_group_mod, only: gpu_stab_group_apply, gpu_stab_group_tau_reset, gpu_stab_group_tau_wrap
   Use accel_config_mod, only: Accel_limit, Accel_declare_flag, Accel_declare_number, ACCEL_EXPERIMENTAL
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
   Use Hamiltonian_main, only: N_FL_eff, Calc_Fl_map, Ltrot
@@ -81,10 +83,23 @@ contains
     if (Accel_limit('stab3')) return          ! a backend that cannot run the STAB3 layout on the device
 #endif
     call Stab_variant_add('householder_qr', 'openmp_offload', Householder_qr_begin_device, Householder_qr_step_device, .true.)
+    Call Stab_apply_add('householder_qr', 'openmp_offload', Householder_qr_apply_device)
     If (UDV_LAYOUT=='default') Call Stab_group_add('householder_qr','openmp_offload', &
-         & gpu_stab_group_begin,gpu_stab_group_step,gpu_stab_group_tau_reset,gpu_stab_group_tau_wrap)
+         & gpu_stab_group_tau_reset,gpu_stab_group_tau_wrap)
 #endif
   end subroutine Householder_qr_device_declare_settings
+
+  !> @brief Device variant, slot procedure (stab_apply_if): a resident group at once, the one-walker mirror in whole steps.
+  subroutine Householder_qr_apply_device(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    If (residence%shape%with_stab) then
+       call gpu_stab_group_apply(group, ops, chk)
+    else
+       call Stab_whole_steps(group, ops, chk)
+    endif
+  end subroutine Householder_qr_apply_device
 
   !> @brief Device variant, start of a sweep (stab_begin_if): the host state and, if the device path is on, the device state.
   subroutine Householder_qr_begin_device(walker, dir)

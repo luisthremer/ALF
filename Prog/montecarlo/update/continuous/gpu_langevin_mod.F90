@@ -61,7 +61,7 @@ Module gpu_langevin_mod
   Use Langevin_HMC_mod, only: Forces_pass_host, Forces_reset_host
   Use slot_forces_mod, only: Forces_add, Forces_on_device
   Use slot_walker_sync_mod, only: Walker_sync_add, Walker_sync_on_device, SYNC_G_MEASURE, SYNC_G_TAU_P_STAB, &
-       &                          SYNC_G_TAU_P_END, SYNC_G_TAU_M, SYNC_G_WRAP
+       &                          SYNC_G_TAU_P_END, SYNC_G_TAU_M, SYNC_G_WRAP, SYNC_PHASE
   Use qmc_walker_mod, only: qmc_walker_t
   Use accel_config_mod, only: ACCEL_STABLE
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -160,14 +160,14 @@ Contains
   !> @details Queue completion belongs to the sweep boundary. The slot
   !> returns a physical offset without touching the old host matrices.
   Subroutine gpu_walker_sync_group(group, point, first)
-    Use device_memory_mod, only: residence, Dev_resident_active, Dev_resident_member
+    Use device_memory_mod, only: residence, Dev_resident_active, Dev_resident_member, phase_d, Sync_to_device, Sync_skipped
     Use resident_layout_mod, only: Resident_error
     Type(qmc_walker_t), intent(in) :: group(:)
     Integer, intent(in) :: point
     Integer, intent(out) :: first
     Integer :: w
     If (size(group)==0) Call Resident_error('empty walker group')
-    If (all(point/=[SYNC_G_WRAP,SYNC_G_MEASURE,SYNC_G_TAU_M])) Call Resident_error('unsupported group sync')
+    If (all(point/=[SYNC_G_WRAP,SYNC_G_MEASURE,SYNC_G_TAU_M,SYNC_PHASE])) Call Resident_error('unsupported group sync')
     If (point==SYNC_G_TAU_M.and..not.residence%shape%with_tau_solver) Call Resident_error('inactive tau pass')
     first=1+(group(1)%logical_id-residence%shape%first_id)
     Call Dev_resident_active(first,size(group))
@@ -176,6 +176,13 @@ Contains
             & Call Resident_error('wrong sync owner')
        Call Dev_resident_member(group(w)%device%range,first+(w-1),.false.)
     Enddo
+    If (point/=SYNC_PHASE) Return
+    Do w=1,size(group)
+       phase_d(:residence%shape%nfl,first+(w-1))=group(w)%Phase_array
+       phase_d(residence%shape%nfl+1,first+(w-1))=group(w)%Phase
+    Enddo
+    Call Sync_to_device('resident stabilisation phases',size(group)*size(phase_d,1),phase_d(1,first))
+    If (Sync_skipped()/=0) Call Resident_error('missing stabilisation transfer')
   End Subroutine gpu_walker_sync_group
 
 !> langevin_forces, device variant: G and the storage are on the device iff the device stabilisation is on.

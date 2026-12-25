@@ -289,11 +289,6 @@ module device_memory_mod
 
   ! Resident QR, one matrix per simultaneous walker. Only the block
   ! reflector and norm scratch are also used by the larger tau solve.
-  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_a(:,:,:), gs_b(:,:,:), gs_c(:,:,:)
-  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_vectors(:,:,:), gs_gram(:,:,:), gs_work(:,:,:)
-  Complex (Kind=Kind(0.d0)), allocatable, public :: gs_tau(:,:), gs_d(:,:), gs_phase(:,:), gs_result(:)
-  Real (Kind=Kind(0.d0)), allocatable, public :: gs_norm(:,:), gs_check(:,:)
-  Integer, allocatable, public :: gs_perm(:,:), gs_sign(:)
   Real    (Kind=Kind(0.d0)), Allocatable :: st_r(:), st_nrm(:), st_Lt(:), st_pw(:)
   Integer, Allocatable :: st_ipvt(:), st_perm(:), st_ipiv(:)
   ! experimental decompose gpu_stab_bgs (block Gram-Schmidt): b x b Gram / Cholesky factor, panel triangle and its update,
@@ -636,19 +631,6 @@ contains
             & tacc(s%sites,s%times,nb,nb,nt),tacc0(nb,nt),stat=stat)
        If (stat/=0) Call Resident_error('allocation failed'//trim(diagnostic))
     Endif
-    If (s%with_stab) Then
-       Block
-         Integer :: m,width
-         Character(192) :: reason
-         m=n*merge(2,1,s%with_tau)
-         width=s%width
-         Allocate(gs_a(n,n,width),gs_b(n,n,width),gs_c(n,n,width), &
-              & gs_vectors(m,m,width),gs_gram(m,m,width),gs_work(m,m,width), &
-              & gs_tau(n,width),gs_d(n,width),gs_phase(8,width),gs_result(width), &
-              & gs_norm(m,width),gs_check(4,width),gs_perm(n,width),gs_sign(width),stat=stat,errmsg=reason)
-         If (stat/=0) Call Resident_error('stabilisation allocation failed'//trim(diagnostic)//' '//trim(reason))
-       End Block
-    Endif
     If (s%with_tau_solver) Then
        Allocate(gt_h1(2*n,2*n,s%width),gt_h2(2*n,2*n,s%width),gt_tau(2*n,s%width),gt_d3(2*n,s%width), &
             & gt_perm(2*n,s%width),gt_columns(4,n,s%width),gt_check(9,s%width),stat=stat)
@@ -690,10 +672,6 @@ contains
        ob_scalar_d=0
        Call Sync_to_device('observable tables',size(ob_scalar_d),ob_scalar_d)
        Call map_obs_tables()
-    Endif
-    If (s%with_stab) Then
-       !$omp target enter data map(alloc:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
-       !$omp target enter data map(alloc:gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
     Endif
     If (s%with_tau_solver) Then
        !$omp target enter data map(alloc:gt_h1,gt_h2,gt_tau,gt_d3,gt_perm,gt_columns,gt_check)
@@ -1036,12 +1014,6 @@ contains
     If (residence%shape%with_local) Then
        !$omp target exit data map(delete:local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
        Deallocate(local_fl_d,local_xy_d,local_factor_d,local_ratio_d,local_command_d)
-    Endif
-    If (residence%shape%with_stab) Then
-       !$omp target exit data map(delete:gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
-       !$omp target exit data map(delete:gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
-       Deallocate(gs_tau,gs_d,gs_phase,gs_result,gs_norm,gs_check,gs_perm,gs_sign)
-       Deallocate(gs_a,gs_b,gs_c,gs_vectors,gs_gram,gs_work)
     Endif
     If (residence%shape%measure_steps>0) Then
        !$omp target exit data map(delete:ob_scalar_d,ob_weight_d,Gw)

@@ -18,3 +18,10 @@ Started 2026-12-25 16:48. Merge conflicts: `qmc_sweep_mod` (Prepare_group: tip's
 - Guess: the tile tables are per walker (sizes, sites, positions repeated nw times), because the tile modules of S12/S13 want them so.
 - Guess: the shell trace counts a block call as one call of the slot Sequential_scheme.
 - Not measured: 5 launches per block, and the matrices E_row/F_col are sent for every visit and slice; a table by field value would be cheaper.
+
+## S16 (stabilisation of a resident group through the shell)
+- Guess: `Stab_run` = slot procedure if the variant has one, else its whole steps. Both branches of the shell are gone; `Stab_apply` stays null for a variant without it (test 69 asks for that).
+- Guess: the phases go to the device through a new point `SYNC_PHASE` of the slot walker_sync, not inside the stabilisation.
+- Guess: one module instance `stab_work` (type stab_work_t in the new group_work_mod), not one per group; two groups in flight need a second instance.
+- Skipped: the interior check of the plan (advance copies of both factors, green into scratch), because it is test-only and tests were excluded.
+- Left broken: tests 89-stab-group (uses the removed Stab_resident_begin / Stabilise_resident) and any test naming `gs_*`.

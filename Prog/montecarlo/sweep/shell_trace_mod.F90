@@ -98,7 +98,7 @@ module shell_trace_mod
        & Local_update_pick, Local_update_on_device, Local_update_takes_group
   Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
        & Walker_sync_add, Walker_sync_pick, Walker_sync_on_device
-  Use stabilisation_mod, only: g_check_t, Stab_begin, Stab_step, Stab_resident_begin, Stabilise_resident, &
+  Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN, Stab_begin, Stab_step, Stab_apply, Stab_apply_add, &
        & Stab_resident_tau_reset, Stab_resident_tau_wrap, Stab_variant_add, Stab_group_add, Stab_pick
   Use time_displaced_mod, only: Tau_workspace, tau_check_t, tau_member_t, Tau_step_begin, Tau_step_slice, Tau_step_stab, &
        & Tau_step_end, Tau_resident_slice, Tau_resident_stab, Tau_step_add, Tau_step_pick, Tau_step_on_device
@@ -107,6 +107,7 @@ module shell_trace_mod
   Use Fields_mod, only: Fields
   Use field_state_mod, only: field_view_t
   Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_group_mod, only: walker_group_t
 
   Implicit none
   private
@@ -161,8 +162,7 @@ module shell_trace_mod
   procedure(watch_sync_group), pointer :: next_sync_group => null()
   procedure(watch_stab_begin), pointer :: next_stab_begin => null()
   procedure(watch_stab_step), pointer :: next_stab_step => null()
-  procedure(watch_group_begin), pointer :: next_group_begin => null()
-  procedure(watch_group_step), pointer :: next_group_step => null()
+  procedure(watch_stab_apply), pointer :: next_stab_apply => null()
   procedure(watch_tau_begin), pointer :: next_tau_begin => null()
   procedure(watch_tau_slice), pointer :: next_tau_slice => null()
   procedure(watch_tau_stab), pointer :: next_tau_stab => null()
@@ -424,16 +424,12 @@ contains
        next_stab_begin => Stab_begin
        next_stab_step => Stab_step
        Call Stab_variant_add(trim(scheme), trim(name), watch_stab_begin, watch_stab_step, .false.)
-       If (associated(Stabilise_resident)) then
-          next_group_begin => Stab_resident_begin
-          next_group_step => Stabilise_resident
-          If (associated(Stab_resident_tau_reset)) then
-             Call Stab_group_add(trim(scheme), trim(name), watch_group_begin, watch_group_step, Stab_resident_tau_reset, &
-                  & Stab_resident_tau_wrap)
-          Else
-             Call Stab_group_add(trim(scheme), trim(name), watch_group_begin, watch_group_step)
-          Endif
+       If (associated(Stab_apply)) then
+          next_stab_apply => Stab_apply
+          Call Stab_apply_add(trim(scheme), trim(name), watch_stab_apply)
        Endif
+       If (associated(Stab_resident_tau_reset)) &
+            & Call Stab_group_add(trim(scheme), trim(name), Stab_resident_tau_reset, Stab_resident_tau_wrap)
        Call Stab_pick(trim(scheme), trim(name))
     Endif
     If (.not. associated(Tau_step_slice, watch_tau_slice)) then
@@ -567,19 +563,17 @@ contains
     Call next_stab_step(walker, nst, dir, chk)
   end Subroutine watch_stab_step
 
-  Subroutine watch_group_begin(group, first, dir)
-    Type (qmc_walker_t), intent(inout) :: group(:)
-    Integer, intent(in) :: first, dir
-    Call note_group('stab_scheme', NO_SLICE, size(group), group)
-    Call next_group_begin(group, first, dir)
-  end Subroutine watch_group_begin
-
-  Subroutine watch_group_step(group, first, nst, dir)
-    Type (qmc_walker_t), intent(inout) :: group(:)
-    Integer, intent(in) :: first, nst, dir
-    Call note_group('stab_scheme', group(1)%Stab_nt(nst), size(group), group)
-    Call next_group_step(group, first, nst, dir)
-  end Subroutine watch_group_step
+  Subroutine watch_stab_apply(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    Integer :: slice, last
+    last = size(ops)
+    slice = NO_SLICE
+    If (ops(last)%what == STAB_GREEN) slice = group%walkers(1)%Stab_nt(ops(last)%to)
+    Call note_group('stab_scheme', slice, size(group%walkers), group%walkers)
+    Call next_stab_apply(group, ops, chk)
+  end Subroutine watch_stab_apply
 
   Subroutine watch_tau_begin(work, device, GR, GT0, G0T, G00, GTT)
     Type (Device_workspace), intent(inout) :: device

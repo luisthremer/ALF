@@ -41,8 +41,7 @@ Module gpu_stab_group_mod
   Use debug_config_mod, only: Debug_is
   Use accel_coverage_mod, only: Coverage_add, COV_ASSISTED
   Use resident_layout_mod, only: resident_shape_t, Resident_add, Resident_error, Resident_product
-  Use device_memory_mod, only: residence, gs_norm, gs_sign, gs_check, gs_vectors, gs_gram, gs_work, &
-       & gs_a, gs_b, gs_c, gs_tau, gs_d, gs_phase, gs_perm, gs_result, G_d, phase_d, &
+  Use device_memory_mod, only: residence, G_d, &
        & udw_U, udw_V, udw_D, udw_det, udv_U, udv_V, udv_D, udv_det, Dev_resident_active, Dev_resident_member, &
        & Sync_to_device_i, Sync_to_host_r, Sync_skipped, Sync_to_host, Sync_to_device
   Use linalg_mod, only: la_decompose_q_members, la_qrpp_order, la_not_finite, la_zgeqrf_batch, la_zgemm_batch, la_ztrsm_batch, &
@@ -50,7 +49,9 @@ Module gpu_stab_group_mod
   Use QDRP_mod, only: Pivot_phase
   Use UDV_State_mod, only: UDV_LAYOUT, UDV_State
   Use qmc_walker_mod, only: qmc_walker_t
-  Use stabilisation_mod, only: g_check_t, Stabilise_finish, Stab_resident_begin, Stabilise_resident
+  Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, STAB_STORE, STAB_GREEN
+  Use qmc_group_mod, only: walker_group_t
+  Use group_work_mod, only: stab_work_t
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Ltrot, Projector
   Use Control, only: Control_Check_Phase, Control_Is_Finite, Control_All_Finite_Mat
   Use gpu_wrap_mod, only: gpu_wrapur_group, gpu_wrapul_group
@@ -61,7 +62,7 @@ Module gpu_stab_group_mod
   Private
   Public :: gpu_stab_group_plan, gpu_stab_group_setup, gpu_stab_group_finalize, gpu_stab_group_stats
   Public :: gpu_qrpp_group, gpu_apply_q_group
-  Public :: gpu_stab_group_pack, gpu_stab_group_begin, gpu_stab_group_step
+  Public :: gpu_stab_group_pack, gpu_stab_group_apply
   Public :: gpu_stab_group_tau_reset, gpu_stab_group_tau_wrap
 
   Integer, parameter :: dp=kind(0.d0), left=1, right=2
@@ -78,6 +79,7 @@ Module gpu_stab_group_mod
   End type
   Type(group_stab_stats_t) :: counts
   Logical :: use_lu, compare_phase
+  Type(stab_work_t), public :: stab_work      !< scratch of the group in work, shared with the tau solve (gpu_tau_mod)
 
 Contains
   !> @brief Reserve the work of the chosen Householder variant before any mapping.
@@ -87,8 +89,6 @@ Contains
     Type(resident_shape_t), intent(inout) :: s
     If (UDV_LAYOUT/='default') Call Resident_error('grouped stabilisation requires default storage')
     If (Projector) Call Resident_error('grouped stabilisation requires finite temperature')
-    If (.not.associated(Stab_resident_begin) .or. .not.associated(Stabilise_resident)) &
-         & Call Resident_error('no resident stabilisation variant')
     If (s%with_stab) Call Resident_error('repeated stabilisation reservation')
     If (Accel_get_log('gpu_stab_bgs') .or. Accel_get_log('gpu_stab_bgs_cgr')) &
          & Call Resident_error('grouped stabilisation requires Householder QR')
@@ -107,7 +107,10 @@ Contains
   !> @brief Open the shared work arrays for a newly mapped group.
   !> @details All persistent state belongs to the individual owners.
   Subroutine gpu_stab_group_setup()
-    If (.not.residence%shape%with_stab .or. .not.allocated(gs_norm)) Call Resident_error('unreserved QR workspace')
+    If (.not.residence%shape%with_stab) Call Resident_error('unreserved QR workspace')
+    Associate(s=>residence%shape)
+      Call stab_work%alloc(s%n,s%n*merge(2,1,s%with_tau),s%width)
+    End Associate
     counts=group_stab_stats_t()
     counts%width=residence%shape%width
     compare_phase=Debug_is('cgr_phase_check','.true.')
@@ -122,9 +125,9 @@ Contains
   End Function gpu_stab_group_stats
 
   !> @brief Complete the numerical work before the owner releases the mapping.
-  !> @details Dev_resident_unmap checks each range and frees the work arrays.
   Subroutine gpu_stab_group_finalize()
     Call la_device_sync()
+    Call stab_work%free()
   End Subroutine gpu_stab_group_finalize
 
   Subroutine require_method(method,nw)
@@ -138,8 +141,8 @@ Contains
 
   Subroutine check_work(n,nw)
     Integer, intent(in) :: n,nw
-    If (.not.allocated(gs_norm) .or. counts%width/=nw) Call Resident_error('wrong QR workspace')
-    If (nw/=size(gs_norm,2) .or. n<1 .or. n>size(gs_norm,1)) Call Resident_error('wrong QR dimensions')
+    If (stab_work%nw/=nw .or. counts%width/=nw) Call Resident_error('wrong QR workspace')
+    If (n<1 .or. n>stab_work%m) Call Resident_error('wrong QR dimensions')
   End Subroutine check_work
 
   Subroutine member_error(reason,pos,nf)
@@ -165,17 +168,26 @@ Contains
     Integer, optional, intent(in) :: cgr_fe
     Complex(dp), intent(inout) :: A(n,n,nw),T(n,n,nw),tau(n,nw),D(n,nw)
     Integer, intent(inout) :: perm(n,nw)
+    Call check_work(n,nw)
+    Call qrpp(n,nw,first,nf,A,T,tau,perm,D,stab_work%norm,stab_work%check,stab_work%sign,cgr_fe)
+  End Subroutine gpu_qrpp_group
+
+  Subroutine qrpp(n,nw,first,nf,A,T,tau,perm,D,gs_norm,gs_check,gs_sign,cgr_fe)
+    Integer, intent(in) :: n,nw,first,nf
+    Integer, optional, intent(in) :: cgr_fe
+    Complex(dp), intent(inout) :: A(n,n,nw),T(n,n,nw),tau(n,nw),D(n,nw)
+    Integer, intent(inout) :: perm(n,nw),gs_sign(nw)
+    Real(dp), intent(inout) :: gs_norm(n,nw),gs_check(4,nw)
     Integer :: w,i,j,method,info(nw),bad
     Integer(int64) :: before
     Real(dp) :: scale,largest,smallest
 
-    Call check_work(n,nw)
     Call Dev_resident_active(first,nw)
     If (nf<1 .or. nf>residence%shape%nfl) Call Resident_error('wrong QR flavour')
     If (present(cgr_fe)) Then
        If (cgr_fe<1 .or. cgr_fe>residence%shape%nfe) Call Resident_error('wrong CGR flavour')
     Endif
-    Call pivot_order(n,nw,first,nf,A,perm,gs_norm,cgr_fe)
+    Call pivot_order(n,nw,first,nf,A,perm,gs_norm,gs_sign,cgr_fe)
     !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC:A,T,perm) OMP_TARGET_TL
     Do w=1,nw
        Do j=1,n
@@ -236,13 +248,13 @@ Contains
        Enddo
     Enddo
     counts%qr=counts%qr+1
-  End Subroutine gpu_qrpp_group
+  End Subroutine qrpp
 
-  Subroutine pivot_order(n,nw,first,nf,A,perm,norm,cgr_fe)
+  Subroutine pivot_order(n,nw,first,nf,A,perm,norm,gs_sign,cgr_fe)
     Integer, intent(in) :: n,nw,first,nf
     Integer, optional, intent(in) :: cgr_fe
     Complex(dp), intent(in) :: A(n,n,nw)
-    Integer, intent(inout) :: perm(n,nw)
+    Integer, intent(inout) :: perm(n,nw),gs_sign(nw)
     Real(dp), intent(inout) :: norm(n,nw)
     Integer :: j,w
     Complex(dp) :: ph
@@ -293,7 +305,7 @@ Contains
     Complex(dp), intent(inout) :: B(n,n,nw)
     Call check_work(n,nw)
     If (index('LR',side)==0 .or. index('NC',trans)==0) Call Resident_error('wrong Q application')
-    Call apply_block(side,trans,n,nw,A,tau,B,gs_vectors,gs_gram,gs_work)
+    Call apply_block(side,trans,n,nw,A,tau,B,stab_work%vectors,stab_work%gram,stab_work%work)
     counts%apply_q=counts%apply_q+1
   End Subroutine gpu_apply_q_group
 
@@ -479,78 +491,81 @@ Contains
     Enddo
   End Subroutine require_storage
 
-  !> @brief Start the propagation at the correct end of every resident stack.
-  !> @details Upward sweeps build R, downward sweeps build L.
-  Subroutine gpu_stab_group_begin(group,first,dir)
-    Type(qmc_walker_t), intent(inout) :: group(:)
-    Integer, intent(in) :: first,dir
-    Call check_group(group,first)
-    If (dir/=1 .and. dir/=-1) Call Resident_error('wrong sweep direction')
-    If (any(group%device%tau_active) .or. any(group%device%stack_direction/=0) .or. &
-         & any(group%device%stack_front/=merge(0,group(1)%NSTM,dir>0))) Call Resident_error('wrong stack boundary')
-    Call reset_group(group,first,merge(right,left,dir>0))
-    group%device%stack_direction=dir
-  End Subroutine gpu_stab_group_begin
+  !> @brief The slot procedure (stab_apply_if) for a resident group: every operation acts on all walkers at once.
+  !> @details The order comes from the caller (Stab_step_ops, Stab_begin_ops). This routine only refuses an operation
+  !> that does not fit to the state of the stack: stack_front is the interval end the last advance has reached.
+  Subroutine gpu_stab_group_apply(group,ops,chk)
+    Type(walker_group_t), intent(inout) :: group
+    Type(stab_op_t), intent(in) :: ops(:)
+    Type(g_check_t), intent(inout) :: chk(:,:)
+    Integer :: first,k,slot
 
-  !> @brief Advance each walker through one interval and recompute its G.
-  !> @details Exchange the working factors with the opposite storage before
-  !> the solve. At slice zero restore identity in R and at the top of storage.
-  Subroutine gpu_stab_group_step(group,first,nst,dir)
-    Type(qmc_walker_t), intent(inout) :: group(:)
-    Integer, intent(in) :: first,nst,dir
-    Type(g_check_t) :: chk(N_FL,size(group))
-    Integer :: nstm,slot,t,tprev,fe,nf,w,nw,nvar
-    Integer(int64) :: before
-
-    Call check_group(group,first)
-    nw=size(group)
-    nstm=group(1)%NSTM
-    If (dir/=1 .and. dir/=-1) Call Resident_error('wrong sweep direction')
-    If (nst<merge(1,0,dir>0) .or. nst>merge(nstm,nstm-1,dir>0)) Call Resident_error('wrong stabilisation interval')
-    If (any(group%device%stack_direction/=dir) .or. any(group%device%stack_front/=nst-dir)) &
-         & Call Resident_error('wrong stabilisation interval')
-    If (nst>0) Call require_storage(group,first,nst)
-    slot=merge(right,left,dir>0)
-    t=group(1)%Stab_nt(nst)
-    tprev=group(1)%Stab_nt(nst-dir)
-    Call advance_group(group,first,slot,max(nst,nst-dir),min(tprev,t),max(tprev,t))
-    If (nst>0) Then
-       Call exchange_group(group,first,slot,nst)
-    Else
-       Call reset_group(group,first,right)
-    Endif
-
-    nvar=merge(2,1,t>Ltrot/2)
-    Do w=1,nw
-       group(w)%Phase_array=one
+    first=1+(group%walkers(1)%logical_id-residence%shape%first_id)
+    Call check_group(group%walkers,first)
+    If (any(group%walkers%device%tau_active)) Call Resident_error('stabilisation during a tau pass')
+    Do k=1,size(ops)
+       slot=merge(right,left,ops(k)%side=='r')
+       Select Case(ops(k)%what)
+       Case(STAB_RESET)
+          If (any(group%walkers%device%stack_front/=merge(0,group%walkers(1)%NSTM,slot==right))) &
+               & Call Resident_error('wrong stack boundary')
+          Call reset_group(group%walkers,first,slot)
+       Case(STAB_RESET_STORED)
+          Call reset_group(group%walkers,first,left,storage=.true.)
+       Case(STAB_ADVANCE)
+          Call advance_op(group%walkers,first,slot,ops(k)%from,ops(k)%to)
+       Case(STAB_STORE)
+          If (any(group%walkers%device%stack_front/=ops(k)%to)) Call Resident_error('wrong stabilisation interval')
+          Call require_storage(group%walkers,first,ops(k)%to)
+          Call exchange_group(group%walkers,first,slot,ops(k)%to)
+       Case(STAB_GREEN)
+          If (any(group%walkers%device%stack_front/=ops(k)%to)) Call Resident_error('wrong stabilisation interval')
+          Call green_op(group%walkers,first,ops(k)%nvar,chk)
+       Case Default
+          Call Resident_error('unknown stabilisation operation')
+       End Select
     Enddo
+  End Subroutine gpu_stab_group_apply
+
+  ! From one interval end to its neighbour. The direction is open at both ends of the stack only.
+  Subroutine advance_op(group,first,slot,from,to)
+    Type(qmc_walker_t), intent(inout) :: group(:)
+    Integer, intent(in) :: first,slot,from,to
+    Integer :: dir,nstm
+    nstm=group(1)%NSTM
+    dir=to-from
+    If (dir/=merge(1,-1,slot==right) .or. min(from,to)<0 .or. max(from,to)>nstm) Call Resident_error('wrong sweep direction')
+    If (any(group%device%stack_front/=from) .or. any(group%device%stack_direction/=merge(0,dir,from==0.or.from==nstm))) &
+         & Call Resident_error('wrong stabilisation interval')
+    Call advance_group(group,first,slot,max(from,to),group(1)%Stab_nt(min(from,to)),group(1)%Stab_nt(max(from,to)))
+    group%device%stack_front=to
+    group%device%stack_direction=merge(0,dir,to==0.or.to==nstm)
+  End Subroutine advance_op
+
+  ! G of every computed flavour from both working factors.
+  Subroutine green_op(group,first,nvar,chk)
+    Type(qmc_walker_t), intent(inout) :: group(:)
+    Integer, intent(in) :: first,nvar
+    Type(g_check_t), intent(inout) :: chk(:,:)
+    Integer :: fe,nf,w
     Do fe=1,N_FL_eff
        nf=Calc_Fl_map(fe)
-       Do w=1,nw
+       Do w=1,size(group)
           If (.not.all(group(w)%device%w_det_ok(:,fe))) Call member_error('untracked U in CGR',first+(w-1),nf)
        Enddo
-       Call cgr_group(Ndim,nw,first,nf,fe,nvar)
-       Do w=1,nw
-          If (.not.Control_Is_Finite(real(gs_result(w))) .or. .not.Control_Is_Finite(aimag(gs_result(w)))) &
-               & Call cgr_overflow(first+(w-1),nf,fe)
-          Call Control_Check_Phase(gs_result(w))
-          group(w)%Phase_array(nf)=gs_result(w)
-          chk(nf,w)=g_check_t(gs_check(1,w),gs_check(2,w),nint(gs_check(3,w)),nint(gs_check(4,w)))
-       Enddo
+       Call cgr_group(Ndim,size(group),first,nf,fe,nvar)
+       Associate(ph=>stab_work%result,c=>stab_work%check)
+         Do w=1,size(group)
+            If (.not.Control_Is_Finite(real(ph(w))) .or. .not.Control_Is_Finite(aimag(ph(w)))) &
+                 & Call cgr_overflow(first+(w-1),nf,fe)
+            Call Control_Check_Phase(ph(w))
+            group(w)%Phase_array(nf)=ph(w)
+            chk(nf,w)=g_check_t(c(1,w),c(2,w),nint(c(3,w)),nint(c(4,w)))
+         Enddo
+       End Associate
     Enddo
-    If (nst==0) Call reset_group(group,first,left,storage=.true.)
-    Do w=1,nw
-       Call Stabilise_finish(group(w),chk(:,w))
-       phase_d(:N_FL,first+(w-1))=group(w)%Phase_array
-       phase_d(N_FL+1,first+(w-1))=group(w)%Phase
-    Enddo
-    before=Sync_skipped()
-    Call Sync_to_device('resident stabilisation phases',nw*(N_FL+1),phase_d(1,first))
-    Call check_transfers(before)
-    group%device%stack_front=nst
-    If (nst==0 .or. nst==nstm) group%device%stack_direction=0
     counts%steps=counts%steps+1
-  End Subroutine gpu_stab_group_step
+  End Subroutine green_op
 
   !> @brief Open or close a complete tau pass by restoring the right identity.
   !> @details The left storage is read only throughout this pass.
@@ -694,7 +709,10 @@ Contains
        Else
           Call gpu_wrapul_group(udw_U(1,1,slot,e0),Ndim,gap,nw,nf,first,t0,t1)
        Endif
-       Call decompose_group(Ndim,nw,first,nf,e0,slot,gap,udw_V(1,1,slot,e0))
+       Associate(k=>stab_work)
+         Call decompose_group(Ndim,nw,first,nf,e0,slot,gap,udw_V(1,1,slot,e0), &
+              & k%a,k%b,k%c,k%work,k%tau,k%d,k%phase,k%perm,k%sign)
+       End Associate
        Do w=1,nw
           group(w)%device%w_det_ok(slot,fe)=.true.
        Enddo
@@ -703,9 +721,12 @@ Contains
 
   ! As in dev_decompose, front-load the scales, apply the pre-pivot to
   ! the corresponding side of V, then move the R phase to column one of Q.
-  Subroutine decompose_group(n,nw,first,nf,e0,slot,gap,V)
+  Subroutine decompose_group(n,nw,first,nf,e0,slot,gap,V,gs_a,gs_b,gs_c,gs_work,gs_tau,gs_d,gs_phase,gs_perm,gs_sign)
     Integer, intent(in) :: n,nw,first,nf,e0,slot,gap
     Complex(dp), intent(inout) :: V(n,n,1+(nw-1)*gap)
+    Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw),gs_work(n,n,nw)
+    Complex(dp), intent(inout) :: gs_tau(n,nw),gs_d(n,nw),gs_phase(8,nw)
+    Integer, intent(inout) :: gs_perm(n,nw),gs_sign(nw)
     Integer :: w,i,j,e,ne,k,failed
     Logical :: individual_q
 
@@ -792,15 +813,21 @@ Contains
     Integer :: e0,gap
     e0=(first-1)*N_FL_eff+fe
     gap=2*N_FL_eff
-    Call solve_cgr(n,nw,first,nf,nvar,e0,gap,udw_U(1,1,left,e0),udw_U(1,1,right,e0), &
-         & udw_V(1,1,left,e0),udw_V(1,1,right,e0))
-    Call finish_cgr(n,nw,first,nf)
+    Associate(k=>stab_work)
+      Call solve_cgr(n,nw,first,nf,nvar,e0,gap,udw_U(1,1,left,e0),udw_U(1,1,right,e0), &
+           & udw_V(1,1,left,e0),udw_V(1,1,right,e0),k%a,k%b,k%c,k%tau,k%d,k%phase,k%result,k%check,k%perm,k%sign)
+      Call finish_cgr(n,nw,first,nf,k%a,k%b,k%c,k%result,k%check)
+    End Associate
     counts%cgr=counts%cgr+1
   End Subroutine cgr_group
 
-  Subroutine solve_cgr(n,nw,first,nf,nvar,e0,gap,UL,UR,VL,VR)
+  Subroutine solve_cgr(n,nw,first,nf,nvar,e0,gap,UL,UR,VL,VR,gs_a,gs_b,gs_c,gs_tau,gs_d,gs_phase,gs_result,gs_check, &
+       & gs_perm,gs_sign)
     Integer, intent(in) :: n,nw,first,nf,nvar,e0,gap
     Complex(dp), intent(in) :: UL(n,n,1+(nw-1)*gap),UR(n,n,1+(nw-1)*gap),VL(n,n,1+(nw-1)*gap),VR(n,n,1+(nw-1)*gap)
+    Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw),gs_tau(n,nw),gs_d(n,nw),gs_phase(8,nw),gs_result(nw)
+    Real(dp), intent(inout) :: gs_check(4,nw)
+    Integer, intent(inout) :: gs_perm(n,nw),gs_sign(nw)
     Integer :: w,i,j,e,ne
     Complex(dp) :: x
 
@@ -824,7 +851,7 @@ Contains
           Enddo
        Enddo
     Enddo
-    If (use_lu) Call lu_group(n,nw,first,nf)
+    If (use_lu) Call lu_group(n,nw,first,nf,gs_b,gs_phase,gs_result,gs_check,gs_perm)
     Call gpu_qrpp_group(n,nw,first,nf,gs_a,gs_c,gs_tau,gs_perm,gs_d,cgr_fe=e0-(first-1)*ne)
     !$omp target teams distribute parallel do private(x) OMP_TARGET_TL
     Do w=1,nw
@@ -882,8 +909,11 @@ Contains
 
   ! cgr_phase=lu selects the same safe product as the scalar variant.
   ! With cgr_phase_check the selected phase is an independent control.
-  Subroutine lu_group(n,nw,first,nf)
+  Subroutine lu_group(n,nw,first,nf,gs_b,gs_phase,gs_result,gs_check,gs_perm)
     Integer, intent(in) :: n,nw,first,nf
+    Complex(dp), intent(inout) :: gs_b(n,n,nw),gs_phase(8,nw),gs_result(nw)
+    Real(dp), intent(inout) :: gs_check(4,nw)
+    Integer, intent(inout) :: gs_perm(n,nw)
     Integer :: w,method,info(nw)
     Complex(dp) :: raw,unit,ph
     Real(dp) :: diff
@@ -929,8 +959,10 @@ Contains
 
   ! Compare before replacing the wrapped G. Use the same column order as
   ! the scalar precision check and return four numbers per owner.
-  Subroutine finish_cgr(n,nw,first,nf)
+  Subroutine finish_cgr(n,nw,first,nf,gs_a,gs_b,gs_c,gs_result,gs_check)
     Integer, intent(in) :: n,nw,first,nf
+    Complex(dp), intent(inout) :: gs_a(n,n,nw),gs_b(n,n,nw),gs_c(n,n,nw),gs_result(nw)
+    Real(dp), intent(inout) :: gs_check(4,nw)
     Integer :: w,i,j,p,nfl,na,nb
     Real(dp) :: xmax,xsum
     Integer(int64) :: before
