@@ -661,11 +661,9 @@
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, Zhubc, ZCon, ZJ, ZP,ZS
-          Integer :: I, bonds(Latt%N, Latt_unit%Norb/2, 2)
+          Integer :: bonds(Latt%N, Latt_unit%Norb/2, 2)
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           allocate(GRC(Ndim,Ndim,N_FL))
 
@@ -673,10 +671,7 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -712,8 +707,7 @@ dest_scal(5)%Obs_vec(1)  =    dest_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
 
 
           ! Dimer correlations
-          dest_eq(4)%N        = dest_eq(4)%N + 1
-          dest_eq(4)%Ave_sign = dest_eq(4)%Ave_sign + real(ZS,kind(0.d0))
+          Call Obs_count_sign(dest_eq(4), ZS)
           Call Kondo_bonds(bonds)
           Call Predefined_Obs_eq_Dimer_measure(Latt, bonds, GR, GRC, N_SUN, ZS, ZP, dest_eq(4))
 
@@ -761,9 +755,7 @@ dest_scal(5)%Obs_vec(1)  =    dest_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
           Integer :: bonds(Latt%N, Latt_unit%Norb/2, 2)
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           ! Standard two-point correlations
 
@@ -772,12 +764,7 @@ dest_scal(5)%Obs_vec(1)  =    dest_scal(5)%Obs_vec(1) + ZCon*ZP*ZS
           Call Predefined_Obs_tau_Den_measure    ( Latt, Latt_unit  , List  , NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(3) )
 
           ! Greenf correlations
-          If (NT == 0 ) then
-             dest_tau(4)%N        = dest_tau(4)%N + 1
-             dest_tau(4)%Ave_sign = dest_tau(4)%Ave_sign + real(ZS,kind(0.d0))
-             dest_tau(5)%N        = dest_tau(5)%N + 1
-             dest_tau(5)%Ave_sign = dest_tau(5)%Ave_sign + real(ZS,kind(0.d0))
-          endif
+          Call Obs_count_sign(dest_tau(4:5), ZS, NT)
           Call Kondo_bonds(bonds)
           Call Predefined_Obs_tau_Cotunneling_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, dest_tau(4))
           Call Predefined_Obs_tau_Dimer_measure(Latt, bonds, NT, GT0, G0T, G00, GTT, N_SUN, ZS, ZP, dest_tau(5))

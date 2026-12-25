@@ -542,6 +542,15 @@ else()
   add_test(NAME 67-predefined-obs-lattice COMMAND 67-predefined-obs-lattice)
   set_tests_properties(67-predefined-obs-lattice PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs lattice routines")
 
+  # The measurement schedule against counts and slices worked out by hand (luisthremer/ALF#458)
+  add_executable(88-measure-schedule 88-measure-schedule.F90)
+  target_compile_options(88-measure-schedule PRIVATE ${FLAG_LIST})
+  target_include_directories(88-measure-schedule PRIVATE "${PROG_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(88-measure-schedule ${prog_objects} ${LIB_LIST})
+  add_test(NAME 88-measure-schedule COMMAND 88-measure-schedule)
+  set_tests_properties(88-measure-schedule PROPERTIES PASS_REGULAR_EXPRESSION "PASS: measurement schedule")
+
   # Ticket #113 (KNOWN_ISSUES PO1): one wrong SpinMz file name stops the run (eq and tau)
   add_executable(77-spinmz-filename 77-spinmz-filename.F90)
   target_compile_options(77-spinmz-filename PRIVATE ${FLAG_LIST})
@@ -1104,6 +1113,22 @@ target_include_directories(66-predefined-obs-reexport PRIVATE "${CMAKE_CURRENT_S
 target_link_libraries(66-predefined-obs-reexport ${LIB_LIST})
 add_test(NAME 66-predefined-obs-reexport COMMAND 66-predefined-obs-reexport)
 set_tests_properties(66-predefined-obs-reexport PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Predefined_Obs re-exports")
+
+# Weight, sign and count of a measurement (luisthremer/ALF#458), bit for bit against the expression the models had.
+# observables_mod is compiled again here with strict arithmetic: the object of the program may be built with -ffast-math.
+add_executable(87-obs-weights "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/observables/observables_mod.F90" 87-obs-weights.F90)
+target_compile_options(87-obs-weights PRIVATE ${FLAG_LIST})
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(87-obs-weights PRIVATE -fno-fast-math -ffp-contract=off)
+elseif(CMAKE_Fortran_COMPILER_ID MATCHES "^Intel")
+  target_compile_options(87-obs-weights PRIVATE -fp-model=strict)
+endif()
+set_target_properties(87-obs-weights PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/87-obs-weights-mod")
+target_include_directories(87-obs-weights PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(87-obs-weights "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+add_test(NAME 87-obs-weights COMMAND 87-obs-weights)
+set_tests_properties(87-obs-weights PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Obs_weights and Obs_count_sign")
 
 # H2 (KNOWN_ISSUES.md): Beta = 30 at U = 8 overflows the scaled matrix of CGR; the default build stops with the H2 message, the LOG build runs.
 # Serial, non-HDF5 builds without STAB1/STAB2/STAB3 only (the run needs the plain ALF.out and its text output).
