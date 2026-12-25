@@ -39,8 +39,8 @@ Results (scripts and outputs in `$WF/agent-work/spike2-m5-all-in/`), GPU=host on
 - strict_s1 (no fast-math): 34 of 34 identical except the settings line `walker_sync` in `info` (slot deleted), so the tool says "differs".
   With ALF's normal flags 32 of 34: the weight of sequential and global-tau MALA changes in the last digit (shared rule), no output file changes.
 - cmp.py: every model and width passes except hmc, hmc-ltau: `Det_vec` of the restart cache holds the total in entry 1, the CPU N parts; the sums agree.
-- 4x4 Mz U=8 beta=4 Ltau=1: over the own cap 1e-5 of cmp.py (3.4e-5), below the documented rule (7.9e-4). Against an accurate run
-  (Nwrap=5) the device is closer than the CPU in 12 of 14 files.
+- Mz U=8 beta=4 Ltau=1 (4x4, 8x8): over the own cap 1e-5 of cmp.py (3.4e-5, 1.4e-4), below the documented rule (7.9e-4, 3e-3). Against an accurate run
+  (Nwrap=5) the device is closer than the CPU in 12 of 14 files on 4x4, in 4 of 14 on 8x8; its largest error is smaller in both.
 - conc.py 68 of 68 identical, at_once >= 2.
 
 Open: no real card, no GPU=offload build, vendor backends (cuda, oneMKL not even compiled); groups at the same time refused there
