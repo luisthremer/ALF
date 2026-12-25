@@ -46,8 +46,7 @@
 module accel_backend_mod
   use linalg_mod, only: la_set_device, la_device_t
   use linalg_offload_mod, only: Offload_table
-  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit, Accel_get_log
-  use device_memory_mod, only: Dev_initial_target
+  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use iso_c_binding, only: c_int
@@ -82,14 +81,23 @@ contains
 
   !> @brief Stops a run whose target regions would run on the host, before the first one of the simulation.
   !> @details The OpenMP runtime does that without a message when the driver of the card is missing. A probe region says where
-  !> it runs. A run with gpu_disable = .true. uses the host variants and needs no device.
+  !> it runs.
   subroutine Backend_start()
-    if (Accel_get_log('gpu_disable')) return
-    if (.not. Dev_initial_target()) return
+    if (.not. runs_on_host()) return
     write(error_unit,'(A)') ' Error: this GPU=offload build found no offload device: its target regions run on the host '// &
-         & '(issue #495). Check the driver of the card and OMP_TARGET_OFFLOAD, or set gpu_disable = .true. in the '// &
-         & 'acceleration file for a run on the host.'
+         & '(issue #495). Check the driver of the card and OMP_TARGET_OFFLOAD.'
     call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   end subroutine Backend_start
+
+  !> @brief Whether a target region runs on the host.
+  logical function runs_on_host()
+    use omp_lib, only: omp_is_initial_device
+    integer :: host
+    host = 1
+    !$omp target map(tofrom: host)
+    host = merge(1, 0, omp_is_initial_device())
+    !$omp end target
+    runs_on_host = host == 1
+  end function runs_on_host
 
 end module accel_backend_mod
