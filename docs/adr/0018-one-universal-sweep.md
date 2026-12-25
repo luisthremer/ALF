@@ -3,8 +3,8 @@
 Accepted 2026-12-25 (owner's directive of that day; milestone M5, plan and coverage table in
 [#407](https://github.com/luisthremer/ALF/issues/407)). Tightens [0001](0001-algorithm-written-once-behind-slots.md),
 [0002](0002-backends-by-technology.md), [0003](0003-linalg-below-accelerate.md) and
-[0005](0005-walker-groups.md). Replaces the sentences of [0011](0011-device-coverage-report-and-strict-setting.md) and
-[0013](0013-resident-walker-batching.md) quoted in "What this changes". The reasoning is told in
+[0005](0005-walker-groups.md). Replaces the parts of [0011](0011-device-coverage-report-and-strict-setting.md) and
+[0013](0013-resident-walker-batching.md) named in "What this changes". The reasoning is told in
 [Part 4 of `docs/ai/DESIGN.md`](../ai/DESIGN.md#part-4-why-alf-has-one-sweep-for-cpu-and-gpu).
 
 > "The algorithm is just an empty shell, and we fill it with the pointers."
@@ -108,7 +108,8 @@ Where the generic column names work on the host, that part is a slow default in 
 - The deviation of the Green function is checked inside a stabilisation block too, by a test-only step of the shell.
 - Every model has one complete, scientifically checked run on the CPU and on a real GPU, with limits fixed before the
   data are seen. Complete sampling runs against an independent reference exist for Hubbard only today; for all seven
-  models the energies and the bare action are checked at a fixed configuration. Every other model gets a reference
+  models some equal-time observables, and for LRC, Spin_Peierls and Z2_Matter the bare action, are checked at a fixed
+  configuration. Every other model gets a reference
   for its run first, or the gap is listed with its issue. The runs cover each feature at least once; what was not
   run is listed.
 - A fix that changes results of a shipped model is a separate change with the owner's decision.

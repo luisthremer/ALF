@@ -202,8 +202,9 @@ New code follows these rules. Existing code that breaks them is brought into lin
     measurement weights. A backend copies none of them. ([0018](../adr/0018-one-universal-sweep.md))
 28. No model name in the sweep, a slot, a kernel or a fast path, only properties.
     ([0018](../adr/0018-one-universal-sweep.md))
-29. A feature that does not suit a device runs on a slow default, with the reason and the cost written down. A refusal
-    names its issue. ([0018](../adr/0018-one-universal-sweep.md))
+29. A feature that does not suit groups or a device runs through the same sweep on a slow default; the reason and the
+    cost are shown to the owner, who decides what happens to it. A refusal is temporary: it stops with a clear message
+    and an issue number. ([0018](../adr/0018-one-universal-sweep.md))
 30. Width one on the CPU becomes at most 5 % slower than before the rewrite; a larger loss that remains after tuning
     inside the slot is reported to the owner. This is the owner's bound for M5 and narrows rule 4 for this one case.
     ([0018](../adr/0018-one-universal-sweep.md))
