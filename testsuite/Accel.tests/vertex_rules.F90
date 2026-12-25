@@ -5,12 +5,19 @@
 !>     Final_decide and Std_ratio (Prog/montecarlo/update/local/upgrade_mod.F90) use the rule file themselves.
 !>     GNU: bit for bit on every row. Other compilers divide complex numbers in another way: identical decisions and 1e-14
 !>     (ADR 0009, amendment), on the rows whose |ratio|**2 is a normal number.
+!>  3. The sequences Rule_ratio_total and Rule_visit (#550), in both languages, give the bits of the single rules called one
+!>     after the other, and a rejected move leaves the phase untouched.
+!>  4. Every new phase of every row, with every compiler, equals the given phase times R/|R|, with R scaled first, to 1e-14, and
+!>     phase_ok is true: also where |R|**2 overflows or underflows. Only R = 0 has no phase: there phase_ok must be false. The old
+!>     expression is not compared where |R|**2 is no normal number (it has lost the phase or digits there): these rows are
+!>     counted and printed, and point 4 holds for them.
 !> Built with strict floating-point flags (CMakeLists.txt). Built with ALF_MUTATE_ACCEPT it must fail in point 2.
 Program vertex_rules
   Use, intrinsic :: iso_c_binding, only: c_double, c_int
-  Use, intrinsic :: iso_fortran_env, only: int64
+  Use, intrinsic :: iso_fortran_env, only: int64, compiler_version
   Use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
-  Use vertex_rules_mod, only: Rule_ratio_flavour, Rule_ratio_power, Rule_ratio_field, Rule_weight, Rule_decide, Rule_phase
+  Use vertex_rules_mod, only: Rule_ratio_flavour, Rule_ratio_power, Rule_ratio_field, Rule_weight, Rule_decide, Rule_phase, &
+       & Rule_ratio_total, Rule_visit
   Implicit none
 
   Interface
@@ -29,6 +36,21 @@ Program vertex_rules
        Real(c_double), intent(out) :: weight
        Integer(c_int), intent(out) :: accept
      End Subroutine cxx_decide
+     Subroutine cxx_ratio_total(n_sun, gama_new, gama_old, prev, rt) bind(C)
+       Import :: c_int, c_double
+       Integer(c_int), value :: n_sun
+       Real(c_double), value :: gama_new, gama_old
+       Real(c_double), intent(in) :: prev(2)
+       Real(c_double), intent(inout) :: rt(2)
+     End Subroutine cxx_ratio_total
+     Subroutine cxx_visit(s0, t0, draw, rt, ph, weight, accept, phase_ok) bind(C)
+       Import :: c_int, c_double
+       Real(c_double), value :: s0, t0, draw
+       Real(c_double), intent(in) :: rt(2)
+       Real(c_double), intent(inout) :: ph(2)
+       Real(c_double), intent(out) :: weight
+       Integer(c_int), intent(out) :: accept, phase_ok
+     End Subroutine cxx_visit
      Subroutine cxx_phase(rt, ph) bind(C)
        Import :: c_double
        Real(c_double), intent(in) :: rt(2)
@@ -44,8 +66,11 @@ Program vertex_rules
   Logical, parameter :: bitwise = .false.
 #endif
   Integer(int64) :: seed
-  Integer :: i, n_sun, n_accept, n_lang, n_ref_ratio, n_ref_weight, n_ref_decide, n_ref_phase, n_power, n_factor, n_same
-  Integer(c_int) :: acc_c
+  Integer :: i, k, m, n_sun, n_accept, n_lang, n_ref_ratio, n_ref_weight, n_ref_decide, n_ref_phase, n_power, n_factor, n_same
+  Integer(c_int) :: acc_c, ok_c
+  Integer :: n_sequence, n_left_out, found(3), found_left_out(3)
+  Logical :: acc_v, ok_v
+  Real(dp) :: r_v(2), ph_v(2), w_v, d_v
   Logical :: acc_f, acc_r, moved, regular
   Real(dp) :: s0, t0, draw, w_f, w_c, w_r, gama_new, gama_old, x, dev, dev_power
   Real(dp) :: det(2,N_FL), ex(2,N_FL), prev(2), r_f(2), r_c(2), ph(2), ph_f(2), ph_c(2), rt(2)
@@ -53,7 +78,7 @@ Program vertex_rules
 
   seed = 20261225_int64
   n_accept = 0; n_lang = 0; n_ref_ratio = 0; n_ref_weight = 0; n_ref_decide = 0; n_ref_phase = 0; n_power = 0
-  n_factor = 0; n_same = 0
+  n_factor = 0; n_same = 0; n_sequence = 0; n_left_out = 0; found = 0; found_left_out = 0
   dev = 0.d0; dev_power = 0.d0
 
   do i = 1, N_ROWS
@@ -79,6 +104,14 @@ Program vertex_rules
      call Rule_ratio_field(gama_new, gama_old, prev(1), prev(2), r_f(1), r_f(2))
      call cxx_ratio(int(N_FL, c_int), int(n_sun, c_int), det, ex, gama_new, gama_old, prev, r_c)
      if (.not. (same(r_f(1), r_c(1)) .and. same(r_f(2), r_c(2)))) n_lang = n_lang + 1
+     r_v = [1.d0, 0.d0]
+     call Rule_ratio_flavour(det(1,1), det(2,1), ex(1,1), ex(2,1), r_v(1), r_v(2))
+     call Rule_ratio_flavour(det(1,2), det(2,2), ex(1,2), ex(2,2), r_v(1), r_v(2))
+     r_c = r_v
+     call Rule_ratio_total(n_sun, gama_new, gama_old, prev(1), prev(2), r_v(1), r_v(2))
+     if (.not. (same(r_f(1), r_v(1)) .and. same(r_f(2), r_v(2)))) n_sequence = n_sequence + 1
+     call cxx_ratio_total(int(n_sun, c_int), gama_new, gama_old, prev, r_c)
+     if (.not. (same(r_f(1), r_c(1)) .and. same(r_f(2), r_c(2)))) n_sequence = n_sequence + 1
 
      ! Reference: Std_ratio. Its N_SUN power is Ratiotot**dble(N_SUN), exp(N log R), which no multiplication reproduces to
      ! the last bit: the assembly is compared bit for bit with the power as a product, and the intrinsic within TOL.
@@ -145,6 +178,38 @@ Program vertex_rules
      if (.not. (same(w_f, w_c) .and. (acc_f .eqv. acc_c == 1_c_int) .and. same(ph_f(1), ph_c(1)) .and. same(ph_f(2), ph_c(2)))) &
           & n_lang = n_lang + 1
 
+     ! the same as one sequence, with this draw and with one that forces the acceptance
+     do m = 1, 2
+        d_v = draw
+        if (m == 2) then
+           d_v = -1.d0
+           acc_f = .true.
+           ph_f = ph
+           call Rule_phase(rt(1), rt(2), ph_f(1), ph_f(2))
+        endif
+#ifdef PLANT_SEQUENCE
+        ! control: another weight in the single rules only
+        call Rule_decide(1.25d0*w_f, d_v, acc_f)
+#endif
+        ph_v = ph
+        call Rule_visit(s0, t0, d_v, rt(1), rt(2), ph_v(1), ph_v(2), w_v, acc_v, ok_v)
+        ph_c = ph
+        call cxx_visit(s0, t0, d_v, rt, ph_c, w_c, acc_c, ok_c)
+        if (.not. (same(w_v, w_f) .and. (acc_v .eqv. acc_f) .and. same(ph_v(1), ph_f(1)) .and. same(ph_v(2), ph_f(2)))) &
+             & n_sequence = n_sequence + 1
+        if (.not. (same(w_c, w_f) .and. (acc_c == 1_c_int .eqv. acc_f) .and. same(ph_c(1), ph_f(1)) .and. &
+             & same(ph_c(2), ph_f(2)) .and. (ok_c == 1_c_int .eqv. ok_v))) n_sequence = n_sequence + 1
+        if (acc_v) then
+           k = kind_of_phase(ph, rt, ph_v, ok_v)
+           found(k) = found(k) + 1
+        else if (.not. (ok_v .and. same(ph_v(1), ph(1)) .and. same(ph_v(2), ph(2)))) then
+           found(3) = found(3) + 1
+        endif
+     enddo
+     call Rule_decide(w_f, draw, acc_f)
+     ph_f = ph
+     if (acc_f) call Rule_phase(rt(1), rt(2), ph_f(1), ph_f(2))
+
      if (.not. same(w_f, w_r)) then
         if (bitwise .or. .not. abs(w_f - w_r) <= TOL*abs(w_r)) n_ref_weight = n_ref_weight + 1
      endif
@@ -162,6 +227,13 @@ Program vertex_rules
      phase_r = phase
      phase_r = phase_r * z/sqrt(z*conjg(z))
      call compare(ph_f, phase_r, regular, n_ref_phase, dev)
+     if (.not. regular) then
+        n_left_out = n_left_out + 1
+        ph_v = ph
+        call Rule_visit(s0, t0, -1.d0, rt(1), rt(2), ph_v(1), ph_v(2), w_v, acc_v, ok_v)
+        k = kind_of_phase(ph, rt, ph_f, ok_v)
+        found_left_out(k) = found_left_out(k) + 1
+     endif
   enddo
 
   Write(*,'(A,I0,A,I0,A,I0)') 'vertex-rules: rows ', N_ROWS, ', accepted by the reference ', n_accept, &
@@ -171,13 +243,20 @@ Program vertex_rules
        & ' weight ', n_ref_weight, ' phase ', n_ref_phase, ' decision ', n_ref_decide
   Write(*,'(A,ES9.2,A,ES9.2,A,I0,A)') 'vertex-rules: largest deviation ', dev, '; product against ** N_SUN ', dev_power, &
        & ' (', n_power, ' above the limit)'
+  Write(*,'(A,I0)') 'vertex-rules: sequences against the single rules differ: ', n_sequence
+  Write(*,'(3(A,I0))') 'vertex-rules: accepted phases against the scaled reference: right ', found(1), ', R = 0 and reported ', &
+       & found(2), ', WRONG ', found(3)
+  Write(*,'(2A)') 'vertex-rules: compiler ', trim(compiler_version())
+  Write(*,'(4(A,I0))') 'vertex-rules: rows whose |R|**2 is no normal number, not compared with the old expression ', n_left_out, &
+       & ', of these right ', found_left_out(1), ', R = 0 and reported ', found_left_out(2), ', WRONG ', found_left_out(3)
   if (n_ref_decide > 0 .and. n_ref_decide == n_factor) &
        & Write(*,'(A)') 'vertex-rules: decisions differ as for a weight times 1.25'
   if (n_accept < N_ROWS/10 .or. n_accept > 9*(N_ROWS/10) .or. n_factor < 100) then
      Write(*,'(A)') 'vertex-rules: FAILED, the table does not test the decision'
      stop 1
   endif
-  if (n_lang + n_ref_ratio + n_ref_weight + n_ref_phase + n_ref_decide + n_power > 0) then
+  if (n_lang + n_ref_ratio + n_ref_weight + n_ref_phase + n_ref_decide + n_power + n_sequence + found(3) &
+       & + found_left_out(3) > 0) then
      Write(*,'(A)') 'vertex-rules: FAILED'
      stop 1
   endif
@@ -217,6 +296,23 @@ Contains
     same = transfer(a, 1_int64) == transfer(b, 1_int64) .or. (ieee_is_nan(a) .and. ieee_is_nan(b))
   End Function same
 
+  !> 1 right, 2 the ratio is zero and this is reported, 3 wrong (point 4 of the header). given: a phase of modulus 1
+  Integer Function kind_of_phase(given, ratio, new, reported_ok)
+    Real(dp), intent(in) :: given(2), ratio(2), new(2)
+    Logical, intent(in) :: reported_ok
+    Real(dp) :: s, x, y, m, ref(2)
+    kind_of_phase = 3
+    s = max(abs(ratio(1)), abs(ratio(2)))
+    if (.not. s > 0.d0) then
+       if (.not. reported_ok) kind_of_phase = 2
+       return
+    endif
+    x = ratio(1)/s; y = ratio(2)/s
+    m = sqrt(x*x + y*y)
+    ref = [(given(1)*x - given(2)*y)/m, (given(1)*y + given(2)*x)/m]
+    if (reported_ok .and. hypot(new(1) - ref(1), new(2) - ref(2)) <= TOL) kind_of_phase = 1
+  End Function kind_of_phase
+
   Subroutine compare(v, ref, regular_row, n_bad, largest)
     Real(dp), intent(in) :: v(2)
     Complex(dp), intent(in) :: ref
@@ -229,7 +325,7 @@ Contains
        largest = max(largest, d)
        if (.not. bitwise .and. .not. d <= TOL) n_bad = n_bad + 1
     endif
-    if (bitwise .and. .not. (same(v(1), real(ref, dp)) .and. same(v(2), aimag(ref)))) n_bad = n_bad + 1
+    if (regular_row .and. bitwise .and. .not. (same(v(1), real(ref, dp)) .and. same(v(2), aimag(ref)))) n_bad = n_bad + 1
   End Subroutine compare
 
 End Program vertex_rules

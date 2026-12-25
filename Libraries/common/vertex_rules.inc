@@ -7,8 +7,12 @@
    it, so a rule changed here changes in both languages. The including file
 
      1. defines the macros in its language: RULE_LET(x,e) assignment, RULE_ABS(x), RULE_SQRT(x),
-        RULE_LOOP(q,first,last) and RULE_END_LOOP; for the power it may define RULE_POW(x_re,x_im,n), see below;
-     2. declares the names a section uses, all real double precision (accept: logical, n_sun and q: integer);
+        RULE_LOOP(k,first,last) and RULE_END_LOOP, RULE_IF(condition) and RULE_END_IF, RULE_TRUE, RULE_FALSE,
+        RULE_NAN(x), true if x is NaN, and RULE_FINITE(x), true if x is neither NaN nor Inf, both read from the bits; for the
+        power it may define RULE_POW(x_re,x_im,n), see below. RULE_TRUE, RULE_FALSE, RULE_NAN and
+        RULE_FINITE are used by RULE_VISIT only. C++ may leave out RULE_IF and RULE_END_IF: they are defined below;
+     2. declares the names a section uses, all real double precision (accept and phase_ok: logical, n_sun and the loop
+        index k: integer). r_re and r_im of the phase are declared here for C++, as RULE_REAL (double by default);
      3. defines the name of ONE section and includes this file, once per section. The section undefines its name.
 
    Complex numbers are written as pairs, x_re and x_im.
@@ -23,6 +27,17 @@
    RULE_DECIDE              accept if weight is larger than the uniform number draw
    RULE_PHASE               phase = phase * R / sqrt(R conj(R)), after an accepted move
 
+   Whole sequences, the only place where the order of the rules is written:
+   RULE_RATIO_TOTAL         from the product over the flavours to the ratio of the move: RULE_RATIO_POWER, RULE_RATIO_FIELD
+   RULE_VISIT               the decision of one visit: RULE_WEIGHT, RULE_DECIDE; if accepted RULE_PHASE and the check of the
+                            new phase. In: s0, t0, draw, the ratio rt, the phase ph. Out: weight, accept, phase_ok, new ph.
+
+   phase_ok tells whether the move left a unit phase. Every valid phase has modulus 1, so after an accepted move it is false if
+   the squared modulus of the new phase is NaN or Inf (by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go
+   either way), below 0.5 or above 2. A rejected move leaves the phase untouched and phase_ok true. The caller MUST act on
+   false: the run cannot go on (issue 526). The CPU stops; a device returns the flag to the host, which stops.
+   A replay replaces the draw. It needs the weight before that: take it from RULE_WEIGHT, then run RULE_VISIT with the new draw.
+
    The order of the operations is that of the complex Fortran expressions of Final_decide and Std_ratio (upgrade_mod):
    with strict floating-point flags the bits are the same (test vertex-rules). Two things follow. A real factor g counts as
    the complex number (g, 0), and a division is done by the method of Smith, q = Im / Re of the divisor. The terms with q or
@@ -36,17 +51,27 @@
    (Rule_ratio_power_host of vertex_rules_mod) defines RULE_POW as the Fortran R ** dble(N_SUN), because that gives the bits ALF
    has always given (ADR 0009). The two agree to 1e-14 relative (test vertex-rules).
 
-   The modulus in RULE_PHASE is sqrt(R conj(R)), not abs(R): the bits of every run depend on it. R conj(R) underflows for abs(R)
-   below about 1e-162 (the phase is then 0/0, NaN) and loses digits below about 1e-154; above about 1e154 it overflows. No run
-   has reached this. A change needs the owner of the project: issue 526, part 2.
-   Outside the two bounds the result is undefined, before Final_decide used this file and after, and it depends on the flags: the
-   native complex division it had before is the method of Smith written out below only with strict flags; -ffast-math of gfortran
-   (-fcx-limited-range) replaces it by the textbook formula. So production builds gave NaN above 1e154 where this file gives (0,0),
-   and (0,0) or NaN just below 1e-154 where this file is still right. Final_decide stops a run whose phase has lost its modulus.
+   The modulus in RULE_PHASE is sqrt(R conj(R)), not abs(R): the bits of every run depend on it. R conj(R) alone overflows for
+   abs(R) above about 1e154, and below about 1e-154 it underflows and loses digits. So a ratio outside 3e-151 ... 1.2e154
+   (2**-500 and 0.9375 * 2**512, for the sum of the absolute parts) is first multiplied by 2**576 or 2**-516. A power of two
+   changes no digit, and the phase does not depend on abs(R): the new phase is right for every finite ratio but zero (issues 526
+   and 550). Inside the range nothing is multiplied and every bit is that of the plain formula. The scaled ratio is chosen in a
+   branch, not by a factor 1: -ffast-math may move a factor out of the square and bring the overflow back. A compiler that
+   flushes subnormal numbers to zero reads a part of R below 2.2e-308 as zero, before any rule.
 
    Special values, as in Final_decide before it used this file: a NaN weight is a rejection; Re(phase) = 0 gives an infinite
    weight, an acceptance, or NaN, a rejection; a zero ratio is a rejection. A replay that forces the acceptance of a zero ratio, and
-   an accepted infinite ratio, make the phase NaN.
+   an accepted infinite ratio, make the phase NaN: they have no phase, and phase_ok is false. RULE_VISIT
+   writes out the rejection of a NaN weight, by the bits: with -ffast-math a compiler may compute the same comparison twice, once
+   for the value of accept and once for the branch on it, and answer differently for NaN. gfortran 16 did (issue 550): accept
+   false, and the phase updated to NaN all the same.
+
+   The term with q in RULE_PHASE. In the method of Smith q is Im / Re of the divisor sqrt(R conj(R)), and the imaginary part of
+   R conj(R) is im*re - re*im = 0. Written as that difference it is not zero with fused multiply-add: one product is rounded, the
+   other is not, and the difference is the rounding error of im*re, up to about 1e-16 abs(R)**2. Then q is about 1e-16 abs(R) and
+   turns the phase by that angle: 1e-14 at abs(R) = 1e2, 1e-8 at 1e8, 8e-5 at 1e12 (measured on an MI210, pull request 549;
+   issue 550). So the zero is written as 0.0*(im*re) + 0.0, which every rounding and every contraction leaves at +0. For an
+   infinite or NaN ratio it is NaN, as the difference was.
 
    Do not tidy the order of the terms. In a*b + c*d a compiler with fused multiply-add rounds only one of the two products, and the
    order decides which. In the imaginary parts of the flavour ratio, of the product over the flavours and of the phase, im*re stands
@@ -67,6 +92,15 @@
    ALF_MUTATE_ACCEPT breaks the acceptance on purpose (weight times 1.25 in the comparison), to prove that a test sees a
    wrong rule. Only a test build may define it, together with ALF_RULE_TEST_BUILD.
 #endif
+#ifdef __cplusplus
+#ifndef RULE_IF
+#define RULE_IF(c) if (c) {
+#define RULE_END_IF }
+#endif
+#ifndef RULE_REAL
+#define RULE_REAL double
+#endif
+#endif
 #if defined(ALF_MUTATE_ACCEPT) && !defined(ALF_RULE_TEST_BUILD)
 #error "ALF_MUTATE_ACCEPT breaks the acceptance rule: test builds only"
 #endif
@@ -86,23 +120,22 @@
 #undef RULE_FLAVOUR_FACTOR
 #undef RULE_RATIO_PRODUCT
 
-#elif defined(RULE_RATIO_POWER)
-#undef RULE_RATIO_POWER
+#elif defined(RULE_RATIO_POWER) || defined(RULE_RATIO_FIELD) || defined(RULE_RATIO_TOTAL)
+#ifndef RULE_RATIO_FIELD
 #ifdef RULE_POW
   RULE_POW(rt_re, rt_im, n_sun)
 #else
   RULE_LET(fl_re, rt_re)
   RULE_LET(fl_im, rt_im)
-  RULE_LOOP(q, 2, n_sun)
+  RULE_LOOP(k, 2, n_sun)
   RULE_LET(t_re, rt_re*fl_re - rt_im*fl_im)
   RULE_LET(t_im, rt_re*fl_im + rt_im*fl_re)
   RULE_LET(rt_re, t_re)
   RULE_LET(rt_im, t_im)
   RULE_END_LOOP
 #endif
-
-#elif defined(RULE_RATIO_FIELD)
-#undef RULE_RATIO_FIELD
+#endif
+#ifndef RULE_RATIO_POWER
   RULE_LET(t_re, rt_re*gama_new - rt_im*0.0)
   RULE_LET(t_im, rt_re*0.0 + rt_im*gama_new)
   RULE_LET(q, 0.0/gama_old)
@@ -110,28 +143,71 @@
   RULE_LET(fl_im, (t_im - t_re*q)/gama_old)
   RULE_LET(rt_re, fl_re*prev_re - fl_im*prev_im)
   RULE_LET(rt_im, fl_re*prev_im + fl_im*prev_re)
+#endif
+#undef RULE_RATIO_POWER
+#undef RULE_RATIO_FIELD
+#undef RULE_RATIO_TOTAL
 
-#elif defined(RULE_WEIGHT)
-#undef RULE_WEIGHT
+#elif defined(RULE_VISIT) || defined(RULE_WEIGHT) || defined(RULE_DECIDE) || defined(RULE_PHASE)
+#if defined(RULE_VISIT) || defined(RULE_WEIGHT)
   RULE_LET(t_re, ph_re*rt_re - ph_im*rt_im)
   RULE_LET(weight, s0*t0*RULE_ABS(t_re/ph_re))
-
-#elif defined(RULE_DECIDE)
-#undef RULE_DECIDE
+#endif
+#if defined(RULE_VISIT) || defined(RULE_DECIDE)
 #ifdef ALF_MUTATE_ACCEPT
   RULE_LET(accept, weight*1.25 > draw)
 #else
   RULE_LET(accept, weight > draw)
 #endif
-
-#elif defined(RULE_PHASE)
-#undef RULE_PHASE
-  RULE_LET(t_re, ph_re*rt_re - ph_im*rt_im)
-  RULE_LET(t_im, ph_im*rt_re + ph_re*rt_im)
-  RULE_LET(modulus, RULE_SQRT(rt_re*rt_re + rt_im*rt_im))
-  RULE_LET(q, (rt_im*rt_re - rt_re*rt_im)/modulus)
+#endif
+#ifdef RULE_VISIT
+  RULE_IF(RULE_NAN(weight))
+  RULE_LET(accept, RULE_FALSE)
+  RULE_END_IF
+  RULE_LET(phase_ok, RULE_TRUE)
+  RULE_IF(accept)
+#endif
+#if defined(RULE_VISIT) || defined(RULE_PHASE)
+#ifdef __cplusplus
+  RULE_REAL r_re, r_im;
+#endif
+  RULE_LET(r_re, rt_re)
+  RULE_LET(r_im, rt_im)
+  RULE_LET(q, 18446744073709551616.0)
+  RULE_LET(q, q*q)
+  RULE_LET(q, q*q)
+  RULE_LET(q, q*q)
+  RULE_LET(modulus, RULE_ABS(rt_re) + RULE_ABS(rt_im))
+  RULE_IF(modulus > 0.9375*q)
+  RULE_LET(r_re, (rt_re/q)/16.0)
+  RULE_LET(r_im, (rt_im/q)/16.0)
+  RULE_END_IF
+  RULE_IF(modulus < 4096.0/q)
+  RULE_LET(r_re, (rt_re*q)*18446744073709551616.0)
+  RULE_LET(r_im, (rt_im*q)*18446744073709551616.0)
+  RULE_END_IF
+  RULE_LET(t_re, ph_re*r_re - ph_im*r_im)
+  RULE_LET(t_im, ph_im*r_re + ph_re*r_im)
+  RULE_LET(modulus, RULE_SQRT(r_re*r_re + r_im*r_im))
+  RULE_LET(q, (0.0*(r_im*r_re) + 0.0)/modulus)
   RULE_LET(ph_re, (t_re + t_im*q)/modulus)
   RULE_LET(ph_im, (t_im - t_re*q)/modulus)
+#endif
+#ifdef RULE_VISIT
+  RULE_LET(t_re, ph_re*ph_re + ph_im*ph_im)
+  RULE_LET(phase_ok, RULE_FINITE(t_re))
+  RULE_IF(t_re < 0.5)
+  RULE_LET(phase_ok, RULE_FALSE)
+  RULE_END_IF
+  RULE_IF(t_re > 2.0)
+  RULE_LET(phase_ok, RULE_FALSE)
+  RULE_END_IF
+  RULE_END_IF
+#endif
+#undef RULE_VISIT
+#undef RULE_WEIGHT
+#undef RULE_DECIDE
+#undef RULE_PHASE
 
 #else
 #error "vertex_rules.inc: define the name of one section before the include"
