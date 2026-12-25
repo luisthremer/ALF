@@ -40,6 +40,9 @@
 !> builds, ALF_GPU).
 !> Order of the calls for one proposal: Rule_ratio_flavour per flavour (from ratio = 1), Rule_ratio_power, Rule_ratio_field,
 !> Rule_weight, Rule_decide, and Rule_phase if the move is accepted. A replay may replace the draw before Rule_decide.
+!> The host variants take Rule_ratio_power_host instead of Rule_ratio_power (same rule, the bits of the CPU code; not for a device
+!> region). Rule_flavour_factor and Rule_ratio_product are the two halves of Rule_ratio_flavour.
+!> Callers: Final_decide, Upgrade2 and Std_ratio (upgrade_mod).
 !--------------------------------------------------------------------
 #define RULE_LET(x,e) x = e
 #define RULE_ABS(x) abs(x)
@@ -50,6 +53,7 @@ module vertex_rules_mod
   implicit none
   private
   public :: Rule_ratio_flavour, Rule_ratio_power, Rule_ratio_field, Rule_weight, Rule_decide, Rule_phase
+  public :: Rule_flavour_factor, Rule_ratio_product, Rule_ratio_power_host
 
   integer, parameter :: dp = kind(0.d0)
 
@@ -70,8 +74,36 @@ contains
 #include "vertex_rules.inc"
   end subroutine Rule_ratio_flavour
 
-  !> @brief Raises the ratio to the power N_SUN, as a product.
-  !> @details Not the same last bits as ratio**dble(N_SUN), which is exp(N_SUN log(ratio)); 1e-14 relative.
+  !> @brief The ratio of one flavour, determinant ratio times exp(Z1 alpha).
+  !> @param[in] det_re,det_im determinant ratio of the flavour
+  !> @param[in] ex_re,ex_im its factor exp(Z1 alpha)
+  !> @param[out] fl_re,fl_im ratio of the flavour
+  pure subroutine Rule_flavour_factor(det_re, det_im, ex_re, ex_im, fl_re, fl_im)
+#ifdef ALF_GPU
+    !$omp declare target
+#endif
+    real(kind=dp), intent(in) :: det_re, det_im, ex_re, ex_im
+    real(kind=dp), intent(out) :: fl_re, fl_im
+#define RULE_FLAVOUR_FACTOR
+#include "vertex_rules.inc"
+  end subroutine Rule_flavour_factor
+
+  !> @brief Multiplies the ratio by the ratio of one flavour.
+  !> @param[in] fl_re,fl_im ratio of the flavour
+  !> @param[inout] rt_re,rt_im ratio; (1,0) before the first flavour
+  pure subroutine Rule_ratio_product(fl_re, fl_im, rt_re, rt_im)
+#ifdef ALF_GPU
+    !$omp declare target
+#endif
+    real(kind=dp), intent(in) :: fl_re, fl_im
+    real(kind=dp), intent(inout) :: rt_re, rt_im
+    real(kind=dp) :: t_re, t_im
+#define RULE_RATIO_PRODUCT
+#include "vertex_rules.inc"
+  end subroutine Rule_ratio_product
+
+  !> @brief Raises the ratio to the power N_SUN, as a product (device kernels).
+  !> @details Not the same last bits as Rule_ratio_power_host; 1e-14 relative.
   !> @param[in] n_sun number of colours, at least 1
   !> @param[inout] rt_re,rt_im ratio
   pure subroutine Rule_ratio_power(n_sun, rt_re, rt_im)
@@ -85,6 +117,29 @@ contains
 #define RULE_RATIO_POWER
 #include "vertex_rules.inc"
   end subroutine Rule_ratio_power
+
+  !> @brief Raises the ratio to the power N_SUN, the CPU default: ratio**dble(N_SUN), which is exp(N_SUN log(ratio)).
+  !> @details The same rule as Rule_ratio_power with the bits the CPU code has always had. Not callable in a device region.
+  !> @param[in] n_sun number of colours, at least 1
+  !> @param[inout] rt_re,rt_im ratio
+  pure subroutine Rule_ratio_power_host(n_sun, rt_re, rt_im)
+    integer, intent(in) :: n_sun
+    real(kind=dp), intent(inout) :: rt_re, rt_im
+#define RULE_POW(x_re,x_im,n) call Power_intrinsic(n, x_re, x_im)
+#define RULE_RATIO_POWER
+#include "vertex_rules.inc"
+#undef RULE_POW
+  end subroutine Rule_ratio_power_host
+
+  !> RULE_POW of the CPU: dble(n), not n; an integer exponent is another algorithm with other last bits.
+  pure subroutine Power_intrinsic(n, x_re, x_im)
+    integer, intent(in) :: n
+    real(kind=dp), intent(inout) :: x_re, x_im
+    complex(kind=dp) :: x
+    x = cmplx(x_re, x_im, dp)**dble(n)
+    x_re = real(x, dp)
+    x_im = aimag(x)
+  end subroutine Power_intrinsic
 
   !> @brief Multiplies the ratio by the field factor gama_new/gama_old and by the ratio of earlier flips of the same move.
   !> @param[in] gama_new,gama_old field factor of the proposed and of the present field
