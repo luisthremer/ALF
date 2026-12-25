@@ -8,3 +8,13 @@ Started 2026-12-25 16:48. Merge conflicts: `qmc_sweep_mod` (Prepare_group: tip's
 - S11: `device_memory_gb` lowers the backend's own number; without a query and without the setting one `omp_target_alloc` of the planned total decides.
 - S11: the 80 % margin applies to a reported or set size, not to the trial allocation (the trial is the planned total itself).
 - S11: GPU=offload loses its limits `walkers` and `philox` although neither has run on a card yet.
+
+## S14 (blocks for a resident group)
+- Guess: new optional slot operation `Local_block` with the query `Local_block_ready`; one call per slice, the blocks are inside the variant.
+- Guess: block capacity is min(32, N) and fixed; no setting. The blocks depend on the vertices only, so they are cut once per direction.
+- Guess: the model does not say how it reconstructs a flavour. Block_plan calls `weight_reconstruction` with three sets of test numbers and accepts only "copy" or "complex conjugate".
+- Guess: a model without `S0_slice_local`, or with operators on more than 8 sites, keeps the update vertex by vertex (S15 deletes that route).
+- Guess: with Philox the host computes the uniforms itself in block mode; no device window (the numbers are the same by construction, only slower).
+- Guess: the tile tables are per walker (sizes, sites, positions repeated nw times), because the tile modules of S12/S13 want them so.
+- Guess: the shell trace counts a block call as one call of the slot Sequential_scheme.
+- Not measured: 5 launches per block, and the matrices E_row/F_col are sent for every visit and slice; a table by field value would be cheaper.

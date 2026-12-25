@@ -74,7 +74,7 @@ module slot_local_update_mod
   implicit none
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
-  public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_gstore_host
+  public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_gstore_host, Local_block, Local_block_ready
   public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device, Local_update_takes_group
 
   !> points of Local_flush
@@ -130,6 +130,26 @@ module slot_local_update_mod
        logical, intent(in) :: propose_s0
        logical, intent(out) :: done
      end subroutine local_pass_if
+     !> Optional: the visits 1..nv (vertices vert, in this order) of slice nt with proposals made by the caller: field, bare
+     !> ratios s0, t0 and the number of the decision; a walker that is not active in a visit only wraps. Out: G with all
+     !> wraps and accepted updates, and for every visit ratio, weight, phase behind the visit and decision. The caller books
+     !> the fields, the phase and the statistics.
+     subroutine local_block_if(lanes, G, n, nfl, nw, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
+          & ratio, weight, phase_after, accept)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
+       integer, intent(in) :: n, nfl, nw, nt, dir, nv, vert(nv)
+       complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+       complex(kind=kind(0.d0)), intent(in) :: hs_new(nw,nv), phase(nw)
+       real(kind=kind(0.d0)), intent(in) :: s0(nw,nv), t0(nw,nv), draw(nw,nv)
+       logical, intent(in) :: active(nw,nv)
+       complex(kind=kind(0.d0)), intent(out) :: ratio(nw,nv), phase_after(nw,nv)
+       real(kind=kind(0.d0)), intent(out) :: weight(nw,nv)
+       logical, intent(out) :: accept(nw,nv)
+     end subroutine local_block_if
+     !> .true. if the variant takes the visits of this run in blocks (fixed at set-up).
+     logical function local_ready_if()
+     end function local_ready_if
   end interface
 
   !> The slot: the four operations of the chosen variant (null until Local_update_pick).
@@ -138,12 +158,16 @@ module slot_local_update_mod
   procedure(local_accept_if), pointer, protected :: Local_accept => null()
   procedure(local_flush_if),  pointer, protected :: Local_flush  => null()
   procedure(local_pass_if),   pointer, protected :: Local_pass   => null()
+  procedure(local_block_if),  pointer, protected :: Local_block  => null()      ! only if Local_block_ready()
+  procedure(local_ready_if),  pointer, protected :: Local_block_ready => null()
   type :: proc_t
      procedure(local_wrap_if),   pointer, nopass :: wrap   => null()
      procedure(local_ratio_if),  pointer, nopass :: ratio  => null()
      procedure(local_accept_if), pointer, nopass :: accept => null()
      procedure(local_flush_if),  pointer, nopass :: flush  => null()
      procedure(local_pass_if),   pointer, nopass :: pass   => null()
+     procedure(local_block_if),  pointer, nopass :: block  => null()
+     procedure(local_ready_if),  pointer, nopass :: ready  => null()
   end type proc_t
 
   type(accel_variants_t), save :: variants
@@ -154,7 +178,7 @@ contains
   !> @brief Offers variant \p name with its four operations, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device =
   !> .true. if it works on device-resident G, \p takes_group = .true. if its operations serve a walker group (nw > 1) in
   !> one call (default .false.).
-  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass, takes_group, kind)
+  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass, takes_group, kind, block, ready)
     character(len=*), intent(in) :: name
     procedure(local_wrap_if) :: wrap
     procedure(local_ratio_if) :: ratio
@@ -163,6 +187,8 @@ contains
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     procedure(local_pass_if), optional :: pass
+    procedure(local_block_if), optional :: block     ! with ready
+    procedure(local_ready_if), optional :: ready
     logical, intent(in), optional :: takes_group
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
@@ -178,7 +204,18 @@ contains
     else
        procs(i)%pass => pass_none
     endif
+    procs(i)%block => null()
+    procs(i)%ready => never_ready
+    if (present(block) .and. present(ready)) then
+       procs(i)%block => block
+       procs(i)%ready => ready
+    endif
   end subroutine Local_update_add
+
+  !> @brief The answer of a variant without the operation block.
+  logical function never_ready()
+    never_ready = .false.
+  end function never_ready
 
   !> @brief The pass of a variant without one: nothing done.
   subroutine pass_none(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
@@ -245,6 +282,8 @@ contains
     Local_accept => procs(i)%accept
     Local_flush  => procs(i)%flush
     Local_pass   => procs(i)%pass
+    Local_block  => procs(i)%block
+    Local_block_ready => procs(i)%ready
   end subroutine Local_update_pick
 
   !> @brief .true. if the chosen variant works on device-resident G.

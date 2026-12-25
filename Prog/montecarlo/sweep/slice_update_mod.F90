@@ -45,13 +45,13 @@ Module slice_update_mod
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t, Fields_views_valid
-  Use visit_mod, only: update_plan_t, visit_list_t, proposal_t, Plan_make, Propose_visit
+  Use visit_mod, only: update_plan_t, visit_list_t, proposal_t, Plan_make, Propose_visit, Propose_slice
   Use qmc_group_mod, only: walker_group_t, Group_begin, Group_end, Group_count_call
   Use lowrank_update_mod, only: Lowrank_assert_flushed
-  Use upgrade_mod, only: Upgrade2
+  Use upgrade_mod, only: Upgrade2, Commit_slice
   Use Hamiltonian_main, only: Ndim, N_FL, Op_V
   Use Wrapgr_mod, only: Wrapgr_PlaceGR, Wrapgr_Random_update, Wrapgr_Langevin_update, Wrapgr_MALA_visit
-  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, &
+  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, Local_block, Local_block_ready, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, &
        &                    LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, Propagate_slice_takes_group, Local_update_takes_group, &
        &                    Local_update_on_device
   Use accel_config_mod, only: Accel_get_str
@@ -96,6 +96,8 @@ Module slice_update_mod
       plan%force_mala_seq = get_Max_Force_MALA_sequential()
       plan%dt_mala_tau    = get_delta_t_MALA_global_tau()
       plan%force_mala_tau = get_Max_Force_MALA_global_tau()
+      plan%block = Local_block_ready() .and. .not. any(plan%up%mala)
+      If (plan%block) Call plan%slice%alloc(nw, size(plan%up%vert))
       If (nw == 1) return
       If (.not. Update_takes_group(reason)) plan%batch = 1
     End Subroutine Plan_updates
@@ -168,13 +170,14 @@ Module slice_update_mod
       Endif
 
       Call Local_flush(lanes, G, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
-      ! a device variant may do all vertices of the slice itself (until luisthremer/ALF#511)
+      ! a device variant may do all vertices of the slice itself: with its own proposals (the individual route), or, for a
+      ! group, with the proposals of the shell (Visit_blocks)
       Call Local_pass(lanes, G, Ndim, N_FL, nw, nt, plan%lo, plan%hi, dir, phase, plan%propose_s0, done)
       If (.not. done) then
          If (dir == 1) then
-            Call Visit_vertices(plan%up)
+            Call Visits(plan%up)
          Else
-            Call Visit_vertices(plan%down)
+            Call Visits(plan%down)
          Endif
       Endif
       ! From here G is explicit: the other moves, the hopping, stabilisation and measurement read it.
@@ -220,6 +223,26 @@ Module slice_update_mod
                 &                             plan%n_global_tau_mala, plan%dt_mala_tau, plan%force_mala_tau)
         Enddo
       End Subroutine Tau_moves
+
+      Subroutine Visits(list)
+        Type (visit_list_t), intent(in) :: list
+        If (plan%block) then
+           Call Visit_blocks(list)
+        Else
+           Call Visit_vertices(list)
+        Endif
+      End Subroutine Visits
+
+      !> All visits of the list in one call: the proposals first, then wraps, decisions and updates in the variant.
+      Subroutine Visit_blocks(list)
+        Type (visit_list_t), intent(in) :: list
+        Associate (s => plan%slice)
+          Call Propose_slice(lanes, list, nt, plan%propose_s0, plan%prop, s)
+          Call Local_block(lanes, G, Ndim, N_FL, nw, nt, dir, size(list%vert), list%vert, s%hs_new, s%s0, s%t0, s%compare, &
+               & s%active, phase, s%ratio, s%weight, s%phase, s%accept)
+          Call Commit_slice(lanes, nw, nt, list%vert, s, phase)
+        End associate
+      End Subroutine Visit_blocks
 
       !> One visit per vertex of the list: wrap, proposal, decision, wrap.
       Subroutine Visit_vertices(list)

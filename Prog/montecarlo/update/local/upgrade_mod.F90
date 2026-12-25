@@ -54,7 +54,7 @@ module upgrade_mod
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
    implicit none
    private
-   public :: Upgrade2
+   public :: Upgrade2, Commit_slice
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
 
    contains
@@ -181,7 +181,6 @@ module upgrade_mod
         Use walker_report_mod, only: walker_report_t
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Use vertex_rules_mod, only: Rule_weight, Rule_decide, Rule_phase
-        Use Control, only: Control_Is_Finite, Control_Fail_Phase
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -189,9 +188,7 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
-        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im, ph_mod2
-        Logical :: no_phase
-        Character (Len=140) :: cause
+        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
         ph_re = real(Phase, kind=Kind(0.d0))
@@ -206,17 +203,70 @@ module upgrade_mod
         if (toggle) then
            call Rule_phase(rt_re, rt_im, ph_re, ph_im)
            Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
-           ph_mod2 = ph_re*ph_re + ph_im*ph_im
-           ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
-           no_phase = .not. Control_Is_Finite(ph_mod2)
-           if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
-           if (no_phase) then
-              write(cause,'(A,2ES12.3E3)') &
-                   & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
-              call Control_Fail_Phase(Phase, trim(cause))
-           endif
+           call Check_phase(Phase, Ratiotot)
         endif
       End Subroutine Final_decide
+
+!> Stops the run if the phase of an accepted move lost its modulus 1.
+      Subroutine Check_phase(Phase, Ratiotot)
+        Use Control, only: Control_Is_Finite, Control_Fail_Phase
+        Implicit none
+        Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase, Ratiotot
+        Real    (Kind=Kind(0.d0)) :: ph_mod2
+        Logical :: no_phase
+        Character (Len=140) :: cause
+        ph_mod2 = real(Phase, kind=Kind(0.d0))**2 + aimag(Phase)**2
+        ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
+        no_phase = .not. Control_Is_Finite(ph_mod2)
+        if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
+        if (no_phase) then
+           write(cause,'(A,2ES12.3E3)') &
+                & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
+           call Control_Fail_Phase(Phase, trim(cause))
+        endif
+      End Subroutine Check_phase
+
+!> @brief Books the decisions that a variant of the slot made for all visits of slice nt (operation block): the accepted
+!> fields, the phase, the trace and the counters, visit by visit as Upgrade2 does.
+!> @param [in] vert(:)  vertex of each visit
+!> @param [in] s        the proposals with the decisions
+      Subroutine Commit_slice(lanes, nw, nt, vert, s, Phase)
+        Use field_state_mod, only: field_view_t
+        Use visit_mod, only: slice_proposal_t
+        Use Control, only: Control_upgrade, Control_upgrade_eff
+#ifdef ALF_TRACE_UPDATES
+        Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL
+#endif
+        Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
+        Integer, intent(in) :: nw, nt, vert(:)
+        Type(slice_proposal_t), intent(in) :: s
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
+        Integer :: v, w
+
+        Do v = 1, size(vert)
+           Do w = 1, nw
+              If (.not. s%active(w,v)) then
+                 Call Control_upgrade_eff(lanes(w)%report%stats, .false.)
+                 cycle
+              Endif
+              If (s%accept(w,v)) then
+                 lanes(w)%sigma%f(vert(v),nt) = s%hs_new(w,v)
+                 Phase(w) = s%phase(w,v)
+                 Call Check_phase(Phase(w), s%ratio(w,v))
+              Endif
+#ifdef ALF_TRACE_UPDATES
+              Call Trace_update_write(lanes(w)%report, MOVE_LOCAL, nt, vert(v), s%ratio(w,v), s%weight(w,v), s%draw(w,v), &
+                   & s%accept(w,v), Phase(w))
+#endif
+              Call Control_upgrade(lanes(w)%report%stats, s%accept(w,v))
+              Call Control_upgrade_eff(lanes(w)%report%stats, s%accept(w,v))
+           Enddo
+        Enddo
+        Do w = 1, nw
+           If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase = Phase(w)
+        Enddo
+      End Subroutine Commit_slice
 
 !--------------------------------------------------------------------
 !> @brief

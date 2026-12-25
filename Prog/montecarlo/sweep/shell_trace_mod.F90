@@ -93,7 +93,8 @@ module shell_trace_mod
   Use accel_coverage_mod, only: Coverage_running, Coverage_watch, WATCH_VARIANT
   Use accel_config_mod, only: NLEN, VLEN, ACCEL_STABLE, Accel_get_str
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, &
-       & Propagate_slice_takes_group, Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_update_add, &
+       & Propagate_slice_takes_group, Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_block, &
+       & Local_block_ready, Local_update_add, &
        & Local_update_pick, Local_update_on_device, Local_update_takes_group
   Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
        & Walker_sync_add, Walker_sync_pick, Walker_sync_on_device
@@ -155,6 +156,7 @@ module shell_trace_mod
   procedure(watch_propagate), pointer :: next_propagate => null()
   procedure(watch_ratio), pointer :: next_ratio => null()
   procedure(watch_pass), pointer :: next_pass => null()
+  procedure(watch_block), pointer :: next_block => null()
   procedure(watch_sync_g), pointer :: next_sync_g => null()
   procedure(watch_sync_group), pointer :: next_sync_group => null()
   procedure(watch_stab_begin), pointer :: next_stab_begin => null()
@@ -394,8 +396,15 @@ contains
     If (.not. associated(Local_ratio, watch_ratio)) then
        next_ratio => Local_ratio
        next_pass => Local_pass
-       Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
-            & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group())
+       If (associated(Local_block)) then
+          next_block => Local_block
+          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
+               & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group(), &
+               & block=watch_block, ready=Local_block_ready)
+       Else
+          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
+               & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group())
+       Endif
        Call Local_update_pick(trim(name))
     Endif
     If (.not. associated(Walker_sync_g, watch_sync_g)) then
@@ -504,6 +513,22 @@ contains
     Call next_pass(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
     If (done) Call note_lanes('Sequential_scheme', nt, nw, lanes)    ! else the variant did nothing
   end Subroutine watch_pass
+
+  Subroutine watch_block(lanes, G, n, nfl, nw, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
+       & ratio, weight, phase_after, accept)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, nt, dir, nv, vert(nv)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw,nv), phase(nw)
+    Real (Kind=Kind(0.d0)), intent(in) :: s0(nw,nv), t0(nw,nv), draw(nw,nv)
+    Logical, intent(in) :: active(nw,nv)
+    Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw,nv), phase_after(nw,nv)
+    Real (Kind=Kind(0.d0)), intent(out) :: weight(nw,nv)
+    Logical, intent(out) :: accept(nw,nv)
+    Call note_lanes('Sequential_scheme', nt, nw, lanes)
+    Call next_block(lanes, G, n, nfl, nw, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
+         & ratio, weight, phase_after, accept)
+  end Subroutine watch_block
 
   Subroutine watch_sync_g(walker, point, on_dev)
     Type (qmc_walker_t), intent(inout) :: walker

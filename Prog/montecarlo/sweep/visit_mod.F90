@@ -73,6 +73,16 @@ Module visit_mod
      procedure :: alloc => proposal_alloc
   End Type proposal_t
 
+  !> All visits of one slice for a variant that takes them in blocks: element (w,v) is walker w in visit v.
+  Type, public :: slice_proposal_t
+     Complex (Kind=Kind(0.d0)), allocatable :: hs_new(:,:), ratio(:,:), phase(:,:)   !< phase behind the visit
+     Real    (Kind=Kind(0.d0)), allocatable :: s0(:,:), t0(:,:), weight(:,:)
+     Real    (Kind=Kind(0.d0)), allocatable :: draw(:,:), compare(:,:)               !< compare: draw, or forced by a replay
+     Logical, allocatable :: active(:,:), accept(:,:)
+   contains
+     procedure :: alloc => slice_alloc
+  End Type slice_proposal_t
+
   Type, public :: update_plan_t
      Integer :: batch = 1             !< walkers that one slot call serves: the group, or 1 for a variant without groups
      Integer :: lo = 1, hi = 0        !< sequential range of vertices, empty for hi < lo
@@ -82,10 +92,12 @@ Module visit_mod
      Real (Kind=Kind(0.d0)) :: dt_mala_tau = 0.d0, force_mala_tau = 0.d0      !< the same for global-tau MALA
      Type (visit_list_t) :: up, down
      Type (proposal_t) :: prop
+     Logical :: block = .false.       !< the variant takes the visits of a slice in blocks (Local_block)
+     Type (slice_proposal_t) :: slice
      Integer, allocatable :: place(:)      !< G of walker w stands behind vertex place(w)
   End Type update_plan_t
 
-  public :: Plan_make, Propose_visit
+  public :: Plan_make, Propose_visit, Propose_slice
 
   contains
 
@@ -159,5 +171,45 @@ Module visit_mod
          prop%prev(w) = cmplx(1.d0, 0.d0, kind(0.d0))
       Enddo
     End Subroutine Propose_visit
+
+    Subroutine slice_alloc(this, nw, nv)
+      Class (slice_proposal_t), intent(inout) :: this
+      Integer, intent(in) :: nw, nv
+
+      Allocate (this%hs_new(nw,nv), this%ratio(nw,nv), this%phase(nw,nv), this%s0(nw,nv), this%t0(nw,nv), &
+           &    this%weight(nw,nv), this%draw(nw,nv), this%compare(nw,nv), this%active(nw,nv), this%accept(nw,nv))
+      this%draw = 0.d0
+      this%compare = 0.d0
+    End Subroutine slice_alloc
+
+    !> @brief The proposals of all visits of a slice before the first decision.
+    !> @details Each walker draws in the order of the single visits: proposal of visit v, its decision, proposal of v+1.
+    !> The proposals are those of the single visits only if the bare action of a vertex does not see the other fields of
+    !> the slice (S0_slice_local); the variant checks this before it asks for blocks.
+    Subroutine Propose_slice(lanes, list, nt, propose_s0, prop, slice)
+      Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
+      Type (field_view_t), intent(in) :: lanes(:)
+      Type (visit_list_t), intent(in) :: list
+      Integer, intent(in) :: nt
+      Logical, intent(in) :: propose_s0
+      Type (proposal_t), intent(inout) :: prop
+      Type (slice_proposal_t), intent(inout) :: slice
+      Integer :: v, w
+
+      Do v = 1, size(list%vert)
+         Call Propose_visit(lanes, list%vert(v), nt, propose_s0, prop)
+         Do w = 1, size(lanes)
+            slice%hs_new(w,v) = prop%hs_new(w)
+            slice%s0(w,v) = prop%s0(w)
+            slice%t0(w,v) = prop%t0(w)
+            slice%active(w,v) = prop%active(w)
+            If (.not. prop%active(w)) cycle
+            slice%draw(w,v) = lanes(w)%rng%uniform()
+            slice%compare(w,v) = slice%draw(w,v)
+            If (replay_mode /= 0) &
+                 & Call Replay_force(lanes(w)%report, REPLAY_LOCAL, slice%compare(w,v), lanes(w)%rng%position())
+         Enddo
+      Enddo
+    End Subroutine Propose_slice
 
 End Module visit_mod

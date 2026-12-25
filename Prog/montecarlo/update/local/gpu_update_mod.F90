@@ -92,6 +92,7 @@ Module gpu_update_mod
        & gpu_lr_defer, gpu_lr_fast, gpu_lr_flush, gpu_lr_flush_all, gpu_lr_gpp, gpu_lr_mode, gpu_lr_site_ok, &
        & gpu_lr_step_down, gpu_lr_step_up, gpu_lr_wrap, gpu_lr_gen_ok, gpu_lr_gen_wrap, gpu_lr_gen_block, gpu_lr_gen_accept
   Use gpu_uprof_mod, only: up_on, up_tic, up_toc, up_sync_toc, up_report, UP_HOP, UP_SEQ
+  Use gpu_update_block_mod, only: block_on, Block_slice
   Use gpu_vxb_mod, only: gpu_vxb_on, gpu_vxb_pass, gpu_vxb_finalize, gpu_vxb_coverage
 
   Implicit none
@@ -484,7 +485,7 @@ Contains
   Subroutine Gpu_local_declare_settings()
     Implicit none
     call Local_update_add('standard', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
-         & .true., Gpu_local_pass, takes_group=.true.)
+         & .true., Gpu_local_pass, takes_group=.true., block=Gpu_local_block, ready=gpu_blocks_ready)
     call Local_update_add('delayed', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
          & .true., Gpu_local_pass)
     call Local_update_add('submatrix', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
@@ -1240,6 +1241,37 @@ Contains
          & n1, n2, nt, dir, phase(1), propose_s0)
     done = .true.
   end Subroutine Gpu_local_pass
+
+  !> Whether the resident groups of this run are updated in blocks (Block_plan, at set-up).
+  Logical Function gpu_blocks_ready()
+    gpu_blocks_ready = block_on .and. residence%shape%with_local
+  End Function gpu_blocks_ready
+
+!> Optional operation block: the visits of a slice of a resident group (gpu_update_block_mod).
+  Subroutine Gpu_local_block(lanes, G, n, nfl, nw, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
+       & ratio, weight, phase_after, accept)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, nt, dir, nv, vert(nv)
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    Complex (Kind=Kind(0.d0)), intent(in) :: hs_new(nw,nv), phase(nw)
+    Real (Kind=Kind(0.d0)), intent(in) :: s0(nw,nv), t0(nw,nv), draw(nw,nv)
+    Logical, intent(in) :: active(nw,nv)
+    Complex (Kind=Kind(0.d0)), intent(out) :: ratio(nw,nv), phase_after(nw,nv)
+    Real (Kind=Kind(0.d0)), intent(out) :: weight(nw,nv)
+    Logical, intent(out) :: accept(nw,nv)
+    Integer :: first, w
+    first = local_origin(lanes, G, n, nfl, nw, nt=nt, explicit_g=.false.)
+    If (abs(dir) /= 1) Call Resident_error('local operator direction')
+    Call Block_slice(lanes, G, n, nfl, nw, first, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
+         & ratio, weight, phase_after, accept)
+    Do w = 1, nw
+       Associate (counts => lanes(w)%updates%gpu_counts)
+          counts%site_proposals = counts%site_proposals + count(active(w,:))
+          counts%site_accepted = counts%site_accepted + count(accept(w,:))
+       End Associate
+    Enddo
+  End Subroutine Gpu_local_block
 
 !> save = .true.: G_st_d = G_d; else G_d = G_st_d (flavours of Calc_Fl_map, device to device)
   Subroutine g_backup(save)
