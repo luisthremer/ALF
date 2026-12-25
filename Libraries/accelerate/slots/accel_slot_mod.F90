@@ -53,16 +53,18 @@ module accel_slot_mod
   implicit none
   private
 
+  !> First size of a slot's tables. A slot that does not pass grows to add has a fixed procedure table of this size.
   integer, parameter, public :: ACCEL_MAX_VARIANTS = 8
   integer, parameter :: VNAME = 32
 
   !> The variants offered to one slot and the chosen one.
   type, public :: accel_variants_t
      integer :: n = 0, chosen = 0
-     character(len=VNAME) :: name(ACCEL_MAX_VARIANTS) = ''
-     integer :: status(ACCEL_MAX_VARIANTS) = 0
-     logical :: on_device(ACCEL_MAX_VARIANTS) = .false.
-     logical :: takes_group(ACCEL_MAX_VARIANTS) = .false.
+     character(len=VNAME), allocatable :: name(:)
+     integer, allocatable :: status(:)
+     logical, allocatable :: on_device(:)
+     logical, allocatable :: takes_group(:)
+     integer, allocatable :: kind(:)        ! VK_* of accel_config_mod as offered, 0: derived from on_device
    contains
      procedure :: takes_group_chosen => variants_takes_group
      procedure :: add => variants_add
@@ -73,29 +75,69 @@ module accel_slot_mod
 
 contains
 
-  !> @brief Offers variant \p name of \p slot (status, works on the device or not) and returns its index; a name offered
-  !> twice keeps its first index. \p takes_group = .true.: the variant serves a walker group (nw > 1) in one call
-  !> (default .false.: one walker per call).
-  integer function variants_add(this, slot, name, status, on_device, takes_group) result(i)
+  !> @brief Offers variant \p name of \p slot (status, works on the device or not) and returns its index. A name offered
+  !> twice stops the run. \p takes_group = .true.: the variant serves a walker group (nw > 1) in one call (default
+  !> .false.: one walker per call). \p grows = .true.: the caller's procedure table grows with the returned index; else it
+  !> holds ACCEL_MAX_VARIANTS and one more stops the run. \p kind: VK_VENDOR for a variant that needs a vendor library;
+  !> absent: derived from on_device (accel_config_mod).
+  integer function variants_add(this, slot, name, status, on_device, takes_group, grows, kind) result(i)
     class(accel_variants_t), intent(inout) :: this
     character(len=*), intent(in) :: slot, name
     integer, intent(in) :: status
     logical, intent(in) :: on_device
-    logical, intent(in), optional :: takes_group
+    logical, intent(in), optional :: takes_group, grows
+    integer, intent(in), optional :: kind
+    logical :: may_grow
     do i = 1, this%n
-       if (this%name(i) == name) return
+       if (this%name(i) == name) then
+          write(error_unit,'(A)') ' Error: variant '//trim(name)//' of slot '//slot//' is registered twice'
+          call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+       endif
     enddo
-    if (this%n == ACCEL_MAX_VARIANTS) then
-       write(error_unit,'(A)') ' Error: too many variants of slot '//slot
+    may_grow = .false.
+    if (present(grows)) may_grow = grows
+    if (this%n == ACCEL_MAX_VARIANTS .and. .not. may_grow) then
+       write(error_unit,'(A,I0,A)') ' Error: too many variants of slot '//slot//': its procedure table holds ', &
+            & ACCEL_MAX_VARIANTS, ' (issue #507)'
        call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    endif
+    if (.not. allocated(this%name)) then
+       call variants_resize(this, ACCEL_MAX_VARIANTS)
+    else if (this%n == size(this%name)) then
+       call variants_resize(this, 2*this%n)
     endif
     this%n = this%n + 1
     i = this%n
     this%name(i) = name
     this%status(i) = status
     this%on_device(i) = on_device
+    this%takes_group(i) = .false.
     if (present(takes_group)) this%takes_group(i) = takes_group
+    this%kind(i) = 0
+    if (present(kind)) this%kind(i) = kind
   end function variants_add
+
+  !> @brief Gives the tables of \p this room for \p m variants, keeping the offered ones.
+  subroutine variants_resize(this, m)
+    class(accel_variants_t), intent(inout) :: this
+    integer, intent(in) :: m
+    character(len=VNAME), allocatable :: name(:)
+    integer, allocatable :: status(:), kind(:)
+    logical, allocatable :: on_device(:), takes_group(:)
+    allocate(name(m), status(m), on_device(m), takes_group(m), kind(m))
+    if (this%n > 0) then
+       name(1:this%n) = this%name(1:this%n)
+       status(1:this%n) = this%status(1:this%n)
+       on_device(1:this%n) = this%on_device(1:this%n)
+       takes_group(1:this%n) = this%takes_group(1:this%n)
+       kind(1:this%n) = this%kind(1:this%n)
+    endif
+    call move_alloc(name, this%name)
+    call move_alloc(status, this%status)
+    call move_alloc(on_device, this%on_device)
+    call move_alloc(takes_group, this%takes_group)
+    call move_alloc(kind, this%kind)
+  end subroutine variants_resize
 
   !> @brief .true. if the chosen variant serves a walker group in one call (.false. before a variant is chosen).
   logical function variants_takes_group(this)
@@ -110,7 +152,7 @@ contains
     character(len=*), intent(in) :: slot
     integer :: i
     do i = 1, this%n
-       call Accel_declare_variant(slot, trim(this%name(i)), this%status(i), this%on_device(i))
+       call Accel_declare_variant(slot, trim(this%name(i)), this%status(i), this%on_device(i), this%kind(i))
     enddo
   end subroutine variants_declare
 

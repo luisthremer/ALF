@@ -34,7 +34,8 @@
 !--------------------------------------------------------------------
 module accel_coverage_mod
 
-  Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag, NLEN, VLEN, MAXS
+  Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag, NLEN, VLEN, MAXS, Accel_slot_kinds, VK_CPU, VK_OFFLOAD, &
+       &                      VK_VENDOR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 
@@ -197,6 +198,7 @@ contains
        Write(unit,'(A,I0)') ' Host variants: ', Coverage_n_host()
     Endif
     Write(unit,'(A)') ' ----------------------------------------------------------------------'
+    Call write_kinds(unit, device_build)
   contains
     Logical Function announced(k)
       Integer, intent(in) :: k
@@ -252,6 +254,41 @@ contains
   end Subroutine Coverage_report
 
   ! ---------------------------------------------------------------- helpers
+
+  !> @brief The second box: per slot the kinds it has variants of and the default it misses (ADR 0018): a CPU default in
+  !> every build, a generic offload default in a GPU build. It reports only; the slot-gaps test judges the gaps.
+  Subroutine write_kinds(unit, device_build)
+    Integer, intent(in) :: unit
+    Logical, intent(in) :: device_build
+    Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
+    Integer :: n, i, k
+    Character (len=NLEN) :: s(MAXS)
+    Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
+    Character (len=64) :: kinds, missing
+    Call Accel_slot_kinds(n, s, has, placed)
+    Write(unit,'(A)') ' ----------------------------- SLOT KINDS -----------------------------'
+    If (device_build) then
+       Write(unit,'(A)') ' GPU build, backend '//trim(Accel_backend_tag())
+    Else
+       Write(unit,'(A)') ' Host build'
+    Endif
+    Do i = 1, n
+       If (.not. placed(i)) then                        ! its variants are methods, not places: nothing can be missing
+          Write(unit,'(A)') ' '//pad(s(i), 18)//' selects a method'
+          Cycle
+       Endif
+       kinds = ''
+       Do k = VK_CPU, VK_VENDOR
+          If (has(k, i)) kinds = trim(kinds)//' '//KNAME(k)
+       Enddo
+       missing = ''
+       If (.not. has(VK_CPU, i)) missing = ' cpu'
+       If (device_build .and. .not. has(VK_OFFLOAD, i)) missing = trim(missing)//' offload'
+       If (len_trim(missing) > 0) missing = 'missing default:'//missing
+       Write(unit,'(A)') ' '//pad(s(i), 18)//' kinds: '//pad(adjustl(kinds), 22)//' '//trim(missing)
+    Enddo
+    Write(unit,'(A)') ' ----------------------------------------------------------------------'
+  end Subroutine write_kinds
 
   Subroutine write_entry(unit, j)
     Integer, intent(in) :: unit, j
