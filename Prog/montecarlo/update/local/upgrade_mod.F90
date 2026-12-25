@@ -48,6 +48,8 @@
 !> Local_ratio and one Local_accept call with nw = size of the group); a group of one goes through Upgrade2. The host
 !> variant standard takes a group: per walker it runs the routines of the single walker (Op_Wrapup / Op_Wrapdo, Std_ratio,
 !> Std_accept) with that walker's fields and its own Delta.
+!> The rules themselves (total ratio, weight, decision, new phase) are not written here: they are the procedures of
+!> vertex_rules_mod, from the one rule file Libraries/common/vertex_rules.inc (ADR 0018, luisthremer/ALF#498).
 !--------------------------------------------------------------------
 module upgrade_mod
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
@@ -145,6 +147,7 @@ module upgrade_mod
         Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL, MOVE_GLOBAL_TAU
 #endif
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
+        Use vertex_rules_mod, only: Rule_decide
         Implicit none
 
         Type(field_view_t), intent(in) :: lanes(:)
@@ -183,7 +186,7 @@ module upgrade_mod
            Prev_Ratiotot = Ratiotot
            ranf_val = lanes(1)%rng%uniform()
            if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_LOCAL,Weight,ranf_val,lanes(1)%rng%position())
-           toggle = Weight > ranf_val
+           call Rule_decide(Weight, ranf_val, toggle)
         else
            Write(error_unit,*) 'Error in upgrade2'
            CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -264,12 +267,16 @@ module upgrade_mod
         Enddo
       End Subroutine Upgrade_group
 
-!> The decision of Upgrade2 (mode Final) for one walker, the same statements: the weight, the comparison with the
+!> The decision of Upgrade2 (mode Final) for one walker, by the shared rules: the weight, the comparison with the
 !> random number, the phase of an accepted move.
+!> Guard: |R|**2 of an accepted ratio R overflows for |R| above about 1e154, and the new phase is (0,0), NaN or Inf, depending
+!> on compiler and flags (luisthremer/ALF#526). Every valid phase has modulus 1, so the run stops if the modulus is lost.
       Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         Use iso_fortran_env, only: int64
         Use walker_report_mod, only: walker_report_t
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
+        Use vertex_rules_mod, only: Rule_weight, Rule_decide, Rule_phase
+        Use Control, only: Control_Is_Finite, Control_Fail_Phase
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -277,17 +284,32 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
-        Real    (Kind=Kind(0.d0)) :: comparison
+        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im, ph_mod2
+        Logical :: no_phase
+        Character (Len=140) :: cause
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
-        Weight = S0_ratio * T0_proposal_ratio * abs(  real(Phase * Ratiotot, kind=Kind(0.d0))/real(Phase,kind=Kind(0.d0)) )
+        ph_re = real(Phase, kind=Kind(0.d0))
+        ph_im = aimag(Phase)
+        rt_re = real(Ratiotot, kind=Kind(0.d0))
+        rt_im = aimag(Ratiotot)
+        call Rule_weight(S0_ratio, T0_proposal_ratio, ph_re, ph_im, rt_re, rt_im, Weight)
         ! Force only the comparison. The trace retains the actual uniform.
         comparison = ranf_val
         if (replay_mode /= 0) call Replay_decision(report, REPLAY_LOCAL, Weight, comparison, position)
-        toggle = .false.
-        if ( Weight > comparison )  Then
-           toggle = .true.
-           Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))
+        call Rule_decide(Weight, comparison, toggle)
+        if (toggle) then
+           call Rule_phase(rt_re, rt_im, ph_re, ph_im)
+           Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
+           ph_mod2 = ph_re*ph_re + ph_im*ph_im
+           ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
+           no_phase = .not. Control_Is_Finite(ph_mod2)
+           if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
+           if (no_phase) then
+              write(cause,'(A,2ES12.3E3)') &
+                   & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
+              call Control_Fail_Phase(Phase, trim(cause))
+           endif
         endif
       End Subroutine Final_decide
 
@@ -358,6 +380,7 @@ module upgrade_mod
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, Calc_Fl_map, reconstruction_needed
         Use Fields_mod, only: Field_Phi, Field_Gama
         Use MyMats, only: Det
+        Use vertex_rules_mod, only: Rule_flavour_factor, Rule_ratio_product, Rule_ratio_power_host, Rule_ratio_field
         Implicit none
         Type(local_update_t), intent(inout) :: work
         Type(Fields), intent(in) :: nsigma
@@ -369,6 +392,7 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Z1
         Integer ::  i, m, nf, nf_eff, Op_dim, op_dim_nf, t_new
         Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2, g_loc
+        Real    (Kind=Kind(0.d0)) :: fl_re, fl_im, rt_re, rt_im
 
 
         op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
@@ -421,16 +445,23 @@ module upgrade_mod
            else
               D_mat = Det(work%std_Mat,op_dim_nf)
            endif
-           Ratio_fl(nf) =  D_Mat * exp( Z1*Op_V(n_op,nf)%alpha )
+           Z = exp( Z1*Op_V(n_op,nf)%alpha )
+           call Rule_flavour_factor(real(D_Mat,kind(0.d0)), aimag(D_Mat), real(Z,kind(0.d0)), aimag(Z), fl_re, fl_im)
+           Ratio_fl(nf) = cmplx(fl_re, fl_im, kind(0.d0))
         Enddo
 
         !call reconstruct weight subroutine to fill the non-calculated blocks
         if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Ratio_fl)
 
-        Ratiotot = Product(Ratio_fl)
-        nf = 1
-        Ratiotot = (Ratiotot**dble(N_SUN)) * Field_Gama(t_new,Hs_new)/nsigma%Gama(n_op,nt)
-        Ratiotot = Ratiotot * Prev_Ratiotot
+        rt_re = 1.d0
+        rt_im = 0.d0
+        Do nf = 1,N_FL
+           call Rule_ratio_product(real(Ratio_fl(nf),kind(0.d0)), aimag(Ratio_fl(nf)), rt_re, rt_im)
+        Enddo
+        call Rule_ratio_power_host(N_SUN, rt_re, rt_im)
+        call Rule_ratio_field(Field_Gama(t_new,Hs_new), nsigma%Gama(n_op,nt), &
+             & real(Prev_Ratiotot,kind(0.d0)), aimag(Prev_Ratiotot), rt_re, rt_im)
+        Ratiotot = cmplx(rt_re, rt_im, kind(0.d0))
 
       end Subroutine Std_ratio
 

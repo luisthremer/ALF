@@ -538,22 +538,25 @@ module Control
 !> proposal is rejected, the Green function stays finite and the run ends with return code 0
 !> (KNOWN_ISSUES.md, "Determinant phase underflow").
 !--------------------------------------------------------------------
-      Subroutine Control_Fail_Phase(Z)
+      Subroutine Control_Fail_Phase(Z, cause)
         use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
         Implicit none
         Complex (Kind=Kind(0.D0)), INTENT(IN) :: Z
+        Character (len=*), INTENT(IN), optional :: cause   ! one more line, if the caller knows the reason
         Character (len=64) :: File1
         File1 = Tempering_folder(igroup)//"info"
         Open (Unit=50,file=file1, status="unknown", position="append")
         write(50,*)
         if (mpi_enabled) write(50,*) "Task", Irank_g, "of group", igroup, "reports:"
         write(50,*) "Determinant phase is NaN or has |phase| /= 1: ", Z
+        if (present(cause)) write(50,'(1X,A)') cause
         write(50,*) "Every Metropolis proposal would be rejected; calculation is being aborted!"
         write(50,*)
         close(50)
         write(error_unit,*)
         if (mpi_enabled) write(error_unit,*) "Task", Irank_g, "of group", igroup, "reports:"
         write(error_unit,*) "Determinant phase is NaN or has |phase| /= 1: ", Z
+        if (present(cause)) write(error_unit,'(1X,A)') cause
         write(error_unit,*) "Every Metropolis proposal would be rejected; calculation is being aborted!"
         write(error_unit,*)
         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
