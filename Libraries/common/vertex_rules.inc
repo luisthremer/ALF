@@ -52,8 +52,11 @@
    has always given (ADR 0009). The two agree to 1e-14 relative (test vertex-rules).
 
    The modulus in RULE_PHASE is sqrt(R conj(R)), not abs(R): the bits of every run depend on it. R conj(R) alone overflows for
-   abs(R) above about 1e154, and below about 1e-154 it underflows and loses digits. So a ratio outside 3e-151 ... 1.2e154
-   (2**-500 and 0.9375 * 2**512, for the sum of the absolute parts) is first multiplied by 2**576 or 2**-516. A power of two
+   abs(R) above about 1e154, and below about 1e-146 it underflows and loses digits: at 1e-154 the square of the larger part, up
+   to 1e-146 that of a much smaller part, which a build without subnormal numbers takes as zero. So a ratio outside
+   2e-146 ... 1.2e154 (2**-484 and 0.9375 * 2**512, for the sum of the absolute parts) is first multiplied by 2**576 or 2**-516.
+   At 2**-484 a part whose square is below the smallest normal number, 2**-1022, is 2**-27 of the other or less, and its square
+   is below half a unit in the last place of the sum: nothing is lost any more. A power of two
    changes no digit, and the phase does not depend on abs(R): the new phase is right for every finite ratio but zero (issues 526
    and 550). Inside the range nothing is multiplied and every bit is that of the plain formula. The scaled ratio is chosen in a
    branch, not by a factor 1: -ffast-math may move a factor out of the square and bring the overflow back. A compiler that
@@ -182,7 +185,7 @@
   RULE_LET(r_re, (rt_re/q)/16.0)
   RULE_LET(r_im, (rt_im/q)/16.0)
   RULE_END_IF
-  RULE_IF(modulus < 4096.0/q)
+  RULE_IF(modulus < 268435456.0/q)
   RULE_LET(r_re, (rt_re*q)*18446744073709551616.0)
   RULE_LET(r_im, (rt_im*q)*18446744073709551616.0)
   RULE_END_IF

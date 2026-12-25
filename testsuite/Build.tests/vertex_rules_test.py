@@ -21,7 +21,8 @@ DecisionCode   Final_decide and Std_ratio, compiled three ways and compared on o
                  new phase: see check_phase in the driver. Every accepted phase is compared with the given phase times R/|R|, with R
                                 scaled first, to 1e-14: for every finite R but zero, from the smallest to the largest number (issue
                                 #550). A stop by the guard (issue #526) is right only for R zero or not finite and for a given
-                                phase that is no unit phase. The bits of the old code are demanded for 1e-145 < |R| < 0.9e154;
+                                phase that is no unit phase. The bits of the old code are demanded for
+                                3.1e-151 < |R| < 1.2e154 (see check_phase);
                                 outside it lost the phase or digits. Planted faults show that this can fail.
 The compiler is $ALF_FC, else gfortran; without one the second class is skipped.
 """
@@ -382,7 +383,7 @@ program driver
   use Control, only: stops
   use vertex_rules_mod
   implicit none
-  integer, parameter :: dp = kind(0.d0), N_ROWS = 40000, NV = 27, NP = 15, ND = 7
+  integer, parameter :: dp = kind(0.d0), N_ROWS = 40000, NV = 30, NP = 15, ND = 7
   type(local_update_t) :: work
   type(Fields) :: nsigma
   type(walker_report_t) :: report
@@ -392,7 +393,7 @@ program driver
   integer :: i, j, k, l, m, nf
   integer :: n_acc = 0, rows = 0, bad_ratio(3) = 0, bad_weight(3) = 0, bad_decide(3) = 0, bad_phase(3) = 0
   integer :: class(0:3,2,3) = 0, bad_class(3) = 0, apart(5) = 0, n_right(4) = 0, fault = 0
-  integer :: no_old = 0, old_kept(3) = 0, digits_lost(3) = 0
+  integer :: no_old = 0, n_edge = 0, old_kept(3) = 0, digits_lost(3) = 0
   real(dp) :: smallest_step
   real(dp), volatile :: below_normal
   real(dp) :: largest(3) = 0.d0, v(NV), p(NP), d(ND), nan, inf
@@ -463,7 +464,8 @@ program driver
   ! special values: decisions, then ratios
   v = [0.d0, -0.d0, 1.d0, -1.d0, 0.7d0, 1.d-170, -1.d-170, 1.d-200, 1.d-300, tiny(1.d0)/8, 1.d150, 1.d160, -1.d160, 1.d300, &
        & huge(1.d0), inf, -inf, nan, 1.d-155, &
-       & 1.2d154, 1.4d154, -9.d153, 1.6d154, 1.6d-154, 1.4d-154, 2.5d-162, 1.5d-162]
+       & 1.2d154, 1.4d154, -9.d153, 1.6d154, 1.6d-154, 1.4d-154, 2.5d-162, 1.5d-162, &
+       & 1.d-147, 3.d-149, 4.d-151]
   p = [0.d0, -0.d0, 1.d0, -1.d0, 0.6d0, -0.8d0, 1.d-17, -1.d-17, 1.d-160, inf, nan, 1.d-320, 1.d-300, 0.28d0, 0.96d0]
   d = [0.d0, 0.3d0, nearest(1.d0, -1.d0), -huge(1.d0), huge(1.d0), 1.d-200, tiny(1.d0)]
   do i = 1, NV
@@ -522,8 +524,9 @@ program driver
   write(*,'(6(A,I0))') 'tiny |R|, old phase right: rows head ', old_kept(2), ', rule ', old_kept(1), ', visit ', old_kept(3), &
        & '; digits lost by the new code in these: head ', digits_lost(2), ', rule ', digits_lost(1), ', visit ', digits_lost(3)
   write(*,'(A,I0)') 'ratio rows beyond 1e-10 ... 1e10 ', power_rows
-  if (strict) write(*,'(A)') 'limits: none, every row bit for bit; accepted phases for 1e-145 < |R| < 0.9e154'
-  write(*,'(A,I0)') 'accepted rows whose new phase is compared with the reference only, |R| outside 1e-145 ... 0.9e154: ', no_old
+  if (strict) write(*,'(A)') 'limits: none, every row bit for bit; accepted phases for 3.1e-151 < |R| < 1.2e154'
+  write(*,'(A,I0)') 'accepted rows with |R| outside 1e-145 ... 0.9e154: ', no_old
+  if (strict) write(*,'(A,I0)') 'of these compared with every bit of the old code: ', n_edge
   if (.not. strict) write(*,'(A)') 'limits: 1e-14; ratio only for 1e-10 < |R| < 1e10; huge means |R| > 0.9e154, tiny |R| < 1e-145'
   if (sum(bad_ratio) + sum(bad_weight) + sum(bad_decide) + sum(bad_phase) + sum(bad_class) + sum(apart) > 0) stop 1
 
@@ -582,7 +585,10 @@ contains
   ! Every other accepted row (R zero, Inf or NaN; a given phase that is not finite or vanishes): the guard stops.
   ! The guard stops exactly if the modulus of the new phase is outside its limits. With a given phase of modulus 1 that leaves
   ! three reasons for a stop: R zero, R not finite, given phase no unit phase.
-  ! In addition, for 1e-145 < |R| < 0.9e154: strict GNU flags every bit of the old code, otherwise 1e-14 where it kept the phase.
+  ! In addition strict GNU flags demand every bit of the old code for 3.1e-151 < |R| < 1.2e154, where it kept phase and digits. Below
+  ! 1e-145 this leaves out rows in which a product of the given phase and R is subnormal or underflows: there the old code lost
+  ! digits of a part of the phase below about 1e-157, and the rule file, which scales R first, does not.
+  ! The other modes demand 1e-14 of the old value for 1e-145 < |R| < 0.9e154 where it kept the phase.
   ! Classes, for the count: 0 rejected, 1 right, as the old one, 2 stopped, 3 right, the old one had lost the phase or digits.
   subroutine check_phase(which, phase_new, stopped)
     integer, intent(in) :: which
@@ -590,7 +596,7 @@ contains
     logical, intent(in) :: stopped
     real(dp) :: m0, r, off
     complex(dp) :: ref
-    logical :: normal, old_is_phase, wrong, gone
+    logical :: normal, old_is_phase, wrong, gone, old_bits
     integer :: size_of_r, k, unit_given
     m0 = 0.d0
     if (finite(ph_row)) m0 = abs(ph_row)
@@ -602,7 +608,10 @@ contains
     size_of_r = 3                                      ! ordinary
     if (r > 0.9d154) size_of_r = 1
     if (r < 1.d-145) size_of_r = 2
-    if (strict .and. (.not. a_old .or. r <= 0.d0 .or. size_of_r == 3)) &
+    old_bits = r > 3.1d-151 .and. r < 1.2d154
+    if (size_of_r == 2) old_bits = old_bits .and. products_normal(ph_row, rt_row)
+    if (strict .and. a_old .and. which == 3 .and. old_bits .and. size_of_r /= 3) n_edge = n_edge + 1
+    if (strict .and. (.not. a_old .or. r <= 0.d0 .or. old_bits)) &
          & call check(ph_old, phase_new, reg, bad_phase(which), largest(3))
     if (.not. normal) size_of_r = 4                    ! zero, Inf, NaN, or no usable given phase
     unit_given = 2
@@ -674,6 +683,21 @@ contains
     at_the_limit = .false.
     if (finite(z)) at_the_limit = min(abs(abs(z)**2 - 0.5d0), abs(abs(z)**2 - 2.d0)) < 1.d-12
   end function at_the_limit
+
+  ! the four products of ph*r are zero because a factor is, or normal numbers
+  logical function products_normal(ph, r)
+    complex(dp), intent(in) :: ph, r
+    real(dp) :: a(2), b(2)
+    integer :: ia, ib
+    a = [abs(real(ph)), abs(aimag(ph))]
+    b = [abs(real(r)), abs(aimag(r))]
+    products_normal = .true.
+    do ia = 1, 2
+       do ib = 1, 2
+          if (min(a(ia), b(ib)) > 0.d0 .and. a(ia)*b(ib) < tiny(1.d0)) products_normal = .false.
+       enddo
+    enddo
+  end function products_normal
 
   ! phase * R/|R| without |R|**2 leaving the range
   complex(dp) function scaled_phase(ph, r)
@@ -759,6 +783,7 @@ contains
        ph_new = cmplx(nan, nan, dp)
        stopped = .true.
     endif
+    if (fault == 6 .and. a_new .and. size2 > 1.d-150 .and. size2 < 1.d-146) ph_new = ph_new*(1.d0 + 4.d-16)    ! the last digit
     call verdict(2, ph_new, stopped)
 
     ! the shared sequence: against the old code, and directly against Final_decide of this tree
@@ -1029,6 +1054,17 @@ class DecisionCode(unittest.TestCase):
                 self.assertIn("phase of rule: WRONG 0\n", text)
                 self.assertIn("phase of visit: WRONG 0\n", text)
                 print("planted fault %d: %s rows wrong" % (n, found.group(1)))
+
+    def test_a_wrong_last_digit_is_seen_near_the_ends_of_the_range(self):
+        """where the old code kept every digit its bits are demanded, also outside 1e-145 ... 0.9e154: a factor 1 + 4e-16 on the
+        phase of Final_decide for 1e-150 < |R| < 1e-146 (fault 6)"""
+        if not self.bitwise:
+            self.skipTest("GNU only")
+        result = self.build_and_run(self.strict, "all", faults=(6,))
+        self.assertEqual(result[0], 0, result[1])
+        self.assertRegex(result[1], r"of these compared with every bit of the old code: [1-9]")
+        self.assertEqual(result[2], 1, result[3])
+        self.assertRegex(result[3], r"old against head: ratio 0 weight 0 decision 0 phase [1-9]")
 
     def test_old_code_of_classic_intel(self):
         """ifort with -fp-model=fast=2 keeps the old phase right for many tiny ratios, where the rule file lost digits before #550
