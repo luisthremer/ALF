@@ -433,9 +433,9 @@ Program MaxEnt_Wrapper
                Z = Z + A(nwp)/cmplx(  om -  omp, delta, kind(0.d0)) &
                    & + A(nwp)/cmplx(  om +  omp, delta, kind(0.d0)) 
             elseif ( str_to_upper(Channel) == "PH" .and.  omp > 0.00001d0  ) then 
-               ! In this case S(q,-om)=  exp(-beta*om) S(q,om)   and om > 0 
+               ! In this case S(q,-omp)=  exp(-beta*omp) S(q,omp)   and omp > 0: the pole at -omp has this weight
                Z = Z + A(nwp)/cmplx(  om -  omp, delta, kind(0.d0)) &
-                   & + A(nwp)*exp(-beta*om)/cmplx(  om +  omp, delta, kind(0.d0)) 
+                   & + A(nwp)*exp(-beta*omp)/cmplx(  om +  omp, delta, kind(0.d0)) 
             else
                ! No symmetry is used
                Z = Z + A(nwp)/cmplx( om -  omp, delta, kind(0.d0))

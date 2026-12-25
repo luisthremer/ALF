@@ -10,6 +10,12 @@ Mean values are unchanged. To compare with old files multiply their errors by $\
 
 The analysis now also stops with a message if fewer than two bins are left, or if the average sign is zero (#275).
 
+### 2026-12-25 `Max_SAC`: real-frequency Green function of the PH channel (#295)
+
+The file `Green` (`Green_cl`) of channel `PH` was wrong: the part from negative frequencies had the factor
+$e^{-\beta\omega}$ of the output frequency instead of $e^{-\beta\omega'}$. The spectra (`Aom*`) are correct and other
+channels are not affected. Run `Max_SAC.out` again, or recompute the function from the spectrum.
+
 ### 2026-12-22 Changing `Nwrap` on continuation (#340)
 
 When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the

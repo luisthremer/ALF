@@ -53,3 +53,10 @@ foreach(case one-bin no-bin)
   add_test(NAME 6-jackknife-${case} COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:6-jackknife>;${case}" -DEXPECTED=nonzero
     "-DTEXT=The jackknife needs at least two" -P ${EXPECT_EXIT})
 endforeach()
+# Max_SAC.out on synthetic data, each case in its own folder
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+foreach(case green)
+  add_test(NAME 7-maxent-${case} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/maxent_checks.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../Analysis/Max_SAC.out ${case} ${CMAKE_CURRENT_BINARY_DIR}/7-maxent-${case}.run)
+  set_tests_properties(7-maxent-${case} PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+endforeach()
