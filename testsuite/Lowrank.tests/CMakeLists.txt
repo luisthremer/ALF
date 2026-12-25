@@ -496,7 +496,7 @@ if(Python3_FOUND)
       endif()
       if("enabled" IN_LIST replay_args)
         add_test(NAME walker-replay-trace COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/replay_contract.py
-                 $<TARGET_FILE:walker-probe> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
+                 $<TARGET_FILE:decision-trace> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
                  ${replay_args} --trace)
         set_tests_properties(walker-replay-trace PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 180)
       endif()
@@ -523,6 +523,47 @@ if(Python3_FOUND)
     add_test(NAME lowrank-compare-schemes-full
              COMMAND ${LOWRANK_COMPARE_COMMON} --max-bins 2 --work ${CMAKE_CURRENT_BINARY_DIR}/compare_schemes_runs_full)
     set_tests_properties(lowrank-compare-schemes-full PROPERTIES TIMEOUT 7200)
+  endif()
+endif()
+
+# M5.02: the decisions of the unbroken CPU code, stored, against this build. decision-trace is ALF.out with the modules that
+# decide compiled with ALF_TRACE_UPDATES; the comparison with ALF.out itself shows that tracing changes no field and no draw.
+if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)" AND NOT LOWRANK_BUILD STREQUAL "parallel_params")
+  set(trace_prog ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
+  set(trace_objects ${LOWRANK_UNIT_PROG_OBJS})
+  list(FILTER trace_objects EXCLUDE REGEX
+       ".*/(upgrade_mod|gpu_vxblock_mod|Wrapgr_mod|Langevin_HMC_mod|Global_mod|tempering_mod)\\.o$")
+  set(trace_sources ${trace_prog}/main.F90 ${trace_prog}/montecarlo/update/local/upgrade_mod.F90
+      ${trace_prog}/montecarlo/propagation/Wrapgr_mod.F90 ${trace_prog}/montecarlo/update/global/Global_mod.F90
+      ${trace_prog}/montecarlo/update/continuous/Langevin_HMC_mod.F90 ${trace_prog}/montecarlo/tempering/tempering_mod.F90)
+  if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+    list(APPEND trace_sources ${trace_prog}/montecarlo/update/local/gpu_vxblock_mod.F90)
+  endif()
+  add_executable(decision-trace ${trace_sources})
+  # Keep the instrumented .mod files out of the other tests' search path.
+  set_target_properties(decision-trace PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/trace-mod")
+  target_compile_options(decision-trace PRIVATE ${FLAG_LIST})
+  target_compile_definitions(decision-trace PRIVATE ALF_TRACE_UPDATES)
+  target_include_directories(decision-trace PRIVATE ${trace_prog} ${trace_prog}/../Libraries/Modules)
+  target_link_libraries(decision-trace ${trace_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
+    set(records_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
+    set(record_args --build ${LOWRANK_BUILD} --production ${trace_prog}/ALF.out)
+    if(LOWRANK_MPIRUN)
+      string(REPLACE ";" " " record_launcher "${LOWRANK_MPIRUN}")
+      list(APPEND record_args --launcher "${record_launcher}")
+    endif()
+    if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+      list(APPEND record_args --gpu-build)
+    endif()
+    # The intrinsic generator is a property of the compiler: its records are those of gfortran.
+    if(NOT CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+      list(APPEND record_args --rng philox)
+    endif()
+    add_test(NAME decision-trace-selftest COMMAND ${Python3_EXECUTABLE} ${records_dir}/decision_trace.py --selftest)
+    add_test(NAME decision-records COMMAND ${Python3_EXECUTABLE} ${records_dir}/decision_records.py
+             $<TARGET_FILE:decision-trace> ${record_args})
+    set_tests_properties(decision-records PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
   endif()
 endif()
 

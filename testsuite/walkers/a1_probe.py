@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 import tempfile
 
+import decision_trace
 from walker_gate import close, make_text, prepare, with_group, with_scheme, execute
 from walker_reference import COMMON, PERTURBED, SEEDS_BY_ID, Case, check_info, read_states, require, seed_layout
 
@@ -34,14 +35,11 @@ def check_raw(expected, actual, label):
 
 
 def read_events(rows):
-    events = []
-    for line in rows:
-        nt, vertex, real, imag, weight, draw, toggle = line.split()
-        values = tuple(map(float, (real, imag, weight, draw)))
-        require(all(map(math.isfinite, values)), "nonfinite decision")
-        require(toggle in ("0", "1"), "invalid decision")
-        events.append((int(nt), int(vertex), *values, int(toggle)))
-    return events
+    """(nt, vertex, ratio, weight, draw, phase, decision) in file order. The caller checks the owner by position."""
+    trace = decision_trace.parse(rows, ("local",))
+    require(all(row.move == "local" for row in trace), "only sequential vertices here")
+    return [(row.nt, row.vertex, row.re, row.im, row.weight, row.draw, row.phase_re, row.phase_im, row.decision)
+            for row in trace]
 
 
 def check_events(expected, actual, label):

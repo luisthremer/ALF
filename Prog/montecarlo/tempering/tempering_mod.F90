@@ -68,6 +68,9 @@ module tempering_mod
   Use walker_report_mod, only: walker_report_t
   Use Random_Wrap, only: legacy_rng_t
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_TEMPER
+#ifdef ALF_TRACE_UPDATES
+  Use Trace_updates_mod, only: Trace_update_write, MOVE_TEMPERING
+#endif
   use iso_fortran_env, only: int64
 #endif
   Implicit none
@@ -508,6 +511,16 @@ contains
                  ranf_val = rng%uniform()
                  if (replay_mode /= 0) call Replay_decision(report,REPLAY_TEMPER, Weight, ranf_val,rng%position())
                  if ( Weight > ranf_val )  Toggle =.true.
+#ifdef ALF_TRACE_UPDATES
+                 ! The rank that decides writes the row. Without determinants the phase is not known here.
+                 if (Tempering_calc_det) then
+                    Call Trace_update_write(report, MOVE_TEMPERING, 0, 0, Ratio(1)*Ratio_p(1)*exp(Ratio_p(2)+Ratio(2)), &
+                         & Weight, ranf_val, Toggle, merge(Phase_new, Phase_old, Toggle))
+                 else
+                    Call Trace_update_write(report, MOVE_TEMPERING, 0, 0, Ratio(1)*Ratio_p(1)*exp(Ratio_p(2)+Ratio(2)), &
+                         & Weight, ranf_val, Toggle)
+                 endif
+#endif
                  If (L_Test) Write(6,*) 'Master : ', List_Partner(I), I, Weight, Toggle
               endif
            enddo

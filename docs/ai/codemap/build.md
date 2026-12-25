@@ -31,11 +31,12 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   via `Libraries/HDF5/install_hdf5.sh` into `Libraries/HDF5/<compiler>/` (asks unless `NO-INTERACTIVE`); override location with `ALF_HDF5_DIR`.
   Never uses a system HDF5.
 - Debug macro `ALF_TRACE_UPDATES` (not set by configure.sh): after `source configure.sh ...` run
-  `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision of
-  `Upgrade2` (mode Final, every variant of the slot local_update) appends `nt n_op Re(R) Im(R) Weight ranf toggle` to
-  `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`); diff the files of two runs that differ only in
-  `Sequential_scheme`. Multi-rank traces use `trace_updates_<rank>.txt` to avoid concurrent writers.
-  Without the macro the local updates emit no trace.
+  `export ALF_FLAGS_PROG="$ALF_FLAGS_PROG -DALF_TRACE_UPDATES"`, `make clean`, `make`. Every Metropolis decision (local, vertex block, sequential and global-tau MALA,
+  global tau, global, HMC, global MALA, tempering) appends `walker group index move nt vertex Re(R) Im(R) weight draw decision
+  Re(phase) Im(phase)` to `trace_updates.txt` (`Prog/debug/Trace_updates_mod.F90`). `testsuite/walkers/decision_trace.py A B`
+  names the first differing decision of two traces and the reason, whatever the order of the walkers in the files. Multi-rank traces use `trace_updates_<rank>.txt` to avoid concurrent writers.
+  Without the macro no update emits a trace. The test target `decision-trace` is `ALF.out` with this macro in the modules that
+  decide; `testsuite/walkers/decision_records.py` compares it with the stored decisions of the CPU code.
 - Decision files keep the columns `site toggle weight` in record mode and `site forced natural weight`
   for replay checks. A device-only comparison uses `-1 -1` for the final two fields. Filenames are
   `replay_decisions.txt` and `replay_check.txt`. Add `_<world rank>` before the extension for several
@@ -331,7 +332,7 @@ Facts to know:
 8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/linalg/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
    `d2a3bb64`, 6G.C1–C9, CI since 6G.C10 `618674ac`.
-9. main.F90 only orchestrates (no `#if` since ALF#9; set-up and clean-up in `qmc_init_mod`); steps live in `qmc_setup_mod`, `qmc_walker_mod`, `qmc_sweep_mod`,
+9. main.F90 only orchestrates (no `#if` since ALF#9; set-up and clean-up in `qmc_init_mod`); steps live in `qmc_setup_mod`, `qmc_walker_mod`, `qmc_sweep_mod` and its step modules (`slice_*_mod`, `tau_walk_mod`),
    `qmc_driver_mod`. — 6.5–6.7, documented in sampling.tex (6.9 `0d5844c9`).
 10. Every refactor step is behaviour-neutral and bitwise identical to master (Section 2); when not
     obviously so, the message argues why (e.g. "None of the moved calls draws random numbers", 6.7h `37ea48ea`).

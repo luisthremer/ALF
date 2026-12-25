@@ -8,9 +8,9 @@ the device variants sit next to the code they replace.
 Walker groups (#31, done): every algorithm step takes a walker group (`walker_group_size` in the acceleration file,
 default 1). The slot interfaces of `Libraries/accelerate/slots/` already carry a trailing walker dimension `nw`; the
 Prog-type slots for stabilisation, time-displaced measurements and walker synchronisation also offer resident operations. The walker loop of
-each step sits in one place (`qmc_sweep_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
+each step sits in one place (`slice_update_mod`, `slice_stabilise_mod`, `slice_measure_mod`, `tau_walk_mod`, `qmc_driver_mod`, `qmc_hooks_mod`) and calls the slot with one walker at a
 time (nw = 1) unless a step supports batching. One slot call per group (#327): a variant that serves a group in one call says so where it is offered
-(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add` or `Measure_add`). The wrap step of a group of several walkers (`Wrap_slice` in `qmc_sweep_mod`) then
+(`takes_group = .true.` in `Propagate_slice_add`, `Local_update_add` or `Measure_add`). The wrap step of a group of several walkers (`Wrap_slice` in `slice_update_mod`) then
 makes one call per slot and group (`Wrapgr_group`), if `Sweep_group_plan` allows it (both variants take a group, plain
 vertex loop, vertices diagonal with a discrete field). Otherwise it keeps the loop. Each owner has its own replay
 cursor, so replay can use the same host groups. The info file says which

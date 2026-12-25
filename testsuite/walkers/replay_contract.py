@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+import decision_trace
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "GPU.tests"))
 import gpu_e2e as e2e
 import gpu_replay as gate
@@ -150,9 +152,11 @@ def main():
                 require(site == "1", "last comparison must be a local update")
                 target[-1] = f"1 {1-int(take)} {weight}"
                 forced = run(f"forced-{width}", "replay", files, nw=width, grouped=width == 2)
-                before, after = [(d / "trace_updates.txt").read_text().splitlines() for d in (original, forced)]
-                require(len(before) == len(after) == width * 3200, "missing trace rows")
-                require([line.split()[:-1] for line in before] == [line.split()[:-1] for line in after],
+                before, after = [decision_trace.read(d / "trace_updates.txt", ("local", "global")) for d in (original, forced)]
+                # 2 bins of one sweep: 50 slices up and down with 16 vertices, and one global move
+                require(len(before) == len(after) == width * 2 * (2 * 50 * 16 + 1), f"missing trace rows: {len(before)}, {len(after)}")
+                natural = [[row._replace(decision=0, phase_re=0, phase_im=0) for row in rows] for rows in (before, after)]
+                require(natural[0] == natural[1],
                         f"width {width} trace changed a draw, weight or ratio after forcing")
                 require(before[:-1] == after[:-1] and before[-1] != after[-1], "wrong forced comparison")
                 print(f"PASS width {width}, {len(after)} original draws and one forced toggle")
