@@ -75,7 +75,7 @@
         if ( I == M ) ZK = cmplx(1.d0,0.d0,kind(0.d0))
         ZN = cmplx(Real(N_SUN,Kind(0.d0)),0.d0,Kind(0.d0))
         do nf =  1, N_FL
-           Z  = ZN  *   ( 2.d0*ZK - GR(I,M,nf)  -  GR(M,I,nf) )
+           Z  = Z + ZN  *   ( 2.d0*ZK - GR(I,M,nf)  -  GR(M,I,nf) )
         enddo
 
         Predefined_Obs_dimer_kin0_eq = Z
@@ -98,16 +98,19 @@
         
         Integer, Intent(IN)        ::  I,M, J, N, N_SUN, N_FL
         Complex (Kind=Kind(0.d0)), Dimension(:,:,:), INTENT(IN) :: GR,  GRC 
-        Complex (Kind=Kind(0.d0))  ::  Z, ZK, ZN
+        Complex (Kind=Kind(0.d0))  ::  Z, ZN, Z_IM, Z_JN
         Integer                    ::  nf
 
-        Z  = cmplx(0.d0,0.d0,Kind(0.d0))
-        ZK = cmplx(0.d0,0.d0,kind(0.d0))
-        if ( I == M ) ZK = cmplx(1.d0,0.d0,kind(0.d0))
         ZN = cmplx(Real(N_SUN,Kind(0.d0)),0.d0,Kind(0.d0))
+        Z_IM = cmplx(0.d0,0.d0,Kind(0.d0))
+        Z_JN = cmplx(0.d0,0.d0,Kind(0.d0))
         do nf =  1, N_FL
-           Z  =     ZN * ZN* (GRC(I,M,nf) +   GRC(M,I,nf))*  (GRC(J,N,nf) +   GRC(N,J,nf)) + &
-                &   ZN *  (   GRC(I,N,nf)* GR(M,J,nf)  + GRC(I,J,nf) *GR(M,N,nf) + &
+           Z_IM = Z_IM + ZN*(GRC(I,M,nf) + GRC(M,I,nf))
+           Z_JN = Z_JN + ZN*(GRC(J,N,nf) + GRC(N,J,nf))
+        enddo
+        Z = Z_IM*Z_JN
+        do nf =  1, N_FL
+           Z  = Z + ZN *  (   GRC(I,N,nf)* GR(M,J,nf)  + GRC(I,J,nf) *GR(M,N,nf) + &
                 &             GRC(M,N,nf)* GR(I,J,nf)  + GRC(M,J,nf) *GR(I,N,nf)    )
         enddo
 
@@ -124,7 +127,7 @@
 !>  The routine returns 
 !>       << S^{alpha}_{beta}(i)  S^{beta}_{alpha}(m)  >>
 !>  If N_FL = 1 then N_SUN can take any value.
-!>  If N_FL = 2 then N_SUN = 1 
+!>  If N_FL = 2 then N_SUN = 1. Others stop the run.
 !--------------------------------------------------------------------
 
       Complex (Kind=Kind(0.d0)) function Predefined_Obs_dimer0_eq(I,M, GR, N_SUN, N_FL)
@@ -143,10 +146,12 @@
         if (N_FL == 1 ) then
            Z  = ZN  *  ( 0.5d0  - GR(I,I,1) ) * (  0.5D0 - GR(M,M,1) )  + &
                 &   ZN*ZN* (ZK  - GR(M,I,1))*GR(I,M,1)
-        elseif (N_FL == 2)  then  ! N_SUN = 1
+        elseif (N_FL == 2 .and. N_SUN == 1)  then
            Z  =  ( 0.5d0  - GR(I,I,1) ) * (  0.5D0 - GR(M,M,1) )  + &
               &  ( 0.5d0  - GR(I,I,2) ) * (  0.5D0 - GR(M,M,2) )  + &
               &  ( 2.d0*ZK - GR(M,I,1)  - GR(M,I,2)  ) *  ( GR(I,M,1)  + GR(I,M,2))
+        else
+           Call Missing_formula('Predefined_Obs_dimer0_eq', N_SUN, N_FL)
         endif
 
         Predefined_Obs_dimer0_eq = Z
@@ -162,7 +167,7 @@
 !>  The routine returns 
 !>       << S^{alpha}_{beta}(i)  S^{beta}_{alpha}(m)  S^{delta}_{gamma}(j)  S^{gamma}_{delta}(n)>>
 !>  If N_FL = 1 then N_SUN can take any value.
-!>  If N_FL = 2 then N_SUN = 1 
+!>  If N_FL = 2 then N_SUN = 1. Others stop the run.
 !--------------------------------------------------------------------
       Complex (Kind=Kind(0.d0)) function Predefined_Obs_dimer_eq(I,M,J,N, GR, GRC, N_SUN, N_FL) 
           
@@ -283,7 +288,7 @@
               Write(error_unit,*) 'Dimer, N_SUN=', N_SUN, 'is not yet implemented'
               CALL Terminate_on_error(ERROR_MISSING_OBS,__FILE__,__LINE__)
            end select
-        elseif(N_FL == 2 ) then  !  This only works for N_SUN = 1
+        elseif(N_FL == 2 .and. N_SUN == 1) then
            do ns = 1,2
               G1(1,1,ns)=   grc(i,i,ns); G1(1,2,ns)= grc(i,m,ns); G1(1,3,ns)= grc(i,j,ns); G1(1,4,ns)= grc(i,n,ns)
               G1(2,1,ns)=  -gr(i,m,ns ); G1(2,2,ns)= grc(m,m,ns); G1(2,3,ns)= grc(m,j,ns); G1(2,4,ns)= grc(m,n,ns)
@@ -379,6 +384,8 @@
                 &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,2)*G1(4,4,2) +     ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
                 &         G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,2))*       (-1 + 2*G1(4,4,2)))/8.)/2.
 
+        else
+           Call Missing_formula('Predefined_Obs_dimer_eq', N_SUN, N_FL)
         endif
         Predefined_Obs_dimer_eq = Z_res
            
@@ -394,7 +401,7 @@
 !>  The routine returns 
 !>       << S^{alpha}_{beta}(i,\tau)  S^{beta}_{alpha}(m,/tau)  S^{delta}_{gamma}(j)  S^{gamma}_{delta}(n)>>
 !>  If N_FL = 1 then N_SUN can take any value.
-!>  If N_FL = 2 then N_SUN = 1 
+!>  If N_FL = 2 then N_SUN = 1. Others stop the run.
 !--------------------------------------------------------------------
       Complex (Kind=Kind(0.d0)) function Predefined_Obs_dimer_tau(I,M,J,N, GT0,G0T,G00,GTT, N_SUN, N_FL) 
           
@@ -523,7 +530,7 @@
               Write(error_unit,*) 'Dimer, N_SUN=', N_SUN, 'is not yet implemented'
               CALL Terminate_on_error(ERROR_MISSING_OBS,__FILE__,__LINE__)
            end select
-        elseif(N_FL == 2 ) then  !  This only works for N_SUN = 1
+        elseif(N_FL == 2 .and. N_SUN == 1) then
            do ns = 1,2
               G1(1,1,ns)= 1.d0 - GTT(I,I,ns);G1(1,2,ns)= Zmi  - GTT(M,I,ns);G1(1,3,ns)= - G0T(J,I,ns)     ;G1(1,4,ns)= -G0T(N,I,ns)
               G1(2,1,ns)= -GTT(I,M,ns)      ;G1(2,2,ns)= 1.d0 - GTT(M,M,ns);G1(2,3,ns)= - G0T(j,m,ns)     ;G1(2,4,ns)= -G0T(N,M,ns)
@@ -623,6 +630,8 @@
                 &    2*G1(1,2,1)*G1(2,1,2)*G1(3,3,2)*G1(4,4,2) +     ((1 - 4*G1(1,2,1)*G1(2,1,1) - 2*G1(2,2,1) + &
                 &         G1(1,1,1)*(-2 + 4*G1(2,2,1)))*(-1 + 2*G1(3,3,2))*       (-1 + 2*G1(4,4,2)))/8.)/2.
 
+        else
+           Call Missing_formula('Predefined_Obs_dimer_tau', N_SUN, N_FL)
         endif
         Predefined_Obs_dimer_tau = Z_res
            
@@ -638,7 +647,7 @@
 !>  \sum_{sigma} < \tilde{f}^{\dagger}_{i,\sigma}(tau)  \tilde{f}_{j,\sigma}(0)>
 !>
 !>  If N_FL = 1 then N_SUN can take any value.
-!>  If N_FL = 2 then N_SUN = 1 
+!>  If N_FL = 2 then N_SUN = 1. Others stop the run.
 !--------------------------------------------------------------------
       Complex (Kind=Kind(0.d0)) function Predefined_Obs_Cotunneling(I_c, I_f, J_c, J_f,  GT0,G0T,G00,GTT, N_SUN, N_FL) 
 
@@ -722,7 +731,7 @@
            end select
            Predefined_Obs_Cotunneling  = Z
            
-        elseif (N_FL == 2 )   then  !  This works only for N_SUN = 1 
+        elseif (N_FL == 2 .and. N_SUN == 1)   then
            do  ns = 1,2
               G1(1,1,ns)  = 1.d0 - GTT(I_f,I_f,ns)
               G1(1,2,ns)  = -G0T(J_c,I_f,ns)
@@ -757,8 +766,20 @@
                 &     G1(1,3,2)*G1(2,1,2)*G1(3,2,2) - G1(1,1,2)*G1(2,3,2)*G1(3,2,2)        - &
                 &     G1(1,2,2)*G1(2,1,2)*G1(3,3,2) + G1(1,1,2)*G1(2,2,2)*G1(3,3,2))
            Predefined_Obs_Cotunneling  = Z
+        else
+           Call Missing_formula('Predefined_Obs_Cotunneling', N_SUN, N_FL)
         endif
  
       end function Predefined_Obs_Cotunneling
+
+!--------------------------------------------------------------------
+!> @brief The spin formulas exist for N_FL = 1 and for N_FL = 2 with N_SUN = 1. Stops for all others.
+!--------------------------------------------------------------------
+      Subroutine Missing_formula(name, N_SUN, N_FL)
+        Character (len=*), Intent(in) :: name
+        Integer,           Intent(in) :: N_SUN, N_FL
+        Write(error_unit,*) name, ': there is no formula for N_FL = ', N_FL, ' with N_SUN = ', N_SUN
+        Call Terminate_on_error(ERROR_MISSING_OBS,__FILE__,__LINE__)
+      End Subroutine Missing_formula
 
     End Module Predefined_Obs_Dimer

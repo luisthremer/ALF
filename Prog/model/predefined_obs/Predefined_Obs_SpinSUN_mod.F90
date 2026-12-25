@@ -47,7 +47,12 @@
       Use Predefined_Obs_device, only: obs_mode, OBS_HOST, OBS_SPINSUN, Obs_dev_corr, Obs_dev_tcorr
       Use Predefined_Obs_common, only: Obs_check_list, Obs_check_file, Obs_count_sign
 
+      Use runtime_error_mod, only: Terminate_on_error, ERROR_MISSING_OBS
+      Use iso_fortran_env, only: error_unit
+
       Implicit none
+      Private
+      Public :: Predefined_Obs_eq_SpinSUN_measure, Predefined_Obs_tau_SpinSUN_measure
 
     contains
 !-------------------------------------------------------------------
@@ -77,6 +82,7 @@
 
         Call Obs_check_list( 'Predefined_Obs_eq_SpinSUN_measure', List, Size(GR,1) )
         Call Obs_check_file( 'Predefined_Obs_eq_SpinSUN_measure', Obs, "SpinZ" )
+        Call Check_flavours( 'Predefined_Obs_eq_SpinSUN_measure', Size(GR,3) )
         Call Obs_count_sign( Obs, ZS )
 
         If (obs_mode /= OBS_HOST) Then
@@ -127,6 +133,7 @@
 
         Call Obs_check_file( 'Predefined_Obs_tau_SpinSUN_measure', Obs, "SpinZ" )
         Call Obs_check_list( 'Predefined_Obs_tau_SpinSUN_measure', List, Size(GT0,1) )
+        Call Check_flavours( 'Predefined_Obs_tau_SpinSUN_measure', Size(GT0,3) )
         Call Obs_count_sign( Obs, ZS, NT )
 
         If (obs_mode /= OBS_HOST) Then
@@ -152,5 +159,15 @@
 
       end Subroutine Predefined_Obs_tau_SpinSUN_measure
 
+!--------------------------------------------------------------------
+!> @brief The SU(N) formula is for one flavour. Stops otherwise.
+!--------------------------------------------------------------------
+      Subroutine Check_flavours(name, N_FL)
+        Character (len=*), Intent(in) :: name
+        Integer,           Intent(in) :: N_FL
+        If (N_FL == 1) return
+        Write(error_unit,*) name, ': the SU(N) spin observable needs N_FL = 1, got N_FL = ', N_FL
+        Call Terminate_on_error(ERROR_MISSING_OBS,__FILE__,__LINE__)
+      End Subroutine Check_flavours
 
     End Module Predefined_Obs_SpinSUN

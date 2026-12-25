@@ -140,7 +140,65 @@ contains
     Call check('Pot',  obs('Pot', 1),  pot, .true.)
     Call check('Part', obs('Part', 1), density_all(), .false.)
     Call check('Ener', obs('Ener', 1), kin + pot, .true.)
+    If (NFL == 2) Call check_spin()
+    Call check_kin_pair()
   end Subroutine case_hubbard
+
+  !> SpinZ and SpinXY of two flavours (#474): S^z_i = sum_s (n_1s - n_2s), S^+_i = sum_s c^dag_1s c_2s, SpinXY = <S^+ S^- + S^- S^+>;
+  !> summed over all pairs at the same distance.
+  Subroutine check_spin()
+    Complex (Kind=dp), allocatable :: zz(:,:,:), xy(:,:,:)
+    Complex (Kind=dp) :: m0
+    Integer :: i, j, s, s2, f, f2, ci, cj, oi, oj, k
+    Allocate(zz(Lt%N, Lu%Norb, Lu%Norb), xy(Lt%N, Lu%Norb, Lu%Norb))
+    zz = 0.d0; xy = 0.d0; m0 = 0.d0
+    Do i = 1, Nd
+       ci = Lst(i,1); oi = Lst(i,2)
+       Do s = 1, NS
+          If (oi == 1) m0 = m0 - cc(md(i,[s,1]), md(i,[s,1])) + cc(md(i,[s,2]), md(i,[s,2]))
+       Enddo
+       Do j = 1, Nd
+          cj = Lst(j,1); oj = Lst(j,2); k = Lt%imj(ci, cj)
+          Do s = 1, NS; Do s2 = 1, NS
+             Do f = 1, 2
+                Do f2 = 1, 2
+                   zz(k,oi,oj) = zz(k,oi,oj) + merge(1, -1, f == f2) &
+                        &       *ev4(md(i,[s,f]), .true., md(i,[s,f]), .false., md(j,[s2,f2]), .true., md(j,[s2,f2]), .false.)
+                Enddo
+                f2 = 3 - f
+                xy(k,oi,oj) = xy(k,oi,oj) + ev4(md(i,[s,f]), .true., md(i,[s,f2]), .false., md(j,[s2,f2]), .true., md(j,[s2,f]), .false.)
+             Enddo
+          Enddo; Enddo
+       Enddo
+    Enddo
+    If (Obs_eq(2)%File_Latt /= 'SpinZ' .or. Obs_eq(3)%File_Latt /= 'SpinXY' .or. Obs_eq(4)%File_Latt /= 'SpinT') error stop 'order of Obs_eq'
+    Do k = 1, Lt%N
+       Call check('SpinZ',  Obs_eq(2)%Obs_Latt(k,1,1,Lu%Norb), zz(k,1,Lu%Norb), .false.)
+       Call check('SpinXY', Obs_eq(3)%Obs_Latt(k,1,1,Lu%Norb), xy(k,1,Lu%Norb), .false.)
+       Call check('SpinT',  Obs_eq(4)%Obs_Latt(k,1,1,Lu%Norb), (zz(k,1,Lu%Norb) + 2.d0*xy(k,1,Lu%Norb))/3.d0, .false.)
+    Enddo
+    Call check('SpinZ0', Obs_eq(2)%Obs_Latt0(1), m0, .false.)
+  end Subroutine check_spin
+
+  !> Predefined_Obs_dimer_kin0_eq, _kin_eq (#474): K_im = sum_{s,f} c^dag_i c_m + h.c.; <K_im> and <K_im K_jn> for four different sites.
+  Subroutine check_kin_pair()
+    Use Predefined_Obs, only: Predefined_Obs_dimer_kin0_eq, Predefined_Obs_dimer_kin_eq
+    Integer, parameter :: b(2,4) = reshape([1,2, 2,1, 3,5, 5,3], [2,4])
+    Integer :: s, f, s2, f2, p, q
+    Complex (Kind=dp) :: k0, kk, GRC(Nd,Nd,NFL)
+    GRC = C
+    k0 = 0.d0; kk = 0.d0
+    Do f = 1, NFL; Do s = 1, NS
+       Do p = 1, 2
+          k0 = k0 + cc(md(b(1,p),[s,f]), md(b(2,p),[s,f]))
+          Do f2 = 1, NFL; Do s2 = 1, NS; Do q = 3, 4
+             kk = kk + ev4(md(b(1,p),[s,f]), .true., md(b(2,p),[s,f]), .false., md(b(1,q),[s2,f2]), .true., md(b(2,q),[s2,f2]), .false.)
+          Enddo; Enddo; Enddo
+       Enddo
+    Enddo; Enddo
+    Call check('kin0', Predefined_Obs_dimer_kin0_eq(1, 2, GR, NS, NFL), k0, .false.)
+    Call check('kin kin', Predefined_Obs_dimer_kin_eq(1, 2, 3, 5, GR, GRC, NS, NFL), kk, .false.)
+  end Subroutine check_kin_pair
 
   Subroutine case_pv()
     Real (Kind=dp), parameter :: t = 0.9d0, u = 3.7d0
