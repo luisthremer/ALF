@@ -655,7 +655,7 @@ else()
   target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(83-walker-group ${prog_objects} ${LIB_LIST})
-  foreach(case ops slice masks stop standard delayed submatrix rollback unflushed committed)
+  foreach(case ops slice masks guard1 guard4 stop standard delayed submatrix rollback unflushed committed)
     if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 71-wrap-dense)
       add_test(NAME walker-group-${case}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -671,6 +671,8 @@ else()
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   set_tests_properties(walker-group-committed PROPERTIES PASS_REGULAR_EXPRESSION "no live rollback snapshot"
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  set_tests_properties(walker-group-guard1 PROPERTIES PASS_REGULAR_EXPRESSION "passed: 3.*issue #526" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  set_tests_properties(walker-group-guard4 PROPERTIES PASS_REGULAR_EXPRESSION "issue #526" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 

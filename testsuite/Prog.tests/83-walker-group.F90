@@ -16,6 +16,9 @@
 !           reference of walker 2 (the comparison sees which walker is which).
 !   masks   the same with proposals according to S0 (three vertices of type 1), so that some walkers of a visit make
 !           no proposal, and with the sequential range 2..5 of 6 vertices.
+!   guard1, guard4  the last of four walkers has a Green function of size 1e45, so an accepted move has a ratio of about
+!           1e180 and its phase is lost (#526): Update_slice must stop, at width 1 and in a group of four whose other
+!           walkers are sound (ctest: PASS_REGULAR_EXPRESSION).
 !   stop    a slot call with nw = 2 and a single view must stop in upgrade_mod (ctest: PASS_REGULAR_EXPRESSION).
 ! Model as 71-wrap-dense (4-site ring, N_FL = 2, complex hopping, four bond vertices and two on-site vertices, fields
 ! of type 2); the Green functions are well-conditioned test matrices, not Green functions of the fields: the test
@@ -90,8 +93,8 @@ Program Test_walker_group
 
   nfail = 0
   Call get_command_argument(1, arg)
-  If (all(trim(arg) /= [Character(len=10) :: 'ops', 'slice', 'masks', 'stop', 'standard', 'delayed', 'submatrix', 'rollback', 'unflushed', 'committed'])) then
-     Write(error_unit, *) 'usage: 83-walker-group ops|slice|masks|stop|standard|delayed|submatrix|rollback'
+  If (all(trim(arg) /= [Character(len=10) :: 'ops', 'slice', 'masks', 'guard1', 'guard4', 'stop', 'standard', 'delayed', 'submatrix', 'rollback', 'unflushed', 'committed'])) then
+     Write(error_unit, *) 'usage: 83-walker-group ops|slice|masks|guard1|guard4|stop|standard|delayed|submatrix|rollback'
      error stop 2
   endif
 
@@ -216,6 +219,8 @@ Program Test_walker_group
   case ('ops');   Call case_ops()
   case ('slice'); Call case_slice(1, NOP, .false.)
   case ('masks'); Call case_slice(2, 5, .true.)
+  case ('guard1'); Call case_guard(1)
+  case ('guard4'); Call case_guard(NW)
   case ('stop')
      ! Only one view for two walkers. The variant must stop before making any change.
      Gg = G0
@@ -555,5 +560,24 @@ contains
     Write(*,'(A,4(1X,I0),A,4(1X,I0))') 'slice: sweep up and down, widths 1 and 4; fields changed per walker:', nflip, &
          & ' of 24, proposals dropped:', dropped
   End Subroutine case_slice
+
+  Subroutine case_guard(width)
+    Integer, intent(in) :: width
+    Integer :: v, first
+    Type(field_view_t) :: view(NW)
+    Type(update_plan_t) :: plan
+    Call prepare(NW, f0)
+    view = [(field_view_t(wk(v), streams(v), v, updates=work_group(v), report=reports(v)), v=1,NW)]
+    Call Plan_make(plan, width, 5, 5, .false., .false.)     ! one vertex, on one site
+    Gg = G0
+    phg = ph0
+    Gg(:, :, :, NW) = 1.d45 * Gg(:, :, :, NW)
+    Do first = 1, NW, width
+       Call Update_slice(view(first:first+width-1), Gg(1, 1, 1, first), width, 1, -1, phg(first:first+width-1), plan)
+       If (first < NW .and. width == 1) Write(*,'(A,I0)') 'sound walker passed: ', first
+    Enddo
+    Write(*,'(A,2ES12.3E3)') 'NOT STOPPED: guard, phase', phg(NW)
+    error stop 1
+  End Subroutine case_guard
 
 End Program Test_walker_group
