@@ -9,10 +9,13 @@ module la_guard_probe
   use iso_c_binding, only: c_ptr, c_associated, c_loc
   implicit none
   complex(kind=kind(0.d0)), target :: mapped(8,8)
+  real(kind=kind(0.d0)), target :: mapped_r(8,8)
+  integer, target :: mapped_i(8)
 contains
   logical function fake_probe(p)
     type(c_ptr), intent(in) :: p
-    fake_probe = c_associated(p, c_loc(mapped(1,1)))
+    fake_probe = c_associated(p, c_loc(mapped(1,1))) .or. c_associated(p, c_loc(mapped_r(1,1))) .or. &
+         &       c_associated(p, c_loc(mapped_i(1)))
   end function fake_probe
   logical function variant(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
     character(len=1), intent(in) :: transa, transb
@@ -26,7 +29,7 @@ contains
 end module la_guard_probe
 
 program la_guard
-  use la_guard_probe, only: mapped, fake_probe, variant
+  use la_guard_probe, only: mapped, mapped_r, mapped_i, fake_probe, variant
   use omp_lib, only: omp_get_num_devices
   use iso_fortran_env, only: int64
   use accelerate_mod, only: Accel_init
@@ -50,10 +53,11 @@ program la_guard
      mapped(i,i) = (2.d0,0.d0); b(i,i) = one; r(i,i) = 1.d0; ip(i) = i; ip2(i,:) = i
      u3(i,i,:) = one; v3(i,i,:) = one
   enddo
+  mapped_r = r; mapped_i = ip
   call Accel_init()
   call la_set_device(la_device_t())
   if (omp_get_num_devices() > 0) then
-     !$omp target enter data map(to: mapped)
+     !$omp target enter data map(to: mapped, mapped_r, mapped_i)
   else
      call la_set_mapped_probe(fake_probe)
   endif
@@ -82,6 +86,11 @@ program la_guard
   case ('zgeqrf');   call la_zgeqrf(n, n, mapped, n, tau, work, size(work), info)
   case ('zunmqr');   call la_zunmqr('L', 'N', n, n, n, b, n, tau, mapped, n, work, size(work), info)
   case ('zqrpp');    call la_zqrpp(n, n, mapped, n, ip, tau, work, size(work), info)
+  ! only the operand that is not complex is mapped
+  case ('zgemm_cr-b');   call la_zgemm_cr(n, n, n, b, n, mapped_r, n, c, n)
+  case ('zgetrf-ipiv');  call la_zgetrf(n, n, b, n, mapped_i, info)
+  case ('zgetri-ipiv');  call la_zgetri(n, b, n, mapped_i, work, size(work), info)
+  case ('zqrpp-ipvt');   call la_zqrpp(n, n, b, n, mapped_i, tau, work, size(work), info)
   case ('batch');    call batches()
   case default;      error stop 'unknown mode'
   end select

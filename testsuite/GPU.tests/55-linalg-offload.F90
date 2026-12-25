@@ -5,7 +5,8 @@
 !> and 16 members, padded columns and a padded distance between members. The reference is the external BLAS/LAPACK routine on
 !> unmapped copies, never a la_* routine.
 !> Bound, fixed before the first run and the one of the vendor tests 55-linalg-hip and 86-batched-linalg: 1e-12 for
-!> max |x - y| / max(1, max |y|); pivots equal; padding bit for bit unchanged.
+!> max |x - y| / max |y| over the entries of each member that
+!> the call works on (without padding, stricter than those tests); pivots equal; everything else bit for bit unchanged.
 !> The matrices are built so that this bound is a statement about the code and not about the condition: triangles and LU
 !> input have a dominant diagonal n (LU: rows exchanged, so there is something to pivot).
 !> Mode "compare" (default) or "mixed" (one operand not mapped: must stop; needs a device).
@@ -109,12 +110,26 @@ contains
     write(s,'(A,3(1X,I0))') what, n, np, nw
   end function text
 
-  real(dp) function dist(x, y)
+  !> largest difference in rows x cols of a member over the largest reference entry there, worst member; huge if an entry is
+  !> NaN or if anything outside rows x cols (padding, columns the call does not touch) differs in a single bit
+  real(dp) function dist(x, y, rows, cols)
     complex(dp), intent(in) :: x(:,:,:), y(:,:,:)
-    logical :: broken
-    broken = any(x /= x)
-    dist = maxval(abs(x - y)) / max(1.d0, maxval(abs(y)))
-    if (broken) dist = huge(1.d0)
+    integer, intent(in) :: rows, cols
+    real(dp) :: diff, ref
+    integer :: w
+    dist = huge(1.d0)
+    if (any(x /= x)) return
+    if (any(x(rows+1:,:,:) /= y(rows+1:,:,:)) .or. any(x(:,cols+1:,:) /= y(:,cols+1:,:))) return
+    dist = 0.d0
+    do w = 1, size(x,3)
+       diff = maxval(abs(x(1:rows,1:cols,w) - y(1:rows,1:cols,w)))
+       ref = maxval(abs(y(1:rows,1:cols,w)))
+       if (ref > 0.d0) then
+          dist = max(dist, diff/ref)
+       else if (diff > 0.d0) then
+          dist = huge(1.d0)
+       endif
+    enddo
   end function dist
 
   !> random entries in rows x cols of each member, the padding elsewhere
@@ -165,7 +180,7 @@ contains
                 endif
              enddo
              !$omp target update from(c)
-             call note(1, dist(c, ref), text(ops(ia)//ops(ib), n, np, nw))
+             call note(1, dist(c, ref, merge(n,np,ib2==1), merge(np,n,ib2==1)), text(ops(ia)//ops(ib), n, np, nw))
              c = c0
              !$omp target update to(c)
              if (ib2 == 1) then
@@ -175,7 +190,7 @@ contains
              endif
              call la_device_sync()
              !$omp target update from(c)
-             call note(2, dist(c, ref), text(ops(ia)//ops(ib), n, np, nw))
+             call note(2, dist(c, ref, merge(n,np,ib2==1), merge(np,n,ib2==1)), text(ops(ia)//ops(ib), n, np, nw))
              call note_exact(2, method == merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, nw == 1), 'method')
           enddo
        enddo
@@ -190,7 +205,7 @@ contains
        call la_zgemm_cr(n, np, n, a(1,1,w), ld, r(1,1,w), ld, c(1,1,w), ld)
     enddo
     !$omp target exit data map(from: c) map(delete: a, b, r)
-    call note(3, dist(c, ref), text('N real', n, np, nw))
+    call note(3, dist(c, ref, n, np), text('N real', n, np, nw))
   end subroutine products
 
   subroutine solves(n, np, nw)
@@ -229,7 +244,7 @@ contains
                    endif
                 enddo
                 !$omp target update from(b)
-                call note(4, dist(b, ref), text(sides(s)//tri(t)//ops(k)//dia(d), n, np, nw))
+                call note(4, dist(b, ref, m1, n1), text(sides(s)//tri(t)//ops(k)//dia(d), n, np, nw))
              enddo
           enddo
           ref = b0
@@ -241,7 +256,7 @@ contains
           call la_ztrsm_batch(sides(s), ops(k), n, a, ld, pitch, b, ld, pitch, nw, method)
           call la_device_sync()
           !$omp target update from(b)
-          call note(5, dist(b, ref), text(sides(s)//ops(k), n, n, nw))
+          call note(5, dist(b, ref, n, n), text(sides(s)//ops(k), n, n, nw))
           call note_exact(5, method == merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, nw == 1), 'method')
        enddo
     enddo
@@ -275,8 +290,8 @@ contains
           call note_exact(6, info == 0, 'info')
        enddo
        !$omp target update from(a, tau)
-       call note(6, dist(a, f), text('factors', m1, n1, nw))
-       call note(6, dist(reshape(tau,[n+2,nw,1]), reshape(th,[n+2,nw,1])), text('tau', m1, n1, nw))
+       call note(6, dist(a, f, m1, n1), text('factors', m1, n1, nw))
+       call note(6, dist(reshape(tau,[n+2,1,nw]), reshape(th,[n+2,1,nw]), np, 1), text('tau', m1, n1, nw))
     enddo
     ! Q of the tall factorisation, from LAPACK's factors on both sides of the comparison
     f = a0; th = pad
@@ -297,7 +312,7 @@ contains
              call note_exact(8, info == 0, 'info')
           enddo
           !$omp target update from(c)
-          call note(8, dist(c, ref), text(sides(s)//ops(k), n, np, nw))
+          call note(8, dist(c, ref, m1, n1), text(sides(s)//ops(k), n, np, nw))
        enddo
     enddo
     ! group of square matrices
@@ -310,8 +325,8 @@ contains
     call la_zgeqrf_batch(n, a, ld, pitch, tau, int(n+2,i8), nw, infos, method)
     call la_device_sync()
     !$omp target update from(a, tau)
-    call note(7, dist(a, f), text('factors', n, n, nw))
-    call note(7, dist(reshape(tau,[n+2,nw,1]), reshape(th,[n+2,nw,1])), text('tau', n, n, nw))
+    call note(7, dist(a, f, n, n), text('factors', n, n, nw))
+    call note(7, dist(reshape(tau,[n+2,1,nw]), reshape(th,[n+2,1,nw]), n, 1), text('tau', n, n, nw))
     call note_exact(7, all(infos == 0) .and. method == merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, nw == 1), 'status')
     ! pre-pivoted QR; columns of very different size in a random order
     do j = 1, n
@@ -337,8 +352,8 @@ contains
        call note_exact(10, all(ip(1:np,w) == iph(1:np)), 'device pivots')
     enddo
     !$omp target update from(a, tau)
-    call note(10, dist(a, f), text('factors', n, np, nw))
-    call note(10, dist(reshape(tau,[n+2,nw,1]), reshape(th,[n+2,nw,1])), text('tau', n, np, nw))
+    call note(10, dist(a, f, n, np), text('factors', n, np, nw))
+    call note(10, dist(reshape(tau,[n+2,1,nw]), reshape(th,[n+2,1,nw]), np, 1), text('tau', n, np, nw))
     !$omp target exit data map(delete: a, tau, c, f, th, ip)
   end subroutine qr
 
@@ -368,7 +383,7 @@ contains
           call note_exact(11, info == 0, 'info')
        enddo
        !$omp target update from(a, ip)
-       call note(11, dist(a, f), text('factors', m1, n1, nw))
+       call note(11, dist(a, f, m1, n1), text('factors', m1, n1, nw))
        call note_exact(11, all(ip == iph), text('pivots', m1, n1, nw))
     enddo
     a = a0; f = a0; c = pad
@@ -383,7 +398,7 @@ contains
     do w = 1, nw
        call zgetrf(n, n, f(1,1,w), ld, iph(1,w), info)
     enddo
-    call note(11, dist(a, f), text('group factors', n, n, nw))
+    call note(11, dist(a, f, n, n), text('group factors', n, n, nw))
     call note_exact(11, all(ip == iph), text('group pivots', n, n, nw))
     do w = 1, nw
        call zgetri(n, f(1,1,w), ld, iph(1,w), work, size(work), info)
@@ -391,9 +406,9 @@ contains
        call note_exact(12, info == 0, 'info')
     enddo
     !$omp target update from(a)
-    call note(12, dist(a, f), text('inverse', n, n, nw))
+    call note(12, dist(a, f, n, n), text('inverse', n, n, nw))
     f(n+1:,:,:) = pad
-    call note(12, dist(c, f), text('group inverse', n, n, nw))
+    call note(12, dist(c, f, n, n), text('group inverse', n, n, nw))
     !$omp target exit data map(delete: a, c, ip)
   end subroutine lu
 
@@ -448,8 +463,8 @@ contains
        a(1:j,j,1) = a(1:j,j,1)/scale
        f(1:j,j,1) = f(1:j,j,1)/scale
     enddo
-    call note(13, dist(a, f), 'columns of size 1e+-160 and a unit matrix')
-    call note(13, dist(reshape(tau,[n,2,1]), reshape(th,[n,2,1])), 'tau')
+    call note(13, dist(a, f, n, n), 'columns of size 1e+-160 and a unit matrix')
+    call note(13, dist(reshape(tau,[n,1,2]), reshape(th,[n,1,2]), n, 1), 'tau')
     call fill(a, n, n)
     a(3,7,1) = cmplx(0.d0, ieee_value(1.d0, ieee_quiet_nan), dp)
     a(4,8,2) = cmplx(ieee_value(1.d0, ieee_positive_inf), 0.d0, dp)
@@ -478,7 +493,7 @@ contains
     call la_zgemm('N', 'N', n, n, 0, alpha, a(1,1,1), n, a(1,1,2), n, beta, c(1,1,1), n)
     call la_zgemm('N', 'N', n, n, 0, alpha, a(1,1,1), n, a(1,1,2), n, beta, c(1,1,2), n)
     !$omp target exit data map(from: c) map(delete: a)
-    call note(1, dist(c, f), 'inner size 0')
+    call note(1, dist(c, f, n, n), 'inner size 0')
     ! the reservation covers the calls it is made for
     call la_batch_reserve(2, n, .true.)
     call note_exact(2, la_batch_workspace(2, n, .true.) > la_batch_workspace(2, n, .false.), 'work space')

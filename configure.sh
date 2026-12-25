@@ -470,7 +470,7 @@ case $MACHINE in
   #amdflang (LLVM flang of ROCm). Serial only: the mpi module of an MPI library is built with another compiler
   AMDFLANG)
     if [ "$MPICOMP" = "1" ]; then
-      printf "${RED}Error: MACHINE AMDFLANG supports noMPI only.${NC}\n" 1>&2
+      printf "${RED}Error: MACHINE AMDFLANG supports noMPI only (issue #494).${NC}\n" 1>&2
       rm -r "$tmpdir"
       return 1
     fi
@@ -741,7 +741,7 @@ if [ "$GPU_TARGET" = "offload" ]; then
   case "$MACHINE" in
     INTELLLVM|INTELX|SUPERMUCNG2|PVC|PGI|HELMAGPU|AMDFLANG|GNU|AMDGPU) ;;
     *)
-      printf "${RED}Error: GPU=offload requires MACHINE IntelLLVM, IntelX, SuperMUCNG2, PGI, HELMAGPU, AMDFLANG, GNU or AMDGPU; got '%s'.${NC}\n" "$MACHINE" 1>&2
+      printf "${RED}Error: GPU=offload requires MACHINE IntelLLVM, IntelX, SuperMUCNG2, PGI, HELMAGPU, AMDFLANG, GNU or AMDGPU; got '%s' (issue #453).${NC}\n" "$MACHINE" 1>&2
       rm -r "$tmpdir"
       return 1
     ;;

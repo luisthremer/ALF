@@ -45,6 +45,8 @@
 !>  - Kernels are flat loops on a combined construct. Each thread sums in a fixed order, so a repeated run gives the same
 !>    bits. Complex arithmetic is written out in real numbers: no merge on complex values and no complex division
 !>    (KNOWN_ISSUES G5, CDSELECT note in linalg_cuda_mod), no reduction inside a kernel (gfortran amdgcn).
+!>  - The largest of some magnitudes is found on their bit patterns: for numbers >= 0 the 64-bit integers have the same order,
+!>    and a NaN is above every number. So a NaN is never compared (no trap with -ffpe-trap=invalid) and never lost.
 !>  - Every target region is synchronous, so la_device_sync has nothing to wait for.
 !>  - QR has the LAPACK storage (R and the reflectors in A, tau), because the callers read R and tau. Only qr_factor_core and
 !>    qr_apply_core know how the factorisation is done: panels of QR_BLOCK columns, then a compact WY update with the matrix
@@ -68,6 +70,7 @@ module linalg_offload_mod
   public :: Offload_table, Offload_on_host, Offload_norm_order
 
   integer, parameter :: dp = kind(0.d0), i8 = int64
+  integer(i8), parameter :: INFBITS = int(z'7FF0000000000000', i8)      !< bits of +Inf; |x| is NaN or Inf from here on
   integer, parameter :: QR_BLOCK = 32        !< columns of one QR panel
   integer, parameter :: TRSM_BLOCK = 32      !< order of one diagonal block of the triangular solve
   logical, save :: host_run = .false.
@@ -443,7 +446,7 @@ contains
     real(dp), intent(in) :: sg
     complex(dp), intent(inout) :: b(lb)
     integer :: w, r, p, q, s, lo, hi, q1, q2, r1, r2, done, nblk
-    integer(i8) :: ia, ib
+    integer(i8) :: ia, ib, bits
     real(dp) :: xr, xi, tr, ti, yr, yi, big, den
     done = 0
     do while (done < nt)
@@ -460,7 +463,7 @@ contains
         r2 = nt - 1
       endif
       !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b) &
-      !$omp& private(s, p, q, q1, q2, ia, ib, xr, xi, tr, ti, yr, yi, big, den)
+      !$omp& private(s, p, q, q1, q2, ia, ib, xr, xi, tr, ti, yr, yi, big, den, bits)
       do w = 0, count-1
         do r = 0, nr-1
           ib = 1 + w*sb + r*br
@@ -488,7 +491,8 @@ contains
             if (.not. unit) then
               tr = dble(a(ia + p*tq))
               ti = sg*aimag(a(ia + p*tq))
-              big = max(abs(tr), abs(ti))
+              bits = max(transfer(abs(tr), 0_i8), transfer(abs(ti), 0_i8))
+              big = transfer(bits, 0.d0)
               tr = tr/big
               ti = ti/big
               den = tr*tr + ti*ti
@@ -649,20 +653,21 @@ contains
     integer(i8), intent(in) :: la, lda, sa, lt, st
     complex(dp), intent(inout) :: a(la), tau(lt)
     integer :: w, i
-    integer(i8) :: ia
-    real(dp) :: ar, ai, big, rest, s, x, beta, er, ei, den, pr, pi, xr, xi
+    integer(i8) :: ia, rest, bits
+    real(dp) :: ar, ai, big, s, x, beta, er, ei, den, pr, pi, xr, xi
     !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, tau) &
-    !$omp& private(i, ia, ar, ai, big, rest, s, x, beta, er, ei, den, pr, pi, xr, xi)
+    !$omp& private(i, ia, ar, ai, big, rest, bits, s, x, beta, er, ei, den, pr, pi, xr, xi)
     do w = 0, count-1
       ia = 1 + w*sa + j*lda
       ar = dble(a(ia + j))
       ai = aimag(a(ia + j))
-      rest = 0.d0
+      rest = 0
       do i = j+1, m-1
-        rest = max(rest, abs(dble(a(ia + i))), abs(aimag(a(ia + i))))
+        rest = max(rest, transfer(abs(dble(a(ia + i))), 0_i8), transfer(abs(aimag(a(ia + i))), 0_i8))
       enddo
-      if (rest > 0.d0 .or. abs(ai) > 0.d0) then
-        big = max(rest, abs(ar), abs(ai))
+      if (rest > 0 .or. transfer(abs(ai), 0_i8) > 0) then
+        bits = max(rest, transfer(abs(ar), 0_i8), transfer(abs(ai), 0_i8))
+        big = transfer(bits, 0.d0)
         s = (ar/big)**2 + (ai/big)**2
         do i = j+1, m-1
           x = dble(a(ia + i))/big
@@ -673,7 +678,7 @@ contains
         beta = sqrt(s)                         ! in units of big, from here to the end of the branch
         ar = ar/big
         ai = ai/big
-        if (ar >= 0.d0) beta = -beta
+        beta = -sign(beta, ar)
         tau(1 + w*st + j) = cmplx((beta - ar)/beta, -ai/beta, dp)
         er = ar - beta
         ei = ai
@@ -999,27 +1004,23 @@ contains
     integer(i8), intent(in) :: la, sa
     complex(dp), intent(in) :: a(la)
     real(dp), intent(inout) :: nrm(n,count)
-    integer(i8), parameter :: mask = int(z'7FF0000000000000', i8)
-    integer :: w, j, i, nf
-    integer(i8) :: o, b1, b2, da
+    integer :: w, j, i
+    integer(i8) :: o, bits, da
     real(dp) :: big, s, x
     da = lda
     !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, nrm) &
-    !$omp& private(i, nf, o, b1, b2, big, s, x)
+    !$omp& private(i, o, bits, big, s, x)
     do w = 1, count
       do j = 1, n
         o = (w-1)*sa + (j-1)*da
-        nf = 0
-        big = 0.d0
+        bits = 0
         do i = 1, m
-          b1 = transfer(dble(a(o + i)), 0_i8)
-          b2 = transfer(aimag(a(o + i)), 0_i8)
-          if (iand(b1, mask) == mask .or. iand(b2, mask) == mask) nf = nf + 1
-          big = max(big, abs(dble(a(o + i))), abs(aimag(a(o + i))))
+          bits = max(bits, transfer(abs(dble(a(o + i))), 0_i8), transfer(abs(aimag(a(o + i))), 0_i8))
         enddo
-        if (nf > 0) then
+        if (bits >= INFBITS) then
           nrm(j,w) = transfer(int(z'7FF8000000000000', i8), 0.d0)
-        else if (big > 0.d0) then
+        else if (bits > 0) then
+          big = transfer(bits, 0.d0)
           s = 0.d0
           do i = 1, m
             x = dble(a(o + i))/big
@@ -1042,21 +1043,21 @@ contains
     integer, intent(in) :: count, n
     real(dp), intent(in) :: nrm(n,count)
     integer, intent(inout) :: ipvt(n,count)
-    integer(i8), parameter :: mask = int(z'7FF0000000000000', i8)
     integer :: w, j, i, before, nf
-    real(dp) :: x
+    integer(i8) :: x, y
     !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: nrm, ipvt) &
-    !$omp& private(i, before, nf, x)
+    !$omp& private(i, before, nf, x, y)
     do w = 1, count
       do j = 1, n
-        x = nrm(j,w)
+        x = transfer(abs(nrm(j,w)), 0_i8)
         before = 0
         nf = 0
         do i = 1, n
-          if (iand(transfer(nrm(i,w), 0_i8), mask) == mask) nf = nf + 1
-          if (nrm(i,w) > x) before = before + 1
+          y = transfer(abs(nrm(i,w)), 0_i8)
+          if (y >= INFBITS) nf = nf + 1
+          if (y > x) before = before + 1
           if (i < j) then
-            if (nrm(i,w) == x) before = before + 1
+            if (y == x) before = before + 1
           endif
         enddo
         if (nf > 0) then
@@ -1099,8 +1100,8 @@ contains
     complex(dp), intent(inout) :: a(la)
     integer, intent(inout) :: ipiv(np,count), stat(count)
     integer :: k, w, i, j, p
-    integer(i8) :: o, d
-    real(dp) :: big, x, xr, xi, yr, yi, den, s
+    integer(i8) :: o, d, big, x
+    real(dp) :: xr, xi, yr, yi, den, s
     d = lda
     !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: stat)
     do w = 1, count
@@ -1112,16 +1113,16 @@ contains
       do w = 1, count
         o = (w-1)*sa + (k-1)*d
         p = k
-        big = abs(dble(a(o + k))) + abs(aimag(a(o + k)))
+        big = transfer(abs(dble(a(o + k))) + abs(aimag(a(o + k))), 0_i8)
         do i = k+1, m
-          x = abs(dble(a(o + i))) + abs(aimag(a(o + i)))
+          x = transfer(abs(dble(a(o + i))) + abs(aimag(a(o + i))), 0_i8)
           if (x > big) then
             big = x
             p = i
           endif
         enddo
         ipiv(k,w) = p
-        if (big == 0.d0 .and. stat(w) == 0) stat(w) = k
+        if (big == 0 .and. stat(w) == 0) stat(w) = k
       enddo
       ! exchange of the rows k and p
       !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv) &
@@ -1141,14 +1142,15 @@ contains
       if (k == m) cycle
       ! column k of L
       !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a) &
-      !$omp& private(o, s, xr, xi, yr, yi, den)
+      !$omp& private(o, x, s, xr, xi, yr, yi, den)
       do w = 1, count
         do i = k+1, m
           o = (w-1)*sa + (k-1)*d
           yr = dble(a(o + k))
           yi = aimag(a(o + k))
-          s = max(abs(yr), abs(yi))
-          if (s > 0.d0) then
+          x = max(transfer(abs(yr), 0_i8), transfer(abs(yi), 0_i8))
+          if (x > 0) then
+            s = transfer(x, 0.d0)
             yr = yr/s
             yi = yi/s
             den = yr*yr + yi*yi

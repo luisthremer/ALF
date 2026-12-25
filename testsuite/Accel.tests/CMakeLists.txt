@@ -68,18 +68,20 @@ if("${FLAG_LIST}" MATCHES "-DALF_GPU")
   target_compile_options(la-guard PRIVATE ${FLAG_LIST})
   target_include_directories(la-guard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(la-guard ${LIB_LIST})
-  foreach(mode host zgemm zgemm_cr ztrsm zgetrf zgetri zgeqrf zunmqr zqrpp batch)
+  foreach(mode host zgemm zgemm_cr ztrsm zgetrf zgetri zgeqrf zunmqr zqrpp batch
+          zgemm_cr-b zgetrf-ipiv zgetri-ipiv zqrpp-ipvt)
     if("${FLAG_LIST}" MATCHES "-DMPI")
       add_test(NAME la-guard-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
         $<TARGET_FILE:la-guard> ${MPIEXEC_POSTFLAGS} ${mode})
     else()
       add_test(NAME la-guard-${mode} COMMAND la-guard ${mode})
     endif()
-    set(regex "la_${mode}: an operand is mapped on the device")
+    string(REGEX REPLACE "-.*" "" routine ${mode})
+    set(regex "la_${routine}: an operand is mapped on the device.*issue #453")
     if(mode STREQUAL "host")
       set(regex "la-guard: OK")
     elseif(mode STREQUAL "batch")
-      set(regex "la_ztrsm: an operand is mapped on the device")
+      set(regex "la_ztrsm: an operand is mapped on the device.*issue #453")
     endif()
     # ctest: a fail expression outranks the pass expression
     set_tests_properties(la-guard-${mode} PROPERTIES PASS_REGULAR_EXPRESSION "${regex}"

@@ -252,11 +252,28 @@ contains
   subroutine refuse_mapped(rname, x)
     character(len=*), intent(in) :: rname
     complex(kind=kind(0.d0)), target, intent(in) :: x(*)
-    if (.not. mapped_probe(c_loc(x(1)))) return
-    write(error_unit,'(3A)') 'linalg_mod ', rname, ': an operand is mapped on the device, but the backend of this '// &
-         & 'build has no device variant of the routine (the host copy may be stale)'
-    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
   end subroutine refuse_mapped
+
+  subroutine refuse_mapped_r(rname, x)
+    character(len=*), intent(in) :: rname
+    real(kind=kind(0.d0)), target, intent(in) :: x(*)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
+  end subroutine refuse_mapped_r
+
+  !> The address only: x may be an output that is not defined yet
+  subroutine refuse_mapped_i(rname, x)
+    character(len=*), intent(in) :: rname
+    integer, target, intent(in) :: x(*)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
+  end subroutine refuse_mapped_i
+
+  subroutine refuse(rname)
+    character(len=*), intent(in) :: rname
+    write(error_unit,'(3A)') 'linalg_mod ', rname, ': an operand is mapped on the device, but the backend of this '// &
+         & 'build has no device variant of the routine and the host copy may be stale (issue #453)'
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end subroutine refuse
 
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
@@ -340,6 +357,7 @@ contains
     else if (associated(mapped_probe) .and. min(m, n) > 0) then
        call refuse_mapped('la_zqrpp', a)
        call refuse_mapped('la_zqrpp', tau)
+       call refuse_mapped_i('la_zqrpp', ipvt)
     endif
     if (m <= 0 .or. n <= 0) return
     if (m < n) then
@@ -791,6 +809,7 @@ contains
     else if (associated(mapped_probe) .and. k > 0) then
        call refuse_mapped('la_zgemm_cr', a)
        call refuse_mapped('la_zgemm_cr', c)
+       call refuse_mapped_r('la_zgemm_cr', b)
     endif
     ! real views of the complex arrays (contiguous pointers: no copy-in/out when passed on)
     call c_f_pointer(c_loc(a(1,1)), ar, [2*lda, k])
@@ -896,6 +915,7 @@ contains
        if (dev_zgetrf(m, n, a, lda, ipiv, info)) return
     else if (associated(mapped_probe) .and. min(m, n) > 0) then
        call refuse_mapped('la_zgetrf', a)
+       call refuse_mapped_i('la_zgetrf', ipiv)
     endif
     call zgetrf(m, n, a, lda, ipiv, info)
   end subroutine la_zgetrf
@@ -935,6 +955,7 @@ contains
        if (dev_zgetri(n, a, lda, ipiv, work, lwork, info)) return
     else if (associated(mapped_probe) .and. n > 0 .and. lwork /= -1) then
        call refuse_mapped('la_zgetri', a)
+       call refuse_mapped_i('la_zgetri', ipiv)
     endif
     call zgetri(n, a, lda, ipiv, work, lwork, info)
   end subroutine la_zgetri
