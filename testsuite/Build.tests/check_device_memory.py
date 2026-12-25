@@ -81,6 +81,21 @@ def imported(lines, owner):
     return names
 
 
+def directives(lines):
+    """(number of the first line, text) of every line; an OpenMP directive continued with & is one text."""
+    i = 0
+    while i < len(lines):
+        first, text = i, lines[i]
+        if re.match(r"\s*!\$omp\b", text, re.I):
+            while text.split("!")[1].rstrip().endswith("&") and i + 1 < len(lines) and \
+                    re.match(r"\s*!\$omp\b", lines[i+1], re.I):
+                i += 1
+                more = re.sub(r"^\s*!\$omp\s*&?", "", lines[i], flags=re.I).split("!")[0]
+                text = text.split("!")[0] + "!" + text.split("!")[1].rstrip()[:-1] + " " + more
+        yield first + 1, text
+        i += 1
+
+
 def findings(root):
     owner = owner_arrays(root)
     out = []
@@ -91,7 +106,7 @@ def findings(root):
             lines = f.read().split("\n")
         used = imported(lines, owner)
         prog, lib = rel.startswith("Prog/"), rel.startswith("Libraries/")
-        for no, line in enumerate(lines, 1):
+        for no, line in directives(lines):
             m = DIRECTIVE.match(line)
             if m:
                 kind = re.sub(r"\s+", " ", m.group(2).lower())

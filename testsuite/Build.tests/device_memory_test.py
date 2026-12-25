@@ -65,6 +65,17 @@ class DeviceMemory(unittest.TestCase):
         write(self.root, "Prog/gpu/a_mod.F90", "  !$omp target teams distribute parallel do map(to: src(1:nel))\n")
         self.assertEqual(len(chk.findings(self.root)), 1)
 
+    def test_continued_directive_is_read_as_one(self):
+        # CX26: the clause stands on a continuation line, with and without the leading &
+        for start in ("!$omp& ", "!$omp ", "!$OMP & "):
+            write(self.root, "Prog/gpu/a_mod.F90", "  x = 1\n  !$omp target teams & ! why\n  !$omp& private(i) &\n  "
+                  + start + "map(to: src(1:nel))\n")
+            r = chk.findings(self.root)
+            self.assertEqual(len(r), 1, start)
+            self.assertIn("a_mod.F90:2:", r[0])
+        write(self.root, "Prog/gpu/a_mod.F90", "  !$omp target &\n  !$omp& update from(x)\n")
+        self.assertEqual(len(chk.findings(self.root)), 1)
+
     def test_map_of_a_scalar_in_prog_passes(self):
         write(self.root, "Prog/gpu/a_mod.F90", "  !$omp target map(to: ph0)\n  !$omp target teams reduction(+:s) map(tofrom: s)\n")
         self.assertEqual(chk.findings(self.root), [])
