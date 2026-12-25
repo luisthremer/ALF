@@ -49,3 +49,5 @@ add_test(NAME offload-target COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME operator-flags COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/operator_flags_test.py)
 # The job templates and Sims driver must stop before launching with unprepared restart files (#373).
 add_test(NAME restart-jobs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/restart_jobs_test.py)
+# No model computes the weight, the sign or the count of a measurement itself (ADR 0018, luisthremer/ALF#458)
+add_test(NAME measure-weight COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/measure_weight_test.py)

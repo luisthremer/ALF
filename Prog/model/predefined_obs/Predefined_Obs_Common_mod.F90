@@ -38,7 +38,8 @@
 !> Prologue shared by the lattice observables (equal time and time displaced Green, SpinSUN, SpinMz, Den).
 !>
 !> @details
-!> Checks of the List and of the observable file names, and counting of the measurement and of the average sign.
+!> Checks of the List and of the observable file names. Weight, sign and counting of a measurement (Obs_weights,
+!> Obs_count_sign) are passed on from Observables, where the observable types are; models get them through Predefined_Obs.
 !> The double loop over List stays in each routine: a loop over an index list of the used entries changed the
 !> rounding of SpinMz_eq (-O3 -ffast-math, arm64), so seam S1 was not bitwise.
 !>
@@ -48,13 +49,13 @@
     Module Predefined_Obs_common
 
       use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-      Use Observables, only: Obser_Latt
+      Use Observables, only: Obser_Latt, Obs_weights, Obs_count_sign
       use iso_fortran_env, only: error_unit
 
       Implicit none
 
       private
-      public :: Obs_check_list, Obs_check_file, Obs_file_error, Obs_count_sign
+      public :: Obs_check_list, Obs_check_file, Obs_file_error, Obs_weights, Obs_count_sign
 
     contains
 !-------------------------------------------------------------------
@@ -98,21 +99,5 @@
         Write(error_unit,*) routine, ': Wrong filename'
         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       End Subroutine Obs_file_error
-
-!-------------------------------------------------------------------
-!> @brief
-!> Counts the measurement and adds the sign. With NT present, only NT = 0 counts (time displaced routines).
-!--------------------------------------------------------------------
-      Subroutine Obs_count_sign( Obs, ZS, NT )
-        Type (Obser_Latt),         Intent(inout) :: Obs
-        Complex (Kind=Kind(0.d0)), Intent(in)    :: ZS
-        Integer, Intent(in), optional            :: NT
-
-        If ( present(NT) ) then
-           If ( NT /= 0 ) return
-        endif
-        Obs%N        = Obs%N + 1
-        Obs%Ave_sign = Obs%Ave_sign + real(ZS,kind(0.d0))
-      End Subroutine Obs_count_sign
 
     End Module Predefined_Obs_common
