@@ -29,7 +29,6 @@ Program Test_slot_local_update_device
   Use device_memory_mod, only: G_d, nsigma_d, Sync_to_device, Sync_to_host
   Use gpu_state_mod, only: gpu_active
   Use gpu_update_mod, only: gpu_g_host, gpu_g_host_wrote, gpu_g_wrap
-  Use upgrade_mod, only: Upgrade2
   Use Random_Wrap, only: Get_seed_Len, RNG_PHILOX
   Use accelerate_mod, only: Local_wrap, Local_flush, Local_update_pick, Local_update_on_device, LOCAL_SLICE_ENTER, &
        &                    LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE
@@ -85,6 +84,8 @@ Program Test_slot_local_update_device
   Write(*,*) 'slot-local-update-device test passed: ', trim(scheme), ' ', trim(mode)
 
 contains
+  include "../upgrade_one.inc"
+
 
   ! Compare complex ratios with the host variant before applying a mixed mask.
   ! Then compare natural decisions with four separate one-walker runs, including
@@ -98,11 +99,12 @@ contains
     Use gpu_wrap_mod, only: gpu_group_hop_init
     Use gpu_update_mod, only: gpu_local_group_plan, gpu_group_ratios, gpu_group_updates, gpu_group_uniform_count
     Use accelerate_mod, only: Local_ratio, Local_accept, Propagate_slice_pick, Propagate_slice
-    Use Wrapgr_mod, only: Wrapgr_group
-    Use qmc_sweep_mod, only: Sweep_group_plan
+    Use slice_update_mod, only: Update_slice, Update_takes_group
+    Use visit_mod, only: update_plan_t, Plan_make
     Use iso_fortran_env, only: int64
     Use omp_lib, only: omp_is_initial_device
     Use Random_Wrap, only: legacy_draw_t, rng_state_t
+    Type(update_plan_t) :: plan
     Type(resident_shape_t) :: s
     Type(resident_range_t) :: r(4)
     Type(qmc_walker_t), target :: lane(4), ref(4)
@@ -129,7 +131,7 @@ contains
        If (gpu_active) Call fail('expected a disabled device')
        Call Local_update_pick('standard')
        Call Propagate_slice_pick('openmp_offload')
-       Call Sweep_group_plan(one_call,reason)
+       one_call=Update_takes_group(reason)
        If (one_call.or.index(reason,'one walker')==0) Call fail('device update grouped without residency')
        Call Finalize_gpu(walker)
        Return
@@ -138,6 +140,7 @@ contains
     width=merge(4,2,index(mode,'four')/=0)
     s%width=width
     s%owners=4
+    Call Plan_make(plan,width,1,N_op,.false.,.false.)
     s%with_philox=philox
     Call gpu_local_group_plan(s)
     Call gpu_resident_start(s)
@@ -249,11 +252,11 @@ contains
              Call Local_update_pick('standard_host')
              Call Propagate_slice_pick('host')
              Do i=lo,hi
-                Call Wrapgr_group(host(i:i),g(1,1,1,i),1,t,ph_ref(i:i),direction)
+                Call Update_slice(host(i:i),g(1,1,1,i),1,t,direction,ph_ref(i:i),plan)
              Enddo
              Call Local_update_pick('standard')
              Call Propagate_slice_pick('openmp_offload')
-             Call Wrapgr_group(candidate(lo:hi),G_d(1,1,f),width,t,ph(lo:hi),direction)
+             Call Update_slice(candidate(lo:hi),G_d(1,1,f),width,t,direction,ph(lo:hi),plan)
           Enddo
           Call Dev_resident_end(r(lo:hi))
           traffic=int(1+2*N_op,int64)*width*16*(3*N_FL_eff+2)
@@ -316,9 +319,11 @@ contains
     Use replay_mod, only: Replay_init, Replay_finish
     Use Random_Wrap, only: rng_state_t, legacy_rng_t
     Use device_memory_mod, only: resident_range_t, Dev_resident_begin, Dev_resident_end, Dev_resident_fetch, phase_d
-    Use Wrapgr_mod, only: Wrapgr_group
+    Use slice_update_mod, only: Update_slice
+    Use visit_mod, only: update_plan_t, Plan_make
     Use accelerate_mod, only: Propagate_slice_pick
     Use iso_fortran_env, only: int64
+    Type(update_plan_t) :: plan
     Type(qmc_walker_t), intent(inout) :: lane(4)
     Type(field_view_t), intent(in) :: views(4)
     Type(resident_range_t), intent(inout) :: r(4)
@@ -333,6 +338,7 @@ contains
     Type(legacy_rng_t) :: copy(4)
     Integer(int64) :: cursor(9),saved(9)
     record=index(mode,'reference')/=0
+    Call Plan_make(plan,width,1,N_op,.false.,.false.)
     Call Replay_init(lane%report,[0,0,0,0],ids)
     If (record) Then
        Call Local_update_pick('standard_host')
@@ -356,9 +362,9 @@ contains
           Endif
           Do t=merge(0,2,pass==1),1,direction
              If (record) Then
-                Call Wrapgr_group(views(lo:hi),g(1,1,1,lo),1,t,ph(lo:hi),direction)
+                Call Update_slice(views(lo:hi),g(1,1,1,lo),1,t,direction,ph(lo:hi),plan)
              Else
-                Call Wrapgr_group(views(lo:hi),G_d(1,1,f),width,t,ph(lo:hi),direction)
+                Call Update_slice(views(lo:hi),G_d(1,1,f),width,t,direction,ph(lo:hi),plan)
              Endif
           Enddo
           If (.not.record) Call Dev_resident_end(r(lo:hi))
@@ -587,7 +593,7 @@ contains
           If (walker%rng%uniform() < PROPOSE_PROB) then
              hs_new = walker%sigma%flip(n, nt,walker%rng)
              prev = cmplx(1.d0, 0.d0, kind(0.d0))
-             Call Upgrade2([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
+             call Upgrade_one([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G, n, nt, phase, hs_new, prev, 1.d0, 1.d0, acc, m, .false.)
              nprop = nprop + 1
              If (nprop > MAX_PROP) Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
              tog(nprop) = acc
@@ -627,7 +633,7 @@ contains
     Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G_d, Ndim, N_FL, 1, 1, nt, hs, 1, +1, .true.)
     hs_new = walker%sigma%flip(1, nt,walker%rng)
     prev = cmplx(1.d0, 0.d0, kind(0.d0)); ph = phase0
-    Call Upgrade2([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G_d, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
+    call Upgrade_one([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G_d, 1, nt, ph, hs_new, prev, 1.d0, 1.d0, acc, m, .true.)
     Call Local_wrap([field_view_t(walker%sigma,walker%rng,logical_id=walker%logical_id,updates=walker%updates,report=walker%report)], G_d, Ndim, N_FL, 1, 1, nt, hs, 2, +1, .true.)
     If (.not. acc) Call fail('save/restore: the intermediate update was not accepted')
     allocate(Gs(Ndim,Ndim,N_FL))

@@ -93,7 +93,7 @@ target_compile_options(walker_groups PRIVATE ${FLAG_LIST})
 target_include_directories(walker_groups PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(walker_groups ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
-foreach(case storage update taken owned released detached rebound)
+foreach(case storage update variants taken owned released gone detached rebound)
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME shell-walker-groups-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
       $<TARGET_FILE:walker_groups> ${MPIEXEC_POSTFLAGS} ${case})
@@ -106,6 +106,8 @@ set_tests_properties(shell-walker-groups-taken shell-walker-groups-owned PROPERT
   PASS_REGULAR_EXPRESSION "Walker has a Green function already" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 set_tests_properties(shell-walker-groups-released PROPERTIES
   PASS_REGULAR_EXPRESSION "Walker of a group was released" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+set_tests_properties(shell-walker-groups-gone PROPERTIES
+  PASS_REGULAR_EXPRESSION "Walker 1 of a group was released .Walker_dealloc. and not allocated again" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 set_tests_properties(shell-walker-groups-detached PROPERTIES
   PASS_REGULAR_EXPRESSION "Walker left the Green function of its group" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 set_tests_properties(shell-walker-groups-rebound PROPERTIES

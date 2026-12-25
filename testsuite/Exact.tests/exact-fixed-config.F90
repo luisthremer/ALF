@@ -28,7 +28,6 @@ Program Exact_fixed_config
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR
-  Use upgrade_mod, only: Upgrade2
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick
@@ -139,7 +138,7 @@ Program Exact_fixed_config
   Prev = (1.d0, 0.d0); Phase = (1.d0, 0.d0); toggle = .false.; mode = 'Intermediate'
   ! Intermediate mode takes one uniform even though its weight always accepts.
   Call walker%rng%fresh(73,0,0)
-  Call Upgrade2([field_view_t(trial,walker%rng,0,updates=work_local,report=walker%report)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
+  call Upgrade_one([field_view_t(trial,walker%rng,0,updates=work_local,report=walker%report)], Gc, n_up, t_up, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
   If (.not.toggle .or. walker%rng%position()/=1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
   f(n_up, t_up) = fnew
   If (control == 2) f(n_up, t_up) = -fnew         ! wrong new field on the dense side
@@ -173,6 +172,8 @@ Program Exact_fixed_config
 #endif
 
 Contains
+  include "../upgrade_one.inc"
+
 
   Subroutine report(label, dev, tol)
     Character (len=*), intent(in) :: label

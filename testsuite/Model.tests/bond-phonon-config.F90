@@ -29,7 +29,6 @@ Program Bond_Phonon_config
   Use wrapur_mod, only: WRAPUR
   Use wrapul_mod, only: WRAPUL
   Use cgr1_mod, only: CGR
-  Use upgrade_mod, only: Upgrade2
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick, Local_wrap
   Use program_variant_mod, only: Tempering_folder
@@ -130,7 +129,7 @@ Program Bond_Phonon_config
      Hs = cmplx(f2(n, 4), 0.d0, dp)
      T0 = ham%S0(sigma, n, 4, Hs)
      Prev = (1.d0, 0.d0); Phase = (1.d0, 0.d0); toggle = .false.; mode = 'Intermediate'
-     Call Upgrade2(view(), Gc, n, 4, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
+     call Upgrade_one(view(), Gc, n, 4, Phase, Hs, Prev, 1.d0, 1.d0, toggle, mode)
      If (.not. toggle) then
         Write(error_unit, *) 'Upgrade2 did not accept'
         error stop 1
@@ -227,6 +226,8 @@ Program Bond_Phonon_config
 #endif
 
 Contains
+  include "../upgrade_one.inc"
+
 
   Subroutine report(label, dev, tol)
     Character (len=*), intent(in) :: label

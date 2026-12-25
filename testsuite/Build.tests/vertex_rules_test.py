@@ -848,7 +848,7 @@ PRODUCTION = ["-O3", "-ffast-math", "-ffree-line-length-none", "-fopenmp"]
 
 # a caller of the phase rule on its own writes the sequence of the decision (RULE_VISIT) a second time
 OWN_SEQUENCE = re.compile(r"\bcall\s+Rule_phase\b|\balfrules::phase\s*\(", re.I)
-OWN_SEQUENCE_UNTIL = {CALLER: "step S5, #502; DecisionCode compares it with Rule_visit until then"}
+OWN_SEQUENCE_UNTIL = {CALLER: "issue #559; DecisionCode compares it with Rule_visit until then"}
 
 
 def own_sequences(root):

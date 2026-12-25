@@ -407,7 +407,7 @@ Module QMC_runtime_var
             ! Also called immediately after the broadcast. All parameter sets
             ! must enter the same seed distribution and restart collectives.
             if (tempering_enabled .and. N_walkers > 1) then
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds."
+                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) in tempering builds. (issue #466)"
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
         end subroutine check_walker_count
@@ -422,7 +422,7 @@ Module QMC_runtime_var
 
             if ( N_walkers <= 1 ) return
             if ( Langevin .or. HMC .or. Global_MALA_moves .or. Sequential_MALA .or. Global_tau_MALA_moves ) then
-                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
+                write(error_unit,*) "Error: N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates. (issue #465)"
                 CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
             endif
 

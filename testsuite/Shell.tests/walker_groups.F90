@@ -6,13 +6,15 @@
 !>            own its array.
 !>   update   The same four walkers (fields, streams) go through one sweep up and down, local updates and
 !>            stabilisation, as four groups of one, two groups of two and one group of four, the last two with one slot
-!>            call per group and with the loop over the walkers. Green functions, phases, fields and stream states must
+!>            call per group and with one call per walker (a variant without groups). Green functions, phases, fields and stream states must
 !>            be byte-identical. Also with groups of strided and reversed sections of the walkers, and with two groups
 !>            that take turns at every step.
 !>            Controls: the walkers differ, and every walker changed some of its fields but not all.
 !>   taken    A walker cannot join a second group: Group_make must stop.
 !>   owned    A walker with a Green function of its own cannot join a group: Group_make must stop.
 !>   released A walker of a group that was released cannot be allocated again: Walker_alloc must stop.
+!>   gone     A walker of a group was released and not allocated again: the slot call must stop and name the walker.
+!>   variants The slot walker_sync takes more variants than its first table holds, and a variant states its kind.
 !>   detached The Green function of a walker is no longer the plane of its lane: the slot call must stop.
 !>   rebound  A lane holds the view of another walker: the slot call must stop.
 !> Model as 83-walker-group: 4-site ring, two flavours, complex hopping, four bond and two on-site vertices, type 2.
@@ -31,10 +33,13 @@ Program walker_groups
   Use accelerate_mod, only: Local_update_pick, Propagate_slice_pick
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_pick
-  Use slot_walker_sync_mod, only: Walker_sync_declare_settings, Walker_sync_pick
+  Use slot_walker_sync_mod, only: Walker_sync_declare_settings, Walker_sync_pick, Walker_sync_add, Walker_sync_declare, &
+       &                          Walker_to_host, Walker_sync_on_device
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
   Use qmc_group_mod, only: walker_group_t, Group_make, Group_free, Group_begin, Group_end
-  Use slice_update_mod, only: Wrap_slice
+  Use slice_update_mod, only: Wrap_slice, Plan_updates
+  Use visit_mod, only: update_plan_t
+  Use accel_config_mod, only: Accel_variant_kind, ACCEL_STABLE, VK_CPU, VK_VENDOR
   Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group
   Implicit none
 
@@ -59,11 +64,13 @@ Program walker_groups
      Call check_own()
   Case ('update')
      Call check_update()
-  Case ('taken', 'owned', 'released', 'detached', 'rebound')
+  Case ('variants')
+     Call check_variants()
+  Case ('taken', 'owned', 'released', 'gone', 'detached', 'rebound')
      Call check_refusal()
      Call fail('NOT STOPPED')
   Case default
-     Call fail('usage: walker_groups storage|update|taken|owned|released|detached|rebound')
+     Call fail('usage: walker_groups storage|update|variants|taken|owned|released|gone|detached|rebound')
   End Select
   Write (*,'(3A)') 'walker_groups ', trim(arg), ': OK'
   Call comm_finalize()
@@ -301,6 +308,9 @@ Contains
           Call Walker_dealloc(walkers(2))
           Call Walker_layout(walkers(2), L, NWRAP)
           Call Walker_alloc(walkers(2))
+       Else if (arg == 'gone') then
+          Call Walker_dealloc(walkers(2))
+          Call Group_begin(a)
        Else if (arg == 'detached') then
           Allocate (other(NS,NS,NFL))
           walkers(2)%GR => other
@@ -311,6 +321,55 @@ Contains
        Endif
     End Select
   End Subroutine check_refusal
+
+  !> Twenty more variants beside host; the last one, a vendor kernel, is found, called and declared with its kind.
+  Subroutine check_variants()
+    Type (qmc_walker_t) :: walker
+    Character (len=16) :: name
+    Integer :: i
+    Do i = 1, 20
+       Write (name,'(A,I0)') 'v', i
+       If (i < 20) Call Walker_sync_add(trim(name), other_sync, other_sync, other_sweep, other_sync_g, ACCEL_STABLE, .false.)
+       If (i == 20) Call Walker_sync_add(trim(name), last_sync, other_sync, other_sweep, other_sync_g, ACCEL_STABLE, .true., &
+            &                            kind=VK_VENDOR)
+    Enddo
+    Call Walker_sync_declare()
+    If (Accel_variant_kind('walker_sync', 'v20') /= VK_VENDOR) Call fail('kind of a vendor variant')
+    If (Accel_variant_kind('walker_sync', 'v1') /= VK_CPU) Call fail('kind of a host variant')
+    Call Walker_sync_pick('v20')
+    If (.not. Walker_sync_on_device()) Call fail('place of variant 21')
+    walker%logical_id = 0
+    Call Walker_to_host(walker)
+    If (walker%logical_id /= 20) Call fail('procedure of variant 21')
+    Call Walker_sync_pick('v7')
+    walker%logical_id = 0
+    Call Walker_to_host(walker)
+    If (walker%logical_id /= 1) Call fail('procedure of variant 8')
+  End Subroutine check_variants
+
+  Subroutine last_sync(walker)
+    Type (qmc_walker_t), intent(inout) :: walker
+    walker%logical_id = 20
+  End Subroutine last_sync
+
+  Subroutine other_sync(walker)
+    Type (qmc_walker_t), intent(inout) :: walker
+    walker%logical_id = 1
+  End Subroutine other_sync
+
+  Subroutine other_sweep(walker, on)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Logical, intent(in) :: on
+    walker%grouped = on
+  End Subroutine other_sweep
+
+  Subroutine other_sync_g(walker, point, on_dev)
+    Type (qmc_walker_t), intent(inout) :: walker
+    Integer, intent(in) :: point
+    Logical, intent(out) :: on_dev
+    walker%logical_id = point
+    on_dev = .false.
+  End Subroutine other_sync_g
 
   !> One sweep up and down of the four walkers in groups of the given width, the groups one after the other.
   !> strided: groups (1,3) and (4,2) of width two. turns: all groups do a step before the first does its next one.
@@ -373,10 +432,13 @@ Contains
     Integer, intent(in) :: step
     Logical, intent(in) :: one_call
     Integer :: dir, slice, nst
+    Type (update_plan_t) :: plan
 
     dir = merge(1, -1, step <= L)
     If (step == 1 .or. step == L+1) Call Stab_begin_group(group, dir)
-    Call Wrap_slice(group, merge(step-1, 2*L+1-step, dir == 1), dir, one_call)
+    Call Plan_updates(plan, group%ctx%nw)
+    If (.not. one_call) plan%batch = 1       ! as for a variant that serves one walker per call
+    Call Wrap_slice(group, plan, merge(step-1, 2*L+1-step, dir == 1), dir)
     slice = merge(step, 2*L-step, dir == 1)
     Do nst = 0, group%walkers(1)%NSTM
        If (dir == 1 .and. nst == 0) cycle
@@ -399,15 +461,14 @@ Contains
        If (w == 1) cycle
        If (all(ref%G(:,:,:,w) == ref%G(:,:,:,1))) Call fail('control: two walkers are equal')
     Enddo
-    Call run(1, .true., res, .false., .false.);  Call compare(ref, res, '4 groups of 1, one slot call')
-    Call run(2, .false., res, .false., .false.); Call compare(ref, res, '2 groups of 2, loop')
+    Call run(2, .false., res, .false., .false.); Call compare(ref, res, '2 groups of 2, one call per walker')
     Call run(2, .true., res, .false., .false.);  Call compare(ref, res, '2 groups of 2, one slot call')
-    Call run(4, .false., res, .false., .false.); Call compare(ref, res, '1 group of 4, loop')
+    Call run(4, .false., res, .false., .false.); Call compare(ref, res, '1 group of 4, one call per walker')
     Call run(4, .true., res, .false., .false.);  Call compare(ref, res, '1 group of 4, one slot call')
     Call run(2, .true., res, .true., .false.);  Call compare(ref, res, 'strided groups, one slot call')
-    Call run(2, .false., res, .true., .true.);  Call compare(ref, res, 'strided groups in turns, loop')
+    Call run(2, .false., res, .true., .true.);  Call compare(ref, res, 'strided groups in turns, one call per walker')
     Call run(2, .true., res, .false., .true.);  Call compare(ref, res, '2 groups in turns, one slot call')
-    Call run(1, .false., res, .false., .true.); Call compare(ref, res, '4 groups in turns, loop')
+    Call run(1, .false., res, .false., .true.); Call compare(ref, res, '4 groups in turns, one call per walker')
     Write (*,'(A,4(1X,I0),A,I0)') 'fields changed per walker:', moved, ' of ', NOP*L
   End Subroutine check_update
 

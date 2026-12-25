@@ -648,14 +648,14 @@ else()
       FAIL_REGULAR_EXPRESSION "NOT STOPPED;NOT ACCEPTED" ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp" TIMEOUT 60)
   endforeach()
 
-  # luisthremer/ALF#327: one slot call per walker group. The host variant standard and Wrapgr_group with nw > 1 against the
-  # single-walker code (the slot with nw = 1, WRAPGRUP / WRAPGRDO), bit for bit; "stop": a field count mismatch stops
+  # luisthremer/ALF#327: one slot call per walker group. The host variant standard with nw > 1 against the slot with
+  # nw = 1, and Update_slice at widths 1 and 4 against a slice written out in the test, bit for bit; "stop": a field count mismatch stops
   add_executable(83-walker-group 83-walker-group.F90)
   target_compile_options(83-walker-group PRIVATE ${FLAG_LIST})
   target_include_directories(83-walker-group PRIVATE "${PROG_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(83-walker-group ${prog_objects} ${LIB_LIST})
-  foreach(case ops slice stop standard delayed submatrix rollback unflushed committed)
+  foreach(case ops slice masks guard1 guard4 stop standard delayed submatrix rollback unflushed committed)
     if("${FLAG_LIST}" MATCHES "-DMPI")   # MPI builds call MPI_Init: start with mpiexec (as 71-wrap-dense)
       add_test(NAME walker-group-${case}
         COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -671,10 +671,14 @@ else()
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
   set_tests_properties(walker-group-committed PROPERTIES PASS_REGULAR_EXPRESSION "no live rollback snapshot"
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+  set_tests_properties(walker-group-guard1 PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED;walkers passed: 4;FAIL"
+    PASS_REGULAR_EXPRESSION "control passed.*walkers passed: 3.*issue #526")
+  set_tests_properties(walker-group-guard4 PROPERTIES FAIL_REGULAR_EXPRESSION "NOT STOPPED;walkers passed;FAIL"
+    PASS_REGULAR_EXPRESSION "control passed.*issue #526")
   set_tests_properties(walker-group-stop PROPERTIES PASS_REGULAR_EXPRESSION "upgrade_mod\\.F90 \\("
     FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 
-  # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, WRAPGRUP / WRAPGRDO against a dense reference, with and without
+  # Ticket #99 of spec #82: Propagate_slice, Wrapgr_PlaceGR, Update_slice against a dense reference, with and without
   # checkerboard; the control cases plant a wrong vertex order, checkerboard order or sign on the dense side and must be detected
   add_executable(71-wrap-dense 71-wrap-dense.F90)
   target_compile_options(71-wrap-dense PRIVATE ${FLAG_LIST})

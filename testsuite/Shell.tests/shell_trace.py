@@ -73,7 +73,7 @@ SINGLE = {  # routes that refuse groups, or that need no second width: groups of
 CASES.update(SINGLE)
 CASES["Hubbard_walker_parallel"] = dict(Model="Hubbard")
 CASES["Hubbard_tempering"] = dict(Model="Hubbard", N_Tempering_frequency=1)
-PARTS = {"Sequential_scheme:wrap+accept+flush 502", "cgr_phase 513"}  # inside the slot calls of every sweep
+PARTS = {"Sequential_scheme:wrap+accept+flush 560", "cgr_phase 513"}  # inside the slot calls of every sweep
 RESIDENT_TAU = "stab_scheme:tau_reset+tau_wrap 515"
 UNTRACED = {  # case -> the routes it runs outside the shell, with their issues
     "Hubbard_global": {"global_moves 465"}, "Hubbard_HMC": {"HMC 465"}, "Hubbard_HMC_only": {"HMC 465"},
@@ -86,7 +86,7 @@ NO_SEQUENTIAL = ("Hubbard_sequential_MALA", "LRC")
 LAYOUTS = ((1, 1), (2, 2), (4, 4), (4, 2))  # walkers, group width
 COLUMNS = ("pass", "visit", "step", "slot", "slice", "walkers", "nw", "calls", "variant", "kind", "check")
 HEADER = ["# ALF shell trace 2", "# " + " ".join(COLUMNS)]
-NAMELESS = ("propagate_slice", "time_displaced")  # their calls do not name the walkers: #502 and #515
+NAMELESS = ("propagate_slice", "time_displaced")  # their calls do not name the walkers: #560 and #515
 GAPS = {  # (route, step) -> why its rows may be missing or stand outside a step
     ("host", "sync"): "by design since #505: the one measurement call for the group has no synchronisation step of its own",
     ("resident", "sync"): "by design since #505: the one measurement call for the group has no synchronisation step of its own",
