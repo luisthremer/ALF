@@ -81,16 +81,14 @@ Module stack_rebuild_mod
 
     !> @brief Left propagation from Ltrot down to slice 0, stored at every stabilisation slice.
     !> @param stab_nt  stabilisation slices, stab_nt(0) = 0 to stab_nt(NSTM) = Ltrot
-    !> @param udvl     out: left propagation down to slice 0
-    !> @param udvst    out: stored left propagations, udvst(NSTM,:) is the start of the propagation
+    !> @param udvl     in: start of the left propagation (Reset_udv); out: left propagation down to slice 0
+    !> @param udvst    in: udvst(NSTM,:) is the start of the left propagation; out: all stored left propagations
     Subroutine Rebuild_stack(sigma, stab_nt, udvl, udvst)
       Type (Fields), intent(in) :: sigma
       Integer, allocatable, intent(in) :: stab_nt(:)      ! allocatable: keeps the lower bound 0
       Class (UDV_State), allocatable, intent(inout) :: udvl(:), udvst(:,:)
       Integer :: nst, nf_eff
 
-      Call Reset_udv(udvl, 'l')
-      Call Reset_udv(udvst(size(udvst,1),:), 'l')
       Do nst = size(udvst,1)-1, 1, -1
          Call WRAPUL(sigma, stab_nt(nst+1), stab_nt(nst), udvl)
          Do nf_eff = 1, N_FL_eff

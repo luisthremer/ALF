@@ -343,6 +343,8 @@ Module qmc_walker_mod
             CALL walker%udvst(n,nf_eff)%alloc(ndim)
          enddo
       enddo
+      Call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
+      Call Reset_udv(walker%udvl, 'l')
       Call Walker_init_stack(walker)
     end Subroutine Walker_set_nwrap
 
