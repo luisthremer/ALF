@@ -61,6 +61,43 @@ else()
 endif()
 set_tests_properties(accel-backend PROPERTIES PASS_REGULAR_EXPRESSION "accel-backend: OK" TIMEOUT 60)
 
+# The one rule file of the local update (Libraries/common/vertex_rules.inc, #407, ADR 0018) as compiled by Fortran and by
+# C++, against each other and against the expressions of Final_decide and Std_ratio. Own strict floating-point flags instead
+# of FLAG_LIST: the comparison is bit for bit. vertex-rules-mutant is the control: with ALF_MUTATE_ACCEPT the same program
+# must report wrong decisions. Not linked with the ALF libraries.
+enable_language(CXX)
+set(VERTEX_RULES_STRICT
+  "$<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-O2;-fno-fast-math;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,Intel>:-O2;-fp-model;strict;-no-fma>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:-O2;-fp-model=strict;-no-fma>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,PGI,NVHPC>:-O2;-Kieee;-Mnofma>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,LLVMFlang>:-O2;-fno-fast-math;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O2;-fno-fast-math;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,Intel>:-O2;-fp-model;strict;-no-fma>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-O2;-fp-model=strict;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,PGI,NVHPC>:-O2;-Kieee;-Mnofma>")
+foreach(vr_target vertex-rules vertex-rules-mutant)
+  add_executable(${vr_target} vertex_rules.F90 vertex_rules_cxx.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/common/vertex_rules_mod.F90")
+  set_target_properties(${vr_target} PROPERTIES LINKER_LANGUAGE Fortran
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${vr_target}_modules")
+  target_compile_options(${vr_target} PRIVATE "${VERTEX_RULES_STRICT}")
+  if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    target_compile_definitions(${vr_target} PRIVATE REFERENCE_BITWISE)
+  endif()
+  add_test(NAME ${vr_target} COMMAND ${vr_target})
+  set_tests_properties(${vr_target} PROPERTIES TIMEOUT 60)
+endforeach()
+target_compile_definitions(vertex-rules-mutant PRIVATE ALF_MUTATE_ACCEPT ALF_RULE_TEST_BUILD)
+set_tests_properties(vertex-rules PROPERTIES PASS_REGULAR_EXPRESSION "vertex-rules: OK")
+set_tests_properties(vertex-rules-mutant PROPERTIES PASS_REGULAR_EXPRESSION
+  "C\\+\\+ differ: 0.*ratio 0 weight 0 phase 0 decision [1-9][0-9]*.*as for a weight times 1\\.25.*vertex-rules: FAILED")
+# Copies of the rules outside the rule file: reported, not yet refused (check_vertex_rules.py without --strict)
+if(Python3_FOUND)
+  add_test(NAME vertex-rules-copies COMMAND ${Python3_EXECUTABLE} -B
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Build.tests/vertex_rules_test.py)
+endif()
+
 # ALF.out with bad and good acceleration files (accel_startup.py). Not in tempering builds (parameters in Temp_<g>/).
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set(ACCEL_MPIEXEC "")
