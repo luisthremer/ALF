@@ -147,6 +147,7 @@ Module qmc_sweep_mod
     !> @brief The lines of the info file that say how the wrap step and the equal-time measurement treat a walker group
     !> (written for walker_group_size > 1 only, by the caller).
     Subroutine Sweep_group_write_info(unit)
+      Use QMC_runtime_var, only: get_N_Global_tau
       Integer, intent(in) :: unit
       Logical :: one_call
       Character (len=128) :: reason
@@ -159,6 +160,8 @@ Module qmc_sweep_mod
       else
          Write(unit,'(A)') ' Walker groups, wrap and local update: loop over the walkers ('//trim(reason)//')'
       endif
+      If (get_N_Global_tau() > 0) Write(unit,'(A)') &
+           & ' Walker groups, global tau moves: one walker after the other (issue #521)'
       Call Sweep_group_measure_plan(one_call, reason)
       If (one_call) then
          Write(unit,'(A)') ' Walker groups, equal-time measurement: one slot call per group'

@@ -146,6 +146,10 @@ def check_info(text, rc, case, n, width, bins, gpu):
         groups = n // width * bins
         one = "one slot call per group"
         expect("Walker groups, wrap and local update", one)
+        if case.edits.get("Global_tau_moves"):
+            expect("Walker groups, global tau moves", "one walker after the other (issue #521)")
+        else:
+            require("Walker groups, global tau moves" not in text, "info names global tau moves the run does not make")
         expect("Walker groups, equal-time measurement", one)
         expect("Walker groups, slices done in one slot call per group", 2 * case.slices * groups)
         expect("Walker groups, equal-time measurements in one slot call per group",
