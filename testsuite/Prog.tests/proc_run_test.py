@@ -58,6 +58,47 @@ def exiting_rank():
             return ['signalled a PID after losing its mark']
     return []
 
-bad = check('wait') + check('leave') + dropped_output() + exiting_rank()
+# A launcher without MPI: it runs the command once for each rank number in its first argument.
+def fake_launcher(ranks):
+    return ['sh', '-c', f'unset OMPI_COMM_WORLD_RANK PMIX_RANK; for r in {ranks}; do PMI_RANK=$r "$@"; c=$?; done;'
+            ' echo from-the-launcher; exit $c', 'launcher']
+
+def rank_command(body):
+    return ['sh', '-c', body, 'rank']
+
+def per_rank_output():
+    ranks = []
+    with tempfile.TemporaryDirectory() as root:
+        rc, out = proc_run.run(rank_command('echo out$PMI_RANK; echo err$PMI_RANK >&2; exit 5'), root, 30,
+                               launcher=fake_launcher('0 1'), ranks=ranks)
+    want = [('0', 'out0\nerr0\n'), ('1', 'out1\nerr1\n')]
+    ok = rc == 5 and ranks == want and 'from-the-launcher' in out and 'out1' in out
+    return [] if ok else [f'ranks=: rc={rc}, ranks={ranks}, output={out!r}']
+
+def abort_contract():
+    """expect_abort and the command line: (name, ranks started, rank body, exit status, expected line)."""
+    stop = '[ $PMI_RANK = 0 ] && echo why it stopped; exit 5'     # rank 1 leaves an empty file
+    cases = [('pass', '0 1', stop, 0, 'PASS: expected abort'),
+             ('no diagnostic', '0 1', 'echo other; exit 5', 1, 'no rank printed "why .* stopped"'),
+             ('exit status 0', '0 1', 'echo why it stopped', 1, 'did not stop with an error'),
+             ('success marker', '0 1', 'echo why it stopped; [ $PMI_RANK = 1 ] && echo WENT ON; exit 5', 1,
+              'a rank printed "WENT ON"'),
+             ('rank 0 missing', '1', 'echo why it stopped; exit 5', 1, 'no file from rank 0'),
+             ('rank 1 missing', '0', stop, 1, 'no file from rank 1'),
+             ('rank twice', '0 1 1', stop, 1, 'rank files of ranks 0, 1, 1, expected 2'),
+             ('all empty', '0 1', 'exit 5', 1, 'no rank wrote any output')]
+    bad = []
+    with tempfile.TemporaryDirectory() as root:
+        d = Path(root) / 'run folder'
+        d.mkdir()
+        for name, ranks, body, status, line in cases:
+            p = sp.run([sys.executable, proc_run.__file__, 'why .* stopped', 'WENT ON', '2', *fake_launcher(ranks), '--',
+                        *rank_command(body)], cwd=d, capture_output=True, text=True, timeout=60)
+            last = (p.stdout.strip().splitlines() or [''])[-1]
+            if p.returncode != status or line not in last:
+                bad.append(f'{name}: status {p.returncode}, {last!r} {p.stderr}')
+    return bad
+
+bad = check('wait') + check('leave') + dropped_output() + exiting_rank() + per_rank_output() + abort_contract()
 if bad: sys.exit('FAIL: ' + '; '.join(bad))
 print('PASS: proc_run')

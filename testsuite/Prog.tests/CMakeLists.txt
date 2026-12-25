@@ -764,7 +764,7 @@ else()
         # #496: an expected abort is judged from each rank's own file, not from what the launcher forwards.
         add_test(NAME 79-shm-chunk-bounds-${case}
           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/proc_run.py
-            "does not fit into one shared memory chunk of shm_chunk_gb = +1\\.00E-04 GB" "NOT STOPPED"
+            "does not fit into one shared memory chunk of shm_chunk_gb = +1\\.00E-04 GB" "NOT STOPPED" 2
             ${launch} -- ${program})
         set_tests_properties(79-shm-chunk-bounds-${case} PROPERTIES TIMEOUT 60)
       endif()

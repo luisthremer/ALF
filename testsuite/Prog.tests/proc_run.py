@@ -79,16 +79,18 @@ def end(p, timeout=30):
 
 def run(command, cwd, timeout, env=None, *, launcher=None, ranks=None):
     """Keep rank output even when MPI_Abort interrupts the launcher's forwarding (T19-2).
-    ranks: a list that receives what each rank wrote, without anything from the launcher."""
+    ranks: a list that receives (MPI rank, what it wrote) for each rank file, without anything from the launcher."""
     if not launcher:
         return capture(command, cwd, timeout, env)
     # A new sibling directory for each invocation, outside the refusal snapshot.
     with tempfile.TemporaryDirectory(dir=Path(cwd).resolve().parent) as logs:
-        wrapper = ['sh', '-c', 'exec "$@" > "$0/rank.$$" 2>&1', logs]
+        # The file name carries the MPI rank (Open MPI, MPICH and Intel MPI, PMIx; "u" if none is set).
+        redirect = 'exec "$@" > "$0/rank.${OMPI_COMM_WORLD_RANK:-${PMI_RANK:-${PMIX_RANK:-u}}}.$$" 2>&1'
+        wrapper = ['sh', '-c', redirect, logs]
         code, out = capture(launcher + wrapper + command, cwd, timeout, env)
         for log in sorted(Path(logs).glob('rank.*')):
             text = log.read_text(errors='replace')
-            if ranks is not None: ranks.append(text)
+            if ranks is not None: ranks.append((log.name.split('.')[1], text))
             out += '\n' + text
         return code, out
 
@@ -105,21 +107,27 @@ def capture(command, cwd, timeout, env):
     end(p)                                                  # a rank may outlive an mpiexec that failed
     return code, out.decode(errors='replace')
 
-def expect_abort(required, forbidden, launcher, command, timeout=50):
-    """#496: the run must stop, say why on some rank and say forbidden on none. Judged from the rank files alone."""
+def expect_abort(required, forbidden, np, launcher, command, timeout=50):
+    """#496: the run must stop, say why on some rank and say forbidden on none.
+    np: ranks the launcher starts; each must leave exactly one file, which may be empty. Judged from the rank files alone."""
     ranks = []
     code, out = run(command, os.getcwd(), timeout, launcher=launcher, ranks=ranks)
     print(out)
+    found = sorted(rank for rank, _ in ranks)
+    missing = [str(n) for n in range(np) if str(n) not in found]
+    texts = [text for _, text in ranks]
     if code is None: reason = f'no end after {timeout} s'
     elif code == 0: reason = 'the program did not stop with an error'
-    elif not any(ranks): reason = 'no rank wrote any output'
-    elif any(forbidden in text for text in ranks): reason = f'a rank printed "{forbidden}"'
-    elif not any(re.search(required, text) for text in ranks): reason = f'no rank printed "{required}"'
+    elif missing: reason = f'no file from rank {", ".join(missing)}'
+    elif len(found) != np: reason = f'rank files of ranks {", ".join(found)}, expected {np}'
+    elif not any(texts): reason = 'no rank wrote any output'
+    elif any(forbidden in text for text in texts): reason = f'a rank printed "{forbidden}"'
+    elif not any(re.search(required, text) for text in texts): reason = f'no rank printed "{required}"'
     else: reason = None
     state = f'exit status {code}, {len(ranks)} rank files'
     print(f'FAIL: {reason} ({state})' if reason else f'PASS: expected abort ({state})')
     return 1 if reason else 0
 
-if __name__ == '__main__':   # proc_run.py <regex> <forbidden text> <launcher ...> -- <command ...>
+if __name__ == '__main__':   # proc_run.py <regex> <forbidden text> <ranks> <launcher ...> -- <command ...>
     split = sys.argv.index('--')
-    sys.exit(expect_abort(sys.argv[1], sys.argv[2], sys.argv[3:split], sys.argv[split + 1:]))
+    sys.exit(expect_abort(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4:split], sys.argv[split + 1:]))
