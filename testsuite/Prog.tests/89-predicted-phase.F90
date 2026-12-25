@@ -3,7 +3,7 @@
 ! are planted, so the phase is that of theta + phi whatever a and b are. b covers a representable ratio, the measured
 ! underflows (-1062, -262970), a subnormal ratio (-740) and an overflow (+800). No phase: Ratio(1) = 0.
 Program predicted_phase_test
-  Use Global_mod, only: Predicted_phase
+  Use weight_phase_mod, only: Predicted_phase
   Use iso_fortran_env, only: int64
   Implicit none
   Integer, parameter :: dp = Kind(0.d0)

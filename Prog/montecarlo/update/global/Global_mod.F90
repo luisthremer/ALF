@@ -51,7 +51,7 @@ Module Global_mod
       Use MyMats, only: DET_C_PHASE, DET_C_LU
       Use field_state_mod, only: field_view_t
       Use slot_forces_mod, only: stack_t, Stack_det, Stack_rebuild
-      Use weight_phase_mod, only: Assemble_phase
+      Use weight_phase_mod, only: Assemble_phase, Predicted_phase
       Use Control, only: Control_upgrade_Glob, Control_PrecisionP_Glob
       Use accel_coverage_mod, only: Coverage_untraced
       Use Fields_mod, only: Fields
@@ -312,42 +312,6 @@ Module Global_mod
 
       end Function Compute_Ratio_Global
 
-!--------------------------------------------------------------------
-!> @brief
-!> The phase Z that a collective move predicts from the old phase and the weight ratio, for the precision check of the
-!> phase (HMC, global MALA, global moves). .false. if the ratio has no phase: the move is then left out of the check.
-!>
-!> @details
-!> Ratiotot = Ratio(1)*exp(Ratio(2)) under- or overflows for a move far from acceptance (luisthremer/ALF#526). The phase
-!> then comes from the factors without the magnitude, Ratio(1)/|Ratio(1)| * exp(i Im Ratio(2)). Ratio(2) is a sum of
-!> logarithms of moduli and real in every shipped model, but weight_reconstruction of a model works on complex numbers.
-!> A subnormal Ratiotot has too few digits for a phase and counts as an underflow.
-!> @param[in] Phase_old  Complex. Phase of the configuration before the move.
-!> @param[in] Ratiotot   Complex. Ratio of the weights as returned by Compute_Ratio_Global.
-!> @param[in] Ratio      Complex, Dimension(2). Its factors, from the same call.
-!> @param[out] Z         Complex. The predicted phase. Phase_old if there is none.
-!--------------------------------------------------------------------
-      Logical Function Predicted_phase(Phase_old, Ratiotot, Ratio, Z)
-        Implicit none
-        Complex (Kind=Kind(0.d0)), Intent(in)  :: Phase_old, Ratiotot, Ratio(2)
-        Complex (Kind=Kind(0.d0)), Intent(out) :: Z
-        Real    (Kind=Kind(0.d0)), parameter   :: smallest = tiny(1.d0)
-
-        Z = Phase_old
-        Predicted_phase = .true.
-        ! Nested: a comparison with NaN must not be evaluated (floating-point traps).
-        if (Is_finite(real(Ratiotot,kind(0.d0))) .and. Is_finite(aimag(Ratiotot))) then
-           if (ABS(Ratiotot) >= smallest) then
-              Z = Phase_old * Ratiotot/ABS(Ratiotot)
-              return
-           endif
-        endif
-        Predicted_phase = .false.
-        if (.not. (Is_finite(real(Ratio(1),kind(0.d0))) .and. Is_finite(aimag(Ratio(1))) .and. Is_finite(aimag(Ratio(2))))) return
-        if (ABS(Ratio(1)) < smallest) return
-        Z = Phase_old * (Ratio(1)/ABS(Ratio(1))) * cmplx(cos(aimag(Ratio(2))), sin(aimag(Ratio(2))), kind(0.d0))
-        Predicted_phase = .true.
-      end Function Predicted_phase
 
 !--------------------------------------------------------------------
 !> @author

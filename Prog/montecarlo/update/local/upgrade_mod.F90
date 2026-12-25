@@ -131,8 +131,8 @@ module upgrade_mod
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL, MOVE_GLOBAL_TAU
 #endif
-        Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
-        Use vertex_rules_mod, only: Rule_decide
+        Use replay_mod, only: REPLAY_LOCAL
+        Use move_decision_mod, only: Decide_part
         Implicit none
         Type(field_view_t), intent(in) :: lanes(:)
         Integer                  , INTENT(IN)    :: nw, n_op, nt
@@ -153,10 +153,8 @@ module upgrade_mod
               Call Final_decide(lanes(w)%report, lanes(w)%rng%position(), Phase(w), ratio(w), s0(w), t0(w), draw(w), weight(w), accept(w))
               If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase = Phase(w)
            Else
-              weight(w) = 1.5D0
               prev(w) = ratio(w)
-              If (replay_mode /= 0) call Replay_decision(lanes(w)%report, REPLAY_LOCAL, weight(w), draw(w), lanes(w)%rng%position())
-              call Rule_decide(weight(w), draw(w), accept(w))
+              Call Decide_part(lanes(w)%report, REPLAY_LOCAL, lanes(w)%rng%position(), draw(w), weight(w), accept(w))
            Endif
         Enddo
         ! The decision consumes this proposal even on rejection.
@@ -182,7 +180,7 @@ module upgrade_mod
         Use walker_report_mod, only: walker_report_t
         Use replay_mod, only: REPLAY_LOCAL
         Use move_decision_mod, only: Decide_move
-        Use vertex_rules_mod, only: Rule_phase
+        Use weight_phase_mod, only: Advance_phase
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -190,41 +188,16 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
-        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
+        Real    (Kind=Kind(0.d0)) :: comparison
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
         ! A replay forces only the comparison. The trace retains the actual uniform.
         comparison = ranf_val
         call Decide_move(report, REPLAY_LOCAL, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, comparison, Weight, toggle)
         if (toggle) then
-           ph_re = real(Phase, kind=Kind(0.d0))
-           ph_im = aimag(Phase)
-           rt_re = real(Ratiotot, kind=Kind(0.d0))
-           rt_im = aimag(Ratiotot)
-           call Rule_phase(rt_re, rt_im, ph_re, ph_im)
-           Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
-           call Check_phase(Phase, Ratiotot)
+           call Advance_phase(Phase, Ratiotot)
         endif
       End Subroutine Final_decide
-
-!> Stops the run if the phase of an accepted move lost its modulus 1.
-      Subroutine Check_phase(Phase, Ratiotot)
-        Use Control, only: Control_Is_Finite, Control_Fail_Phase
-        Implicit none
-        Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase, Ratiotot
-        Real    (Kind=Kind(0.d0)) :: ph_mod2
-        Logical :: no_phase
-        Character (Len=140) :: cause
-        ph_mod2 = real(Phase, kind=Kind(0.d0))**2 + aimag(Phase)**2
-        ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
-        no_phase = .not. Control_Is_Finite(ph_mod2)
-        if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
-        if (no_phase) then
-           write(cause,'(A,2ES12.3E3)') &
-                & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
-           call Control_Fail_Phase(Phase, trim(cause))
-        endif
-      End Subroutine Check_phase
 
 !> @brief Books the decisions that a variant of the slot made for all visits of slice nt (operation block): the accepted
 !> fields, the phase, the trace and the counters, visit by visit as Upgrade2 does.
@@ -233,6 +206,7 @@ module upgrade_mod
       Subroutine Commit_slice(lanes, nw, nt, vert, s, Phase)
         Use field_state_mod, only: field_view_t
         Use visit_mod, only: slice_proposal_t
+        Use weight_phase_mod, only: Check_phase
         Use Control, only: Control_upgrade, Control_upgrade_eff
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL

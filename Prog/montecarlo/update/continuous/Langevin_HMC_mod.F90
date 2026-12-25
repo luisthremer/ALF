@@ -44,7 +44,7 @@
         Use accelerate_mod, only: Measure_eq, Local_force
         Use field_state_mod, only: field_view_t
         Use slot_measure_mod, only: Measure_workspace
-        Use weight_phase_mod, only: g_check_t, Assemble_phase, Finish_phase
+        Use weight_phase_mod, only: g_check_t, Assemble_phase, Finish_phase, Predicted_phase
         Use stack_rebuild_mod, only: Stack_rebuild_host, Stack_start_host, Stack_refresh_host, Force_slice_host
         Use Global_mod, only: Stack_det_host
         Use iso_fortran_env, only: output_unit, error_unit
@@ -362,7 +362,7 @@
 !--------------------------------------------------------------------
 
       SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, stack, measure, LOBS_ST, LOBS_EN, LTAU)
-        use Global_mod, only: Compute_Ratio_Global, Predicted_phase, Det_phase
+        use Global_mod, only: Compute_Ratio_Global, Det_phase
         use Fields_mod, only: Fields
         use replay_mod, only: REPLAY_HMC
         use move_decision_mod, only: Decide_move

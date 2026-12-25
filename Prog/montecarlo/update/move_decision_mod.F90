@@ -38,7 +38,7 @@ Module move_decision_mod
   Use vertex_rules_mod, only: Rule_weight, Rule_decide
   Implicit none
   Private
-  Public :: Decide_move, Move_weight, Decide_exchange
+  Public :: Decide_move, Move_weight, Decide_exchange, Decide_part
 
   Integer, parameter :: dp = kind(0.d0)
 
@@ -68,6 +68,19 @@ Contains
     If (replay_mode /= 0) Call Replay_decision(report, kind, weight, draw, position)
     Call Rule_decide(weight, draw, accept)
   End Subroutine Decide_move
+
+  !> @brief One vertex of a move of several vertices that is decided as a whole at its end: always taken.
+  Subroutine Decide_part(report, kind, position, draw, weight, accept)
+    Type (walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: kind
+    Integer (int64), intent(in) :: position
+    Real (dp), intent(inout) :: draw
+    Real (dp), intent(out) :: weight
+    Logical, intent(out) :: accept
+    weight = 1.5d0
+    If (replay_mode /= 0) Call Replay_decision(report, kind, weight, draw, position)
+    Call Rule_decide(weight, draw, accept)
+  End Subroutine Decide_part
 
   !> @brief Whether two parameter sets exchange their fields.
   !> @param[in] ratio, ratio_p   weight ratio of both sets, each as prefactor (1) and logarithm (2)
