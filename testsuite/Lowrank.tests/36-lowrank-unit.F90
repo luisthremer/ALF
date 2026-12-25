@@ -2042,6 +2042,7 @@ end module lowrank_slot_section
 ! candidates in turn, one per slice call), so it does not use the timing. Layouts: one group of four, two groups of two
 ! that change after a sweep (main.F90), four groups of one that change after a slice (the loop over the walkers).
 module lowrank_group_section
+   use iso_fortran_env, only: int64
    use field_state_mod, only: field_view_t, local_update_t
    use lowrank_unit_harness, only: test_rng, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
         &                          CASE_MZ, CASE_MIXED, CASE_CONTINUOUS, CASE_KONDO_J, CASE_BIGOP
@@ -2203,7 +2204,8 @@ contains
       type(Fields), target :: trial
       complex(dp), allocatable :: G0(:,:,:,:), Gref(:,:,:,:,:), Aex(:,:), fref(:,:,:)
       real(dp) :: next_ref(NW), next
-      integer  :: ic, iv, id, il, s, w, first, gw, ns, nd, nf, c0, cand(3), acc_ref(NW), flush_ref(NW)
+      integer  :: ic, iv, id, il, s, w, first, gw, ns, nd, nf, c0, cand(3)
+      integer(int64) :: acc_ref(NW), flush_ref(NW)
       logical  :: ok, tune
       character(len=4) :: flag
 

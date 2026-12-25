@@ -1556,11 +1556,11 @@ contains
       Integer :: w
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       call Require_group(lanes, nw, .true.)
-      if (point /= LOCAL_SLICE_BEGIN .and. point /= LOCAL_SLICE_ENTER) call Flush_group(lanes, G, n, nfl, nw)
       select case (point)
       case (LOCAL_SLICE_BEGIN)
          call Lowrank_tune_slice_begin(lanes(1)%logical_id)
       case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
+         call Flush_group(lanes, G, n, nfl, nw)
          do w = 1, nw
             call Lowrank_assert_flushed("slice end", lanes(w)%updates%pending)
          enddo
@@ -1570,7 +1570,10 @@ contains
             call Lowrank_assert_flushed("slice entry", lanes(w)%updates%pending)
          enddo
       case (LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT)
+         call Flush_group(lanes, G, n, nfl, nw)
          call Local_gstore_host(lanes, G, n, nfl, nw, point)
+      case default
+         call Flush_group(lanes, G, n, nfl, nw)
       end select
    end subroutine Lowrank_flush_slot
 
