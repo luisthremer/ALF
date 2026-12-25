@@ -92,7 +92,8 @@ endif()
 # The one rule file of the local update (Libraries/common/vertex_rules.inc, #407, ADR 0018) as compiled by Fortran and by
 # C++, against each other and against the expressions of Final_decide and Std_ratio. Own strict floating-point flags instead
 # of FLAG_LIST: the comparison is bit for bit. vertex-rules-mutant is the control: with ALF_MUTATE_ACCEPT the same program
-# must report wrong decisions. Not linked with the ALF libraries.
+# must report wrong decisions. vertex-rules-sequence is the control of the shared sequence Rule_visit (#550): another weight in
+# the single rules only must show as a difference between the two. Not linked with the ALF libraries.
 enable_language(CXX)
 set(VERTEX_RULES_STRICT
   "$<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-O2;-fno-fast-math;-ffp-contract=off>"
@@ -104,7 +105,7 @@ set(VERTEX_RULES_STRICT
   "$<$<COMPILE_LANG_AND_ID:CXX,Intel>:-O2;-fp-model;strict;-no-fma>"
   "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-O2;-fp-model=strict;-ffp-contract=off>"
   "$<$<COMPILE_LANG_AND_ID:CXX,PGI,NVHPC>:-O2;-Kieee;-Mnofma>")
-foreach(vr_target vertex-rules vertex-rules-mutant)
+foreach(vr_target vertex-rules vertex-rules-mutant vertex-rules-sequence)
   add_executable(${vr_target} vertex_rules.F90 vertex_rules_cxx.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/common/vertex_rules_mod.F90")
   set_target_properties(${vr_target} PROPERTIES LINKER_LANGUAGE Fortran
@@ -120,6 +121,44 @@ target_compile_definitions(vertex-rules-mutant PRIVATE ALF_MUTATE_ACCEPT ALF_RUL
 set_tests_properties(vertex-rules PROPERTIES PASS_REGULAR_EXPRESSION "vertex-rules: OK")
 set_tests_properties(vertex-rules-mutant PROPERTIES PASS_REGULAR_EXPRESSION
   "C\\+\\+ differ: 0.*ratio 0 weight 0 phase 0 decision [1-9][0-9]*.*as for a weight times 1\\.25.*vertex-rules: FAILED")
+target_compile_definitions(vertex-rules-sequence PRIVATE PLANT_SEQUENCE)
+set_tests_properties(vertex-rules-sequence PROPERTIES PASS_REGULAR_EXPRESSION
+  "decision 0\n.*sequences against the single rules differ: [1-9].*vertex-rules: FAILED")
+# The new phase for |R| from 1e-300 to 1e300 (#550). vertex-phase: Rule_visit of the ALF library, with the flags of this build, in
+# GPU builds in a target region too. Its table of special values holds Inf, NaN and 0/0 on purpose, so it runs without
+# floating-point traps. vertex-phase-traps (GNU): the finite ratios and every special row that is no exception by itself, with traps, in every
+# build: neither Rule_visit nor Rule_ratio_total may raise an exception. vertex-phase-fused: the rule file under every choice of a fused
+# multiply-add, on any CPU. The reference has strict flags in all of them.
+add_library(vertex-phase-reference STATIC vertex_phase_reference.F90)
+target_compile_options(vertex-phase-reference PRIVATE "${VERTEX_RULES_STRICT}")
+add_executable(vertex-phase vertex_phase.F90)
+target_compile_options(vertex-phase PRIVATE ${FLAG_LIST})
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(vertex-phase PRIVATE -ffpe-trap=none)
+  add_executable(vertex-phase-traps vertex_phase.F90
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/common/vertex_rules_mod.F90")
+  set_target_properties(vertex-phase-traps PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/vertex-phase-traps_modules")
+  target_compile_options(vertex-phase-traps PRIVATE -O0 -fno-fast-math -ffpe-trap=invalid,zero,overflow)
+  target_include_directories(vertex-phase-traps PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(vertex-phase-traps vertex-phase-reference)
+  add_test(NAME vertex-phase-traps COMMAND vertex-phase-traps finite)
+  set_tests_properties(vertex-phase-traps PROPERTIES PASS_REGULAR_EXPRESSION "vertex-phase: OK" TIMEOUT 120)
+endif()
+target_include_directories(vertex-phase PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(vertex-phase vertex-phase-reference ${LIB_LIST})
+if("${FLAG_LIST}" MATCHES "-DMPI")
+  add_test(NAME vertex-phase COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+    $<TARGET_FILE:vertex-phase> ${MPIEXEC_POSTFLAGS})
+else()
+  add_test(NAME vertex-phase COMMAND vertex-phase)
+endif()
+set_tests_properties(vertex-phase PROPERTIES PASS_REGULAR_EXPRESSION "vertex-phase: OK" TIMEOUT 120
+  ENVIRONMENT "OMP_NUM_THREADS=1")
+add_executable(vertex-phase-fused vertex_phase_fused.cpp)
+target_compile_options(vertex-phase-fused PRIVATE "${VERTEX_RULES_STRICT}")
+add_test(NAME vertex-phase-fused COMMAND vertex-phase-fused)
+set_tests_properties(vertex-phase-fused PROPERTIES PASS_REGULAR_EXPRESSION "vertex-phase-fused: OK" TIMEOUT 120)
 # Copies of the rules outside the rule file: reported, not yet refused (check_vertex_rules.py without --strict)
 if(Python3_FOUND)
   add_test(NAME vertex-rules-copies COMMAND ${Python3_EXECUTABLE} -B
