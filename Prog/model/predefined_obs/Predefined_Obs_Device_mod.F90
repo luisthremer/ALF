@@ -34,8 +34,8 @@
 !> ALF-project
 !>
 !> @brief
-!> Where the Predefined_Obs helpers evaluate: on the host (default), or on a device through an engine that a device
-!> variant of the slot measure installs (ticket luisthremer/ALF#28, option C).
+!> Where the Predefined_Obs helpers evaluate: on the host (default), or on a device by the device
+!> variant of the slot measure (ticket luisthremer/ALF#28, option C).
 !>
 !> @details
 !> A model's Obser / ObserT reads the Green functions only through the Predefined_Obs helpers once the model has called
@@ -46,9 +46,10 @@
 !>    delta_ij - G(j,i,f), GR(i,j,f) = G(i,j,f), or 1), local observables as such terms per lattice element, correlations as
 !>    their predefined kind with the index tables of List and the lattice. A helper without a device form records a host
 !>    step; a plan with one of them is measured on the host.
-!>  * OBS_RUN: the device variant calls ham%Obser / ham%ObserT on device-resident Green functions. Each helper takes the
-!>    next step of the plan and hands it to the engine (procedure pointers below) with its run-time inputs (the Green
-!>    functions, ZS, ZP). The steps must come in the recorded order (a model's measurement sequence is fixed).
+!>  * OBS_RUN: the device variant has evaluated the scalar steps for all walkers of a group and calls ham%Obser / ham%ObserT
+!>    for each of them. A scalar helper returns the value of its step; the others leave their weight ZP ZS (and weights of
+!>    the bosonic fields) for the kernels that run afterwards for the whole group. The steps must come in the recorded order
+!>    (a model's measurement sequence is fixed). The mode belongs to the host thread: groups measure at the same time.
 !> The model code itself is the same in all three modes: counting (N, Ave_sign), the weights ZP, ZS and observables of the
 !> bosonic fields stay host bookkeeping. This module knows no model and no device; the engine knows no model.
 !--------------------------------------------------------------------
@@ -64,8 +65,6 @@ module Predefined_Obs_device
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
   public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
   public :: Obs_dev_tbond, Obs_dev_wsum, Obs_dev_wcorr, Obs_dev_recon, Obs_dev_trecon
-  public :: obs_dev_scal_if, obs_dev_vec_if, obs_dev_corr_if, obs_dev_tcorr_if
-  public :: obs_dev_wsum_if, obs_dev_wcorr_if, obs_dev_recon_if, obs_dev_trecon_if
 
   !> evaluation modes
   integer, parameter, public :: OBS_HOST = 0, OBS_RECORD = 1, OBS_RUN = 2
@@ -102,7 +101,6 @@ module Predefined_Obs_device
      integer :: t0 = 1, t1 = 0                     !< terms t0..t1 (SCAL; VEC through its targets)
      integer :: g0 = 1, g1 = 0                     !< targets g0..g1 (VEC)
      complex(kind=kind(0.d0)) :: c0 = (0.d0, 0.d0) !< constant of a SCAL step
-     logical :: has_owner = .false.               !< scalar result explicitly addressed by destination
      integer :: nref = 0, ref(3) = 0               !< observables (obs_refs)
      integer :: i0 = 0                             !< offset in obs_ti of the index table (inv(N, norb) or bonds(N, norb, 2))
      integer :: n = 0, norb = 0, nt = 0            !< unit cells, orbitals and time slices of the observable
@@ -111,7 +109,7 @@ module Predefined_Obs_device
      logical :: same_latt = .false.                !< Latt%imj is obs_imj
      real(kind=kind(0.d0)) :: scale = 1.d0         !< factor on the weight of a correlation step
      integer :: nw = 0                             !< run-time weights of a WSUM / WCORR step (entries)
-     integer :: x0 = 0                             !< offset in obs_tx of the sign table of a RECON / TRECON step
+     integer :: x0 = 0                             !< offset in obs_tx of the sign table of a RECON / TRECON step, of the field weights of a WCORR step
      integer :: nfr = 0, nfc = 0                   !< RECON, TRECON: reconstructed and computed flavour
      logical :: conj = .false.                     !< RECON, TRECON: op = conjg
   end type obs_step_t
@@ -126,66 +124,29 @@ module Predefined_Obs_device
                                                                 !< local observable), first term
   integer, allocatable, public, protected :: obs_ti(:)          !< index tables of the steps
   real(kind=kind(0.d0)), allocatable, public, protected :: obs_tx(:)   !< sign tables X(i,j) of the reconstruction steps
-  integer, public, protected :: obs_ntx = 0
+  integer, public, protected :: obs_ntx = 0, obs_nfield = 0     !< sign table entries, field weights of all WCORR steps
   type(obs_ref_t), allocatable, public, protected :: obs_refs(:)
   integer, allocatable, public, protected :: obs_imj(:,:)       !< Latt%imj of the first correlation step
   integer, public, protected :: obs_plan_lo(2) = 1, obs_plan_hi(2) = 0
   integer :: cur = 0, cur_plan = 0
 
   abstract interface
-     !> scalar step k on the equal-time Green function of the measurement: Z = c0 + sum_k c_k E1_k E2_k
-     subroutine obs_dev_scal_if(k, slot, Z)
-       integer, intent(in) :: k, slot
-       complex(kind=kind(0.d0)), intent(out) :: Z
-     end subroutine obs_dev_scal_if
-     !> local step k: every target += ZW * (its sum of terms)
-     subroutine obs_dev_vec_if(k, slot, ZW)
-       integer, intent(in) :: k, slot
-       complex(kind=kind(0.d0)), intent(in) :: ZW
-     end subroutine obs_dev_vec_if
-     !> equal-time correlation (or dimer) step k on G, weight ZW = ZP ZS
-     subroutine obs_dev_corr_if(k, slot, G, nd, nfl, ZW)
-       integer, intent(in) :: k, slot, nd, nfl
-       complex(kind=kind(0.d0)), intent(in) :: G(nd, nd, nfl), ZW
-     end subroutine obs_dev_corr_if
-     !> time-displaced correlation step k at displacement nt
-     subroutine obs_dev_tcorr_if(k, slot, nt, GT0, G0T, G00, GTT, nd, nfl, ZW)
-       integer, intent(in) :: k, slot, nt, nd, nfl
-       complex(kind=kind(0.d0)), intent(in) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl), G00(nd, nd, nfl), GTT(nd, nd, nfl), ZW
-     end subroutine obs_dev_tcorr_if
-     !> scalar sum step k with run-time weights w(1:nw) (bosonic fields of the slice) on the equal-time G of the
-     !> measurement (the engine's, as for scalar steps): Z = sum, one number back
-     subroutine obs_dev_wsum_if(k, w, nw, Z)
-       integer, intent(in) :: k, nw
+     !> scalar sum step k with weights w of the bosonic fields, which the model forms during the call: Z = sum on the device
+     !> on the Green function that Obs_dev_run_begin named
+     subroutine obs_dev_wsum_if(k, G, nd, nfl, w, nw, Z)
+       integer, intent(in) :: k, nd, nfl, nw
+       complex(kind=kind(0.d0)), intent(in) :: G(nd, nd, nfl)
        real(kind=kind(0.d0)), intent(in) :: w(nw)
        complex(kind=kind(0.d0)), intent(out) :: Z
      end subroutine obs_dev_wsum_if
-     !> equal-time correlation step k with run-time weights w(1:nw) on the engine's G, weight ZW = ZP ZS
-     subroutine obs_dev_wcorr_if(k, slot, ZW, w, nw)
-       integer, intent(in) :: k, slot, nw
-       complex(kind=kind(0.d0)), intent(in) :: ZW
-       real(kind=kind(0.d0)), intent(in) :: w(nw)
-     end subroutine obs_dev_wcorr_if
-     !> reconstruction step k: writes flavour nfr of the device array G from flavour nfc
-     subroutine obs_dev_recon_if(k, G, nd, nfl)
-       integer, intent(in) :: k, nd, nfl
-       complex(kind=kind(0.d0)), intent(inout) :: G(nd, nd, nfl)
-     end subroutine obs_dev_recon_if
-     !> time-displaced reconstruction step k: flavour nfr of GT0 and G0T from flavour nfc
-     subroutine obs_dev_trecon_if(k, GT0, G0T, nd, nfl)
-       integer, intent(in) :: k, nd, nfl
-       complex(kind=kind(0.d0)), intent(inout) :: GT0(nd, nd, nfl), G0T(nd, nd, nfl)
-     end subroutine obs_dev_trecon_if
   end interface
-
-  procedure(obs_dev_scal_if), pointer :: dev_scal => null()
-  procedure(obs_dev_vec_if), pointer :: dev_vec => null()
-  procedure(obs_dev_corr_if), pointer :: dev_corr => null()
-  procedure(obs_dev_tcorr_if), pointer :: dev_tcorr => null()
   procedure(obs_dev_wsum_if), pointer :: dev_wsum => null()
-  procedure(obs_dev_wcorr_if), pointer :: dev_wcorr => null()
-  procedure(obs_dev_recon_if), pointer :: dev_recon => null()
-  procedure(obs_dev_trecon_if), pointer :: dev_trecon => null()
+
+  !> RUN mode, one walker: values of the scalar steps (in), weights ZP ZS of the other steps and field weights (out), G
+  complex(kind=kind(0.d0)), pointer :: run_scal(:) => null(), run_weight(:) => null(), run_G(:,:,:) => null()
+  real(kind=kind(0.d0)), pointer :: run_field(:) => null()
+  ! walker groups on several host threads measure at the same time
+  !$omp threadprivate(obs_mode, cur, cur_plan, run_scal, run_weight, run_G, run_field)
 
 contains
 
@@ -198,17 +159,9 @@ contains
   end subroutine Predefined_Obs_set_helpers_only
 
 !> @brief Installs the device engine (device variant of the slot measure).
-  subroutine Obs_dev_install(scal, vec, corr, tcorr, wsum, wcorr, recon, trecon)
-    procedure(obs_dev_scal_if) :: scal
-    procedure(obs_dev_vec_if) :: vec
-    procedure(obs_dev_corr_if) :: corr
-    procedure(obs_dev_tcorr_if) :: tcorr
+  subroutine Obs_dev_install(wsum)
     procedure(obs_dev_wsum_if) :: wsum
-    procedure(obs_dev_wcorr_if) :: wcorr
-    procedure(obs_dev_recon_if) :: recon
-    procedure(obs_dev_trecon_if) :: trecon
-    dev_scal => scal; dev_vec => vec; dev_corr => corr; dev_tcorr => tcorr
-    dev_wsum => wsum; dev_wcorr => wcorr; dev_recon => recon; dev_trecon => trecon
+    dev_wsum => wsum
   end subroutine Obs_dev_install
 
 !> @brief Drops the plans and the engine (end of a run, tests).
@@ -223,8 +176,8 @@ contains
     if (allocated(obs_tx)) deallocate(obs_tx)
     if (allocated(obs_refs)) deallocate(obs_refs)
     if (allocated(obs_imj)) deallocate(obs_imj)
-    dev_scal => null(); dev_vec => null(); dev_corr => null(); dev_tcorr => null()
-    dev_wsum => null(); dev_wcorr => null(); dev_recon => null(); dev_trecon => null()
+    dev_wsum => null()
+    obs_nfield = 0
   end subroutine Obs_dev_reset
 
 !> @brief Starts recording plan \p p (OBS_PLAN_EQ, OBS_PLAN_TAU): the next helper calls append its steps.
@@ -249,16 +202,20 @@ contains
   end function Obs_dev_record_end
 
 !> @brief The next helper calls take the steps of plan \p p in order and run them on the device.
-  subroutine Obs_dev_run_begin(p)
+  subroutine Obs_dev_run_begin(p, scal, weight, field, G)
     integer, intent(in) :: p
+    complex(kind=kind(0.d0)), target, intent(inout) :: scal(:), weight(:), G(:,:,:)
+    real(kind=kind(0.d0)), target, intent(inout) :: field(:)
     obs_mode = OBS_RUN
     cur_plan = p
     cur = obs_plan_lo(p) - 1
+    run_scal => scal; run_weight => weight; run_field => field; run_G => G
   end subroutine Obs_dev_run_begin
 
 !> @brief Back to the host; stops if the measurement did not take every step of the plan.
   subroutine Obs_dev_run_end()
     obs_mode = OBS_HOST
+    nullify(run_scal, run_weight, run_field, run_G)
     if (cur /= obs_plan_hi(cur_plan)) call sequence_error('fewer helper calls than recorded')
   end subroutine Obs_dev_run_end
 
@@ -340,19 +297,15 @@ contains
 !--------------------------------------------------------------------
   logical function Obs_dev_scal(what, Z, owner_slot)
     integer, optional, intent(in) :: owner_slot
-    integer :: slot
     character(len=*), intent(in) :: what
     complex(kind=kind(0.d0)), intent(out) :: Z
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_SCAL, what)
-       slot = 0
-       if (present(owner_slot)) slot = owner_slot
-       call dev_scal(k, slot, Z)
+       Z = run_scal(k) + obs_steps(k)%c0
        Obs_dev_scal = .true.
     else
        k = new_step(OBS_STEP_SCAL, what)
-       obs_steps(k)%has_owner = present(owner_slot)
        Z = (0.d0, 0.d0)
        Obs_dev_scal = .false.
     endif
@@ -369,7 +322,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_VEC, what)
-       call dev_vec(k, slot, ZP*ZS)
+       run_weight(k) = ZP*ZS
        Obs_dev_vec = .true.
     else
        k = new_step(OBS_STEP_VEC, what)
@@ -436,7 +389,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_CORR, corr_name(knd))
-       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
+       run_weight(k) = ZP*ZS
        return
     endif
     k = new_step(OBS_STEP_CORR, corr_name(knd))
@@ -456,7 +409,7 @@ contains
     integer :: k
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TCORR, corr_name(knd))
-       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       run_weight(k) = ZP*ZS*obs_steps(k)%scale
        return
     endif
     k = new_step(OBS_STEP_TCORR, corr_name(knd))
@@ -486,7 +439,7 @@ contains
     integer :: k, I, nb, e
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_DIMER, 'dimer')
-       call dev_corr(k, Obs%owner_slot, G, size(G, 1), size(G, 3), ZP*ZS)
+       run_weight(k) = ZP*ZS
        return
     endif
     k = new_step(OBS_STEP_DIMER, 'dimer')
@@ -522,7 +475,7 @@ contains
     if (knd == OBS_COTUN) nm = 'cotunneling tau'
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_TBOND, trim(nm))
-       call dev_tcorr(k, Obs%owner_slot, NT, GT0, G0T, G00, GTT, size(GT0, 1), size(GT0, 3), ZP*ZS)
+       run_weight(k) = ZP*ZS*obs_steps(k)%scale
        return
     endif
     k = new_step(OBS_STEP_TBOND, trim(nm))
@@ -565,7 +518,7 @@ contains
     case (OBS_RUN)
        k = next_step(OBS_STEP_WSUM, what)
        call check_nw(k, size(w))
-       call dev_wsum(k, w, size(w), Z)
+       call dev_wsum(k, run_G, size(run_G, 1), size(run_G, 3), w, size(w), Z)
        Obs_dev_wsum = .true.
     case (OBS_RECORD)
        k = new_step(OBS_STEP_WSUM, what)
@@ -595,13 +548,15 @@ contains
     if (obs_mode == OBS_RUN) then
        k = next_step(OBS_STEP_WCORR, trim(nm))
        call check_nw(k, size(w))
-       call dev_wcorr(k, Obs%owner_slot, ZP*ZS, w, size(w))
+       run_weight(k) = ZP*ZS
+       run_field(obs_steps(k)%x0+1:obs_steps(k)%x0+size(w)) = w
        return
     endif
     k = new_step(OBS_STEP_WCORR, trim(nm))
     associate (s => obs_steps(k))
       s%sub = knd; s%nsun = N_SUN; s%nfl = size(G, 3); s%ndim = size(G, 1)
       s%n = Latt%N; s%norb = 1; s%nt = 1; s%nw = size(w)
+      s%x0 = obs_nfield; obs_nfield = obs_nfield + size(w)
       if (present(w_ok)) then
          if (.not. w_ok) s%nw = -1
       endif
@@ -614,7 +569,8 @@ contains
 !--------------------------------------------------------------------
 !> @brief Flavour reconstruction (Calc_Fl) of an equal-time G: flavour nfr from flavour nfc, mode OBS_RC_COPY
 !> (G_r(i,j) = op(G_c(i,j))) or OBS_RC_PH (G_r(i,j) = delta_ij - X(i,j) op(G_c(j,i)), X given), op = conjg if conj.
-!> HOST: returns .false. (the helper computes). RECORD: records, .true. RUN: the device writes flavour nfr of G, .true.
+!> HOST: returns .false. (the helper computes). RECORD: records, .true. RUN: .true., the engine
+!> did it for the whole walker group before the call.
 !--------------------------------------------------------------------
   logical function Obs_dev_recon(mode, nfr, nfc, conj, G, X)
     integer, intent(in) :: mode, nfr, nfc
@@ -627,7 +583,6 @@ contains
     case (OBS_RUN)
        k = next_step(OBS_STEP_RECON, 'reconstruction')
        call check_x(k, X)
-       call dev_recon(k, G, size(G, 1), size(G, 3))
     case (OBS_RECORD)
        k = new_step(OBS_STEP_RECON, 'reconstruction')
        call recon_record(k, mode, nfr, nfc, conj, size(G, 1), size(G, 3), X)
@@ -647,7 +602,6 @@ contains
     case (OBS_RUN)
        k = next_step(OBS_STEP_TRECON, 'reconstruction tau')
        call check_x(k, X)
-       call dev_trecon(k, GT0, G0T, size(GT0, 1), size(GT0, 3))
     case (OBS_RECORD)
        k = new_step(OBS_STEP_TRECON, 'reconstruction tau')
        call recon_record(k, mode, nfr, nfc, conj, size(GT0, 1), size(GT0, 3), X)

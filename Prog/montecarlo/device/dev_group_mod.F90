@@ -51,7 +51,7 @@ Module dev_group_mod
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices
   Implicit none
   Private
-  Public :: dev_group_t, dev_model_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
+  Public :: dev_group_t, dev_model_t, dev_obs_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
   Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields, Dev_one_vertex
   Public :: Dev_need, Dev_begin, Dev_end, most_in_flight
   Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
@@ -76,7 +76,16 @@ Module dev_group_mod
   End Type dev_model_t
   Type (dev_model_t), target :: model
 
+  !> observables of a group: sums of a bin (correlations, backgrounds; equal time and displaced; local targets) and, by
+  !> (step, walker), scalars, weights ZP ZS, weights of the bosonic fields
+  Type :: dev_obs_t
+     Complex (dp), allocatable :: A(:,:,:,:,:), B(:,:,:), TA(:,:,:,:,:,:), TB(:,:,:), V(:,:), S(:,:), Z(:,:)
+     Real (dp), allocatable :: x(:,:)
+     Logical :: filled = .false.
+  End Type dev_obs_t
+
   Type :: dev_group_t
+     Type (dev_obs_t) :: obs
      Integer :: n = 0, m = 0, nfl = 0, nfe = 0, nw = 0, nstm = 0, first_id = 0
      Integer, allocatable :: ids(:), stab_nt(:)
      Complex (dp), allocatable :: U(:,:,:,:,:), V(:,:,:,:,:), det(:,:,:)       !< (n,m,nw,fe,side), (nw,fe,side)

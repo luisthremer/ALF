@@ -49,11 +49,11 @@ module device_path_mod
   Use shell_trace_mod, only: shell_trace_on, Shell_trace_enter, Shell_trace_leave, TRACE_PASS, TRACE_BEGIN, TRACE_WRAP, &
        &                     TRACE_STAB, TRACE_MEASURE, TRACE_TAU_M, TRACE_TAU_P, TRACE_UNKNOWN
 #ifdef ALF_GPU
-  Use dev_engine_mod, only: Engine_declare, Engine_start, Engine_finish, Engine_launches
+  Use dev_engine_mod, only: Engine_declare, Engine_start, Engine_bin, Engine_finish, Engine_launches
 #endif
   Implicit none
   private
-  public :: Device_gpu_build, Device_declare, Device_start, Device_finish
+  public :: Device_gpu_build, Device_declare, Device_start, Device_bin, Device_finish
   public :: Slot_timer_start, Slot_timer_stop, ST_SWEEP, ST_BEGIN, ST_WRAP, ST_STAB, ST_MEAS, ST_TAUM, ST_TAUP
 
   Integer, parameter :: ST_SWEEP = 1, ST_BEGIN = 2, ST_WRAP = 3, ST_STAB = 8, ST_MEAS = 10, ST_TAUM = 11, ST_TAUP = 12
@@ -118,6 +118,13 @@ contains
     Call Engine_start(groups, file_info)
 #endif
   End Subroutine Device_start
+
+  !> @brief End of a bin, before it is written: observables that were summed on the device.
+  Subroutine Device_bin()
+#ifdef ALF_GPU
+    Call Engine_bin()
+#endif
+  End Subroutine Device_bin
 
   !> @brief Counters of the engine to the info file, device state released.
   Subroutine Device_finish(groups, file_info)

@@ -49,7 +49,7 @@ SRCS += shell_trace_mod.F90
 #
 ifneq ($(strip $(ALF_GPU)),)
 # device engine: the numerics of every sweep step for a walker group
-SRCS += dev_kernels_mod.F90 dev_group_mod.F90 dev_stack_mod.F90 dev_update_mod.F90 dev_tau_mod.F90 dev_measure_mod.F90 dev_engine_mod.F90
+SRCS += dev_kernels_mod.F90 dev_group_mod.F90 dev_stack_mod.F90 dev_update_mod.F90 dev_tau_mod.F90 dev_obs_kernels_mod.F90 dev_obs_plan_mod.F90 dev_measure_mod.F90 dev_engine_mod.F90
 endif
 
 # Stamp file holding the value of ALF_GPU: a change (none <-> host) regenerates $(DEPSFILE) and rebuilds all Prog
@@ -141,7 +141,7 @@ $(DEPSFILE): $(ALF_GPU_STAMP) $(SRCS) $(DEPSGEN) Hamiltonians.list $(HAM_LIST_D)
 
 tidy: $(DEPSFILE)
 	rm -f $(OBJS) $(OHAM) $(MODS) hamiltonian*.mod hamiltonian*.smod $(DEPSFILE) .echo_compile_mods $(ALF_GPU_STAMP)
-	rm -f $(foreach m,dev_kernels_mod dev_group_mod dev_stack_mod dev_update_mod dev_tau_mod dev_measure_mod dev_engine_mod,$(m).o $(m).mod)
+	rm -f $(foreach m,dev_kernels_mod dev_group_mod dev_stack_mod dev_update_mod dev_tau_mod dev_obs_kernels_mod dev_obs_plan_mod dev_measure_mod dev_engine_mod,$(m).o $(m).mod)
 	rm -f git.h .parse_parameters Hamiltonians_interface.h Hamiltonians_case.h Hamiltonians/Hamiltonian_*_read_write_parameters.F90
 
 clean: tidy

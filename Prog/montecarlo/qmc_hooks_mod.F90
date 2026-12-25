@@ -36,7 +36,7 @@
 !--------------------------------------------------------------------
 module qmc_hooks_mod
   Use qmc_init_mod, only: file_info
-  Use device_path_mod, only: Device_start, Device_finish
+  Use device_path_mod, only: Device_start, Device_bin, Device_finish
   Use qmc_walker_mod, only: qmc_walker_t
   Use qmc_group_mod, only: walker_group_t
 
@@ -48,6 +48,7 @@ contains
     Use replay_mod, only: Replay_flush
     Use Trace_updates_mod, only: Trace_flush
     Type(qmc_walker_t), intent(in) :: walkers(:)
+    Call Device_bin()
     Call Replay_flush(walkers%report)
     Call Trace_flush()
   End Subroutine Flush_diagnostics

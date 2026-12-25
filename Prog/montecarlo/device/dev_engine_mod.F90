@@ -45,7 +45,7 @@ Module dev_engine_mod
   Use QMC_runtime_var, only: get_Ltau
   Use comm_mod, only: is_root
   Use accel_config_mod, only: ACCEL_STABLE, Accel_declare_int, Accel_declare_flag, Accel_get_log
-  Use accel_coverage_mod, only: Coverage_set_path, Coverage_enforce, Coverage_report, Coverage_add, COV_ASSISTED
+  Use accel_coverage_mod, only: Coverage_set_path, Coverage_enforce, Coverage_report, Coverage_add, COV_ASSISTED, COV_DEVICE
   Use accelerate_mod, only: Local_update_add, Local_update_declare, Propagate_slice_add, Measure_add
   Use stabilisation_mod, only: g_check_t, stab_op_t, Stab_scheme_add, Stab_variant_add, STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, &
        &                       STAB_STORE, STAB_GREEN
@@ -58,10 +58,11 @@ Module dev_engine_mod
   Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
        &                    Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
   Use dev_tau_mod, only: Dev_tau_begin, Dev_tau_open, Dev_tau_slice, Dev_tau_stab, Dev_tau_end
-  Use dev_measure_mod, only: Dev_measure_eq, Dev_measure_tau
+  Use dev_measure_mod, only: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
+  Use dev_obs_plan_mod, only: plan
   Implicit none
   Private
-  Public :: Engine_declare, Engine_start, Engine_finish, Engine_launches
+  Public :: Engine_declare, Engine_start, Engine_bin, Engine_finish, Engine_launches
 
   Integer, parameter :: dp = kind(0.d0)
   Character (len=*), parameter :: NAME = 'openmp_offload'
@@ -99,12 +100,28 @@ Contains
          Call Dev_group_setup(g%ctx%lanes(:)%logical_id, g%walkers(1)%Stab_nt, g%ctx%G, get_Ltau() == 1)
        End associate
     Enddo
-    Call Coverage_add('measure', 'observables of the model', COV_ASSISTED, &
-         & 'ham%Obser and ham%ObserT read Green functions on the host, copied once per measured slice')
+    Call Dev_measure_setup(host_groups(1)%walkers(1)%sigma)
+    Call observables_where(1, 'equal-time observables of the model')
+    If (get_Ltau() == 1) Call observables_where(2, 'time-displaced observables of the model')
     Call Coverage_set_path(.true.)
     Call Coverage_enforce(Accel_get_log('coverage_strict'), .true., file_info, is_root(Group_Comm))
     Call Coverage_report(file_info, is_root(Group_Comm), .true.)
   End Subroutine Engine_start
+
+  Subroutine observables_where(p, what)
+    Integer, intent(in) :: p
+    Character (len=*), intent(in) :: what
+    If (plan%ok(p)) then
+       Call Coverage_add('measure', what, COV_DEVICE, '')
+    else
+       Call Coverage_add('measure', what, COV_ASSISTED, 'Green functions copied to the host once per measured slice: '//trim(plan%why(p)))
+    Endif
+  End Subroutine observables_where
+
+  !> @brief End of a bin: the observables that were summed on the device.
+  Subroutine Engine_bin()
+    Call Dev_measure_flush()
+  End Subroutine Engine_bin
 
   !> @brief Counters to the info file, device memory free.
   Subroutine Engine_finish(host_groups, file_info)
@@ -122,6 +139,7 @@ Contains
        End associate
        Close (unit)
     Endif
+    Call Dev_measure_free()
     Do ig = 1, size(host_groups)
        Call Dev_find_id(host_groups(ig)%ctx%lanes(1)%logical_id, d, lane)
        Call Dev_group_free(d, host_groups(ig)%ctx%G)
