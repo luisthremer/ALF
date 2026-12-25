@@ -200,10 +200,11 @@ contains
 #endif
   end Subroutine Tempering_init_obs
 
-  !> @brief Writes the tempering acceptance of the bin (TEMPERING without PARALLEL_PARAMS only).
+  !> @brief Writes the tempering acceptance of the bin (TEMPERING without PARALLEL_PARAMS only). A bin without an exchange
+  !> (NSweep < N_Tempering_frequency) has none and writes no row; it was 0/0.
   Subroutine Tempering_print()
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    Call Print_bin_Vec(Tempering_acceptance,Group_Comm)
+    If (Tempering_acceptance%N > 0) Call Print_bin_Vec(Tempering_acceptance,Group_Comm)
 #endif
   end Subroutine Tempering_print
 
