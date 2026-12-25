@@ -1,11 +1,12 @@
 !> @brief
-!> Time of each la_* operation of the build's backend on mapped data: 92-linalg-bench <n> <members> <repetitions>.
+!> Time of each la_* operation of the build's backend on mapped data: 92-linalg-bench <n> <members> <repetitions> [single].
 !> @details
-!> The same program runs in every GPU build, so the vendor-free backend and a vendor library are compared on one card. A
-!> grouped call the backend refuses (method < 0) is timed as one single call per member. The time is the median over the
-!> repetitions after one warm-up call, until a device kernel has read the last element of each output: a backend may only queue
-!> its work, and la_device_sync does not wait in every backend. It checks no result (55-linalg-offload does) and sets no
-!> limit. Square matrices; triangles and LU input have a dominant diagonal.
+!> The same program runs in every GPU build, so the vendor-free backend and a vendor library are compared on one card.
+!> A grouped call that the backend refuses, and every call with "single", is one single call per member (method -1).
+!> The time is the median over the repetitions after one warm-up call. It ends when a device kernel has read the last
+!> element of each output, because a backend may only queue its work and la_device_sync does not wait in every backend.
+!> No result is checked here (55-linalg-offload does that) and no limit is set. Square matrices; triangles and LU input have
+!> a dominant diagonal.
 program linalg_bench
   use iso_fortran_env, only: int64
   use omp_lib, only: omp_get_wtime, omp_is_initial_device
@@ -25,7 +26,7 @@ program linalg_bench
   integer, allocatable :: ip(:,:), info(:)
   integer :: n, nw, nrep, i, w, r, op, method, inf
   integer(int64) :: s
-  logical :: initial
+  logical :: initial, single
   character(len=32) :: arg
   n = 64; nw = 16; nrep = 5
   if (command_argument_count() >= 1) then
@@ -37,6 +38,9 @@ program linalg_bench
   if (command_argument_count() >= 3) then
      call get_command_argument(3, arg); read(arg,*) nrep
   endif
+  arg = ''
+  if (command_argument_count() >= 4) call get_command_argument(4, arg)
+  single = trim(arg) == 'single'
   call comm_init()
   call Accel_init()
   call Accel_check()
@@ -69,9 +73,10 @@ program linalg_bench
      enddo
      write(*,'(2A,ES12.4,A,I3)') ops(op), ' median s = ', median(t), '  method', method
   enddo
+  method = -1
   do r = 0, nrep                                         ! inverse from the factors of the last getrf
      if (r > 0) t(r) = -omp_get_wtime()
-     call la_zgetri_batch(n, a, n, s, ip, c, n, s, nw, info, method)
+     if (.not. single) call la_zgetri_batch(n, a, n, s, ip, c, n, s, nw, info, method)
      if (method < 0) then
         do w = 1, nw
            call la_zgetri(n, a(1,1,w), n, ip(1,w), work, size(work), inf)
@@ -101,19 +106,19 @@ contains
     method = -1
     select case (op)
     case (1:3)
-       call la_zgemm_batch(ta(op), tb(op), n, n, n, one, a, n, s, b, n, s, zero, c, n, s, nw, method)
+       if (.not. single) call la_zgemm_batch(ta(op), tb(op), n, n, n, one, a, n, s, b, n, s, zero, c, n, s, nw, method)
        if (method >= 0) return
        do w = 1, nw
           call la_zgemm(ta(op), tb(op), n, n, n, one, a(1,1,w), n, b(1,1,w), n, zero, c(1,1,w), n)
        enddo
     case (4:6)
-       call la_ztrsm_batch(sd(op-3), tr(op-3), n, a, n, s, c, n, s, nw, method)
+       if (.not. single) call la_ztrsm_batch(sd(op-3), tr(op-3), n, a, n, s, c, n, s, nw, method)
        if (method >= 0) return
        do w = 1, nw
           call la_ztrsm(sd(op-3), 'U', tr(op-3), 'N', n, n, one, a(1,1,w), n, c(1,1,w), n)
        enddo
     case (7)
-       call la_zgeqrf_batch(n, a, n, s, tau, int(n,int64), nw, info, method)
+       if (.not. single) call la_zgeqrf_batch(n, a, n, s, tau, int(n,int64), nw, info, method)
        if (method >= 0) return
        do w = 1, nw
           call la_zgeqrf(n, n, a(1,1,w), n, tau(1,w), work, size(work), inf)
@@ -127,7 +132,7 @@ contains
           call la_zqrpp(n, n, a(1,1,w), n, ip(1,w), tau(1,w), work, size(work), inf)
        enddo
     case (10)
-       call la_zgetrf_batch(n, a, n, s, ip, nw, info, method)
+       if (.not. single) call la_zgetrf_batch(n, a, n, s, ip, nw, info, method)
        if (method >= 0) return
        do w = 1, nw
           call la_zgetrf(n, n, a(1,1,w), n, ip(1,w), inf)
