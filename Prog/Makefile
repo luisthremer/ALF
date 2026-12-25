@@ -21,6 +21,33 @@ SRCS += time_displaced_mod.F90
 SRCS += slot_forces_mod.F90 slot_walker_sync_mod.F90
 # program variant device path (ALF_GPU): offers the device variants, sets up and releases the device state (ticket #30)
 SRCS += device_path_mod.F90
+# sweep shell
+# Branches of parallel steps each replace one reserved line; lines that are not adjacent merge without conflict.
+SRCS += slice_update_mod.F90
+#
+#
+SRCS += slice_stabilise_mod.F90
+#
+#
+SRCS += slice_measure_mod.F90
+#
+#
+SRCS += tau_walk_mod.F90
+#
+#
+# reserved for visit_mod.F90
+#
+#
+# reserved for weight_phase_mod.F90 stack_rebuild_mod.F90
+#
+#
+# reserved for qmc_group_mod.F90
+#
+#
+# reserved for shell_trace_mod.F90
+#
+#
+# reserved for the offload tile modules
 
 # GPU code path (GPU=host or a vendor target in configure.sh sets ALF_GPU): the device mirror module is compiled only then.
 # gen_deps.py ignores a "use gpu_state_mod" of a file when no listed source provides it, so GPU=none is unaffected.
