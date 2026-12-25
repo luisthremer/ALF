@@ -983,9 +983,7 @@
           Real (Kind=Kind(0.d0)), allocatable :: fac(:), facc(:,:)
 Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           ZN =  cmplx(dble(N_SUN), 0.d0, kind(0.D0))
 
@@ -993,10 +991,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
           If ( abs(Ham_T) > Zero ) then
              ntau1 = ntau + 1
@@ -1053,8 +1048,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 
 
           ! Green function for electron.
-          dest_eq(1)%N        = dest_eq(1)%N + 1
-          dest_eq(1)%Ave_sign = dest_eq(1)%Ave_sign + real(ZS,kind(0.d0))
+          Call Obs_count_sign(dest_eq(1), ZS)
           If ( abs(Ham_T) > Zero ) Call Predefined_Obs_eq_Green_sign_measure(Latt, GRC, N_SUN, Isigma, ZS, ZP, dest_eq(1))
 
           ! Compute spin-spin, Green, and den-den correlation functions
@@ -1063,8 +1057,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
           Call Predefined_Obs_eq_Green_measure  ( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(4) )
 
           !  Constraint  correlation
-          dest_eq(5)%N        = dest_eq(5)%N + 1
-          dest_eq(5)%Ave_sign = dest_eq(5)%Ave_sign + real(ZS,kind(0.d0))
+          Call Obs_count_sign(dest_eq(5), ZS)
           allocate (facc(Latt%N,Latt%N))
           Do I = 1,Latt%N
              Do J = 1,Latt%N
@@ -1120,17 +1113,7 @@ Integer,  allocatable  :: Isigma(:), Isigmap1(:)
 
           NT1 = NT
           If (NT == 0 ) NT1 = LTROT
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
-
-!!$          If (NT == 0 ) then
-!!$             DO I = 1,Size(dest_tau,1)
-!!$                dest_tau(I)%N = dest_tau(I)%N + 1
-!!$                dest_tau(I)%Ave_sign = dest_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
-!!$             ENDDO
-!!$          endif
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           Call Predefined_Obs_tau_Green_measure  ( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
           Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(2) )

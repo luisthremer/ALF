@@ -662,19 +662,13 @@
           Integer :: bonds(Latt%N, Latt_phi_unit%Norb, 2)
 ! Add local variables as needed
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
           
           Call Predefined_Obs_GRC(GR, GRC)
 ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
           Z_phi_x  = cmplx(0.d0, 0.d0, kind(0.D0))
           Z_phi_y  = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -703,10 +697,7 @@ Zpot = Zpot
           
           Call Predefined_Obs_eq_SpinSUN_measure( Latt, Latt_unit, List,  GR, GRC, N_SUN, ZS, ZP, dest_eq(1) )
           !Phonon and  dimer correlations
-          Do  I  = 2,3
-             dest_eq(I)%N        = dest_eq(I)%N + 1
-             dest_eq(I)%Ave_sign = dest_eq(I)%Ave_sign + real(ZS,kind(0.d0))
-          enddo
+          Call Obs_count_sign(dest_eq(2:3), ZS)
           Do I  = 1, Latt%N
              Do  No_I = 1, Latt_phi_unit%Norb
                 nc  = listb(I,no_I)
@@ -771,19 +762,12 @@ Zpot = Zpot
 Real (Kind=Kind(0.d0)) :: X
           ! Add local variables as needed
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS * Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           ! Compute observables
           Call Predefined_Obs_tau_SpinSUN_measure( Latt, Latt_unit, List, NT, GT0,G0T,G00,GTT,  N_SUN, ZS, ZP, dest_tau(1) )
 
-          If (NT == 0 ) then
-             Do  I  =  2,3 
-                dest_tau(I)%N        = dest_tau(I)%N + 1
-                dest_tau(I)%Ave_sign = dest_tau(I)%Ave_sign + real(ZS,kind(0.d0))
-             enddo
-          endif
+          Call Obs_count_sign(dest_tau(2:3), ZS, NT)
           Do I  = 1, Latt%N
              Do  No_I = 1, Latt_phi_unit%Norb
                 nc  = listb(I,no_I)
