@@ -911,6 +911,27 @@ else()
   endif()
 
   # GPU=amd only: device path of linalg_mod against the host path (own HIP QR and hipSOLVER), mixed presence must stop
+  # Vendor-free la_* (backend openmp_offload) against BLAS/LAPACK: the device code on the host (GPU=host) or on the card
+  # (GPU=offload). The other builds do not contain the module.
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")
+    add_executable(55-linalg-offload 55-linalg-offload.F90)
+    target_compile_options(55-linalg-offload PRIVATE ${FLAG_LIST})
+    target_include_directories(55-linalg-offload PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+    target_link_libraries(55-linalg-offload ${LIB_LIST})
+    set(offload_run $<TARGET_FILE:55-linalg-offload>)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      set(offload_run ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS} ${offload_run} ${MPIEXEC_POSTFLAGS})
+    endif()
+    add_test(NAME linalg-offload COMMAND ${offload_run})
+    set_tests_properties(linalg-offload PROPERTIES PASS_REGULAR_EXPRESSION "linalg offload test PASSED" TIMEOUT 600
+      ENVIRONMENT "OMP_NUM_THREADS=1")
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET")
+      set_tests_properties(linalg-offload PROPERTIES FAIL_REGULAR_EXPRESSION "initial device=T")
+      add_test(NAME linalg-offload-mixed COMMAND ${offload_run} mixed)
+      set_tests_properties(linalg-offload-mixed PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "some operands are mapped on the device" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+    endif()
+  endif()
   if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")
     add_executable(55-linalg-hip 55-linalg-hip.F90)
     target_compile_options(55-linalg-hip PRIVATE ${FLAG_LIST})
