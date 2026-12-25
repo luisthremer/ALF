@@ -45,19 +45,24 @@
 !> <Scheme>_declare_settings in Setup_accel. Stab_declare declares stab_scheme to the acceleration settings; Stab_pick
 !> (after Accel_check) fills the slot and stops the run if the chosen scheme does not support the storage layout of
 !> this build (configure.sh STAB argument, compile time), so that the two can never disagree (spec #2, story 49).
-!> A slot call is one indirect call (Stab_begin, Stab_step). The precision guard (Control_PrecisionG_vals: abort above
-!> Unstable_threshold; Control_Print warns above 1e-3) and the phase are applied here, after every variant, so that no
-!> scheme can skip them.
-!> Variants can also offer one call for a resident group, with the same guard and phase logic.
-!> Its arguments are Prog types (qmc_walker_t,
-!> UDV_State), so the slot lives here and not in Libraries/accelerate/slots.
+!> The slot is one procedure for a walker group of any width (Stab_apply): it carries out a list of operations (stab_op_t:
+!> reset, advance, store, Green function). A variant supplies these numerical operations only. Which ones make up a step,
+!> and in which order, is written once, in Stab_step_ops; a variant must execute the list in the given order, completely.
+!> The precision guard (Control_PrecisionG_vals: abort above
+!> Unstable_threshold; Control_Print warns above 1e-3) and the phase come after the list (Finish_phase of
+!> weight_phase_mod), so that no scheme can skip or reorder them. How a variant spreads the walkers over threads is its
+!> own affair; host variants use Stab_each_walker, which runs the whole list of a walker on one thread.
+!> The device variants still offer whole steps instead: Stab_begin and Stab_step for one walker (Stab_variant_add), and
+!> one call for a resident group (Stab_group_add). They move to Stab_apply with luisthremer/ALF#513.
+!> The arguments are Prog types (walker_group_t, qmc_walker_t), so the slot lives here and not in
+!> Libraries/accelerate/slots.
 !--------------------------------------------------------------------
 module stabilisation_mod
   Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_group_mod, only: walker_group_t
+  Use weight_phase_mod, only: g_check_t, Finish_phase
   Use UDV_State_mod, only: UDV_LAYOUT
-  Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, ham, Op_V, reconstruction_needed
-  Use Operator_mod, only: Op_phase
-  Use Control, only: Control_PrecisionG_vals, Control_PrecisionP
+  Use Hamiltonian_main, only: N_FL, Ltrot
   Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str, VK_VENDOR
   Use accel_coverage_mod, only: Coverage_picked
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -69,16 +74,46 @@ module stabilisation_mod
   public :: Stab_group_add, Stab_resident_begin, Stabilise_resident, Stabilise_finish
   public :: Stab_resident_tau_reset, Stab_resident_tau_wrap
   public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
-  public :: Stabilise_parallel
+  public :: STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, STAB_STORE, STAB_GREEN, stab_op_t, stab_apply_if, walker_ops_if
+  public :: Stab_apply_add, Stab_apply, Stab_step_ops, Stab_begin_ops, Stab_each_walker, host_workers
 
-  !> Recomputed G against the wrapped G of one flavour, as Control_PrecisionG_vals judges it: max and sum of
-  !> |G_new - G_wrapped|, and the number of NaN or Inf entries of G_new and G_wrapped (0 = none).
-  type :: g_check_t
-     Real (Kind=Kind(0.d0)) :: xmax = 0.d0, xsum = 0.d0
-     Integer :: n_bad_new = 0, n_bad_old = 0
-  end type g_check_t
+  !> Threads of Stab_each_walker (walker_parallel). Set by Sweep_parallel_setup of qmc_sweep_mod (hence not protected),
+  !> immutable after the set-up; zero when walker_parallel is off.
+  Integer :: host_workers = 0
+
+  !> Operations of the slot on the UDV states and G of a walker. "Working state" of side 'r': udvr, propagated from slice
+  !> 0 upwards; of side 'l': udvl, propagated from Ltrot downwards.
+  Integer, parameter :: &
+       & STAB_RESET = 1, &          !< working state of side back to its start: the identity or the trial wave function
+       & STAB_RESET_STORED = 2, &   !< the same for the top of the storage, udvst(NSTM,:)
+       & STAB_ADVANCE = 3, &        !< working state of side from slice Stab_nt(from) to the neighbouring Stab_nt(to)
+                                    !< with the current fields, then its decomposition
+       & STAB_STORE = 4, &          !< exchange at slice Stab_nt(to): the working state of the other side is read from
+                                    !< udvst(to,:), then the working state of side is stored there
+       & STAB_GREEN = 5             !< G of every computed flavour nf from both working states, CGR variant nvar; the
+                                    !< determinant phase goes to Phase_array(nf), the deviation from the old G to chk(nf)
+  type :: stab_op_t
+     Integer :: what = 0            !< STAB_*
+     Character (len=1) :: side = ' '
+     Integer :: from = 0, to = 0, nvar = 0
+  end type stab_op_t
 
   abstract interface
+     !> Carries out the operations \p ops for every walker of the group, for each walker in list order. chk(nf,iw): written
+     !> by STAB_GREEN.
+     subroutine stab_apply_if(group, ops, chk)
+       import :: walker_group_t, stab_op_t, g_check_t
+       Type (walker_group_t), intent(inout) :: group
+       Type (stab_op_t), intent(in) :: ops(:)
+       Type (g_check_t), intent(inout) :: chk(:,:)
+     end subroutine stab_apply_if
+     !> The same for one walker (Stab_each_walker).
+     subroutine walker_ops_if(walker, ops, chk)
+       import :: qmc_walker_t, stab_op_t, g_check_t
+       Type (qmc_walker_t), intent(inout) :: walker
+       Type (stab_op_t), intent(in) :: ops(:)
+       Type (g_check_t), intent(inout) :: chk(:)
+     end subroutine walker_ops_if
      !> Start of a sweep: resets the propagation that the sweep builds (dir = +1: udvr, upward; dir = -1: udvl, downward).
      subroutine stab_begin_if(walker, dir)
        import :: qmc_walker_t
@@ -119,7 +154,10 @@ module stabilisation_mod
      end subroutine
   end interface
 
-  !> The slot: the chosen variant of the chosen scheme (null until Stab_pick).
+  !> The slot: the chosen variant of the chosen scheme (null until Stab_pick, and for a variant that offers whole steps
+  !> only).
+  procedure(stab_apply_if), pointer, protected :: Stab_apply => null()
+  !> Whole steps of the chosen variant, for one walker and for a resident group.
   procedure(stab_begin_if), pointer, protected :: Stab_begin => null()
   procedure(stab_step_if),  pointer, protected :: Stab_step  => null()
   procedure(group_begin_if), pointer, protected :: Stab_resident_begin => null()
@@ -140,6 +178,7 @@ module stabilisation_mod
      Integer :: kind = 0          ! VK_* of accel_config_mod as offered, 0: derived from on_device
      procedure(stab_begin_if), pointer, nopass :: begin => null()
      procedure(stab_step_if),  pointer, nopass :: step  => null()
+     procedure(stab_apply_if), pointer, nopass :: apply => null()
      procedure(group_begin_if), pointer, nopass :: group_begin => null()
      procedure(group_step_if), pointer, nopass :: group_step => null()
      procedure(group_tau_reset_if), pointer, nopass :: tau_reset => null()
@@ -190,6 +229,16 @@ contains
     var(n_var)%begin => begin
     var(n_var)%step => step
   end subroutine Stab_variant_add
+
+  !> @brief Offers the slot procedure of an existing variant. The sweep then uses it and not the whole steps.
+  subroutine Stab_apply_add(scheme, name, apply)
+    Character (len=*), intent(in) :: scheme, name
+    procedure(stab_apply_if) :: apply
+    Integer :: k
+    k = find_variant(scheme, name)
+    If (k == 0) call fail('slot procedure of the unknown stabilisation variant '//name)
+    var(k)%apply => apply
+  end subroutine Stab_apply_add
 
   !> @brief Offer grouped execution on an existing variant.
   !> @details The same variant owns the right factor for the tau pass.
@@ -294,6 +343,7 @@ contains
        Enddo
     endif
     If (k == 0) call fail('stab_scheme = '//trim(s)//' has no such variant in this build')
+    Stab_apply => var(k)%apply
     Stab_begin => var(k)%begin
     Stab_step => var(k)%step
     Stab_resident_begin => var(k)%group_begin
@@ -303,31 +353,71 @@ contains
     call Coverage_picked('stab_scheme', trim(s)//'/'//trim(var(k)%name), var(k)%on_device, var(k)%kind, present(variant))
   end subroutine Stab_pick
 
-  !> @brief Recompute independent walkers concurrently, then check them in sweep order.
-  !> @details Each step uses the fields, UDV states, CGR scratch and check values
-  !> of one walker. Keep precision reporting and phase reconstruction outside
-  !> the worker region. Sweep_parallel_setup admits only the host variant.
-  subroutine Stabilise_parallel(group, nst, dir, workers)
-    Type(qmc_walker_t), intent(inout) :: group(:)
-    Integer, intent(in) :: nst, dir, workers
-    Type(g_check_t) :: chk(N_FL,size(group))
-    Integer :: iw
+  !> @brief The operations of the stabilisation step at slice stab_nt(nst): advance, store, Green function.
+  !> @details This order is written here only, for every width, scheme and direction. The propagation of the sweep
+  !> (\p dir = +1: 'r', upwards; -1: 'l', downwards) is advanced over the interval that ends at stab_nt(nst) and exchanged
+  !> with the storage; G follows from both propagations. \p nst = 0 with \p dir = -1 ends the downward sweep: nothing is
+  !> stored at slice 0, there the right propagation starts, and the top of the storage is set for the next upward sweep.
+  !> G is recomputed with the CGR variant NVAR = 2 above Ltrot/2.
+  function Stab_step_ops(stab_nt, nst, dir) result(ops)
+    Integer, allocatable, intent(in) :: stab_nt(:)      ! allocatable: keeps the lower bound 0
+    Integer, intent(in) :: nst, dir
+    Type (stab_op_t), allocatable :: ops(:)
+    Type (stab_op_t) :: advance, green
+    Character (len=1) :: side
 
-    !$omp parallel do default(none) shared(group,nst,dir,chk,Stab_step) num_threads(workers) schedule(runtime)
-    Do iw = 1, size(group)
-       group(iw)%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-       call Stab_step(group(iw), nst, dir, chk(:,iw))
+    side = merge('r', 'l', dir > 0)
+    advance = stab_op_t(STAB_ADVANCE, side, nst-dir, nst, 0)
+    green = stab_op_t(STAB_GREEN, ' ', 0, nst, merge(2, 1, stab_nt(nst) > Ltrot/2))
+    If (nst > 0) then
+       allocate(ops(3))
+       ops(2) = stab_op_t(STAB_STORE, side, 0, nst, 0)
+    else
+       allocate(ops(4))
+       ops(2) = stab_op_t(STAB_RESET, 'r', 0, 0, 0)
+       ops(3) = stab_op_t(STAB_RESET_STORED, 'l', 0, 0, 0)
+    endif
+    ops(1) = advance
+    ops(size(ops)) = green
+  end function Stab_step_ops
+
+  !> @brief The operation at the start of a sweep: the propagation that the sweep builds is reset.
+  function Stab_begin_ops(dir) result(ops)
+    Integer, intent(in) :: dir
+    Type (stab_op_t) :: ops(1)
+    ops(1) = stab_op_t(STAB_RESET, merge('r', 'l', dir > 0), 0, 0, 0)
+  end function Stab_begin_ops
+
+  !> @brief Runs \p kernel with the list \p ops for every walker of the group, on host_workers threads. For host variants.
+  !> @details Each call uses the fields, UDV states, scratch and check values of one walker. Nothing that reports,
+  !> draws random numbers or calls the model may run in \p kernel.
+  subroutine Stab_each_walker(group, kernel, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    procedure(walker_ops_if) :: kernel
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    Type (qmc_walker_t), pointer :: walkers(:)
+    Integer :: iw, workers
+
+    walkers => group%walkers
+    workers = max(1, min(host_workers, size(walkers)))
+    ! One thread: no OpenMP construct at all. Inside a parallel region, even an inactive one (if clause, one thread),
+    ! libgomp makes a threaded BLAS create its threads anew at every call.
+    If (workers == 1) then
+       Do iw = 1, size(walkers)
+          call kernel(walkers(iw), ops, chk(:,iw))
+       Enddo
+       return
+    Endif
+    !$omp parallel do default(shared) private(iw) num_threads(workers) schedule(runtime)
+    Do iw = 1, size(walkers)
+       call kernel(walkers(iw), ops, chk(:,iw))
     Enddo
     !$omp end parallel do
-    Do iw = 1, size(group)
-       call Stabilise_finish(group(iw), chk(:,iw))
-    Enddo
-  end subroutine Stabilise_parallel
+  end subroutine Stab_each_walker
 
-  !> @brief The stabilisation step at slice Stab_nt(nst) (see stab_step_if) with the precision guard and the phase:
-  !> the new G of every computed flavour is judged against the wrapped one (Control_PrecisionG_vals), the field part of
-  !> the phase is added (Op_phase), and the walker's phase is recomputed and compared with the tracked one
-  !> (Control_PrecisionP).
+  !> @brief The stabilisation step of one walker for a variant that offers whole steps (stab_step_if), with the precision
+  !> guard and the phase. The sweep of a variant with Stab_apply does not come here (Stabilise_group).
   subroutine Stabilise(walker, nst, dir)
     Type (qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: nst, dir
@@ -338,24 +428,11 @@ contains
     call Stabilise_finish(walker, chk)
   end subroutine Stabilise
 
-  !> @brief Check one owner's Green functions and finish the determinant phases.
-  !> @details The grouped variant also keeps the fields and total phase current
-  !> on the host. Model-specific reconstruction and accounting stay here.
+  !> @brief Finish_phase for one walker: precision guard, phase of the recomputed G, precision of the phase.
   subroutine Stabilise_finish(walker, chk)
     Type (qmc_walker_t), intent(inout) :: walker
     Type (g_check_t), intent(in) :: chk(:)
-    Integer :: nf, nf_eff
-    Complex (Kind=Kind(0.d0)) :: Z
-    Do nf_eff = 1, N_FL_eff
-       nf = Calc_Fl_map(nf_eff)
-       call Control_PrecisionG_vals(walker%report%stats, chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old, Ndim)
-       call Op_phase(walker%Phase_array(nf), Op_V, walker%sigma, nf)
-    Enddo
-    If (reconstruction_needed) call ham%weight_reconstruction(walker%sigma, walker%Phase_array)
-    Z = product(walker%Phase_array)
-    Z = Z**N_SUN
-    call Control_PrecisionP(walker%report%stats, Z, walker%Phase)
-    walker%Phase = Z
+    call Finish_phase(walker%sigma, walker%report%stats, chk, walker%Phase_array, walker%Phase)
   end subroutine Stabilise_finish
 
   Integer function find_scheme(name)

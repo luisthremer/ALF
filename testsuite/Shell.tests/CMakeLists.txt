@@ -133,3 +133,19 @@ foreach(case finite projector finite:late finite:swapped projector:late projecto
   endif()
   set_tests_properties(shell-tau-walk-${name} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
 endforeach()
+
+# the stabilisation step (luisthremer/ALF#504)
+add_executable(stabilise_shell stabilise_shell.F90)
+target_compile_options(stabilise_shell PRIVATE ${FLAG_LIST})
+target_include_directories(stabilise_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(stabilise_shell ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case compare threads rebuild order half swap)
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-stabilise-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:stabilise_shell> ${MPIEXEC_POSTFLAGS} ${case})
+  else()
+    add_test(NAME shell-stabilise-${case} COMMAND stabilise_shell ${case})
+  endif()
+  set_tests_properties(shell-stabilise-${case} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
