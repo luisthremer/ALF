@@ -45,13 +45,12 @@ Module group_ctx_mod
   !> memory. Two contexts never share memory.
   !>
   !> This module knows no walker type. walker_group_t (qmc_group_mod) joins the context to its walkers and is the only
-  !> writer of id, first, lanes and active.
+  !> writer of first, lanes and active.
   !>
   !> - phase(nw) is the argument of a slot call: the phases of the walkers are loaded when the call begins and stored when
   !>   it ends. Between two calls walker%Phase is the valid value.
   !> - lanes(nw) are the views of the walkers' fields, streams, counters and reports, bound once when the group is made.
-  !> - place says where the G of the slots lives. Only PLACE_HOST exists: the device routes still hand their own arrays to
-  !>   the slots.
+  !> - G is host memory. The device routes still hand their own arrays (G_d) to the slots.
   !--------------------------------------------------------------------
 
   Use iso_fortran_env, only: error_unit, int64
@@ -61,15 +60,9 @@ Module group_ctx_mod
   Implicit none
   private
 
-  Integer, parameter, public :: PLACE_HOST = 1
-
   Type, public :: group_ctx_t
-     Integer :: id = 0       !< number of the group in this process, from 1
      Integer :: nw = 0       !< number of walkers
      Integer :: first = 0    !< index of the walker of lane 1 among the walkers of the process
-     Integer :: n = 0        !< dimension of a Green function
-     Integer :: nfl = 0      !< number of flavours
-     Integer :: place = PLACE_HOST
      Logical :: active = .false.   !< a slot call is in progress
      Complex (Kind=Kind(0.d0)), pointer, contiguous :: G(:,:,:,:) => null()
      Complex (Kind=Kind(0.d0)), allocatable :: phase(:)
@@ -96,8 +89,6 @@ Module group_ctx_mod
       If (int(n,int64) > huge(0_int64)/n/nfl/nw/16) Call Group_error("Group matrix extent overflow")
       Allocate (this%G(n,n,nfl,nw), this%phase(nw), this%lanes(nw), stat=status, errmsg=message)
       If (status /= 0) Call Group_error(message)
-      this%n = n
-      this%nfl = nfl
       this%nw = nw
     End Subroutine ctx_alloc
 

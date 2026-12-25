@@ -7,10 +7,14 @@
 !>   update   The same four walkers (fields, streams) go through one sweep up and down, local updates and
 !>            stabilisation, as four groups of one, two groups of two and one group of four, the last two with one slot
 !>            call per group and with the loop over the walkers. Green functions, phases, fields and stream states must
-!>            be byte-identical.
+!>            be byte-identical. Also with groups of strided and reversed sections of the walkers, and with two groups
+!>            that take turns at every step.
 !>            Controls: the walkers differ, and every walker changed some of its fields but not all.
 !>   taken    A walker cannot join a second group: Group_make must stop.
 !>   owned    A walker with a Green function of its own cannot join a group: Group_make must stop.
+!>   released A walker of a group that was released cannot be allocated again: Walker_alloc must stop.
+!>   detached The Green function of a walker is no longer the plane of its lane: the slot call must stop.
+!>   rebound  A lane holds the view of another walker: the slot call must stop.
 !> Model as 83-walker-group: 4-site ring, two flavours, complex hopping, four bond and two on-site vertices, type 2.
 Program walker_groups
   Use, intrinsic :: iso_c_binding, only: c_loc, c_intptr_t
@@ -29,7 +33,7 @@ Program walker_groups
   Use stabilisation_mod, only: Stab_pick
   Use slot_walker_sync_mod, only: Walker_sync_declare_settings, Walker_sync_pick
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
-  Use qmc_group_mod, only: walker_group_t, Group_make, Group_free
+  Use qmc_group_mod, only: walker_group_t, Group_make, Group_free, Group_begin, Group_end
   Use slice_update_mod, only: Wrap_slice
   Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group
   Implicit none
@@ -55,11 +59,11 @@ Program walker_groups
      Call check_own()
   Case ('update')
      Call check_update()
-  Case ('taken', 'owned')
+  Case ('taken', 'owned', 'released', 'detached', 'rebound')
      Call check_refusal()
      Call fail('NOT STOPPED')
   Case default
-     Call fail('usage: walker_groups storage|update|taken|owned')
+     Call fail('usage: walker_groups storage|update|taken|owned|released|detached|rebound')
   End Select
   Write (*,'(3A)') 'walker_groups ', trim(arg), ': OK'
   Call comm_finalize()
@@ -176,7 +180,7 @@ Contains
        Call prepare(walkers(w), w)
     Enddo
     Do ig = 1, ng
-       Call Group_make(groups(ig), ig, (ig-1)*width+1, walkers((ig-1)*width+1:ig*width))
+       Call Group_make(groups(ig), (ig-1)*width+1, walkers((ig-1)*width+1:ig*width))
     Enddo
     Do w = 1, NW
        Call Walker_alloc(walkers(w))
@@ -249,10 +253,10 @@ Contains
     Do w = 1, 4
        Call prepare(walkers(w), w)
     Enddo
-    Call Group_make(group, 1, 1, walkers(1:2))
+    Call Group_make(group, 1, walkers(1:2))
     Do w = 1, 4
        Call Walker_alloc(walkers(w))
-       If (walkers(w)%owns_GR .neqv. w > 2) Call fail('owner of GR')
+       If (walkers(w)%grouped .neqv. w <= 2) Call fail('owner of GR')
        walkers(w)%GR = cmplx(w, 0, dp)
     Enddo
     Do w = 1, 4
@@ -262,7 +266,7 @@ Contains
        If (any(group%ctx%G(:,:,:,w) /= cmplx(w, 0, dp))) Call fail('group next to walkers of their own')
     Enddo
     Call Walker_dealloc(walkers(3))
-    If (associated(walkers(3)%GR) .or. walkers(3)%owns_GR) Call fail('Walker_dealloc leaves an own GR')
+    If (associated(walkers(3)%GR)) Call fail('Walker_dealloc leaves an own GR')
     If (any(walkers(4)%GR /= (4.d0,0.d0)) .or. any(group%ctx%G(:,:,:,2) /= (2.d0,0.d0))) Call fail('wrong array released')
     Call Walker_dealloc(walkers(4))
     Call Walker_dealloc(walkers(1))
@@ -273,60 +277,81 @@ Contains
   Subroutine check_refusal()
     Type (qmc_walker_t), allocatable, target :: walkers(:)
     Type (walker_group_t) :: a, b
+    Complex (dp), pointer, contiguous :: other(:,:,:)
     Integer :: w
 
     Allocate (walkers(3))
     Do w = 1, 3
        Call prepare(walkers(w), w)
     Enddo
-    If (arg == 'taken') Call Group_make(a, 1, 1, walkers(1:2))
-    If (arg == 'owned') Call Walker_alloc(walkers(2))
-    Call Group_make(b, 2, 2, walkers(2:3))
+    Select Case (trim(arg))
+    Case ('taken')
+       Call Group_make(a, 1, walkers(1:2))
+       Call Group_make(b, 2, walkers(2:3))
+    Case ('owned')
+       Call Walker_alloc(walkers(2))
+       Call Group_make(b, 2, walkers(2:3))
+    Case default
+       Call Group_make(a, 1, walkers(1:2))
+       Call Walker_alloc(walkers(1))
+       Call Walker_alloc(walkers(2))
+       Call Group_begin(a)             ! an intact group passes
+       Call Group_end(a, updated=.false.)
+       If (arg == 'released') then
+          Call Walker_dealloc(walkers(2))
+          Call Walker_layout(walkers(2), L, NWRAP)
+          Call Walker_alloc(walkers(2))
+       Else if (arg == 'detached') then
+          Allocate (other(NS,NS,NFL))
+          walkers(2)%GR => other
+          Call Group_begin(a)
+       Else
+          a%ctx%lanes(2)%sigma => walkers(3)%sigma
+          Call Group_begin(a)
+       Endif
+    End Select
   End Subroutine check_refusal
 
-  !> One sweep up and down of the four walkers in groups of the given width.
-  Subroutine run(width, one_call, res)
+  !> One sweep up and down of the four walkers in groups of the given width, the groups one after the other.
+  !> strided: groups (1,3) and (4,2) of width two. turns: all groups do a step before the first does its next one.
+  Subroutine run(width, one_call, res, strided, turns)
     Integer, intent(in) :: width
-    Logical, intent(in) :: one_call
+    Logical, intent(in) :: one_call, strided, turns
     Type (result_t), intent(out) :: res
     Type (qmc_walker_t), allocatable, target :: walkers(:)
     Type (walker_group_t), allocatable :: groups(:)
-    Integer :: ig, w, nt, nst, i
+    Integer :: ig, w, i, step
 
     Allocate (walkers(NW), groups(NW/width))
     Do w = 1, NW
        Call prepare(walkers(w), w)
     Enddo
-    Do ig = 1, size(groups)
-       Call Group_make(groups(ig), ig, (ig-1)*width+1, walkers((ig-1)*width+1:ig*width))
-    Enddo
+    If (strided) then
+       Call Group_make(groups(1), 1, walkers(1:3:2))
+       Call Group_make(groups(2), 4, walkers(4:2:-2))
+    Else
+       Do ig = 1, size(groups)
+          Call Group_make(groups(ig), (ig-1)*width+1, walkers((ig-1)*width+1:ig*width))
+       Enddo
+    Endif
     Do w = 1, NW
        Call Walker_alloc(walkers(w))
        Call Walker_init_stack(walkers(w))
        Call Walker_init_GR(walkers(w))
     Enddo
-    Do ig = 1, size(groups)
-       Call Stab_begin_group(groups(ig), +1)
-       nst = 1
-       Do nt = 0, L-1
-          Call Wrap_slice(groups(ig), nt, +1, one_call)
-          If (nt+1 == walkers(1)%Stab_nt(nst)) then
-             Call Stabilise_group(groups(ig), nst, +1)
-             nst = nst+1
-          Endif
+    If (turns) then
+       Do step = 1, 2*L
+          Do ig = 1, size(groups)
+             Call advance(groups(ig), step, one_call)
+          Enddo
        Enddo
-       Call Stab_begin_group(groups(ig), -1)
-       nst = walkers(1)%NSTM-1
-       Do nt = L, 1, -1
-          Call Wrap_slice(groups(ig), nt, -1, one_call)
-          If (nst >= 0) then
-             If (nt-1 == walkers(1)%Stab_nt(nst)) then
-                Call Stabilise_group(groups(ig), nst, -1)
-                nst = nst-1
-             Endif
-          Endif
+    Else
+       Do ig = 1, size(groups)
+          Do step = 1, 2*L
+             Call advance(groups(ig), step, one_call)
+          Enddo
        Enddo
-    Enddo
+    Endif
     Do w = 1, NW
        res%G(:,:,:,w) = walkers(w)%GR
        res%phase(w) = walkers(w)%Phase
@@ -342,13 +367,31 @@ Contains
     Enddo
   End Subroutine run
 
+  !> Step 1..L: slice step-1 to step of the sweep up; step L+1..2L: slice 2L+1-step to the one below, down.
+  Subroutine advance(group, step, one_call)
+    Type (walker_group_t), intent(inout) :: group
+    Integer, intent(in) :: step
+    Logical, intent(in) :: one_call
+    Integer :: dir, slice, nst
+
+    dir = merge(1, -1, step <= L)
+    If (step == 1 .or. step == L+1) Call Stab_begin_group(group, dir)
+    Call Wrap_slice(group, merge(step-1, 2*L+1-step, dir == 1), dir, one_call)
+    slice = merge(step, 2*L-step, dir == 1)
+    Do nst = 0, group%walkers(1)%NSTM
+       If (dir == 1 .and. nst == 0) cycle
+       If (dir == -1 .and. nst == group%walkers(1)%NSTM) cycle
+       If (group%walkers(1)%Stab_nt(nst) == slice) Call Stabilise_group(group, nst, dir)
+    Enddo
+  End Subroutine advance
+
   Subroutine check_update()
     Type (result_t), allocatable :: ref, res
     Type (qmc_walker_t), allocatable :: start(:)
     Integer :: w, moved(NW)
 
     Allocate (ref, res, start(NW))
-    Call run(1, .false., ref)
+    Call run(1, .false., ref, .false., .false.)
     Do w = 1, NW
        Call prepare(start(w), w)
        moved(w) = count(ref%f(:,:,w) /= start(w)%sigma%f)
@@ -356,11 +399,15 @@ Contains
        If (w == 1) cycle
        If (all(ref%G(:,:,:,w) == ref%G(:,:,:,1))) Call fail('control: two walkers are equal')
     Enddo
-    Call run(1, .true., res);  Call compare(ref, res, '4 groups of 1, one slot call')
-    Call run(2, .false., res); Call compare(ref, res, '2 groups of 2, loop')
-    Call run(2, .true., res);  Call compare(ref, res, '2 groups of 2, one slot call')
-    Call run(4, .false., res); Call compare(ref, res, '1 group of 4, loop')
-    Call run(4, .true., res);  Call compare(ref, res, '1 group of 4, one slot call')
+    Call run(1, .true., res, .false., .false.);  Call compare(ref, res, '4 groups of 1, one slot call')
+    Call run(2, .false., res, .false., .false.); Call compare(ref, res, '2 groups of 2, loop')
+    Call run(2, .true., res, .false., .false.);  Call compare(ref, res, '2 groups of 2, one slot call')
+    Call run(4, .false., res, .false., .false.); Call compare(ref, res, '1 group of 4, loop')
+    Call run(4, .true., res, .false., .false.);  Call compare(ref, res, '1 group of 4, one slot call')
+    Call run(2, .true., res, .true., .false.);  Call compare(ref, res, 'strided groups, one slot call')
+    Call run(2, .false., res, .true., .true.);  Call compare(ref, res, 'strided groups in turns, loop')
+    Call run(2, .true., res, .false., .true.);  Call compare(ref, res, '2 groups in turns, one slot call')
+    Call run(1, .false., res, .false., .true.); Call compare(ref, res, '4 groups in turns, loop')
     Write (*,'(A,4(1X,I0),A,I0)') 'fields changed per walker:', moved, ' of ', NOP*L
   End Subroutine check_update
 

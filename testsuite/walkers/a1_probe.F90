@@ -60,9 +60,9 @@ Program a1_probe
      first = 1 + (ib-1)*width
      If (reverse) then
         last = size(walkers) - first + 1
-        Call Group_make(groups(ib), ib, last, walkers(last:last-width+1:-1))
+        Call Group_make(groups(ib), last, walkers(last:last-width+1:-1))
      Else
-        Call Group_make(groups(ib), ib, first, walkers(first:first+width-1))
+        Call Group_make(groups(ib), first, walkers(first:first+width-1))
      Endif
   Enddo
   Do iw = 1, size(walkers)

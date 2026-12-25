@@ -45,9 +45,9 @@ Module qmc_walker_mod
   !>
   !> @details
   !> - GR(Ndim,Ndim,N_FL) holds the equal-time Green function. It points into
-  !>   the array of the walker's group (Group_make of qmc_group_mod), or, for
-  !>   a walker without a group, to an array of its own from Walker_alloc
-  !>   (owns_GR). Test(Ndim,Ndim) holds a single flavour for precision checks.
+  !>   the array of the walker's group (grouped, Group_make of qmc_group_mod),
+  !>   or, for a walker without a group, to an array of its own from
+  !>   Walker_alloc. Test(Ndim,Ndim) holds a single flavour for precision checks.
   !> - Phase, Phase_array(N_FL): total phase and phase per flavour.
   !> - udvl(N_FL_eff), udvr(N_FL_eff): current left and right propagations.
   !> - Storage: udvst(NSTM, N_FL_eff) holds the UDV states at the time slices
@@ -89,7 +89,7 @@ Module qmc_walker_mod
   Type, public :: qmc_walker_t
      ! Green function and work arrays of the same shape
      Complex (Kind=Kind(0.d0)), pointer, contiguous           :: GR(:,:,:) => null()
-     Logical :: owns_GR = .false.  ! GR was allocated by Walker_alloc, not by a group
+     Logical :: grouped = .false.  ! GR belongs to the walker's group (set by Group_make)
      Complex (Kind=Kind(0.d0)), Dimension(:,:),   Allocatable :: Test
      ! Phase: total and per flavour
      Complex (Kind=Kind(0.d0))                                :: Phase
@@ -157,7 +157,9 @@ Module qmc_walker_mod
     !> Allocates the walker arrays for the model in Hamiltonian_main and
     !> sets the UDV states to the identity (or to the trial wave functions
     !> in the projector code). Walker_layout must have been called.
-    !> A walker without a group gets a Green function of its own.
+    !> A walker without a group gets a Green function of its own. A walker of a
+    !> group that was released (Walker_dealloc) stops the run here: its own
+    !> array would silently detach it from the group.
     !--------------------------------------------------------------------
     Subroutine Walker_alloc(walker)
       Type (qmc_walker_t), intent(inout) :: walker
@@ -166,8 +168,8 @@ Module qmc_walker_mod
       allocate(walker%Phase_array(N_FL))
       Allocate ( walker%Test(Ndim,Ndim) )
       If (.not. associated(walker%GR)) then
+         If (walker%grouped) Call Group_error("Walker of a group was released and cannot be allocated again")
          Allocate ( walker%GR(Ndim,Ndim,N_FL) )
-         walker%owns_GR = .true.
       Endif
       Call walker%cgr%alloc(Ndim)
       Call walker%measure%alloc(Ndim,N_FL,Symm,get_Ltau()==1)
@@ -198,7 +200,8 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Releases everything Walker_layout and Walker_alloc allocated. The array of a group stays.
+    !> Releases everything Walker_layout and Walker_alloc allocated. The array of a group stays,
+    !> and the group cannot be used in a slot call any more.
     !--------------------------------------------------------------------
     Subroutine Walker_dealloc(walker)
       Type (qmc_walker_t), intent(inout) :: walker
@@ -218,9 +221,8 @@ Module qmc_walker_mod
          ENDDO
       ENDDO
       DEALLOCATE(walker%udvl, walker%udvr, walker%udvst)
-      If (walker%owns_GR) Deallocate(walker%GR)
+      If (.not. walker%grouped) Deallocate(walker%GR)
       Nullify(walker%GR)
-      walker%owns_GR = .false.
       DEALLOCATE(walker%TEST, walker%Stab_nt)
       deallocate(walker%Phase_array)
       Call Clear_updates(walker%updates)

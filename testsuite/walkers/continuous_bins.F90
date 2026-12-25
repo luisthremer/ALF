@@ -97,7 +97,7 @@ Program continuous_bins
           Close(unit)
        Endif
        Call Setup_continuous(w)
-       Call Group_make(groups(iw), iw, iw, walkers(iw:iw))
+       Call Group_make(groups(iw), iw, walkers(iw:iw))
        Call Walker_alloc(w)
        Call Walker_init_stack(w)
        Call Walker_init_GR(w)

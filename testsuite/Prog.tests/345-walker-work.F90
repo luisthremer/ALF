@@ -77,7 +77,7 @@ Contains
        w(ids(j))%logical_id=ids(j)-1
        w(ids(j))%parameter_group=0
     Enddo
-    If (nwalk==2) Call Group_make(pair,1,1,w)
+    If (nwalk==2) Call Group_make(pair,1,w)
     Do j=1,nwalk
        id=order(j)
        Open(newunit=stream(id), status='scratch', access='stream', form='unformatted')
@@ -141,8 +141,8 @@ Contains
        lane(i)%report%parameter_group=0
        Call lane(i)%rng%fresh(137+i,0,i-1)
     Enddo
-    Call Group_make(odd,1,1,lane(1:3:2))
-    Call Group_make(even,2,4,lane(4:2:-2))
+    Call Group_make(odd,1,lane(1:3:2))
+    Call Group_make(even,4,lane(4:2:-2))
     Do i=1,4
        Call Walker_layout(lane(i),L,interval)
        Call Walker_alloc(lane(i))
@@ -206,9 +206,10 @@ Contains
   End subroutine
 
   ! A second group over walkers of the first. Group_make refuses to make one, so join the parts by hand.
+  ! A pointer dummy, as in Group_make: the group keeps the address (KNOWN_ISSUES T344-6).
   Subroutine bind_other(other,walkers)
     Type(walker_group_t), intent(inout) :: other
-    Type(qmc_walker_t), target, intent(inout) :: walkers(:)
+    Type(qmc_walker_t), pointer, intent(in) :: walkers(:)
     Integer :: k
     other%walkers => walkers
     Call other%ctx%alloc(2,nf,size(walkers))

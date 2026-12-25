@@ -46,9 +46,13 @@ Module qmc_group_mod
   !>
   !> A slot call for a whole group stands between Group_begin and Group_end. Group_begin checks every walker, reserves it
   !> and loads the phases; Group_end checks that every decision is complete, releases the walkers and stores the phases.
-  !> G is not copied.
+  !> Both check the binding: walker%GR is still the plane of its lane, and the view of the lane still belongs to the
+  !> walker. G is not copied.
   !>
   !> The walkers stay in the caller's array, which needs the TARGET attribute and must not move while the group exists.
+  !> The group keeps pointers to them, so the walkers are POINTER dummies here, never TARGET dummies: for a strided or
+  !> reversed section nvfortran passes a TARGET dummy a packed copy, and the group would point to that copy after the
+  !> return (KNOWN_ISSUES T344-6).
   !--------------------------------------------------------------------
 
   Use group_ctx_mod, only: group_ctx_t, Group_error
@@ -71,12 +75,12 @@ Module qmc_group_mod
     !> @brief Cuts the walkers of the process into groups (walker_group_size) and makes each group.
     Subroutine Groups_build(groups, walkers)
       Type (walker_group_t), allocatable, intent(out) :: groups(:)
-      Type (qmc_walker_t), target, intent(inout) :: walkers(:)
+      Type (qmc_walker_t), pointer, intent(in) :: walkers(:)   ! the association is fixed, the walkers change
       Integer :: ig
 
       Allocate (groups(Walker_group_count()))
       Do ig = 1, size(groups)
-         Call Group_make(groups(ig), ig, Walker_group_first(ig), walkers(Walker_group_first(ig):Walker_group_last(ig)))
+         Call Group_make(groups(ig), Walker_group_first(ig), walkers(Walker_group_first(ig):Walker_group_last(ig)))
       Enddo
     End Subroutine Groups_build
 
@@ -94,11 +98,12 @@ Module qmc_group_mod
     !> @brief Makes one group of the given walkers: allocates the context, points walker%GR into it, binds the views.
     !> @details The identity (logical_id, parameter_group) of the walkers must be set. Stops if a walker has a Green
     !> function already, its own or that of another group.
-    !> @param first  index of walkers(1) among the walkers of the process
-    Subroutine Group_make(group, id, first, walkers)
+    !> @param first  index of walkers(1) among the walkers of the process; the hooks Device_load and Device_store count up
+    !>               from it, so a run with a device path needs groups in ascending order, as Groups_build makes them
+    Subroutine Group_make(group, first, walkers)
       Type (walker_group_t), intent(inout) :: group
-      Integer, intent(in) :: id, first
-      Type (qmc_walker_t), target, intent(inout) :: walkers(:)
+      Integer, intent(in) :: first
+      Type (qmc_walker_t), pointer, intent(in) :: walkers(:)
       Type (qmc_walker_t), pointer :: walker
       Integer :: iw
 
@@ -106,12 +111,12 @@ Module qmc_group_mod
          If (associated(walkers(iw)%GR)) Call Group_error("Walker has a Green function already")
       Enddo
       Call group%ctx%alloc(Ndim, N_FL, size(walkers))
-      group%ctx%id = id
       group%ctx%first = first
       group%walkers => walkers
       Do iw = 1, size(walkers)
          walker => group%walkers(iw)
          walker%GR => group%ctx%G(:,:,:,iw)
+         walker%grouped = .true.
          group%ctx%lanes(iw) = Walker_bind_view(walker)
       Enddo
     End Subroutine Group_make
@@ -124,6 +129,22 @@ Module qmc_group_mod
       Nullify (group%walkers)
     End Subroutine Group_free
 
+    ! Lane iw still belongs to walker iw: the same G and the same fields, stream, report, counters and identity.
+    Subroutine Check_binding(group, iw)
+      Type (walker_group_t), intent(in) :: group
+      Integer, intent(in) :: iw
+      Type (qmc_walker_t), pointer :: walker
+
+      walker => group%walkers(iw)
+      If (.not. associated(walker%GR, group%ctx%G(:,:,:,iw))) Call Group_error("Walker left the Green function of its group")
+      Associate (lane => group%ctx%lanes(iw))
+         If (lane%logical_id /= walker%logical_id .or. lane%parameter_group /= walker%parameter_group .or. &
+              & .not. associated(lane%sigma, walker%sigma) .or. .not. associated(lane%rng, walker%rng) .or. &
+              & .not. associated(lane%report, walker%report) .or. .not. associated(lane%updates, walker%updates)) &
+              & Call Group_error("Changed group order")
+      End Associate
+    End Subroutine Check_binding
+
     !> @brief Begin one slot call for the whole group: check and reserve every walker, load the phases.
     Subroutine Group_begin(group)
       Type (walker_group_t), intent(inout) :: group
@@ -133,9 +154,9 @@ Module qmc_group_mod
       If (group%ctx%nw /= size(group%walkers)) Call Group_error("Wrong group shape")
       Do iw = 1, group%ctx%nw
          Call Walker_assert_ready(group%walkers(iw))
-         If (group%ctx%lanes(iw)%logical_id /= group%walkers(iw)%logical_id .or. &
-              & group%ctx%lanes(iw)%parameter_group /= group%walkers(iw)%parameter_group) &
-              & Call Group_error("Changed group order")
+      Enddo
+      Do iw = 1, group%ctx%nw
+         Call Check_binding(group, iw)
       Enddo
       group%ctx%active = .true.
       Do iw = 1, group%ctx%nw
@@ -153,6 +174,7 @@ Module qmc_group_mod
       If (.not. group%ctx%active) Call Group_error("Group workspace is idle")
       Do iw = 1, group%ctx%nw
          Call Walker_check_completion(group%walkers(iw))
+         Call Check_binding(group, iw)
       Enddo
       Do iw = 1, group%ctx%nw
          If (updated) group%walkers(iw)%Phase = group%ctx%phase(iw)
