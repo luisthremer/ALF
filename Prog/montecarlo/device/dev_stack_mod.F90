@@ -115,7 +115,8 @@ Contains
     Type (dev_group_t), intent(inout) :: d
     Integer, intent(in) :: w0, side, t0, t1
     Type (field_view_t), intent(in) :: lanes(:)
-    Integer :: fe, t, k, nw, m
+    Integer :: fe, t, k, nw, m, was
+    Call Dev_stage(d, AT_STACK, was)
     nw = size(lanes)
     Do k = 1, t1-t0
        t = merge(t1+1-k, t0+k, side == SL)
@@ -138,6 +139,7 @@ Contains
             & d%L(1,w0,fe,side), d%det(w0,fe,side), d%a, d%b, d%c, d%d, d%tau, d%norm, d%bad, d%perm)
     Enddo
     d%stabs = d%stabs+1
+    Call Dev_stage(d, was)
   End Subroutine Dev_advance
 
   ! U(n,mmax,nw): all mmax columns are propagated (flavours with fewer particles carry zeros).
@@ -165,11 +167,13 @@ Contains
     Integer :: info(nw), method, w
     Integer (int64) :: nn
     nn = int(n,int64)*n
+    Call Dev_stage(dd, AT_QR)
     Call Ker_pivot(n, m, mmax, nw, U, L, norm, perm)
     Call Ker_permute(n, m, mmax, nw, U, perm, A)
     Call la_zgeqrf_batch(n, A, n, nn, tau, int(n,int64), nw, info, method)
     Call check_method(method, 'geqrf')
     If (any(info /= 0)) Call Dev_error('QR failed')
+    Call Dev_stage(dd, AT_RV)
     If (model%projector) then
        Call Ker_det_v(n, m, mmax, nw, right, A, perm, det)
        Call Ker_scales(n, m, mmax, nw, A, L, perm, C, norm, bad)
@@ -189,6 +193,7 @@ Contains
     Enddo
     Call copy_scales(mmax*nw, norm, L)
     ! Q = 1 - V S^-1 V^H
+    Call Dev_stage(dd, AT_QR)
     Call Ker_reflectors(n, nw, A, tau, B)
     Call Dev_gemm(dd, 'C', 'N', n, n, n, one, B, n, nn, B, n, nn, zero, S, n, nn, nw)
     Call Ker_reflector_solve_init(n, nw, tau, B, S, C)
@@ -282,6 +287,7 @@ Contains
     m = model%npart(fe)
     nn = int(n,int64)*n
     nm = int(n,int64)*d%m
+    Call Dev_stage(d, AT_CORE)
     If (model%projector) then
        Call Dev_gemm(d, 'C', 'N', m, m, n, one, UL, n, nm, UR, n, nm, zero, A, n, nn, nw)
     else
@@ -289,6 +295,7 @@ Contains
        Call Dev_gemm(d, 'N', 'N', n, n, n, one, VR, n, nn, VL, n, nn, zero, S, n, nn, nw)
        Call Ker_core(n, nw, S, C, LR, LL, A)
     Endif
+    Call Dev_stage(d, AT_SOLVE)
     Call lu(d, m, nw, A, X, ipiv, info, method)
     Call Ker_lu_det(n, m, d%m, nw, A, ipiv, .not. model%projector, LR, LL, detr, detl, phase, logdet)
     Call la_zgetri_batch(m, A, n, nn, ipiv, X, n, nn, nw, info, method)
@@ -318,8 +325,9 @@ Contains
     Complex (dp), intent(inout) :: G(d%n,d%n,d%nfl,nw)
     Complex (dp), intent(out) :: phase(d%nfe,nw)
     Real (dp), intent(out) :: logdet(d%nfe,nw), check(4,d%nfe,nw)
-    Integer :: fe
+    Integer :: fe, was
     check = 0.d0
+    Call Dev_stage(d, AT_CORE, was)
     Do fe = 1, d%nfe
        If (stored > 0) then
           Call green_flavour(d, w0, nw, fe, right, want, d%SU(1,1,w0,fe,stored), d%SV(1,1,w0,fe,stored), d%SL(1,w0,fe,stored), &
@@ -337,6 +345,7 @@ Contains
        Call Dev_get_d(4*nw, d%check)
        check(:,fe,:) = d%check(:,1:nw)
     Enddo
+    Call Dev_stage(d, was)
   End Subroutine Dev_green
 
   Subroutine green_flavour(d, w0, nw, fe, right, want, UL, VL, LL, detl)
@@ -353,6 +362,7 @@ Contains
     nm = int(n,int64)*d%m
     Call core(d, nw, fe, UL, VL, LL, detl, d%U(1,1,w0,fe,right), d%V(1,1,w0,fe,right), d%L(1,w0,fe,right), d%det(w0,fe,right), &
          & d%a, d%b, d%c, d%d, d%ipiv, d%phase, d%logdet)
+    Call Dev_stage(d, AT_GREEN)
     If (.not. want) Return
     If (model%projector) then
        Call Dev_gemm(d, 'N', 'N', n, m, m, one, d%U(1,1,w0,fe,right), n, nm, d%b, n, nn, zero, d%c, n, nn, nw)

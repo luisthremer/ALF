@@ -35,7 +35,8 @@
 !> @brief
 !> Device variants of the slots local_update, propagate_slice and langevin_forces for a walker group.
 !> @details
-!> One vertex visit: gather K = 1 + D (1 - G) on the sites of the vertex, its determinant gives the ratio; an accepted visit
+!> The visits of the sequential range go through the block update (dev_tile_mod). A visit with an explicit G (global tau moves, MALA)
+!> is done here on G itself: gather K = 1 + D (1 - G) on the sites of the vertex, its determinant gives the ratio; an accepted visit
 !> solves for the correction and adds it. Nothing stays pending between two calls, so a flush has nothing to do.
 !> The decision, the random numbers and the phases stay in the shell (upgrade_mod). Matrices never leave the device here.
 #ifdef ALF_GPU
@@ -47,11 +48,12 @@ Module dev_update_mod
   Use weight_phase_mod, only: g_check_t
   Use upgrade_mod, only: Ratio_assemble
   Use vertex_rules_mod, only: Rule_flavour_factor
-  Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE
+  Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_SLICE_BEGIN
   Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy
   Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
-       &                   Dev_hop_left, Dev_hop_right, SL, SR, HOP, HOP_INV
+       &                   Dev_hop_left, Dev_hop_right, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_NONE
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
+  Use dev_tile_mod, only: Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
   Implicit none
   Private
   Public :: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate
@@ -73,6 +75,11 @@ Contains
     Complex (dp) :: phi(nw)
     Integer :: w0, fe, k, w
     Call Dev_find(lanes, d, w0)
+    If (.not. explicit_g) then                     ! the wraps of a sequential visit are made for a whole run of vertices
+       If (wkind == merge(1, 2, dir > 0)) Call Dev_tile_visit(d, lanes, G, n_op, nt, dir)
+       Return
+    Endif
+    Call pending(d, w0, G)
     k = merge(2, 1, dir > 0)
     Do w = 1, nw
        phi(w) = Field_Phi(Op_V(n_op,1)%type, field(w))
@@ -83,6 +90,16 @@ Contains
        Call Dev_one_vertex(d, .false., nw, fe, n_op, nt, right(wkind,k), phi, nfl, G(1,1,model%fl(fe),1))
     Enddo
   End Subroutine Dev_wrap
+
+  !> A move that needs the explicit G ends the open run of the block update; G is that of lane w0 of the group.
+  Subroutine pending(d, w0, G)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0
+    Complex (dp), intent(inout) :: G(*)
+    If (d%tile%run == 0) Return
+    If (w0 /= 1) Call Dev_error('a run of visits is open at a call for a part of the group')
+    Call Dev_tile_close(d, G)
+  End Subroutine pending
 
   !> @brief N_non_zero of the vertex for every computed flavour.
   Function orders(n_op) result(np)
@@ -105,6 +122,17 @@ Contains
     Real (dp) :: fl_re, fl_im
     Integer :: w0, w, fe, np(model%nfe), nfe, q
     Call Dev_find(lanes, d, w0)
+    If (.not. explicit_g) then
+       Do w = 1, nw
+          dphi(w) = Field_Phi(Op_V(n_op,1)%type, hs_new(w)) - lanes(w)%sigma%Phi(n_op,nt)
+          fl = 1.d0
+          Call Dev_tile_ratio(d, w0+w-1, n_op, nt, dphi(w), fl)
+          Call Ratio_assemble(lanes(w)%sigma, n_op, nt, hs_new(w), prev(w), fl, ratio(w))
+          Call proposed(lanes(w), n_op, nt, hs_new(w))
+       Enddo
+       Return
+    Endif
+    Call pending(d, w0, G)
     Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
@@ -126,13 +154,21 @@ Contains
           fl(model%fl(fe)) = cmplx(fl_re, fl_im, dp)
        Enddo
        Call Ratio_assemble(lanes(w)%sigma, n_op, nt, hs_new(w), prev(w), fl, ratio(w))
-       lanes(w)%updates%vertex = n_op
-       lanes(w)%updates%slice = nt
-       lanes(w)%updates%proposed = hs_new(w)
-       lanes(w)%updates%valid = .true.
+       Call proposed(lanes(w), n_op, nt, hs_new(w))
     Enddo
     Call Dev_end()
   End Subroutine Dev_ratio
+
+  !> The proposal that the next Dev_accept may take.
+  Subroutine proposed(lane, n_op, nt, hs_new)
+    Type (field_view_t), intent(in) :: lane
+    Integer, intent(in) :: n_op, nt
+    Complex (dp), intent(in) :: hs_new
+    lane%updates%vertex = n_op
+    lane%updates%slice = nt
+    lane%updates%proposed = hs_new
+    lane%updates%valid = .true.
+  End Subroutine proposed
 
   Subroutine Dev_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
     Type (field_view_t), intent(in) :: lanes(:)
@@ -153,6 +189,12 @@ Contains
     Enddo
     If (.not. any(acc)) Return
     Call Dev_find(lanes, d, w0)
+    If (.not. explicit_g) then
+       Do w = 1, nw
+          If (acc(w)) Call Dev_tile_accept(d, w0+w-1, n_op)
+       Enddo
+       Return
+    Endif
     Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
@@ -169,6 +211,10 @@ Contains
     Integer, intent(in) :: n, nfl, nw, point
     Complex (dp), intent(inout) :: G(n, n, nfl, nw)
     Complex (dp), pointer, contiguous :: GS(:,:,:,:)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find(lanes, d, w0)
+    If (point /= LOCAL_SLICE_BEGIN) Call pending(d, w0, G)
     If (point == LOCAL_G_SAVE) Call Dev_store(lanes, G, n, nfl, nw, GS)
     If (point == LOCAL_G_RESTORE) Call Dev_recall(lanes, G, n, nfl, nw)
   End Subroutine Dev_flush
@@ -225,6 +271,7 @@ Contains
     Integer :: w0, fe, nh
     Call Dev_find(lanes, d, w0)
     Call Dev_begin(d)
+    Call Dev_stage(d, AT_HOP)
     nh = model%nhop
     Do fe = 1, model%nfe
        If (dir > 0) then
@@ -236,6 +283,7 @@ Contains
        Endif
     Enddo
     d%slices = d%slices+1
+    Call Dev_stage(d, AT_NONE)
     Call Dev_end()
   End Subroutine Dev_propagate
 

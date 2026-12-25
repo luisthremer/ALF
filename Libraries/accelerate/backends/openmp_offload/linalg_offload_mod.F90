@@ -329,41 +329,59 @@ contains
     complex(dp), intent(in) :: alpha, beta, a(la), b(lb)
     real(dp), intent(in) :: sga, sgb
     complex(dp), intent(inout) :: c(lc)
-    integer :: w, i, j, l
-    integer(i8) :: ia, ib, ic
-    real(dp) :: alr, ali, ber, bei, sr, si, ar, ai, br, bi, cr, ci
+    integer, parameter :: mb = 4, nb = 4              ! elements of C per iteration: 16 products share 8 loads
+    integer :: w, i, j, l, i0, j0
+    integer(i8) :: ia(mb), ib(nb), ic
+    real(dp) :: alr, ali, ber, bei, sr(mb,nb), si(mb,nb), ar(mb), ai(mb), br, bi, cr, ci
     logical :: keep
     if (min(count, m, n) <= 0) return
     alr = dble(alpha); ali = aimag(alpha)
     ber = dble(beta); bei = aimag(beta)
     keep = ber /= 0.d0 .or. bei /= 0.d0
     !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b, c) &
-    !$omp& private(ia, ib, ic, sr, si, ar, ai, br, bi, cr, ci, l)
+    !$omp& private(ia, ib, ic, sr, si, ar, ai, br, bi, cr, ci, i, j, l)
     do w = 0, count-1
-      do j = 0, n-1
-        do i = 0, m-1
-          ia = oa + w*sa + i*ra
-          ib = ob + w*sb + j*cb
-          sr = 0.d0
-          si = 0.d0
-          do l = 0, k-1
-            ar = dble(a(ia + l*ca))
-            ai = sga*aimag(a(ia + l*ca))
-            br = dble(b(ib + l*rb))
-            bi = sgb*aimag(b(ib + l*rb))
-            sr = sr + ar*br - ai*bi
-            si = si + ar*bi + ai*br
+      do j0 = 0, n-1, nb
+        do i0 = 0, m-1, mb
+          ! a block at the border repeats its last row or column and does not write it twice
+          do i = 1, mb
+            ia(i) = oa + w*sa + min(i0+i-1, m-1)*ra
           enddo
-          ic = oc + w*sc + i*rc + j*cc
-          cr = alr*sr - ali*si
-          ci = alr*si + ali*sr
-          if (keep) then
-            ar = dble(c(ic))
-            ai = aimag(c(ic))
-            cr = cr + ber*ar - bei*ai
-            ci = ci + ber*ai + bei*ar
-          endif
-          c(ic) = cmplx(cr, ci, dp)
+          do j = 1, nb
+            ib(j) = ob + w*sb + min(j0+j-1, n-1)*cb
+            do i = 1, mb
+              sr(i,j) = 0.d0
+              si(i,j) = 0.d0
+            enddo
+          enddo
+          do l = 0, k-1
+            do i = 1, mb
+              ar(i) = dble(a(ia(i) + l*ca))
+              ai(i) = sga*aimag(a(ia(i) + l*ca))
+            enddo
+            do j = 1, nb
+              br = dble(b(ib(j) + l*rb))
+              bi = sgb*aimag(b(ib(j) + l*rb))
+              do i = 1, mb
+                sr(i,j) = sr(i,j) + ar(i)*br - ai(i)*bi
+                si(i,j) = si(i,j) + ar(i)*bi + ai(i)*br
+              enddo
+            enddo
+          enddo
+          do j = 1, min(nb, n-j0)
+            do i = 1, min(mb, m-i0)
+              ic = oc + w*sc + (i0+i-1)*rc + (j0+j-1)*cc
+              cr = alr*sr(i,j) - ali*si(i,j)
+              ci = alr*si(i,j) + ali*sr(i,j)
+              if (keep) then
+                br = dble(c(ic))
+                bi = aimag(c(ic))
+                cr = cr + ber*br - bei*bi
+                ci = ci + ber*bi + bei*br
+              endif
+              c(ic) = cmplx(cr, ci, dp)
+            enddo
+          enddo
         enddo
       enddo
     enddo

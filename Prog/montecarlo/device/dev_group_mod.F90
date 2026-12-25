@@ -51,12 +51,17 @@ Module dev_group_mod
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices
   Implicit none
   Private
-  Public :: dev_group_t, dev_model_t, dev_obs_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
+  Public :: dev_group_t, dev_model_t, dev_obs_t, dev_tile_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
   Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields, Dev_one_vertex
-  Public :: Dev_need, Dev_begin, Dev_end, most_in_flight
-  Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
+  Public :: Dev_need, Dev_begin, Dev_end, Dev_stage, most_in_flight
+  Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
 
   Integer, parameter :: dp = kind(0.d0)
+  !> stages of a sweep for the time table in the info file (Dev_stage)
+  Integer, parameter, public :: AT_NONE = 0, AT_PROPOSE = 1, AT_WRAP = 2, AT_TILE = 3, AT_CHAIN = 4, AT_APPEND = 5, AT_FLUSH = 6, AT_HOP = 7, &
+       & AT_STACK = 8, AT_QR = 9, AT_RV = 10, AT_CORE = 11, AT_SOLVE = 12, AT_GREEN = 13, AT_TAU = 14, AT_MEASURE = 15, AT_OTHER = 16, N_STAGE = 16
+  Character (len=8), parameter, public :: STAGE_NAME(N_STAGE) = [character(len=8) :: 'propose', 'wrap', 'tile', 'chain', 'append', 'flush', &
+       & 'hop', 'stack', 'qr', 'scale_v', 'core', 'solve', 'green', 'tau', 'measure', 'other']
   Integer, parameter, public :: SL = 1, SR = 2, ST = 3
   !> kinds of a hopping factor: e^-dtau T, its inverse, the square roots of both
   Integer, parameter, public :: HOP = 1, HOP_INV = 2, HOP_HALF = 3, HOP_HALF_INV = 4
@@ -68,7 +73,7 @@ Module dev_group_mod
      Integer, allocatable :: hnp(:,:), hps(:,:), hms(:,:), hstep(:,:)  !< (nc,fe): order, sites, matrices, distance of two time slices
      Integer, allocatable :: vnp(:,:), vps(:,:), vus(:,:), ves(:,:), vms(:,:)   !< (n,fe): order, sites, U and O, E, matrix of walker 1
      Logical, allocatable :: vdiag(:,:)
-     Complex (dp), allocatable :: vg(:,:,:)                        !< (n,fe,t)
+     Complex (dp), allocatable :: vg(:,:,:), val(:,:)              !< (n,fe,t); alpha (n,fe)
      Integer, allocatable :: sites(:)
      Complex (dp), allocatable :: hmat(:), umat(:), omat(:)
      Real (dp), allocatable :: eval(:)
@@ -84,8 +89,21 @@ Module dev_group_mod
      Logical :: filled = .false.
   End Type dev_obs_t
 
+  !> block update of a group (dev_tile_mod): the tile of the panel in work, the pending update G = G0 - U W, and what is open
+  Type :: dev_tile_t
+     Integer :: smax = 0, cap = 0, pan = 0, run = 0, dir = 0, nt = 0, omax = 0
+     Real (dp), allocatable :: inp(:,:,:), out(:,:,:), ph(:,:)                 !< proposals and decisions of the slice, phases
+     Complex (dp), allocatable :: dm(:), ex(:,:,:)
+     Complex (dp), allocatable :: T(:,:,:,:), T0(:,:,:,:), DT(:,:,:,:), X(:,:,:,:), Y(:,:,:,:), TA(:,:,:,:), TB(:,:,:,:), M(:,:,:,:)
+     Integer, allocatable :: kb(:,:,:), km(:,:,:), px(:,:,:), r(:,:), off(:,:)
+     Complex (dp), allocatable :: U(:,:,:,:), W(:,:,:,:), XC(:,:,:), XM(:,:,:), YR(:,:,:), YM(:,:,:), Us(:,:,:), Ws(:,:,:), dv(:,:)
+     Complex (dp), allocatable :: Ch(:,:,:), Dh(:,:,:)                         !< host route: C and D of the last ratio (q*q,fe,w)
+     Type (field_view_t), allocatable :: lanes(:)                              !< host route: the walkers of the open run
+  End Type dev_tile_t
+
   Type :: dev_group_t
      Type (dev_obs_t) :: obs
+     Type (dev_tile_t) :: tile
      Integer :: n = 0, m = 0, nfl = 0, nfe = 0, nw = 0, nstm = 0, first_id = 0
      Integer, allocatable :: ids(:), stab_nt(:)
      Complex (dp), allocatable :: U(:,:,:,:,:), V(:,:,:,:,:), det(:,:,:)       !< (n,m,nw,fe,side), (nw,fe,side)
@@ -104,6 +122,8 @@ Module dev_group_mod
      ! time-displaced walk
      Complex (dp), allocatable :: GT0(:,:,:,:), G0T(:,:,:,:), G00(:,:,:,:), GTT(:,:,:,:)
      Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0, shared = 0
+     Real (dp) :: sec(N_STAGE) = 0.d0, t0 = 0.d0    !< wall time by stage (every launch is waited for); start of the open stage
+     Integer :: stage = 0
   End Type dev_group_t
   Integer, parameter :: MAXG = 1024
   Type (dev_group_t), target :: groups(MAXG)
@@ -132,6 +152,21 @@ Contains
     !$omp atomic
     in_flight = in_flight-1
   End Subroutine Dev_end
+
+  !> @brief The group goes on to stage s (AT_NONE: leaves the engine); the time since the last call belongs to the stage before.
+  Subroutine Dev_stage(d, s, before)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: s
+    Integer, intent(out), optional :: before            !< the stage left, to return to it
+    Integer (int64) :: ticks, rate
+    Real (dp) :: t
+    Call system_clock(ticks, rate)
+    t = real(ticks,dp)/real(rate,dp)
+    If (d%stage > 0) d%sec(d%stage) = d%sec(d%stage)+t-d%t0
+    If (present(before)) before = d%stage
+    d%t0 = t
+    d%stage = s
+  End Subroutine Dev_stage
 
   Subroutine Dev_error(why)
     Character (len=*), intent(in) :: why
@@ -167,7 +202,7 @@ Contains
     Associate (k => model)
     Allocate (k%hnp(k%nhop,k%nfe), k%hps(k%nhop,k%nfe), k%hms(k%nhop,k%nfe), k%hstep(k%nhop,k%nfe))
     Allocate (k%vnp(k%nop,k%nfe), k%vps(k%nop,k%nfe), k%vus(k%nop,k%nfe), k%ves(k%nop,k%nfe), k%vms(k%nop,k%nfe), &
-         & k%vdiag(k%nop,k%nfe), k%vg(k%nop,k%nfe,k%lt))
+         & k%vdiag(k%nop,k%nfe), k%vg(k%nop,k%nfe,k%lt), k%val(k%nop,k%nfe))
     Do pass = 1, 2                                         ! 1: count, 2: fill
        ns = 0
        nm = 0
@@ -213,6 +248,7 @@ Contains
              k%ves(i,fe) = ne
              k%vms(i,fe) = q                               ! times the number of walkers of the group
              k%vdiag(i,fe) = Op_V(i,nf)%diag
+             k%val(i,fe) = Op_V(i,nf)%alpha
              k%qmax = max(k%qmax,np)
              If (pass == 2) then
                 k%sites(ns+1:ns+np) = Op_V(i,nf)%P(1:np)
@@ -282,7 +318,9 @@ Contains
        Call Dev_map_i(enter, size(model%vps), model%vps)
        Call Dev_map_i(enter, size(model%vus), model%vus)
        Call Dev_map_i(enter, size(model%ves), model%ves)
+       Call Dev_map_i(enter, size(model%vms), model%vms)
        Call Dev_map_z(enter, size(model%vg), model%vg)
+       Call Dev_map_z(enter, size(model%val), model%val)
     Endif
   End Subroutine map_tables
 
@@ -709,6 +747,18 @@ Contains
     Real (dp), intent(inout) :: x(n)
     !$omp target update from(x)
   End Subroutine Dev_get_d
+
+  Subroutine Dev_put_i(n, x)
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_i
+
+  Subroutine Dev_get_i(n, x)
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_i
 
 End Module dev_group_mod
 #endif

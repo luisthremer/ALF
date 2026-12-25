@@ -36,7 +36,7 @@
 !> Start and end of the device engine, and the variants it offers to the slots of the sweep.
 !> @details
 !> A GPU build offers these variants and no host ones: the shell is the same as in a CPU build, its slots point here. Every
-!> walker group has its own state on the device (dev_group_mod). There is one local update (a visit per vertex), so the
+!> walker group has its own state on the device (dev_group_mod). There is one local update (dev_tile_mod), so the
 !> names standard, delayed, submatrix and auto of Sequential_scheme all stand for it.
 #ifdef ALF_GPU
 Module dev_engine_mod
@@ -53,10 +53,11 @@ Module dev_engine_mod
   Use time_displaced_mod, only: Tau_step_add
   Use qmc_group_mod, only: walker_group_t
   Use dev_group_mod, only: dev_group_t, model, groups, n_groups, most_in_flight, Dev_group_setup, Dev_group_free, Dev_model_free, Dev_find, Dev_begin, Dev_end, Dev_find_id, &
-       &                   Dev_error, SL, SR
+       &                   Dev_error, Dev_stage, SL, SR, STAGE_NAME, N_STAGE, AT_NONE, AT_OTHER
   Use dev_stack_mod, only: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green
   Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
        &                    Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
+  Use dev_tile_mod, only: Dev_block, Dev_block_ready, Dev_tile_setup, Dev_tile_free, Dev_tile_group_free
   Use dev_tau_mod, only: Dev_tau_begin, Dev_tau_open, Dev_tau_slice, Dev_tau_stab, Dev_tau_end
   Use dev_measure_mod, only: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
   Use dev_obs_plan_mod, only: plan
@@ -75,7 +76,7 @@ Contains
     Integer :: i
     Do i = 1, size(scheme)
        Call Local_update_add(trim(scheme(i)), Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, &
-            & ACCEL_STABLE, .true.)
+            & ACCEL_STABLE, .true., block=Dev_block, ready=Dev_block_ready)
     Enddo
     Call Local_update_declare()
     Do i = 2, size(scheme)
@@ -100,6 +101,7 @@ Contains
          Call Dev_group_setup(g%ctx%lanes(:)%logical_id, g%walkers(1)%Stab_nt, g%ctx%G, get_Ltau() == 1)
        End associate
     Enddo
+    Call Dev_tile_setup(host_groups(1)%walkers(1)%sigma)
     Call Dev_measure_setup(host_groups(1)%walkers(1)%sigma)
     Call observables_where(1, 'equal-time observables of the model')
     If (get_Ltau() == 1) Call observables_where(2, 'time-displaced observables of the model')
@@ -128,7 +130,7 @@ Contains
     Type (walker_group_t), intent(inout) :: host_groups(:)
     Character (len=*), intent(in) :: file_info
     Type (dev_group_t), pointer :: d
-    Integer :: ig, lane, unit
+    Integer :: ig, lane, unit, i
     If (is_root(Group_Comm)) then
        Open (newunit=unit, file=file_info, status='unknown', position='append')
        Associate (g => groups(1:n_groups))
@@ -136,14 +138,17 @@ Contains
               & ' visits=', sum(g%visits), ' blocks=', sum(g%blocks), ' taus=', sum(g%taus), ' measures=', sum(g%measures), &
               & ' rebuilds=', sum(g%rebuilds), ' launches=', sum(g%launches), &
               & ' at_once=', most_in_flight, ' shared=', sum(g%shared)
+         Write (unit,'(A,16(1X,A,A,F0.3))') ' Device engine: seconds', (trim(STAGE_NAME(i)), '=', sum(g%sec(i)), i = 1, N_STAGE)
        End associate
        Close (unit)
     Endif
     Call Dev_measure_free()
     Do ig = 1, size(host_groups)
        Call Dev_find_id(host_groups(ig)%ctx%lanes(1)%logical_id, d, lane)
+       Call Dev_tile_group_free(d)
        Call Dev_group_free(d, host_groups(ig)%ctx%G)
     Enddo
+    Call Dev_tile_free()
     Call Dev_model_free()
   End Subroutine Engine_finish
 
@@ -162,6 +167,7 @@ Contains
     Integer :: i, w0, nw, side, w, fe, nf
     Call Dev_find(group%ctx%lanes, d, w0)
     Call Dev_begin(d)
+    Call Dev_stage(d, AT_OTHER)
     nw = size(group%walkers)
     Do i = 1, size(ops)
        side = merge(SR, SL, ops(i)%side == 'r')
@@ -187,6 +193,7 @@ Contains
           Call Dev_error('unknown operation of the stabilisation')
        End select
     Enddo
+    Call Dev_stage(d, AT_NONE)
     Call Dev_end()
   End Subroutine Engine_stabilise
 
