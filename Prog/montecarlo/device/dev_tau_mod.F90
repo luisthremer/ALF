@@ -43,7 +43,7 @@ Module dev_tau_mod
   Use field_state_mod, only: field_view_t
   Use time_displaced_mod, only: tau_pass_t, tau_spec_t, tau_check_t, TAU_GREEN
   Use dev_kernels_mod, only: Ker_copy_flavours, Ker_shift_diagonal, Ker_store_green, Ker_add_green
-  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_error, Dev_slice_fields, Dev_vertices, Dev_hop_left, Dev_hop_right, &
+  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_slice_fields, Dev_vertices, Dev_hop_left, Dev_hop_right, &
        &                   Dev_vertex_left, Dev_vertex_right, SR, ST, HOP, HOP_INV
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_copy_side, Dev_green, Dev_tau_solve, Dev_gemm
   Use, intrinsic :: iso_fortran_env, only: int64
@@ -145,6 +145,7 @@ Contains
     Real (dp) :: logdet(model%nfe,size(pass%lanes)), solve(2,4,model%nfe,size(pass%lanes)), check(4,model%nfe,size(pass%lanes)), nn
     Integer :: w0, nw, fe, w, k, t, n
     Call Dev_find(pass%lanes, d, w0)
+    Call Dev_begin(d)
     nw = size(pass%lanes)
     n = model%n
     nn = real(n,dp)*n
@@ -159,6 +160,7 @@ Contains
              Enddo
           Enddo
        Enddo
+       Call Dev_end()
        Return
     Endif
     Call Dev_green(d, w0, nw, ST, nst, .true., pass%GTT, phase, logdet, check)
@@ -167,8 +169,8 @@ Contains
           chk(1,model%fl(fe),w) = tau_check_t(check(1,fe,w), check(2,fe,w)/nn)
        Enddo
     Enddo
-    If (t <= spec%origin .or. t >= spec%last_tau) Return
-    Call from_new_time(d, n, model%nfl, nw, pass%GTT, pass%GT0, pass%G0T)
+    If (t > spec%origin .and. t < spec%last_tau) Call from_new_time(d, n, model%nfl, nw, pass%GTT, pass%GT0, pass%G0T)
+    Call Dev_end()
   End Subroutine Dev_tau_stab
 
   !> GT0 <- G GT0, G0T <- G0T (1 - G)

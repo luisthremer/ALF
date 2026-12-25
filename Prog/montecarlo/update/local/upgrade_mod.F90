@@ -49,6 +49,7 @@
 !> vertex_rules_mod, from the one rule file Libraries/common/vertex_rules.inc (ADR 0018, luisthremer/ALF#498).
 !--------------------------------------------------------------------
 module upgrade_mod
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
@@ -399,7 +400,9 @@ module upgrade_mod
         Real    (Kind=Kind(0.d0)) :: rt_re, rt_im
 
         !call reconstruct weight subroutine to fill the non-calculated blocks
+        Call Model_enter()
         if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Ratio_fl)
+        Call Model_leave()
 
         t_new = Op_V(n_op,1)%Type
         rt_re = 1.d0

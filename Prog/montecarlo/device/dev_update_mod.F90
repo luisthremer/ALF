@@ -49,7 +49,7 @@ Module dev_update_mod
   Use vertex_rules_mod, only: Rule_flavour_factor
   Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE
   Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy
-  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
+  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
        &                   Dev_hop_left, Dev_hop_right, SL, SR, HOP, HOP_INV
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
   Implicit none
@@ -105,6 +105,7 @@ Contains
     Real (dp) :: fl_re, fl_im
     Integer :: w0, w, fe, np(model%nfe), nfe, q
     Call Dev_find(lanes, d, w0)
+    Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
     np = orders(n_op)
@@ -130,6 +131,7 @@ Contains
        lanes(w)%updates%proposed = hs_new(w)
        lanes(w)%updates%valid = .true.
     Enddo
+    Call Dev_end()
   End Subroutine Dev_ratio
 
   Subroutine Dev_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
@@ -151,6 +153,7 @@ Contains
     Enddo
     If (.not. any(acc)) Return
     Call Dev_find(lanes, d, w0)
+    Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
     np = orders(n_op)
@@ -158,6 +161,7 @@ Contains
     Call Ker_visit_columns(n, nfl, nfe, nw, G, q, model%fl, np, model%vps(n_op,:), size(model%sites), model%sites, d%C2, d%X, d%Y)
     Call Ker_visit_update(n, nfl, nfe, nw, yes, G, q, model%fl, np, d%X, d%Y)
     d%launches = d%launches+3
+    Call Dev_end()
   End Subroutine Dev_accept
 
   Subroutine Dev_flush(lanes, G, n, nfl, nw, point)
@@ -220,6 +224,7 @@ Contains
     Type (dev_group_t), pointer :: d
     Integer :: w0, fe, nh
     Call Dev_find(lanes, d, w0)
+    Call Dev_begin(d)
     nh = model%nhop
     Do fe = 1, model%nfe
        If (dir > 0) then
@@ -231,6 +236,7 @@ Contains
        Endif
     Enddo
     d%slices = d%slices+1
+    Call Dev_end()
   End Subroutine Dev_propagate
 
   ! ---- the whole stack ------------------------------------------------------------------------------------------------------

@@ -124,7 +124,9 @@ Program Main
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
        &                    Walker_init_GR
   Use qmc_group_mod, only: walker_group_t, Groups_build, Groups_free
-  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written
+  Use qmc_init_mod, only: QMC_init, QMC_finalize, Check_bin_written, file_info
+  Use group_schedule_mod, only: Schedule_setup, Schedule_groups
+  Use comm_mod, only: is_root
   Use tempering_mod, only: Tempering_init_obs, Tempering_due, Tempering_print
   Use qmc_hooks_mod, only: Engine_begin, Engine_end, Flush_diagnostics
 
@@ -134,7 +136,7 @@ Program Main
   ! A group points to its walkers and owns their Green functions.
   Type (qmc_walker_t), allocatable, target :: walkers(:)
   Type (walker_group_t), allocatable :: groups(:)
-  Integer :: NBC, NSW, iw, ig, NBin_eff
+  Integer :: NBC, first, last, iw, NBin_eff
   Logical :: prog_truncation, bin_lost
   Integer (kind=kind(0.d0)) :: count_bin_start, count_bin_end
 
@@ -154,6 +156,7 @@ Program Main
      Call Restore_continuous_cache(walkers(iw))
      Call Walker_assert_ready(walkers(iw))
   Enddo
+  Call Schedule_setup(size(groups), file_info, is_root(Group_Comm))
   ! Acceptance and precision statistics start with the first bin
   Call Control_init(Group_Comm,walkers%report)
 
@@ -172,31 +175,17 @@ Program Main
      Call ham%Init_obs(get_Ltau())
      Call Tempering_init_obs()
 
-     DO NSW = 1, get_NSweep()
-        ! Every step advances a whole walker group
-        DO ig = 1, size(groups)
-           associate (group => groups(ig))
-
-             ! Parallel tempering: exchange configurations with the neighbouring parameter set
-             If (Tempering_due(NSW)) Call Tempering_step(group%walkers)
-
-             ! Global moves on the whole space-time configuration
-             If (get_Global_moves()) Call Global_step(group%walkers)
-
-             ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
-             If (get_Langevin())          Call Langevin_update(group%walkers, NSW)
-             If (get_HMC())               Call HMC_update(group%walkers, NSW)
-             If (get_Global_MALA_moves()) Call MALA_update(group%walkers, NSW)
-
-             ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
-             If (get_sequential()) then
-                Call Sweep_up(group)
-                Call Sweep_down(group)
-             endif
-
-           end associate
-        ENDDO
-     ENDDO
+     ! Every step advances a whole walker group; the groups meet at an exchange of replicas and at the end of the bin
+     first = 1
+     Do while (first <= get_NSweep())
+        last = first
+        Do while (last < get_NSweep())
+           If (Tempering_due(last) .or. Tempering_due(last+1)) exit
+           last = last+1
+        Enddo
+        Call Schedule_groups(groups, first, last, .not. Tempering_due(first), Advance_group)
+        first = last+1
+     Enddo
 
      ! Progress of every walker (#373): a bin is complete here
      Do iw = 1, size(walkers)
@@ -248,5 +237,30 @@ Program Main
   Call Engine_end(groups)
   Call QMC_finalize(walkers, NBin_eff, bin_lost)
   Call Groups_free(groups)
+
+contains
+
+  !> @brief One step of a walker group: exchange, collective moves, local sweeps.
+  Subroutine Advance_group(group, NSW)
+    Type (walker_group_t), intent(inout) :: group
+    Integer, intent(in) :: NSW
+
+    ! Parallel tempering: exchange configurations with the neighbouring parameter set
+    If (Tempering_due(NSW)) Call Tempering_step(group%walkers)
+
+    ! Global moves on the whole space-time configuration
+    If (get_Global_moves()) Call Global_step(group%walkers)
+
+    ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
+    If (get_Langevin())          Call Langevin_update(group%walkers, NSW)
+    If (get_HMC())               Call HMC_update(group%walkers, NSW)
+    If (get_Global_MALA_moves()) Call MALA_update(group%walkers, NSW)
+
+    ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
+    If (get_sequential()) then
+       Call Sweep_up(group)
+       Call Sweep_down(group)
+    endif
+  End Subroutine Advance_group
 
 end Program Main

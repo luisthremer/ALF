@@ -40,6 +40,7 @@
 !> host once per measured slice. Reconstructed flavours are filled there too, by the model.
 #ifdef ALF_GPU
 Module dev_measure_mod
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use Hamiltonian_main, only: Ltrot, ham, reconstruction_needed
   Use field_state_mod, only: field_view_t
   Use slot_measure_mod, only: Measure_workspace
@@ -107,7 +108,9 @@ Contains
     Real (dp), intent(in) :: weight
     Integer :: w
     Do w = 1, nw
+       Call Model_enter()
        If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
+       Call Model_leave()
        Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight)
     Enddo
   End Subroutine observe_eq_group
@@ -152,9 +155,15 @@ Contains
     Integer :: w
     Do w = 1, nw
        If (reconstruction_needed) then
+          Call Model_enter()
           Call ham%GR_reconstruction(lanes(w)%sigma, G00(:,:,:,w))
+          Call Model_leave()
+          Call Model_enter()
           Call ham%GR_reconstruction(lanes(w)%sigma, GTT(:,:,:,w))
+          Call Model_leave()
+          Call Model_enter()
           Call ham%GRT_reconstruction(lanes(w)%sigma, GT0(:,:,:,w), G0T(:,:,:,w))
+          Call Model_leave()
        Endif
        Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
        If (with_eq) Call Observe_eq(lanes(w), GTT(:,:,:,w), phase(w), t, weight)

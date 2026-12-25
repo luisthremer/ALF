@@ -41,7 +41,7 @@ SRCS += visit_mod.F90
 SRCS += weight_phase_mod.F90 stack_rebuild_mod.F90
 #
 #
-SRCS += qmc_group_mod.F90
+SRCS += qmc_group_mod.F90 group_schedule_mod.F90 model_turn_mod.F90
 #
 #
 SRCS += shell_trace_mod.F90

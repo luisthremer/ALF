@@ -52,7 +52,7 @@ Module dev_engine_mod
   Use slot_forces_mod, only: Forces_add
   Use time_displaced_mod, only: Tau_step_add
   Use qmc_group_mod, only: walker_group_t
-  Use dev_group_mod, only: dev_group_t, model, groups, n_groups, Dev_group_setup, Dev_group_free, Dev_model_free, Dev_find, Dev_find_id, &
+  Use dev_group_mod, only: dev_group_t, model, groups, n_groups, most_in_flight, Dev_group_setup, Dev_group_free, Dev_model_free, Dev_find, Dev_begin, Dev_end, Dev_find_id, &
        &                   Dev_error, SL, SR
   Use dev_stack_mod, only: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green
   Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
@@ -115,9 +115,10 @@ Contains
     If (is_root(Group_Comm)) then
        Open (newunit=unit, file=file_info, status='unknown', position='append')
        Associate (g => groups(1:n_groups))
-         Write (unit,'(9(A,I0))') ' Device engine: slices=', sum(g%slices), ' groups=', n_groups, ' stabs=', sum(g%stabs), &
+         Write (unit,'(11(A,I0))') ' Device engine: slices=', sum(g%slices), ' groups=', n_groups, ' stabs=', sum(g%stabs), &
               & ' visits=', sum(g%visits), ' blocks=', sum(g%blocks), ' taus=', sum(g%taus), ' measures=', sum(g%measures), &
-              & ' rebuilds=', sum(g%rebuilds), ' launches=', sum(g%launches)
+              & ' rebuilds=', sum(g%rebuilds), ' launches=', sum(g%launches), &
+              & ' at_once=', most_in_flight, ' shared=', sum(g%shared)
        End associate
        Close (unit)
     Endif
@@ -142,6 +143,7 @@ Contains
     Real (dp) :: logdet(model%nfe,size(group%walkers)), check(4,model%nfe,size(group%walkers))
     Integer :: i, w0, nw, side, w, fe, nf
     Call Dev_find(group%ctx%lanes, d, w0)
+    Call Dev_begin(d)
     nw = size(group%walkers)
     Do i = 1, size(ops)
        side = merge(SR, SL, ops(i)%side == 'r')
@@ -167,6 +169,7 @@ Contains
           Call Dev_error('unknown operation of the stabilisation')
        End select
     Enddo
+    Call Dev_end()
   End Subroutine Engine_stabilise
 
 End Module dev_engine_mod

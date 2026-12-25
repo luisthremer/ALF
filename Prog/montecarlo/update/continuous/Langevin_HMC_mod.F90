@@ -35,6 +35,7 @@
 
       Module Langevin_HMC_mod
         
+        Use model_turn_mod, only: Model_enter, Model_leave
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
              &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
@@ -226,7 +227,9 @@
            nf = Calc_FL_map(nf_eff)
            Z(nf) = Z(nf) + Op_V(n,nf)%alpha
         Enddo
+        Call Model_enter()
         if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
+        Call Model_leave()
         Do nf = 1, N_Fl
            g_loc = Op_V(n,nf)%g
            if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(nt)
@@ -409,7 +412,9 @@
            
            Call Control_Langevin   (lanes(1)%report%stats,  this%Forces,Group_Comm )
            
+           Call Model_enter()
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+           Call Model_leave()
            ! check: should this be going over all the operators?
            N_op = size(lanes(1)%sigma%f,1)
            !  Determine running time step
@@ -480,9 +485,13 @@
            enddo
            
            !Apply B to Forces from phi
+           Call Model_enter()
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+           Call Model_leave()
            this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
+           Call Model_enter()
            call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
+           Call Model_leave()
            
            !Do half step update of p
            p_tilde=p_tilde - 0.5*this%Delta_t_Langevin_HMC*this%Forces_0
@@ -495,7 +504,9 @@
            Do t_leap=1,this%Leapfrog_Steps
                ! update phi by delta t
                this%Forces_0 = p_tilde
+               Call Model_enter()
                call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.True.)
+               Call Model_leave()
                lanes(1)%sigma%f=lanes(1)%sigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
 #ifdef HMC_invertibility
                write(1000+t_leap,*) lanes(1)%sigma%f
@@ -516,9 +527,13 @@
                Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
+               Call Model_enter()
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+               Call Model_leave()
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
+               Call Model_enter()
                call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
+               Call Model_leave()
 
                ! update p by delta t UNLESS last step, then delta t / 2
                p_tilde=p_tilde - X*this%Delta_t_Langevin_HMC*this%Forces_0
@@ -534,7 +549,9 @@
            Do t_leap=1,this%Leapfrog_Steps
                ! update phi by delta t
                this%Forces_0 = p_tilde
+               Call Model_enter()
                call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.True.)
+               Call Model_leave()
                lanes(1)%sigma%f=lanes(1)%sigma%f + this%Delta_t_Langevin_HMC*this%Forces_0
                write(2000+this%Leapfrog_Steps-t_leap,*) lanes(1)%sigma%f
 
@@ -553,9 +570,13 @@
                Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
+               Call Model_enter()
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+               Call Model_leave()
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
+               Call Model_enter()
                call ham%Apply_B_HMC(lanes(1)%sigma, this%Forces_0 ,.false.)
+               Call Model_leave()
 
                ! update p by delta t UNLESS last step, then delta t / 2
                p_tilde=p_tilde - X*this%Delta_t_Langevin_HMC*this%Forces_0
@@ -637,11 +658,15 @@
               Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
+           Call Model_enter()
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+           Call Model_leave()
            forces_old   = this%Forces
            forces_0_old = this%Forces_0
            
+           Call Model_enter()
            call ham%Global_MALA_move(lanes(1)%sigma, lanes(1)%rng, Flip_list)
+           Call Model_leave()
 
            call Control_MALA_Global(lanes(1)%report%stats, forces_old, forces_0_old, flip_list)
 
@@ -675,7 +700,9 @@
            Call Stack_det(lanes(1), stack, .false., Phase_det_new, Det_Vec_new)
            Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+           Call Model_enter()
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
+           Call Model_leave()
            call Control_MALA_Global(lanes(1)%report%stats, this%forces, this%forces_0, flip_list)
 
            Xmax = 0.d0

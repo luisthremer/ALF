@@ -50,6 +50,7 @@ Module visit_mod
   !>   (Plan_updates of slice_update_mod), or by a test with Plan_make.
   !--------------------------------------------------------------------
 
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use field_state_mod, only: field_view_t
   Use Hamiltonian_main, only: ham, Op_V
 
@@ -156,7 +157,9 @@ Module visit_mod
 
       Do w = 1, size(lanes)
          prop%hs_new(w) = lanes(w)%sigma%flip(n, nt, lanes(w)%rng)
+         Call Model_enter()
          S0_ratio = ham%S0(lanes(w)%sigma, n, nt, prop%hs_new(w))
+         Call Model_leave()
          T0_proposal       = 1.5D0
          T0_Proposal_ratio = 1.D0
          If (propose_s0 .and. Op_V(n,1)%type == 1) then

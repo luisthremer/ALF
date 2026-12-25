@@ -64,7 +64,7 @@ module linalg_mod
        &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
        &    la_device_sync, la_device_finalize
   public :: la_set_mapped_probe, la_mapped_if
-  public :: la_device_t, la_set_device, la_not_finite, la_qrpp_order
+  public :: la_concurrent, la_device_t, la_set_device, la_not_finite, la_qrpp_order
   public :: la_dev_zgemm_if, la_dev_zgemm_cr_if, la_dev_ztrsm_if, la_dev_zgetrf_if, la_dev_zgetri_if, la_dev_zgeqrf_if, &
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
@@ -195,7 +195,9 @@ module linalg_mod
 
   !> The device table: one optional variant per la_* routine (component = routine name without la_z: nvfortran 26.11
   !> confuses a component named zgemm with `external :: zgemm`), plus the synchronisation point and the end of run.
+  logical, save :: dev_concurrent = .true.
   type :: la_device_t
+    logical :: concurrent = .false.                        !< several host threads may call the table at the same time
     procedure(la_dev_zgemm_if),    pointer, nopass :: gemm => null()
     procedure(la_dev_zgemm_cr_if), pointer, nopass :: gemm_cr => null()
     procedure(la_dev_ztrsm_if),    pointer, nopass :: trsm => null()
@@ -278,6 +280,7 @@ contains
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
     type(la_device_t), intent(in) :: table
+    dev_concurrent = table%concurrent
     dev_batch_gemm => table%batch_gemm
     dev_batch_trsm => table%batch_trsm
     dev_batch_geqrf => table%batch_geqrf
@@ -312,6 +315,11 @@ contains
   subroutine la_device_finalize()
     if (associated(dev_finalize)) call dev_finalize()
   end subroutine la_device_finalize
+
+  !> .true. if several host threads may use the device routines at the same time (always without a backend)
+  logical function la_concurrent()
+    la_concurrent = dev_concurrent
+  end function la_concurrent
 
   !> Euclidean norm of a complex vector (BLAS 1); used by the GPU path (pre-pivot of the stabilisation)
   real(kind=kind(0.d0)) function la_dznrm2(n, x, incx)

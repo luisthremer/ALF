@@ -52,6 +52,7 @@
 !> The measurement leaves every generator at its original position.
 !--------------------------------------------------------------------
 module measure_mod
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use Observables, only: observable_set
   Use Hamiltonian_main, only: Observable_destination, ham, Obs_scal, Obs_local, Obs_eq, Obs_tau, Symm, reconstruction_needed, Ltrot
   Use Hop_mod, only: Hop_mod_Symm
@@ -170,9 +171,13 @@ contains
 
     If (Symm) then
        Call Hop_mod_Symm(measure%prepared(:,:,:,k), G, t)
+       Call Model_enter()
        If (reconstruction_needed) Call ham%GR_reconstruction(lane%sigma, measure%prepared(:,:,:,k))
+       Call Model_leave()
     else
+       Call Model_enter()
        If (reconstruction_needed) Call ham%GR_reconstruction(lane%sigma, G)
+       Call Model_leave()
     endif
   end Subroutine Prepare_green
 
@@ -187,10 +192,14 @@ contains
     If (Symm) then
        Call Hop_mod_Symm(measure%prepared(:,:,:,2), G0T, te, t)
        Call Hop_mod_Symm(measure%prepared(:,:,:,1), GT0, t, te)
+       Call Model_enter()
        If (reconstruction_needed) &
             & Call ham%GRT_reconstruction(lane%sigma, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2))
+       Call Model_leave()
     else
+       Call Model_enter()
        If (reconstruction_needed) Call ham%GRT_reconstruction(lane%sigma, GT0, G0T)
+       Call Model_leave()
     endif
   end Subroutine Prepare_green_tau
 
@@ -210,9 +219,13 @@ contains
 
     dest => Observable_destination(lane%logical_id)
     If (associated(dest)) then
+       Call Model_enter()
        Call ham%Obser(lane%sigma, dest%scal, dest%local, dest%eq, G, phase, ntau, weight)
+       Call Model_leave()
     else
+       Call Model_enter()
        Call ham%Obser(lane%sigma, Obs_scal, Obs_local, Obs_eq, G, phase, ntau, weight)
+       Call Model_leave()
     endif
   end Subroutine Observe_eq
 
@@ -227,9 +240,13 @@ contains
 
     dest => Observable_destination(lane%logical_id)
     If (associated(dest)) then
+       Call Model_enter()
        Call ham%ObserT(lane%sigma, dest%tau, nt, GT0, G0T, G00, GTT, phase, weight)
+       Call Model_leave()
     else
+       Call Model_enter()
        Call ham%ObserT(lane%sigma, Obs_tau, nt, GT0, G0T, G00, GTT, phase, weight)
+       Call Model_leave()
     endif
   end Subroutine Observe_tau
 

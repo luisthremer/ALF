@@ -115,6 +115,7 @@ Module qmc_setup_mod
   Use UDV_State_mod, only: UDV_LAYOUT
   Use Random_wrap, only: RNG_PHILOX
   Use device_path_mod, only: Device_gpu_build, Device_declare
+  Use group_schedule_mod, only: Schedule_declare
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
@@ -153,6 +154,7 @@ Module qmc_setup_mod
       Call Stab_declare()
       Call Tau_step_declare()
       Call Walker_declare_settings()           ! walker_group_size
+      Call Schedule_declare(Device_gpu_build())
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
       Call Forces_declare()
       Call Accel_declare_slots()

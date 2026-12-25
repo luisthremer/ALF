@@ -43,6 +43,7 @@
 !--------------------------------------------------------------------
 
 Module Global_mod
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use linalg_mod, only: la_zgemm, la_zgetrf
 
       Use runtime_error_mod, only: Terminate_on_error, ERROR_GLOBAL_UPDATES, Is_finite
@@ -143,7 +144,9 @@ Module Global_mod
         Do n = 1,N_Global
            !> Draw a new spin configuration. This is provided by the user in the Hamiltonian module
            !> Note that nsigma is a variable in the module Hamiltonian
+           Call Model_enter()
            Call ham%Global_move_log_T0(nsigma, rng, log_T0_Proposal_ratio,nsigma_old,size_clust)
+           Call Model_leave()
            if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then
               NC = NC + 1
               !> Compute the new Green function
@@ -288,14 +291,20 @@ Module Global_mod
            Enddo
         Enddo
         if (reconstruction_needed) then
+            Call Model_enter()
             call ham%weight_reconstruction(nsigma, Ratio_1_array)
+            Call Model_leave()
+            Call Model_enter()
             call ham%weight_reconstruction(nsigma, Ratio_2_array)
+            Call Model_leave()
         endif
         Ratio(1)=Ratio(1)*product(Ratio_1_array)
         !Z =  Z * cmplx( ham%Delta_S0_global(Nsigma_old),0.d0,kind(0.d0) )
         !Z =  Z * cmplx( T0_Proposal_ratio, 0.d0,kind(0.d0))
         Ratio(2) = sum(Ratio_2_array)
+        Call Model_enter()
         log_delta = ham%Get_Delta_S0_global(nsigma, Nsigma_old)
+        Call Model_leave()
         if (log_T0_Proposal_ratio == LOG_T0_REJECTED) then
            ! This if-statement catches 'old' global moves with T0_Proposal_ratio <= 0 like due to double overflow.
            ! In practice, this should never happen once the new Global_move_log_T0 subroutine is overwriten

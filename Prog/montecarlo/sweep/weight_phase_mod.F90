@@ -40,6 +40,7 @@ Module weight_phase_mod
   !> the global moves and the continuous updates can call them too (luisthremer/ALF#465).
   !--------------------------------------------------------------------
 
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use Fields_mod, only: Fields
   Use walker_report_mod, only: control_stats_t
   Use Hamiltonian_main, only: Ndim, N_FL_eff, N_SUN, Calc_Fl_map, ham, Op_V, reconstruction_needed
@@ -76,7 +77,9 @@ Module weight_phase_mod
          nf = Calc_Fl_map(nf_eff)
          Call Op_phase(phase_array(nf), Op_V, sigma, nf)
       Enddo
+      Call Model_enter()
       If (reconstruction_needed) Call ham%weight_reconstruction(sigma, phase_array)
+      Call Model_leave()
       phase = product(phase_array)
       phase = phase**N_SUN
     end Subroutine Assemble_phase

@@ -53,7 +53,7 @@ Module dev_group_mod
   Private
   Public :: dev_group_t, dev_model_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
   Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields, Dev_one_vertex
-  Public :: Dev_need
+  Public :: Dev_need, Dev_begin, Dev_end, most_in_flight
   Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
 
   Integer, parameter :: dp = kind(0.d0)
@@ -94,13 +94,35 @@ Module dev_group_mod
      Complex (dp), allocatable :: Gst(:,:,:,:), Gsym(:,:,:,:,:)
      ! time-displaced walk
      Complex (dp), allocatable :: GT0(:,:,:,:), G0T(:,:,:,:), G00(:,:,:,:), GTT(:,:,:,:)
-     Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0
+     Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0, shared = 0
   End Type dev_group_t
   Integer, parameter :: MAXG = 1024
   Type (dev_group_t), target :: groups(MAXG)
   Integer, protected :: n_groups = 0
+  Integer :: in_flight = 0                       !< groups that are inside a slot call of the engine now
+  Integer, protected :: most_in_flight = 0
 
 Contains
+
+  !> @brief Bracket of a slot call with kernels: counts the calls during which another group works on the device too.
+  Subroutine Dev_begin(d)
+    Type (dev_group_t), intent(inout) :: d
+    Integer :: now
+    !$omp atomic capture
+    in_flight = in_flight+1
+    now = in_flight
+    !$omp end atomic
+    If (now > 1) d%shared = d%shared+1
+    If (now <= most_in_flight) Return
+    !$omp critical (dev_in_flight)
+    most_in_flight = max(most_in_flight, now)
+    !$omp end critical (dev_in_flight)
+  End Subroutine Dev_begin
+
+  Subroutine Dev_end()
+    !$omp atomic
+    in_flight = in_flight-1
+  End Subroutine Dev_end
 
   Subroutine Dev_error(why)
     Character (len=*), intent(in) :: why

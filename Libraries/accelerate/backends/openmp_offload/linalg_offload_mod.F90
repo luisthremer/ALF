@@ -65,7 +65,6 @@ module linalg_offload_mod
   use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
 #endif
   use linalg_mod, only: la_device_t, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
-  use device_memory_mod, only: Sync_to_host_i
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
@@ -78,9 +77,12 @@ module linalg_offload_mod
   integer, parameter :: TRSM_BLOCK = 32      !< order of one diagonal block of the triangular solve
   logical, save :: host_run = .false.
   ! device work space
-  complex(dp), allocatable, save :: wrk_v(:), wrk_w(:), wrk_x(:), wrk_t(:), wrk_g(:), wrk_copy(:)
-  real(dp), allocatable, save :: wrk_norm(:)
-  integer, allocatable, save :: wrk_stat(:), wrk_perm(:)
+  type :: work_t
+    complex(dp), allocatable :: v(:), w(:), x(:), t(:), g(:), copy(:)
+    real(dp), allocatable :: norm(:)
+    integer, allocatable :: stat(:), perm(:)
+  end type work_t
+  type(work_t), save :: wrk(0:255)           !< one per host thread: walker groups call this module at the same time
 contains
 
   !> @brief The device table with every la_* variant of this module.
@@ -188,6 +190,39 @@ contains
     deallocate(x)
   end subroutine free_c
 
+  !> index of the work space of this host thread
+  integer function me()
+    !$ use omp_lib, only: omp_get_thread_num
+    me = 0
+    !$ me = omp_get_thread_num()
+    if (me > ubound(wrk,1)) call of_fail('more host threads than work spaces')
+  end function me
+
+  subroutine grow_r(x, n)
+    real(dp), allocatable, intent(inout) :: x(:)
+    integer(i8), intent(in) :: n
+    if (allocated(x)) then
+      if (size(x,kind=i8) >= n) return
+      call free_r(x)
+    endif
+    allocate(x(max(n,1_i8)))
+    !$omp target enter data map(alloc: x)
+  end subroutine grow_r
+
+  subroutine free_r(x)
+    real(dp), allocatable, intent(inout) :: x(:)
+    if (.not. allocated(x)) return
+    !$omp target exit data map(delete: x)
+    deallocate(x)
+  end subroutine free_r
+
+  !> the first n integers of a mapped array to the host
+  subroutine fetch_i(n, x)
+    integer, intent(in) :: n
+    integer, intent(inout) :: x(n)
+    !$omp target update from(x)
+  end subroutine fetch_i
+
   subroutine grow_i(x, n)
     integer, allocatable, intent(inout) :: x(:)
     integer(i8), intent(in) :: n
@@ -209,11 +244,11 @@ contains
   !> work space of the block reflector: order m of Q, nc other dimension of the matrix it is applied to
   subroutine reserve_reflector(m, nc, count)
     integer, intent(in) :: m, nc, count
-    call grow_c(wrk_v, int(m,i8)*QR_BLOCK*count)
-    call grow_c(wrk_w, int(nc,i8)*QR_BLOCK*count)
-    call grow_c(wrk_x, int(nc,i8)*QR_BLOCK*count)
-    call grow_c(wrk_t, int(QR_BLOCK,i8)*QR_BLOCK*count)
-    call grow_c(wrk_g, int(QR_BLOCK,i8)*QR_BLOCK*count)
+    call grow_c(wrk(me())%v, int(m,i8)*QR_BLOCK*count)
+    call grow_c(wrk(me())%w, int(nc,i8)*QR_BLOCK*count)
+    call grow_c(wrk(me())%x, int(nc,i8)*QR_BLOCK*count)
+    call grow_c(wrk(me())%t, int(QR_BLOCK,i8)*QR_BLOCK*count)
+    call grow_c(wrk(me())%g, int(QR_BLOCK,i8)*QR_BLOCK*count)
   end subroutine reserve_reflector
 
   !> @brief Device bytes of the grouped calls for matrices of order n (2n with doubled_qr).
@@ -244,8 +279,8 @@ contains
     integer :: nn
     nn = int(batch_order(n, doubled_qr))
     call reserve_reflector(nn, nn, count)
-    call grow_i(wrk_perm, int(nn,i8)*count)
-    call grow_i(wrk_stat, int(count,i8))
+    call grow_i(wrk(me())%perm, int(nn,i8)*count)
+    call grow_i(wrk(me())%stat, int(count,i8))
   end subroutine of_batch_reserve
 
   !> Every target region of this module is synchronous
@@ -253,13 +288,12 @@ contains
   end subroutine of_sync
 
   subroutine of_finalize()
-    call free_c(wrk_v); call free_c(wrk_w); call free_c(wrk_x)
-    call free_c(wrk_t); call free_c(wrk_g); call free_c(wrk_copy)
-    call free_i(wrk_stat); call free_i(wrk_perm)
-    if (allocated(wrk_norm)) then
-      !$omp target exit data map(delete: wrk_norm)
-      deallocate(wrk_norm)
-    endif
+    integer :: i
+    do i = 0, ubound(wrk,1)
+      call free_c(wrk(i)%v); call free_c(wrk(i)%w); call free_c(wrk(i)%x)
+      call free_c(wrk(i)%t); call free_c(wrk(i)%g); call free_c(wrk(i)%copy)
+      call free_i(wrk(i)%stat); call free_i(wrk(i)%perm); call free_r(wrk(i)%norm)
+    enddo
   end subroutine of_finalize
 
   !> sign of the imaginary part and the element steps (row, column) of op(A)
@@ -767,7 +801,7 @@ contains
   end subroutine reflect_panel
 
   !> Compact WY form of the reflectors j0..j0+jb-1: H_j0 ... = I - V T V^H. V ((m-j0) x jb, unit diagonal and zeros written
-  !> out) in wrk_v, T (upper, QR_BLOCK x QR_BLOCK storage) in wrk_t
+  !> out) in wrk(me())%v, T (upper, QR_BLOCK x QR_BLOCK storage) in wrk(me())%t
   subroutine block_reflector(count, m, j0, jb, a, la, lda, sa, tau, lt, st)
     integer, intent(in) :: count, m, j0, jb
     integer(i8), intent(in) :: la, lda, sa, lt, st
@@ -776,11 +810,11 @@ contains
     nv = m - j0
     sv = nv*jb
     st2 = QR_BLOCK*QR_BLOCK
-    call copy_reflectors(count, m-j0, jb, a, la, 1 + j0 + j0*lda, lda, sa, wrk_v, size(wrk_v,kind=i8), sv)
-    call gemm_core(count, jb, jb, m-j0, (1.d0,0.d0), wrk_v, size(wrk_v,kind=i8), 1_i8, sv, nv, 1_i8, -1.d0, &
-         &         wrk_v, size(wrk_v,kind=i8), 1_i8, sv, 1_i8, nv, 1.d0, (0.d0,0.d0), &
-         &         wrk_g, size(wrk_g,kind=i8), 1_i8, st2, 1_i8, int(QR_BLOCK,i8))
-    call triangular_factor(count, j0, jb, tau, lt, st, wrk_g, wrk_t, count*st2)
+    call copy_reflectors(count, m-j0, jb, a, la, 1 + j0 + j0*lda, lda, sa, wrk(me())%v, size(wrk(me())%v,kind=i8), sv)
+    call gemm_core(count, jb, jb, m-j0, (1.d0,0.d0), wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, sv, nv, 1_i8, -1.d0, &
+         &         wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, sv, 1_i8, nv, 1.d0, (0.d0,0.d0), &
+         &         wrk(me())%g, size(wrk(me())%g,kind=i8), 1_i8, st2, 1_i8, int(QR_BLOCK,i8))
+    call triangular_factor(count, j0, jb, tau, lt, st, wrk(me())%g, wrk(me())%t, count*st2)
   end subroutine block_reflector
 
   subroutine copy_reflectors(count, nv, jb, a, la, oa, lda, sa, v, lv, sv)
@@ -855,26 +889,26 @@ contains
     integer(i8), parameter :: u = 1, nt = QR_BLOCK
     integer(i8) :: lv, lw, lt, v, sv, sw, rt, ct, k
     real(dp) :: sg
-    lv = size(wrk_v,kind=i8); lw = size(wrk_w,kind=i8); lt = size(wrk_t,kind=i8)
+    lv = size(wrk(me())%v,kind=i8); lw = size(wrk(me())%w,kind=i8); lt = size(wrk(me())%t,kind=i8)
     v = nv
     k = jb
     sv = v*jb
     sw = int(nc,i8)*jb
     call op_steps(merge('C', 'N', adj), QR_BLOCK, sg, rt, ct)
     if (left) then                             ! W (jb x nc) = V^H C, X = op(T) W, C = C - V X
-      call gemm_core(count, jb, nc, nv, one, wrk_v, lv, u, sv, v, u, -1.d0, c, lc, oc, sc, u, ldc, 1.d0, zero, &
-           &         wrk_w, lw, u, sw, u, k)
-      call gemm_core(count, jb, nc, jb, one, wrk_t, lt, u, nt*nt, rt, ct, sg, wrk_w, lw, u, sw, u, k, 1.d0, zero, &
-           &         wrk_x, size(wrk_x,kind=i8), u, sw, u, k)
-      call gemm_core(count, nv, nc, jb, -one, wrk_v, lv, u, sv, u, v, 1.d0, wrk_x, size(wrk_x,kind=i8), u, sw, u, k, 1.d0, &
+      call gemm_core(count, jb, nc, nv, one, wrk(me())%v, lv, u, sv, v, u, -1.d0, c, lc, oc, sc, u, ldc, 1.d0, zero, &
+           &         wrk(me())%w, lw, u, sw, u, k)
+      call gemm_core(count, jb, nc, jb, one, wrk(me())%t, lt, u, nt*nt, rt, ct, sg, wrk(me())%w, lw, u, sw, u, k, 1.d0, zero, &
+           &         wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k)
+      call gemm_core(count, nv, nc, jb, -one, wrk(me())%v, lv, u, sv, u, v, 1.d0, wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k, 1.d0, &
            &         one, c, lc, oc, sc, u, ldc)
     else                                       ! W (nc x jb) = C V, X = W op(T), C = C - X V^H
       k = nc
-      call gemm_core(count, nc, jb, nv, one, c, lc, oc, sc, u, ldc, 1.d0, wrk_v, lv, u, sv, u, v, 1.d0, zero, &
-           &         wrk_w, lw, u, sw, u, k)
-      call gemm_core(count, nc, jb, jb, one, wrk_w, lw, u, sw, u, k, 1.d0, wrk_t, lt, u, nt*nt, rt, ct, sg, zero, &
-           &         wrk_x, size(wrk_x,kind=i8), u, sw, u, k)
-      call gemm_core(count, nc, nv, jb, -one, wrk_x, size(wrk_x,kind=i8), u, sw, u, k, 1.d0, wrk_v, lv, u, sv, v, u, -1.d0, &
+      call gemm_core(count, nc, jb, nv, one, c, lc, oc, sc, u, ldc, 1.d0, wrk(me())%v, lv, u, sv, u, v, 1.d0, zero, &
+           &         wrk(me())%w, lw, u, sw, u, k)
+      call gemm_core(count, nc, jb, jb, one, wrk(me())%w, lw, u, sw, u, k, 1.d0, wrk(me())%t, lt, u, nt*nt, rt, ct, sg, zero, &
+           &         wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k)
+      call gemm_core(count, nc, nv, jb, -one, wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k, 1.d0, wrk(me())%v, lv, u, sv, v, u, -1.d0, &
            &         one, c, lc, oc, sc, u, ldc)
     endif
   end subroutine apply_block
@@ -1005,25 +1039,16 @@ contains
     if (.not. done) return
     la = last(m, n, lda, 0_i8, 1)
     done = span('la_zqrpp', 1, [c_loc(a(la)), c_loc(tau(n)), c_loc(ipvt(n))])
-    if (allocated(wrk_norm)) then
-      if (size(wrk_norm) < n) then
-        !$omp target exit data map(delete: wrk_norm)
-        deallocate(wrk_norm)
-      endif
-    endif
-    if (.not. allocated(wrk_norm)) then
-      allocate(wrk_norm(n))
-      !$omp target enter data map(alloc: wrk_norm)
-    endif
-    call column_norms(1, m, n, a, la, lda, 0_i8, wrk_norm)
-    call Offload_norm_order(1, n, wrk_norm, ipvt)
-    call Sync_to_host_i('backend, pivot order', n, ipvt)
+    call grow_r(wrk(me())%norm, int(n,i8))
+    call column_norms(1, m, n, a, la, lda, 0_i8, wrk(me())%norm)
+    call Offload_norm_order(1, n, wrk(me())%norm, ipvt)
+    call fetch_i(n, ipvt)
     if (ipvt(1) == 0) then
       info = -101
       return
     endif
-    call grow_c(wrk_copy, int(m,i8)*n)
-    call permute_columns(m, n, a, la, lda, ipvt, wrk_copy, size(wrk_copy,kind=i8))
+    call grow_c(wrk(me())%copy, int(m,i8)*n)
+    call permute_columns(m, n, a, la, lda, ipvt, wrk(me())%copy, size(wrk(me())%copy,kind=i8))
     call qr_factor_core(1, m, n, a, la, lda, 0_i8, tau, int(n,i8), 0_i8)
     info = 0
   end subroutine qrpp_checked
@@ -1282,10 +1307,10 @@ contains
     np = min(m, n)
     done = span('LU', count, [c_loc(a(la)), c_loc(ipiv(np*count))])
     if (.not. done) return
-    call grow_i(wrk_stat, int(count,i8))
-    call lu_core(count, m, n, a, la, lda, sa, ipiv, np, wrk_stat)
-    call Sync_to_host_i('batch factor status', count, wrk_stat)
-    info(1:count) = wrk_stat(1:count)
+    call grow_i(wrk(me())%stat, int(count,i8))
+    call lu_core(count, m, n, a, la, lda, sa, ipiv, np, wrk(me())%stat)
+    call fetch_i(count, wrk(me())%stat)
+    info(1:count) = wrk(me())%stat(1:count)
   end subroutine getrf_checked
 
   !> @brief la_zgetri on the device (solve with the unit matrix, then copied into A).
@@ -1313,13 +1338,13 @@ contains
     if (.not. done) return
     la = last(n, n, lda, 0_i8, 1)
     done = span('la_zgetri', 1, [c_loc(a(la)), c_loc(ipiv(n))])
-    call grow_c(wrk_copy, int(n,i8)*n)
-    call grow_i(wrk_perm, int(n,i8))
-    call grow_i(wrk_stat, 1_i8)
-    call inverse_core(1, n, a, la, lda, 0_i8, ipiv, wrk_copy, int(n,i8)*n, n, 0_i8, wrk_perm, wrk_stat)
-    call Sync_to_host_i('batch factor status', 1, wrk_stat)
-    info(1) = wrk_stat(1)
-    if (info(1) == 0) call copy_square(n, wrk_copy, a, la, lda)
+    call grow_c(wrk(me())%copy, int(n,i8)*n)
+    call grow_i(wrk(me())%perm, int(n,i8))
+    call grow_i(wrk(me())%stat, 1_i8)
+    call inverse_core(1, n, a, la, lda, 0_i8, ipiv, wrk(me())%copy, int(n,i8)*n, n, 0_i8, wrk(me())%perm, wrk(me())%stat)
+    call fetch_i(1, wrk(me())%stat)
+    info(1) = wrk(me())%stat(1)
+    if (info(1) == 0) call copy_square(n, wrk(me())%copy, a, la, lda)
   end subroutine getri_checked
 
   subroutine copy_square(n, x, a, la, lda)
@@ -1367,11 +1392,11 @@ contains
     la = last(n, n, lda, sa, count)
     lc = last(n, n, ldc, sc, count)
     if (.not. span('inverse', count, [c_loc(a(la)), c_loc(ipiv(n*count)), c_loc(c(lc))])) return
-    call grow_i(wrk_perm, int(n,i8)*count)
-    call grow_i(wrk_stat, int(count,i8))
-    call inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, wrk_perm, wrk_stat)
-    call Sync_to_host_i('batch factor status', count, wrk_stat)
-    info(1:count) = wrk_stat(1:count)
+    call grow_i(wrk(me())%perm, int(n,i8)*count)
+    call grow_i(wrk(me())%stat, int(count,i8))
+    call inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, wrk(me())%perm, wrk(me())%stat)
+    call fetch_i(count, wrk(me())%stat)
+    info(1:count) = wrk(me())%stat(1:count)
     method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_getri_batch
 end module linalg_offload_mod

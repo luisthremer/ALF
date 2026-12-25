@@ -44,7 +44,7 @@
 !> with this backend; a limit goes when its feature has been run on a card.
 !--------------------------------------------------------------------
 module accel_backend_mod
-  use linalg_mod, only: la_set_device
+  use linalg_mod, only: la_set_device, la_device_t
   use linalg_offload_mod, only: Offload_table
   use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit, Accel_get_log
   use device_memory_mod, only: Dev_initial_target
@@ -62,7 +62,10 @@ contains
   !> @brief Installs the la_* variants and declares the limits.
   subroutine Backend_install()
     type(accel_kernels_t) :: k
-    call la_set_device(Offload_table())
+    type(la_device_t) :: t
+    t = Offload_table()
+    t%concurrent = .true.                   ! a work space per host thread
+    call la_set_device(t)
     call Accel_set_backend_label('OpenMP offload, no vendor library', 'OMP')
     call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #495)')
     k = Kernels_get()

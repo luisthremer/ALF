@@ -43,6 +43,7 @@
 Module Wrapgr_mod
 
 
+  Use model_turn_mod, only: Model_enter, Model_leave
   Use Hamiltonian_main, only: ham, Ndim, N_FL, Op_V
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
@@ -117,7 +118,9 @@ Contains
        Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
        Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
     endif
+    Call Model_enter()
     Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, nt)
+    Call Model_leave()
     Call Coverage_untraced('sequential_MALA', 521)
     call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
     Xmax = abs(dble(force_old))
@@ -127,7 +130,9 @@ Contains
     HS_New =  lanes(1)%sigma%f(n,nt)  -  ( force_0_old +  &
          &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
          &  sqrt( 2.d0 * delta_t_running_old) * lanes(1)%rng%gaussian()
+    Call Model_enter()
     S0_ratio = ham%S0(lanes(1)%sigma, n,nt, Hs_New )
+    Call Model_leave()
     T0_draw = lanes(1)%rng%uniform()     ! the number of the proposal, as for every vertex; this proposal is always made
 
     prop%hs_new(1) = HS_New
@@ -140,7 +145,9 @@ Contains
     Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
 
     phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
+    Call Model_enter()
     Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,nt)
+    Call Model_leave()
     force_new = calculate_force(lanes, n,nt,GR)
     call Control_MALA_sequential(lanes(1)%report%stats, force_new, force_0_new)
     Xmax = abs(dble(force_new))
@@ -290,7 +297,9 @@ Contains
     Call Coverage_untraced('global_tau_moves', 521)
     Do ng_c = 1,N_Global_tau
        ! New configuration
+       Call Model_enter()
        Call ham%Global_move_tau(lanes(1)%sigma, lanes(1)%rng, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
+       Call Model_leave()
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau),Flip_value(1)
        If ( Wrapgr_tau_move_attempted(T0_Proposal_ratio) )  Then
           ! Order the list
@@ -404,7 +413,9 @@ Contains
     Do ng_c = 1,N_Global_tau_MALA
        Phase_st = Phase
        ! New configuration
+       Call Model_enter()
        Call ham%Global_MALA_move_tau(lanes(1)%sigma, Flip_list, Flip_length,ntau )
+       Call Model_leave()
        !Write(6,*)  "Calling global move",  m, Flip_list(1), nsigma(Flip_list(1),ntau)
        ! Order the list
        Call wrapgr_sort(Flip_length,Flip_list)
@@ -421,7 +432,9 @@ Contains
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
           If ( Flip_count == 1 ) Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
           forces_old(Flip_count)   = calculate_force(lanes, n,ntau,GR)
+          Call Model_enter()
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
+          Call Model_leave()
           forces_0_old(Flip_count) = force_0
           X = abs(dble(forces_old(Flip_count)))
           if (X > Xmax) Xmax = X
@@ -453,7 +466,9 @@ Contains
           HS_Field(1) = lanes(1)%sigma%f(n,ntau)
           Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, ntau, HS_Field, 1, +1, .true.)
           prop%hs_new(1) = Flip_value(Flip_count)
+          Call Model_enter()
           S0_ratio = S0_ratio * ham%S0(lanes(1)%sigma, n,ntau,prop%hs_new(1))
+          Call Model_leave()
           Call Upgrade2(lanes, GR, 1, n, ntau, Phase1, prop, final=.false., explicit_g=.true.)
           Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
            m = n
@@ -472,7 +487,9 @@ Contains
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
           forces_new(Flip_count)   = calculate_force(lanes, n,ntau,GR)
+          Call Model_enter()
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
+          Call Model_leave()
           forces_0_new(Flip_count) = force_0
           X = abs(dble(forces_new(Flip_count)))
           if (X > Xmax) Xmax = X
