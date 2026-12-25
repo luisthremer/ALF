@@ -11,6 +11,7 @@ Program slot_kinds
        &                      ACCEL_STABLE, VK_CPU, VK_OFFLOAD, VK_VENDOR, &
        &                      Accel_slot_kinds, NLEN, MAXS
   Use accel_coverage_mod, only: Coverage_write
+  Use slot_propagate_mod, only: Propagate_slice_add, Propagate_slice_declare
   Implicit none
   Type(accel_variants_t) :: many, twice, both
   Character (len=16) :: mode, name
@@ -75,6 +76,13 @@ Program slot_kinds
   Call Accel_declare_slot('slot_both_places', 'a')           ! a device variant with a host implementation (stab_scheme)
   Call Accel_declare_variant('slot_both_places', 'a', ACCEL_STABLE, .true., host_also = .true.)
 
+  ! a vendor kernel offered through a slot module, beside a host variant: its slot has no generic offload default
+  Call Propagate_slice_add('host', no_propagation, ACCEL_STABLE, .false.)
+  Call Propagate_slice_add('vendor_kernel', no_propagation, ACCEL_STABLE, .true., kind = VK_VENDOR)
+  Call Propagate_slice_declare()
+  Call check(Accel_variant_kind('propagate_slice', 'vendor_kernel') == VK_VENDOR, 'kind through a slot module')
+  Call check(Accel_variant_kind('propagate_slice', 'host') == VK_CPU, 'host variant through a slot module')
+
   Do k = 1, size(TAGS)
      Call Accel_set_backend_label('test', TAGS(k))
      Call check(Accel_variant_kind('slot_both', 'host') == VK_CPU, 'host variant, backend '//TAGS(k))
@@ -94,6 +102,11 @@ Program slot_kinds
   Call Coverage_write(6, .true.)                            ! host backend: the SLOT KINDS box, read by ctest
   If (n_bad == 0) Write(*,'(A)') 'slot-kinds: OK'
 contains
+  Subroutine no_propagation(G, n, nfl, nw, t, dir)        ! offered only, never called
+    Integer, intent(in) :: n, nfl, nw, t, dir
+    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+  End Subroutine no_propagation
+
   Subroutine check(ok, what)
     Logical, intent(in) :: ok
     Character (len=*), intent(in) :: what

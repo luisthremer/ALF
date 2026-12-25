@@ -614,7 +614,8 @@ Module qmc_setup_mod
                  & ' (issue #421)'
          Else If (.not.Accel_get_log('gpu_disable')) then
             If (mpi_enabled .and. Device_resident_requested()) then
-               refusal = 'Philox resident execution requires a serial build'
+               refusal = 'Philox resident execution requires a serial build'// &
+                    & ' (issue #421)'
             Else If (mpi_enabled .and. .not.individual) then
                refusal = 'Philox on the device path is tested in serial builds only'// &
                     & ' (issue #421)'

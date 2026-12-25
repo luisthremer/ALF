@@ -239,7 +239,7 @@ contains
 
   !> @brief Offers variant \p name (its four operations) to the slot.
   !> @details A variant may also advance and stabilise a locked group.
-  subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device, group_slice, group_stab)
+  subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device, group_slice, group_stab, kind)
     Character (len=*), intent(in) :: name
     procedure(tau_begin_if) :: begin
     procedure(tau_slice_if) :: slice
@@ -249,9 +249,10 @@ contains
     procedure(tau_resident_stab_if), optional :: group_stab
     Integer, intent(in) :: status
     Logical, intent(in) :: on_device
+    integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     Integer :: i
     if (present(group_slice) .neqv. present(group_stab)) call tau_error('incomplete grouped variant')
-    i = variants%add('time_displaced', name, status, on_device, present(group_slice), grows=.true.)
+    i = variants%add('time_displaced', name, status, on_device, present(group_slice), grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
     if (present(group_slice)) then

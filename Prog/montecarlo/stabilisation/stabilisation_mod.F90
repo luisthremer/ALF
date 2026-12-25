@@ -58,7 +58,7 @@ module stabilisation_mod
   Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, ham, Op_V, reconstruction_needed
   Use Operator_mod, only: Op_phase
   Use Control, only: Control_PrecisionG_vals, Control_PrecisionP
-  Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str
+  Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_get_str, VK_VENDOR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
@@ -136,6 +136,7 @@ module stabilisation_mod
   type :: variant_t
      Character (len=NLEN) :: scheme = '', name = ''
      Logical :: on_device = .false.
+     Integer :: kind = 0          ! VK_* of accel_config_mod as offered, 0: derived from on_device
      procedure(stab_begin_if), pointer, nopass :: begin => null()
      procedure(stab_step_if),  pointer, nopass :: step  => null()
      procedure(group_begin_if), pointer, nopass :: group_begin => null()
@@ -168,12 +169,13 @@ contains
 
   !> @brief Offers variant \p name of \p scheme with its procedures \p begin and \p step; \p on_device = .true. if it
   !> works on device-resident walker data. The variant's status is that of its scheme until a slot key for the variant
-  !> exists (ticket #25).
-  subroutine Stab_variant_add(scheme, name, begin, step, on_device)
+  !> exists (ticket #25). \p kind: VK_VENDOR for a variant that needs a vendor library (accel_config_mod).
+  subroutine Stab_variant_add(scheme, name, begin, step, on_device, kind)
     Character (len=*), intent(in) :: scheme, name
     procedure(stab_begin_if) :: begin
     procedure(stab_step_if) :: step
     Logical, intent(in) :: on_device
+    Integer, intent(in), optional :: kind
     If (find_scheme(scheme) == 0) call fail('variant '//name//' of the unknown stabilisation scheme '//scheme)
     If (find_variant(scheme, name) > 0) call fail('variant '//name//' of slot stab_scheme is registered twice')
     If (.not. allocated(var)) allocate(var(8))
@@ -182,6 +184,8 @@ contains
     var(n_var)%scheme = scheme
     var(n_var)%name = name
     var(n_var)%on_device = on_device
+    var(n_var)%kind = 0
+    If (present(kind)) var(n_var)%kind = kind
     var(n_var)%begin => begin
     var(n_var)%step => step
   end subroutine Stab_variant_add
@@ -219,7 +223,8 @@ contains
     call Accel_declare_slot('stab_scheme', trim(sch_name(d)))
     Do i = 1, n_sch
        call Accel_declare_variant('stab_scheme', trim(sch_name(i)), sch_status(i), scheme_on_device(i), &
-            & host_also=scheme_on_device(i) .and. scheme_on_host(i))
+            & host_also=scheme_on_device(i) .and. scheme_on_host(i), &
+            & kind=scheme_kind(i))
     Enddo
   end subroutine Stab_declare
 
@@ -232,6 +237,22 @@ contains
        If (trim(var(k)%scheme) == trim(sch_name(i)) .and. var(k)%on_device) scheme_on_device = .true.
     Enddo
   end function scheme_on_device
+
+  !> The kind declared for scheme i: VK_VENDOR if all its device variants are vendor ones, else 0 (derived: a generic
+  !> device variant is the default, a vendor one beside it is an optional replacement).
+  integer function scheme_kind(i)
+    Integer, intent(in) :: i
+    Integer :: k
+    scheme_kind = 0
+    Do k = 1, n_var
+       If (trim(var(k)%scheme) /= trim(sch_name(i)) .or. .not. var(k)%on_device) cycle
+       If (var(k)%kind /= VK_VENDOR) then
+          scheme_kind = 0
+          return
+       endif
+       scheme_kind = VK_VENDOR
+    Enddo
+  end function scheme_kind
 
   !> .true. if scheme i has a variant that works on host data.
   logical function scheme_on_host(i)

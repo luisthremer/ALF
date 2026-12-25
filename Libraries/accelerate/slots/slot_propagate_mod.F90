@@ -78,14 +78,15 @@ contains
 
   !> @brief Offers variant \p name: \p proc, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device = .true. if it works
   !> on device-resident G, \p takes_group = .true. if it serves a walker group (nw > 1) in one call (default .false.).
-  subroutine Propagate_slice_add(name, proc, status, on_device, takes_group)
+  subroutine Propagate_slice_add(name, proc, status, on_device, takes_group, kind)
     character(len=*), intent(in) :: name
     procedure(propagate_slice_if) :: proc
     integer, intent(in) :: status
     logical, intent(in) :: on_device
     logical, intent(in), optional :: takes_group
+    integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
-    i = variants%add('propagate_slice', name, status, on_device, takes_group, grows=.true.)
+    i = variants%add('propagate_slice', name, status, on_device, takes_group, grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
     procs(i)%p => proc

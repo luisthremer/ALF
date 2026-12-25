@@ -56,7 +56,7 @@ Program Test_stab_dispatch
   Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
   Use Control, only: control_init, Control_Print
   Use stab_dispatch_perturbed, only: perturb, perturbed_step
-  Use accel_config_mod, only: Accel_load, Accel_check, ACCEL_STABLE
+  Use accel_config_mod, only: Accel_load, Accel_check, ACCEL_STABLE, Accel_variant_kind, VK_VENDOR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
   Implicit none
@@ -154,7 +154,11 @@ Program Test_stab_dispatch
         Call Stab_scheme_add(trim(many_name), ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')
         Call Stab_variant_add(trim(many_name), 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
      Enddo
+     Call Stab_scheme_add('test_vendor', ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')    ! only declared, never picked
+     Call Stab_variant_add('test_vendor', 'kernel', Householder_qr_begin_host, Householder_qr_step_host, .true., &
+          & kind=VK_VENDOR)
      Call Stab_declare()
+     If (Accel_variant_kind('stab_scheme', 'test_vendor') /= VK_VENDOR) Call fail('kind of a vendor stabilisation variant')
      Call Stab_pick('test_many_12')
      Call Stab_pick('householder_qr', 'host')
   Case ('abort', 'warn', 'clean')

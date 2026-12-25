@@ -248,7 +248,7 @@ foreach(mode all missing duplicate fixed redeclare)
 endforeach()
 set_tests_properties(slot-kinds-all PROPERTIES PASS_REGULAR_EXPRESSION "slot-kinds: OK")
 set_tests_properties(slot-kinds-missing PROPERTIES PASS_REGULAR_EXPRESSION
-  "slot_direct +kinds: offload +missing default: cpu.*slot_plain +selects a method.*slot_given +kinds: vendor +missing default: cpu offload")
+  "slot_direct +kinds: offload +missing default: cpu.*slot_plain +selects a method.*slot_given +kinds: vendor +missing default: cpu offload.*propagate_slice +kinds: cpu vendor +missing default: offload")
 set_tests_properties(slot-kinds-redeclare PROPERTIES PASS_REGULAR_EXPRESSION
   "variant a of slot slot_twice is registered twice, differently")
 set_tests_properties(slot-kinds-duplicate PROPERTIES PASS_REGULAR_EXPRESSION "variant host of slot dup_slot is registered twice")
