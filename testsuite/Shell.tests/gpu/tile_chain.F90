@@ -5,10 +5,18 @@
 !>            colours, 1, 2 and 3 flavours and two layouts with a flavour that is not computed (complex conjugate), complex
 !>            phases, blocks of at most 8, 12 and 30 sites, one vertex order for all walkers and an own order per walker.
 !>            Gather, decisions and flush of all blocks on the device, for one group of four and for four groups of one.
-!>     decision  accepted or not, against the comparison written out here (not the rule file). Half of the draws lie 1e-8
-!>               (relative) beside the weight. Must be equal.
+!>     decision  accepted or not, against the comparison written out here (not the rule file). Half of the draws of
+!>               the ordinary set lie 1e-8 (relative) beside the weight. Must be equal.
 !>     ratio     against Upgrade_ratio_host (Std_ratio) and against dense determinants of 1 + X before and after the move
-!>     weight    against S0 T0 |Re(phase R)/Re(phase)| with either ratio
+!>     weight    by the owner's rule for the weights of single updates, docs/gpu-tolerance-rule.md, section "Weights of single
+!>               updates": against S0 T0 |Re(phase R)/Re(phase)| with the ratio of Std_ratio, over all proposals of a set.
+!>               The largest raw error |x - y|/max(1,|y|) must not exceed max(1e-11, 100 PG, 30 null), null the largest raw
+!>               error of the host pair; the same for the clipped error |min(1,x) - min(1,y)|; the 99 % quantile of the raw
+!>               error must not exceed 10 times that of the host pair. Host pair here: Std_ratio and the dense
+!>               recomputation; PG: mean difference of their G.
+!>            Two sets, each judged alone. ordinary: the bare action ratio S0 has no limit; it follows from the wanted weight.
+!>            wide: S0 up to above 1e7 (models reach that), and first visits with Re(phase R) down to about 1e-7 |R|. The
+!>            weight is then a small difference of large numbers, also in the host variants, so no draw is put beside it.
 !>     phase     after each visit, against phase R/|R|
 !>     green     G after the last flush against the chain of Op_Wrapup / Op_Wrapdo and Upgrade_accept_host (Std_accept) and
 !>               against the dense inverse of 1 + X
@@ -18,10 +26,11 @@
 !>     padding   NaN and invalid positions in all padding: neither used nor changed
 !>   order    The same with the first two visits of every block exchanged in the list the kernel gets: must be caught.
 !>   mutant   For a build with a planted fault (ALF_MUTATE_ACCEPT, ALF_MUTATE_VISIBLE): must be caught, at width 1 and 4.
+!>            A fault that mixes up walkers can show at width 4 only: a group of one has no other walker.
 !>   trace    One block between marks on standard error, to count launches (LIBOMPTARGET_KERNEL_TRACE=1) and copies
 !>            (LIBOMPTARGET_INFO=32; one variable at a time).
 !>   refuse   An operator on 9 sites: must stop.
-!> Bound, fixed before the first run: |x - y| <= 1e-11 max(1, |y|), the floor of docs/gpu-tolerance-rule.md.
+!> Bound of ratio, phase and G, fixed before the first run: |x - y| <= 1e-11 max(1, |y|), the floor of that rule.
 !> On a device the host copies of the input are overwritten after the upload, so a kernel that works on host data fails.
 Module tile_chain_model
   Use Hamiltonian_main, only: ham_base
@@ -73,17 +82,18 @@ Program tile_chain_test
   Logical, parameter :: vdiag(NV) = [.true., .true., .true., .true., .false., .true., .false., .false., .false., .false., &
        & .false., .true., .false., .false.]
   Integer, parameter :: nfl_of(5) = [1, 2, 3, 2, 3]
-  Real (dp), parameter :: TOL = 1.d-11, S0_MAX = 20.d0
+  Real (dp), parameter :: TOL = 1.d-11
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0), junk = (-7.d0,32.d0)
 
   Type :: slice_t        ! one slice of NW walkers: the model input, the reference and the list of visits
      Integer :: nfl, nfe, nsun, dir, mb, nblk
+     Logical :: wide                                !< the wide set of bare action ratios
      Integer :: src(MAXFL), conj_src(MAXFL), flav(MAXFL)
      Integer :: order(NV,NW), first(NV), last(NV), k(NW,NV), pos(NP,MAXFL,NW,NV)
      Integer, allocatable :: sites(:,:,:)
      Logical :: proposed(NW,NV), accept(NW,NV)
      Complex (dp) :: f_old(NW,NV), f_new(NW,NV), phase0(NW), ratio(NW,NV), dense(NW,NV), phase(NW,NV)
-     Real (dp) :: s(5,NW,NV), weight(NW,NV)
+     Real (dp) :: s(5,NW,NV), weight(NW,NV), wdense(NW,NV)
      Complex (dp) :: G0(NS,NS,MAXFL,NW), G(NS,NS,MAXFL,NW), Gdense(NS,NS,MAXFL,NW), Gwrap(NS,NS,MAXFL,NW)
   End Type slice_t
 
@@ -96,7 +106,10 @@ Program tile_chain_test
   Integer :: checks(NKIND), bad(NKIND), decisions, accepted, interior, flipped(2), wrong(2), printed
   Integer :: by_type(4), by_rank(NP)
   Integer (i8) :: state = 509
-  Real (dp) :: worst(7)
+  Real (dp) :: worst(5), s0_largest, green_sum
+  Integer, parameter :: NREC = 40000
+  Integer :: nrec_host, nrec_dev(2), green_n
+  Real (dp) :: raw(NREC,0:2), clipped(0:2)       ! weight errors of a set: host pair, kernel at width 1, at width 4
   Complex (dp) :: nan, Omat(NS,NS,NV,MAXFL), gv(NV,MAXFL), av(NV,MAXFL)
   Logical :: initial, exchange
   Character (len=16) :: mode
@@ -137,19 +150,71 @@ Contains
 
   Subroutine check_all()
     Integer, parameter :: mbs(3) = [8, 12, 30]
-    Integer :: layout, dir, im, own, round
+    Integer :: layout, dir, im, own, round, set
+    Do set = 1, 2
+    nrec_host = 0; nrec_dev = 0; clipped = 0.d0; s0_largest = 0.d0; green_sum = 0.d0; green_n = 0
     Do layout = 1, 5
        Do round = 1, 3
           Do dir = -1, 1, 2
              Do im = 1, 3
                 Do own = 0, 1
-                   Call check_case(layout, round, dir, mbs(im), own == 1)
+                   Call check_case(layout, round, dir, mbs(im), own == 1, set == 2)
                 Enddo
              Enddo
           Enddo
        Enddo
     Enddo
+    Call judge_weights(set)
+    Enddo
   End Subroutine check_all
+
+  !> The rule for the weights of single updates on the proposals of a set
+  Subroutine judge_weights(set)
+    Integer, intent(in) :: set
+    Character (len=8), parameter :: set_name(2) = [Character (len=8) :: 'ordinary', 'wide']
+    Real (dp) :: green, limit, limit_clipped, largest(0:2), bulk(0:2)
+    Integer :: iw
+    green = green_sum/dble(green_n)
+    Do iw = 0, 2
+       Call sort(raw(1:nrec_host,iw))
+       largest(iw) = raw(nrec_host,iw)
+       bulk(iw) = raw(1 + (99*nrec_host)/100,iw)   ! position floor(0.99 n) counted from 0
+    Enddo
+    limit = max(1.d-11, 100.d0*green, 30.d0*largest(0))
+    limit_clipped = max(1.d-11, 100.d0*green, 30.d0*clipped(0))
+    Write (*,'(3A,I0,A,ES9.2,A,ES9.2)') 'weights, set ', set_name(set), ': proposals ', nrec_host, ', largest S0 ', s0_largest, &
+         & ', PG ', green
+    Write (*,'(A,3ES10.2,A,ES10.2)') '   raw error, largest:  host pair, width 1, width 4', largest, '  limit', limit
+    Write (*,'(A,3ES10.2,A,ES10.2)') '   clipped error, largest                          ', clipped, '  limit', limit_clipped
+    Write (*,'(A,3ES10.2,A,ES10.2)') '   raw error, 99 % quantile                        ', bulk, '  limit', 10.d0*bulk(0)
+    Do iw = 1, 2
+       Call note(WEIGHT_K, nrec_dev(iw) == nrec_host, 'number of weights')
+       Call note(WEIGHT_K, largest(iw) <= limit, 'largest raw error '//set_name(set))
+       Call note(WEIGHT_K, clipped(iw) <= limit_clipped, 'largest clipped error '//set_name(set))
+       Call note(WEIGHT_K, bulk(iw) <= 10.d0*bulk(0), '99 % quantile '//set_name(set))
+    Enddo
+  End Subroutine judge_weights
+
+  !> increasing order (Shell)
+  Subroutine sort(x)
+    Real (dp), intent(inout) :: x(:)
+    Integer :: gap, j, l
+    Real (dp) :: y
+    gap = size(x)/2
+    Do While (gap > 0)
+       Do j = gap + 1, size(x)
+          y = x(j)
+          l = j - gap
+          Do While (l > 0)
+             If (x(l) <= y) Exit
+             x(l+gap) = x(l)
+             l = l - gap
+          Enddo
+          x(l+gap) = y
+       Enddo
+       gap = gap/2
+    Enddo
+  End Subroutine sort
 
   Subroutine report()
     Integer :: l
@@ -162,9 +227,8 @@ Contains
     Write (*,'(2(A,I0))') 'decisions that differ: width 1 ', flipped(1), ', width 4 ', flipped(2)
     Write (*,'(2(A,I0))') 'ratios beyond the bound: width 1 ', wrong(1), ', width 4 ', wrong(2)
     Write (*,'(A,2ES10.2)') 'largest |x-y|/max(1,|y|): ratio against Std_ratio, dense   ', worst(1), worst(2)
-    Write (*,'(A,2ES10.2)') '                          weight against Std_ratio, dense  ', worst(3), worst(4)
-    Write (*,'(A,ES10.2)')  '                          phase                            ', worst(5)
-    Write (*,'(A,2ES10.2)') '                          G against Std_accept, dense      ', worst(6), worst(7)
+    Write (*,'(A,ES10.2)')  '                          phase                            ', worst(3)
+    Write (*,'(A,2ES10.2)') '                          G against Std_accept, dense      ', worst(4), worst(5)
     If (mode == 'check') Then
        If (all(bad == 0) .and. all(checks > 0) .and. interior > 0) Then
           Write (*,'(A)') 'tile chain test PASSED'
@@ -374,7 +438,7 @@ Contains
     Complex (dp) :: X(NS,NS,MAXFL), hs(1), prev(1), ratio(1), D(NS,NS), Gi(NS,NS), d1, d2, phase, old(NS,NS), back(NS,NS)
     Complex (dp) :: G1(NS,NS,MAXFL)
     Integer :: w, v, n, nf, before, later
-    Logical :: acc(1)
+    Logical :: acc(1), beside, any_s0
     Real (dp) :: w0, target_weight
     before = merge(1, 2, c%dir > 0)
     later = 3 - before
@@ -443,18 +507,28 @@ Contains
              hs(1) = c%f_new(w,v)
              Call Upgrade_ratio_host(lane, G1, NS, c%nfl, 1, n, 1, hs, prev, ratio, .false.)
              c%ratio(w,v) = ratio(1)
+             If (c%wide .and. v == 1) Then       ! Re(phase R) = |R| sin(d), d from 1e-2 down to 1e-7.5
+                phase = cmplx(0.d0, 1.d0, dp)*conjg(ratio(1))/abs(ratio(1))*exp(cmplx(0.d0, -10.d0**(-2.d0-5.5d0*uniform()), dp))
+                c%phase0(w) = phase
+             Endif
              w0 = abs(dble(phase*ratio(1))/dble(phase))
              c%s(TILE_GAMA_NEW,w,v) = gama(vtype(n), c%f_new(w,v))
              c%s(TILE_GAMA_OLD,w,v) = gama(vtype(n), c%f_old(w,v))
              c%s(TILE_T0,w,v) = 0.5d0 + uniform()
              c%s(TILE_DRAW,w,v) = 0.02d0 + 0.96d0*uniform()
-             If (uniform() < 0.5d0) Then
+             beside = uniform() < 0.5d0          ! draw first: a compiler may skip a call inside .and.
+             If (c%wide) beside = .false.
+             If (beside) Then
                 target_weight = c%s(TILE_DRAW,w,v)*(1.d0 + merge(1.d-8, -1.d-8, uniform() < 0.5d0))
              Else
                 target_weight = 1.6d0*uniform()
              Endif
-             ! at most S0_MAX: a larger factor only magnifies the cancellation in Re(phase R), in every variant alike
-             c%s(TILE_S0,w,v) = min(S0_MAX, target_weight/(w0*c%s(TILE_T0,w,v)))
+             c%s(TILE_S0,w,v) = target_weight/(w0*c%s(TILE_T0,w,v))
+             If (c%wide .and. v > 1) Then
+                any_s0 = uniform() < 0.3d0
+                If (any_s0) c%s(TILE_S0,w,v) = 10.d0**(7.5d0*uniform())
+             Endif
+             c%wdense(w,v) = c%s(TILE_S0,w,v)*c%s(TILE_T0,w,v)*abs(dble(phase*c%dense(w,v))/dble(phase))
              c%weight(w,v) = c%s(TILE_S0,w,v)*c%s(TILE_T0,w,v)*w0
              c%accept(w,v) = c%weight(w,v) > c%s(TILE_DRAW,w,v)
              acc(1) = c%accept(w,v)
@@ -789,17 +863,18 @@ Contains
     t%A = junk; t%K_RR = junk
   End Subroutine check_tile_padding
 
-  Subroutine check_case(layout, round, dir, mb, own)
+  Subroutine check_case(layout, round, dir, mb, own, wide)
     Integer, intent(in) :: layout, round, dir, mb
-    Logical, intent(in) :: own
+    Logical, intent(in) :: own, wide
     Type (slice_t), allocatable :: c
     Type (result_t), allocatable :: four, single, quiet
     Integer :: w, v
     Logical :: every, seen
     Character (len=80) :: what
-    Write (what,'(A,5(1X,I0))') 'layout round dir mb own', layout, round, dir, mb, merge(1,0,own)
+    Write (what,'(A,6(1X,I0))') 'layout round dir mb own wide', layout, round, dir, mb, merge(1,0,own), merge(1,0,wide)
     Allocate (c, four, single, quiet)
     c%nsun = round
+    c%wide = wide
     c%dir = dir
     c%mb = mb
     Call new_model(layout, c)
@@ -812,10 +887,18 @@ Contains
           If (.not. c%proposed(w,v)) Cycle
           decisions = decisions + 1
           If (seen) interior = interior + 1
+          Call record(0, c%wdense(w,v), c%weight(w,v))
+          s0_largest = max(s0_largest, c%s(TILE_S0,w,v))
           If (c%accept(w,v)) accepted = accepted + 1
           If (c%accept(w,v)) seen = .true.
           by_type(vtype(c%order(v,w))) = by_type(vtype(c%order(v,w))) + 1
           by_rank(max_rank(c, w, v)) = by_rank(max_rank(c, w, v)) + 1
+       Enddo
+    Enddo
+    Do w = 1, NW
+       Do v = 1, c%nfe
+          green_sum = green_sum + sum(abs(c%G(:,:,c%flav(v),w) - c%Gdense(:,:,c%flav(v),w)))/dble(NS*NS)
+          green_n = green_n + 1
        Enddo
     Enddo
     every = mod(round, 2) == 0
@@ -853,13 +936,29 @@ Contains
     Enddo
   End Function max_rank
 
+  !> error of a weight x against that of the host variant y; column 0: the host pair
+  Subroutine record(column, x, y)
+    Integer, intent(in) :: column
+    Real (dp), intent(in) :: x, y
+    Integer :: n
+    If (column == 0) Then
+       nrec_host = nrec_host + 1
+       n = nrec_host
+    Else
+       nrec_dev(column) = nrec_dev(column) + 1
+       n = nrec_dev(column)
+    Endif
+    raw(n,column) = dist(cmplx(x, 0.d0, dp), cmplx(y, 0.d0, dp))
+    clipped(column) = max(clipped(column), dist(cmplx(min(1.d0, x), 0.d0, dp), cmplx(min(1.d0, y), 0.d0, dp)))
+  End Subroutine record
+
   Subroutine compare(c, res, iw, what)
     Type (slice_t), intent(in) :: c
     Type (result_t), intent(in) :: res
     Integer, intent(in) :: iw          !< 1: groups of one, 2: group of four
     Character (len=*), intent(in) :: what
     Integer :: w, v, f, nf
-    Real (dp) :: d(4), wd
+    Real (dp) :: d(2)
     Logical :: ok
     Do w = 1, NW
        Do v = 1, NV
@@ -868,22 +967,15 @@ Contains
           Call note(DECISION, ok, what)
           d(1) = dist(res%ratio(w,v), c%ratio(w,v))
           d(2) = dist(res%ratio(w,v), c%dense(w,v))
-          wd = 0.d0
-          If (c%proposed(w,v)) Then              ! the dense weight, with the phase before the visit
-             If (v == 1) Then
-                wd = abs(dble(c%phase0(w)*c%dense(w,v))/dble(c%phase0(w)))
-             Else
-                wd = abs(dble(c%phase(w,v-1)*c%dense(w,v))/dble(c%phase(w,v-1)))
-             Endif
-             wd = wd*c%s(TILE_S0,w,v)*c%s(TILE_T0,w,v)
+          If (c%proposed(w,v)) Then
+             Call record(iw, res%weight(w,v), c%weight(w,v))
+          Else
+             Call note(WEIGHT_K, same(cmplx(res%weight(w,v), 0.d0, dp), zero), what//' weight without a proposal')
           Endif
-          d(3) = dist(cmplx(res%weight(w,v), 0.d0, dp), cmplx(c%weight(w,v), 0.d0, dp))
-          d(4) = dist(cmplx(res%weight(w,v), 0.d0, dp), cmplx(wd, 0.d0, dp))
-          worst(1:4) = max(worst(1:4), d)
+          worst(1:2) = max(worst(1:2), d(1:2))
           If (max(d(1), d(2)) > TOL) wrong(iw) = wrong(iw) + 1
           Call note(RATIO_K, max(d(1), d(2)) <= TOL, what)
-          Call note(WEIGHT_K, max(d(3), d(4)) <= TOL, what)
-          worst(5) = max(worst(5), dist(res%phase(w,v), c%phase(w,v)))
+          worst(3) = max(worst(3), dist(res%phase(w,v), c%phase(w,v)))
           Call note(PHASE_K, dist(res%phase(w,v), c%phase(w,v)) <= TOL, what)
        Enddo
        Call note(PHASE_K, same(res%last_phase(w), res%phase(w,NV)), what//' last')
@@ -891,7 +983,7 @@ Contains
           nf = c%flav(f)
           d(1) = maxval(dist(res%G(:,:,nf,w), c%G(:,:,nf,w)))
           d(2) = maxval(dist(res%G(:,:,nf,w), c%Gdense(:,:,nf,w)))
-          worst(6:7) = max(worst(6:7), d(1:2))
+          worst(4:5) = max(worst(4:5), d(1:2))
           Call note(GREEN, max(d(1), d(2)) <= TOL, what)
        Enddo
        Do nf = 1, c%nfl
@@ -908,7 +1000,7 @@ Contains
     Complex (dp), allocatable :: G(:,:,:)
     Integer :: b, w, nf
     Allocate (c)
-    c%nsun = 2; c%dir = 1; c%mb = 12
+    c%nsun = 2; c%dir = 1; c%mb = 12; c%wide = .false.
     Call new_model(2, c)
     Call reference(c, .false.)
     Call cut(c)
