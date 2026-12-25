@@ -13,12 +13,12 @@
 !      W(C') / W(C) of the documented bosonic action, evaluated over the whole configuration (compared as logarithms); fields are identified by their
 !      operator in Op_V (sites, |g|), not by the model's field lists.
 ! Conventions of the observables (the reference follows them; they are the documented terms up to one-body parts):
-!  Pot of Hubbard, Plain_Vanilla, LRC is the two-body part at N = 2 (U n_up n_dn, V_ij n_i n_j); Plain_Vanilla's Kin is the
+!  Pot of Hubbard, Plain_Vanilla, LRC is the two-body part of the interaction (at N = 2: U n_up n_dn, V_ij n_i n_j); Plain_Vanilla's Kin is the
 !  hopping only (the other models include -mu N); Kondo's Pot is U_c/N (n^c - N/2)^2 + the J term of H_QMC in the constrained
 !  form -(J/2N)(D^dag D + D D^dag) + J/4 per site (Kondo_SUN.tex), its Constraint (1/N)(n^f - N/2)^2; Spin_Peierls' Pot is
 !  sum_i n_up n_dn without weight. Tolerance |code - ref| <= 1e-10 max(1, |ref|).
-! usage: 72-ham-weights <case> [control]   case = Hubbard | Hubbard-mz | Hubbard_Plain_Vanilla | tV | Kondo | LRC |
-!   Spin_Peierls | Z2_Matter. control: the reference uses one coupling of the case times 1.01 (a planted weight defect); the program
+! usage: 72-ham-weights <case> [control]   case = Hubbard | Hubbard-mz | Hubbard-SU4 | Hubbard-mz-SU4 | Hubbard-2flavour |
+!   Hubbard_Plain_Vanilla | tV | Kondo | Kondo-3x3 | Kondo-SU4 | LRC | LRC-SU4 | Spin_Peierls | Z2_Matter. control: the reference uses one coupling of the case times 1.01 (a planted weight defect); the program
 !   then succeeds only if every check that depends on that coupling fails and every other check passes.
 Program Ham_weights
   Use Fields_mod, only: Fields
@@ -62,16 +62,22 @@ Program Ham_weights
   NTM = 2
 
   Select Case (trim(cas))
-  Case ('Hubbard');               Call case_hubbard(.false.)
-  Case ('Hubbard-mz');            Call case_hubbard(.true.)
+  Case ('Hubbard');               Call case_hubbard('')
+  Case ('Hubbard-mz');            Call case_hubbard('mz')
+  Case ('Hubbard-SU4');           Call case_hubbard('SU4')
+  Case ('Hubbard-mz-SU4');        Call case_hubbard('mz-SU4')
+  Case ('Hubbard-2flavour');      Call case_hubbard('2flavour')
   Case ('Hubbard_Plain_Vanilla'); Call case_pv()
   Case ('tV');                    Call case_tv()
-  Case ('Kondo');                 Call case_kondo()
-  Case ('LRC');                   Call case_lrc()
+  Case ('Kondo');                 Call case_kondo(2, 'Bilayer_square', 4)
+  Case ('Kondo-3x3');             Call case_kondo(2, 'Bilayer_honeycomb', 3)
+  Case ('Kondo-SU4');             Call case_kondo(4, 'Bilayer_square', 4)
+  Case ('LRC');                   Call case_lrc(2)
+  Case ('LRC-SU4');               Call case_lrc(4)
   Case ('Spin_Peierls');          Call case_sp()
   Case ('Z2_Matter');             Call case_z2()
   Case Default
-     Write(*,*) 'usage: 72-ham-weights Hubbard|Hubbard-mz|Hubbard_Plain_Vanilla|tV|Kondo|LRC|Spin_Peierls|Z2_Matter [control]'
+     Write(*,*) 'usage: 72-ham-weights <case> [control], cases in the header of 72-ham-weights.F90'
      error stop 2
   end Select
 
@@ -93,40 +99,42 @@ contains
 
   ! ===================================================================== cases
 
-  Subroutine case_hubbard(mz)
-    Logical, intent(in) :: mz
-    Real (Kind=dp) :: t, t2, tp, mu, u, u2
-    Integer :: i, a(2), b(2)
+  Subroutine case_hubbard(variant)
+    Character (len=*), intent(in) :: variant   ! '', mz, SU4, mz-SU4, 2flavour (flavours that differ only by the pinning field)
+    Logical :: mz
+    Real (Kind=dp) :: t, t2, tp, mu, u, u2, ui
+    Integer :: i, s, s2, f, f2
     Complex (Kind=dp) :: kin, pot
     t = 0.9d0; t2 = 1.3d0; tp = 0.6d0; mu = 0.25d0; u = 3.1d0; u2 = 5.3d0
+    mz = variant(1:min(2, len(variant))) == 'mz'
     If (mz) then
        lat = 'Square'; L1 = 4; L2 = 4
     else
        lat = 'Bilayer_honeycomb'; L1 = 3; L2 = 3
     endif
     Call start_par()
+    Write(unit_para,'(2(A,I0),A)') '&VAR_Model_Generic N_SUN = ', merge(2, 4, variant == '' .or. variant == 'mz'), ', N_FL = ', &
+         & merge(2, 1, mz .or. variant == '2flavour'), ', Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
     If (mz) then
-       Write(unit_para,'(A)') '&VAR_Model_Generic N_SUN = 2, N_FL = 2, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
        Write(unit_para,'(A)') '&VAR_Hubbard ham_T = 0.9, Ham_chem = 0.25, Ham_U = 3.1, Mz = .true. /'
     else
-       Write(unit_para,'(A)') '&VAR_Model_Generic N_SUN = 2, N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
        Write(unit_para,'(A)') '&VAR_Hubbard ham_T = 0.9, ham_T2 = 1.3, ham_Tperp = 0.6, Ham_chem = 0.25, Ham_U = 3.1,'
        Write(unit_para,'(A)') ' Ham_U2 = 5.3, Mz = .false. /'
     endif
     Call start_model('Hubbard')
     Call measure()
-    ! the two spin species: N_FL = 1 -> colours 1, 2 of flavour 1; Mz (N_FL = 2, N_SUN = 1) -> flavours 1, 2
-    If (mz) then
-       a = [1, 1]; b = [1, 2]
-    else
-       a = [1, 1]; b = [2, 1]
-    endif
     kin = hopping(t, t2, tp) - mu*density_all()
+    ! two-body part (pairs of different modes of a site) of (U/N) (n - N/2)^2, N all modes, and with Mz of
+    ! -(U/2n) [sum_colours (n_1 - n_2)]^2, n colours per flavour: U n_up n_dn for two modes
     pot = 0.d0
     Do i = 1, Nd
        ! bilayer: U on layer 1, U2 on layer 2 (the control perturbs U2); Mz case (square): U everywhere (the control perturbs U)
-       pot = pot + merge(merge(u2*pert, u, layer(i) == 2), u*pert, .not. mz) &
-            &      *ev4(md(i,a), .true., md(i,a), .false., md(i,b), .true., md(i,b), .false.)
+       ui = merge(merge(u2*pert, u, layer(i) == 2), u*pert, .not. mz)
+       Do f = 1, NFL; Do s = 1, NS; Do f2 = 1, NFL; Do s2 = 1, NS
+          If (f == f2 .and. s == s2) cycle
+          pot = pot + merge(-merge(1, -1, f == f2)*ui/(2.d0*NS), ui/(NS*NFL), mz) &
+               &      *ev4(md(i,[s,f]), .true., md(i,[s,f]), .false., md(i,[s2,f2]), .true., md(i,[s2,f2]), .false.)
+       Enddo; Enddo; Enddo; Enddo
     Enddo
     Call check('Kin',  obs('Kin', 1),  kin, .false.)
     Call check('Pot',  obs('Pot', 1),  pot, .true.)
@@ -183,14 +191,16 @@ contains
     Call check('Ener', obs('Ener', 1), kin + pot, .true.)
   end Subroutine case_tv
 
-  Subroutine case_kondo()
+  Subroutine case_kondo(n_col, lattice_name, L)
+    Integer, intent(in) :: n_col, L
+    Character (len=*), intent(in) :: lattice_name
     Real (Kind=dp) :: t, mu, uc, jk
     Integer :: i, s, s2, ic, if_, nc
     Complex (Kind=dp) :: kin, pot, con, z
     t = 0.9d0; mu = 0.15d0; uc = 1.7d0; jk = 1.9d0*pert
-    lat = 'Bilayer_square'; L1 = 4; L2 = 4
+    lat = lattice_name; L1 = L; L2 = L
     Call start_par()
-    Write(unit_para,'(A)') '&VAR_Model_Generic N_SUN = 2, N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
+    Write(unit_para,'(A,I0,A)') '&VAR_Model_Generic N_SUN = ', n_col, ', N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
     Write(unit_para,'(A)') '&VAR_Kondo ham_T = 0.9, Ham_chem = 0.15, Ham_Uc = 1.7, ham_Uf = 2.3, Ham_JK = 1.9 /'
     Call start_model('Kondo')
     Call measure()
@@ -224,17 +234,18 @@ contains
     Call check('Constraint', obs('Constraint', 1), con, .false.)
   end Subroutine case_kondo
 
-  Subroutine case_lrc()
+  Subroutine case_lrc(n_col)
+    Integer, intent(in) :: n_col
     Real (Kind=dp) :: t, mu, u, alpha, dmin, d
     Real (Kind=dp), allocatable :: V(:,:), Vi(:,:), phi(:,:)
-    Integer :: i, j, n, nt, k
+    Integer :: i, j, n, nt, k, s, s2
     Integer, allocatable :: site(:)
     Complex (Kind=dp) :: kin, pot
     Real (Kind=dp) :: new, x_old, x_new
     t = 0.9d0; mu = 0.35d0; u = 3.d0; alpha = 0.3d0*pert
     lat = 'Honeycomb'; L1 = 3; L2 = 3
     Call start_par()
-    Write(unit_para,'(A)') '&VAR_Model_Generic N_SUN = 2, N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
+    Write(unit_para,'(A,I0,A)') '&VAR_Model_Generic N_SUN = ', n_col, ', N_FL = 1, Dtau = 0.1, Beta = 0.5, Checkerboard = .false. /'
     Write(unit_para,'(A)') '&VAR_LRC ham_T = 0.9, Ham_chem = 0.35, Ham_U = 3.0, ham_alpha = 0.3 /'
     Call start_model('LRC')
     ! V_ij = U (i = j), U alpha d_min / ||r_i - r_j|| (minimal image) otherwise; d_min the smallest orbital distance (LRC.tex)
@@ -255,9 +266,14 @@ contains
     kin = hopping(t, t, t) - mu*density_all()
     pot = 0.d0
     Do i = 1, Nd
-       pot = pot + V(i,i)*ev4(md(i,[1,1]), .true., md(i,[1,1]), .false., md(i,[2,1]), .true., md(i,[2,1]), .false.)
+       ! two-body part of (1/N) sum_ij (n_i - N/2) V_ij (n_j - N/2)
+       Do s = 1, NS
+          Do s2 = 1, NS
+             If (s /= s2) pot = pot + V(i,i)/NS*ev4(md(i,[s,1]), .true., md(i,[s,1]), .false., md(i,[s2,1]), .true., md(i,[s2,1]), .false.)
+          Enddo
+       Enddo
        Do j = i + 1, Nd
-          pot = pot + V(i,j)*nn_corr(i, j)
+          pot = pot + 2.d0*V(i,j)/NS*nn_corr(i, j)
        Enddo
     Enddo
     Call check('Kin',  obs('Kin', 1),  kin, .false.)

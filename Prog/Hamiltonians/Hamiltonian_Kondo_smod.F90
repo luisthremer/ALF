@@ -684,7 +684,7 @@
           Zhubc = Ham_Uc*Zhubc
 
           ZJ = Predefined_Obs_spin_exchange(GR, GRC, N_SUN, Latt, Invlist, Latt_unit%Norb/2, Latt_unit%Norb/2)
-          ZJ = -Ham_JK*ZJ/2.d0+  Real(Latt%N* Latt_unit%Norb/8,kind(0.d0))*Ham_JK
+          ZJ = -Ham_JK*ZJ/2.d0+  Real(Latt%N* Latt_unit%Norb,kind(0.d0))/8.d0*Ham_JK
 
 
           dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + ( Zhubc + ZJ )*ZP*ZS

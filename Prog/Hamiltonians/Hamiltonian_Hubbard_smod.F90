@@ -718,7 +718,7 @@
 
           !Local
           Complex (Kind=Kind(0.d0)), allocatable :: GRC(:,:,:)
-          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS
+          Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, Zsame, ZP,ZS
           Real    (Kind=Kind(0.d0)) :: w(Latt_unit%Norb)
           Integer :: dec, no_I
 
@@ -751,6 +751,19 @@
           Endif
           ZPot = Predefined_Obs_onsite_pair(GRC, 1, dec, Latt, Latt_unit, Invlist, w, &
                & owner_slot=dest_scal(2)%owner_slot)
+          ! Pot is the two-body part of the interaction, U n_up n_dn for two spin states. N_SUN counts the colours per flavour here.
+          !  one flavour:  (U/N) (n - N/2)^2, N = N_SUN                 -> U (N-1) g^2,  g = <n> of one state
+          !  density, two flavours:  the same with N = 2 N_SUN          -> U [N_SUN g1 g2 + (N_SUN-1)/2 (g1^2 + g2^2)]
+          !  Mz:           -(U/2N_SUN) [sum_colours (n_1 - n_2)]^2      -> U [g1 g2 - (N_SUN-1)/2 (g1 - g2)^2]
+          if (N_FL == 1) then
+             if (N_SUN /= 2) ZPot = ZPot*dble(N_SUN-1)
+          elseif (N_SUN > 1) then
+             ZPot = merge(N_SUN, 1, .not. Mz)*ZPot
+             Zsame = Predefined_Obs_onsite_pair(GRC, 1, 1, Latt, Latt_unit, Invlist, w, owner_slot=dest_scal(2)%owner_slot) &
+                  & + Predefined_Obs_onsite_pair(GRC, 2, 2, Latt, Latt_unit, Invlist, w, owner_slot=dest_scal(2)%owner_slot)
+             if (Mz) Zsame = 2.d0*ZPot - Zsame
+             ZPot = ZPot + 0.5d0*dble(N_SUN-1)*Zsame
+          endif
           dest_scal(2)%Obs_vec(1)=  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
 
 

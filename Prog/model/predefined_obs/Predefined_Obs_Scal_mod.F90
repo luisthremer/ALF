@@ -242,34 +242,39 @@ contains
   end function Predefined_Obs_spin_exchange
 
 !--------------------------------------------------------------------
-!> @brief Density-density interaction energy of a matrix V (flavour 1, SU(N)): sum_i V(i,i) GRC(i,i)^2 +
-!> sum_{j > i} N_SUN V(i,j) (N_SUN GRC(i,i) GRC(j,j) + GRC(i,j) GR(i,j)).
+!> @brief Density-density interaction energy of a matrix V (flavour 1, SU(N)): sum_i (N-1) V(i,i) GRC(i,i)^2 +
+!> sum_{j > i} 2 V(i,j) (N GRC(i,i) GRC(j,j) + GRC(i,j) GR(i,j)), N = N_SUN.
+!> @details The two-body part of (1/N) sum_ij (n_i - N/2) V(i,j) (n_j - N/2): on one site (1/N) V sum_{s /= s'} n_s n_s', between
+!> two sites (1/N) V n_i n_j, with <n_i n_j> = N^2 GRC(i,i) GRC(j,j) + N GRC(i,j) GR(i,j).
 !--------------------------------------------------------------------
   complex(kind=kind(0.d0)) function Predefined_Obs_density_interaction(GR, GRC, V, N_SUN) result(ZPot)
     complex(kind=kind(0.d0)), intent(in), contiguous :: GR(:,:,:), GRC(:,:,:)
     real(kind=kind(0.d0)), intent(in) :: V(:,:)
     integer, intent(in) :: N_SUN
-    complex(kind=kind(0.d0)) :: Z
+    complex(kind=kind(0.d0)) :: Z, Z_pair
+    real(kind=kind(0.d0)) :: x_site
     integer :: I, J, Ndim
 
     Ndim = size(GRC, 1)
     Z = cmplx(dble(N_SUN), 0.d0, kind(0.D0))
+    Z_pair = cmplx(2.d0, 0.d0, kind(0.D0))
+    x_site = dble(N_SUN - 1)
     if (obs_mode /= OBS_HOST) then
        if (Obs_dev_scal('density interaction', ZPot)) return
        Do I = 1, Ndim
-          call Obs_dev_term(cmplx(V(I, I), 0.d0, kind(0.d0)), I, I, 1, OBS_GRC, I, I, 1, OBS_GRC)
+          call Obs_dev_term(cmplx(V(I, I)*x_site, 0.d0, kind(0.d0)), I, I, 1, OBS_GRC, I, I, 1, OBS_GRC)
           Do J = I + 1, Ndim
-             call Obs_dev_term(Z*V(I, J)*Z, I, I, 1, OBS_GRC, J, J, 1, OBS_GRC)
-             call Obs_dev_term(Z*V(I, J), I, J, 1, OBS_GRC, I, J, 1, OBS_GR)
+             call Obs_dev_term(Z_pair*V(I, J)*Z, I, I, 1, OBS_GRC, J, J, 1, OBS_GRC)
+             call Obs_dev_term(Z_pair*V(I, J), I, J, 1, OBS_GRC, I, J, 1, OBS_GR)
           Enddo
        Enddo
        return
     endif
     ZPot = cmplx(0.d0, 0.d0, kind(0.D0))
     Do I = 1, Ndim
-       ZPot = ZPot + V(I, I)* Grc(i, i, 1)* Grc(i, i, 1)
+       ZPot = ZPot + V(I, I)*x_site* Grc(i, i, 1)* Grc(i, i, 1)
        Do J = I + 1, Ndim
-          ZPot = ZPot + Z*V(I, J)*(Z * Grc(i, i, 1)* Grc(j, j, 1) + Grc(i, j, 1)*Gr(i, j, 1))
+          ZPot = ZPot + Z_pair*V(I, J)*(Z * Grc(i, i, 1)* Grc(j, j, 1) + Grc(i, j, 1)*Gr(i, j, 1))
        Enddo
     Enddo
   end function Predefined_Obs_density_interaction
