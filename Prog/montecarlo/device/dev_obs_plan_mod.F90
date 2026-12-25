@@ -80,8 +80,9 @@ Contains
     Type (observable_set) :: probe
     Complex (dp), allocatable :: G(:,:,:,:)
     Logical :: own(2), fixed(2), rebuilt
+    Type (dev_plan_t) :: blank                        ! nvfortran refuses the empty constructor dev_plan_t()
     Integer :: p, last, n
-    plan = dev_plan_t()
+    plan = blank
     If (.not. obs_helpers_only) then
        plan%why = 'the model does not declare that it reads G only through the Predefined_Obs helpers'
        Return
@@ -419,8 +420,9 @@ Contains
   End Subroutine map_tables
 
   Subroutine Plan_free()
+    Type (dev_plan_t) :: blank
     If (allocated(plan%tc)) Call map_tables(.false.)
-    plan = dev_plan_t()
+    plan = blank
     Call Obs_dev_reset()
   End Subroutine Plan_free
 
