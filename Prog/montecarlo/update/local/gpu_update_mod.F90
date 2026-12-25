@@ -505,7 +505,7 @@ Contains
 
   !> @brief Check the standard per-vertex device variant before mapping.
   !> @details No slice is prefetched. S0 and the legacy T0 draw stay at their
-  !> original positions in Wrapgr_pass, after all preceding updates.
+  !> original positions in Update_slice, after all preceding updates.
   Subroutine gpu_local_group_plan(s)
     Use QMC_runtime_var, only: get_Langevin, get_HMC, get_Propose_S0, get_Sequential_MALA, get_Global_moves, &
          & get_Global_tau_moves, get_Global_MALA_moves, get_Global_tau_MALA_moves, get_N_Global_tau, get_N_Global_tau_MALA

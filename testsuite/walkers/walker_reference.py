@@ -145,14 +145,9 @@ def check_info(text, rc, case, n, width, bins, gpu):
         # Measure 1..20 then 19..1. The projector measures 21..40 both ways.
         groups = n // width * bins
         one = "one slot call per group"
-        reason = None
-        if case.spin:
-            reason = "a vertex that is not diagonal with a discrete field (type 1 or 2)"
-        elif case.edits.get("Global_tau_moves"):
-            reason = "global tau moves"
-        expect("Walker groups, wrap and local update", f"loop over the walkers ({reason})" if reason else one)
+        expect("Walker groups, wrap and local update", one)
         expect("Walker groups, equal-time measurement", one)
-        expect("Walker groups, slices done in one slot call per group", 0 if reason else 2 * case.slices * groups)
+        expect("Walker groups, slices done in one slot call per group", 2 * case.slices * groups)
         expect("Walker groups, equal-time measurements in one slot call per group",
                groups * (40 if case.edits.get("Projector") else 39))
     if case.scheme != "standard":

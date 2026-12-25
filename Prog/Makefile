@@ -35,7 +35,7 @@ SRCS += slice_measure_mod.F90
 SRCS += tau_walk_mod.F90
 #
 #
-# reserved for visit_mod.F90
+SRCS += visit_mod.F90
 #
 #
 # reserved for weight_phase_mod.F90 stack_rebuild_mod.F90

@@ -41,13 +41,10 @@
 !> This module also holds the host variant "standard" of that slot (Upgrade_*_host: Upgrade2's former ratio and rank-r
 !> update code).
 !> @details
-!> Upgrade2: ratio = Local_ratio, the weight of the mode (Final / Intermediate), one random number, the replay hook,
-!> the decision, the phase, Local_accept. Every variant of the slot (standard, delayed, submatrix, later the device
-!> ones) shares this control flow; a variant only computes the ratio and applies the accepted update.
-!> Walker groups (luisthremer/ALF#327): Upgrade_group is the same Metropolis step for a walker group (mode Final, one
-!> Local_ratio and one Local_accept call with nw = size of the group); a group of one goes through Upgrade2. The host
-!> variant standard takes a group: per walker it runs the routines of the single walker (Op_Wrapup / Op_Wrapdo, Std_ratio,
-!> Std_accept) with that walker's fields and its own Delta.
+!> Upgrade2: ratio = Local_ratio, one random number per walker, the replay hook, the decision, the phase, Local_accept, for
+!> a group of nw >= 1 walkers. Every variant of the slot (standard, delayed, submatrix, the device ones) shares this
+!> control flow; a variant only computes the ratio and applies the accepted update. The host variant standard runs per
+!> walker the routines Op_Wrapup / Op_Wrapdo, Std_ratio and Std_accept with that walker's fields and its own Delta.
 !> The rules themselves (total ratio, weight, decision, new phase) are not written here: they are the procedures of
 !> vertex_rules_mod, from the one rule file Libraries/common/vertex_rules.inc (ADR 0018, luisthremer/ALF#498).
 !--------------------------------------------------------------------
@@ -57,7 +54,7 @@ module upgrade_mod
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
    implicit none
    private
-   public :: Upgrade2, Upgrade_group
+   public :: Upgrade2
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
 
    contains
@@ -67,207 +64,115 @@ module upgrade_mod
 !> ALF-project
 !
 !> @brief
-!> This routine updates the field associated to the operator N_op on time
-!> slice NT to the value ns_new.
+!> The Metropolis step of one vertex for a group of nw >= 1 walkers: the field n_op on slice nt goes to prop%hs_new(w).
 !> @details
-!> @param [inout] Gr(Ndim,Ndim,N_FL)
-!> Complex
-!> \verbatim
-!>  Green function.  In the move is accepted, then the Green function will be updated
-!> \endverbatim
-!> @param [in] N_op
-!> Integer
-!> \verbatim
-!>  Operator number
-!> \endverbatim
-!> @param [in] Nt
-!> Integer
-!> \verbatim
-!>  Time slice
-!> \endverbatim
-!> @param [in] Op_dim
-!> Integer
-!> \verbatim
-!>  Number of non-zero eigenvalues of the Operator OP_V(N_op,Nt)
-!> \endverbatim
-!> @param [in] HS_new
-!> Real
-!> \verbatim
-!>  HS_new contains the new field for nsigma%f(n_op,nt)
-!> \endverbatim
-!> @param [in] Mode
-!>  Character (Len=64)
-!> \verbatim
-!>  If  Mode=Intermediate  then the routine cumulates the fermion weight ratio in the variable
-!>                         Prev_Ratiotot and updates the green function.
-!>  If  Mode=Final         then the routine carries out the move and updates the Green function if accepted
-!> \endverbatim
-!> @param [inout] Prev_Ratiotot
-!>  Complex
-!> \verbatim
-!>  Prev_Ratiotot = Prev_Ratiotot*Ratiotot.  Ratiotot corresponds to the ratio of the fermion weights.
-!> \endverbatim
-!> @param [in] S0_ratio,  T0_proposal_ratio
-!>  Real
-!> \verbatim
-!>  If the mode is set to final then Weight = S0_Ratio*T0_proposal_ratio*Abs(Real(Ratiotot))
-!> \endverbatim
-!>  *  S0_ratio corresponds to ratio of the bosonic part of the action \f$ \frac{e^{-S_0(C')}}{e^{-S_0(C)}} \f$
-!>  *  T0_proposal_ratio corresponds to the proposal probability ratio
-!>   \f$ \frac{T_0 ( C'\rightarrow C)}{T_0 (C\rightarrow C')} \f$
-!> @param [inout] toggle
-!>  Logical
-!> \verbatim
-!>  Returns true if the move is accepted
-!> \endverbatim
-!> @param [inout] Phase
-!>  Complex
-!> \verbatim
-!>  If mode=final and the move is accepted then phase is updated.
-!> \endverbatim
-!>  *  The phase is defeined as  \f$ e^{i \phi'}  = \frac{W(C')}{| W(C')|} \f$  where \f$ W(C') \f$ is the full fermion weight
-!>  *  The weight reads \f$ W(C)  =   \left[ \left( \prod_{n,\tau}  \exp \left[ g(n,\tau) \alpha(n,\tau) \phi(\sigma(n,\tau)) \right] \right) \det(M(C))\right]^{N_{SUN}} \prod_{n,\tau }\gamma(\sigma(n,\tau)) \f$
+!> Walkers that are not active (the proposal was dropped before the decision) keep field and G, draw nothing and count as
+!> an effective rejection. Neighbouring active walkers share one call of the slot (Upgrade_run), so a walker does the
+!> same work whatever its neighbours do.
+!> @param [inout] G(Ndim,Ndim,N_FL,nw)  Green functions, updated for the walkers that accept
+!> @param [inout] Phase(nw)  final = .true.: updated for the walkers that accept,
+!>   \f$ e^{i \phi'}  = \frac{W(C')}{| W(C')|} \f$  where \f$ W(C') \f$ is the full fermion weight,
+!>   \f$ W(C)  =   \left[ \left( \prod_{n,\tau}  \exp \left[ g(n,\tau) \alpha(n,\tau) \phi(\sigma(n,\tau)) \right] \right) \det(M(C))\right]^{N_{SUN}} \prod_{n,\tau }\gamma(\sigma(n,\tau)) \f$
+!> @param [inout] prop  in: hs_new, active, prev (running ratio of a move of several fields, 1 for a single flip), s0
+!>   (ratio of the bosonic part of the action \f$ \frac{e^{-S_0(C')}}{e^{-S_0(C)}} \f$) and t0 (ratio of the proposal
+!>   probabilities \f$ \frac{T_0 ( C'\rightarrow C)}{T_0 (C\rightarrow C')} \f$). Out: ratio, weight, draw, accept
+!> @param [in] final
+!>  .true.: the move is decided here, with weight s0 t0 |Re(Phase ratio)/Re(Phase)|. .false.: one field of a longer move, taken
+!>  in any case; prev becomes the running ratio, the caller decides later. One number is drawn all the same.
 !> @param [in] explicit_g
-!>  Logical, optional (default .true.)
-!> \verbatim
-!>  .false. only in the sequential vertex loop: the variant of the slot may keep the update pending (delayed,
-!>  submatrix). .true.: G stays the explicit Green function (global tau moves, MALA vertices, tests).
-!> \endverbatim
+!>  .false. only for the sequential vertices: the variant of the slot may keep the update pending (delayed, submatrix).
+!>  .true.: G stays the explicit Green function (global tau moves, MALA vertices).
 !--------------------------------------------------------------------
-
-      Subroutine Upgrade2(lanes, GR,N_op,NT,PHASE,Hs_new, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, toggle,  mode, explicit_g)
+      Subroutine Upgrade2(lanes, G, nw, n_op, nt, Phase, prop, final, explicit_g)
         Use field_state_mod, only: field_view_t, Fields_views_valid
-!--------------------------------------------------------------------
+        Use visit_mod, only: proposal_t
+        Use Hamiltonian_main, only: Ndim, N_FL
+        Use Control, only: Control_upgrade_eff
+        Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
+        Integer                  , INTENT(IN)    :: nw, n_op, nt
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw)
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
+        Type(proposal_t)         , INTENT(INOUT) :: prop
+        Logical                  , INTENT(IN)    :: final, explicit_g
+        Integer :: w, first, last
 
+        If (.not. Fields_views_valid(lanes, nw, .true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Do w = 1, nw
+           If (.not. associated(lanes(w)%report)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Enddo
+        first = 1
+        Do while (first <= nw)
+           If (.not. prop%active(first)) then
+              prop%accept(first) = .false.
+              Call Control_upgrade_eff(lanes(first)%report%stats, prop%accept(first))
+              first = first + 1
+              cycle
+           Endif
+           last = first
+           Do while (last < nw)
+              If (.not. prop%active(last+1)) exit
+              last = last + 1
+           Enddo
+           Call Upgrade_run(lanes(first:last), G(1,1,1,first), last-first+1, n_op, nt, Phase(first:last), &
+                & prop%hs_new(first:last), prop%prev(first:last), prop%s0(first:last), prop%t0(first:last), &
+                & prop%ratio(first:last), prop%weight(first:last), prop%draw(first:last), prop%accept(first:last), final, explicit_g)
+           first = last + 1
+        Enddo
+      End Subroutine Upgrade2
+
+!> The step of Upgrade2 for nw walkers that all made a proposal: one ratio call, the decisions, one accept call. A
+!> decision draws from the walker's own stream after the ratio, which draws nothing.
+      Subroutine Upgrade_run(lanes, G, nw, n_op, nt, Phase, hs_new, prev, s0, t0, ratio, weight, draw, accept, final, explicit_g)
+        Use field_state_mod, only: field_view_t
         Use Hamiltonian_main, only: Ndim, N_FL
         Use Control, only: Control_upgrade, Control_upgrade_eff
-        Use files_mod, only: str_to_upper
-        use iso_fortran_env, only: error_unit
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL, MOVE_GLOBAL_TAU
 #endif
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Use vertex_rules_mod, only: Rule_decide
         Implicit none
-
         Type(field_view_t), intent(in) :: lanes(:)
-        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: GR(Ndim,Ndim, N_FL)
-        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Prev_Ratiotot
-        Integer                  , INTENT(IN)    :: N_op, Nt
-        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
-        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new
-        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
-        Character (Len=64)       , INTENT(IN)    :: Mode
-        Logical                  , INTENT(INOUT) :: toggle
-        Logical, optional        , INTENT(IN)    :: explicit_g
-
-        Complex (Kind=Kind(0.d0)) :: Ratiotot, hs(1), prev(1), ratio(1)
-        Real    (Kind=Kind(0.d0)) :: Weight, ranf_val
-        Logical :: expl, acc(1)
-
-        If (.not.Fields_views_valid(lanes,1,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        If (.not.associated(lanes(1)%report)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        toggle = .false.
-        expl = .true.
-        if (present(explicit_g)) expl = explicit_g
-        hs(1) = Hs_new
-
-        ! Compute the ratio (the variant of the slot; a walker group of one)
-        ! ratio(1) = W(C')/W(C) * Prev_Ratiotot (the product with Prev_Ratiotot inside the variant: KNOWN_ISSUES T22-1)
-        prev(1) = Prev_Ratiotot
-        Call Local_ratio(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, prev, ratio, expl)
-        Ratiotot = ratio(1)
-
-        If (str_to_upper(mode) == "FINAL") Then
-           ranf_val = lanes(1)%rng%uniform()
-           Call Final_decide(lanes(1)%report,lanes(1)%rng%position(),Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
-        elseif (str_to_upper(mode) == "INTERMEDIATE") Then
-           Weight = 1.5D0
-           Prev_Ratiotot = Ratiotot
-           ranf_val = lanes(1)%rng%uniform()
-           if (replay_mode /= 0) call Replay_decision(lanes(1)%report,REPLAY_LOCAL,Weight,ranf_val,lanes(1)%rng%position())
-           call Rule_decide(Weight, ranf_val, toggle)
-        else
-           Write(error_unit,*) 'Error in upgrade2'
-           CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        endif
-
-        ! The decision consumes this proposal even on rejection.
-        acc(1) = toggle
-        Call Local_accept(lanes, GR, Ndim, N_FL, 1, N_op, NT, hs, acc, expl)
-
-#ifdef ALF_TRACE_UPDATES
-        ! With an explicit G the mode Final closes a global tau move (see explicit_g above), otherwise it is a sequential vertex.
-        If ( str_to_upper(mode) == "FINAL" )  Call Trace_update_write(lanes(1)%report, merge(MOVE_GLOBAL_TAU, MOVE_LOCAL, expl), &
-             & nt, n_op, Ratiotot, Weight, ranf_val, toggle, Phase)
-#endif
-        If ( str_to_upper(mode) == "FINAL" )  then
-           Call Control_upgrade(lanes(1)%report%stats,toggle)
-           Call Control_upgrade_eff(lanes(1)%report%stats,toggle)
-        endif
-
-      End Subroutine Upgrade2
-
-!--------------------------------------------------------------------
-!> @brief
-!> The Metropolis step of Upgrade2 (mode Final) for a walker group: the proposal nsigma(N_op,NT) -> Hs_new(w) of
-!> every walker w of the group, with one Local_ratio and one Local_accept call for the group.
-!> @details
-!> Per walker the arithmetic and the decision are those of Upgrade2: Weight = S0_ratio * T0_proposal_ratio *
-!> |Re(Phase Ratio) / Re(Phase)|, accepted if Weight > ranf_val(w), then the phase and the accounting. The random
-!> numbers ranf_val(w) come from the caller, drawn from each walker's own stream (the vertex loop of Wrapgr_group
-!> draws them where Upgrade2 draws its own: Local_ratio draws none). G may keep the update pending (explicit_g =
-!> .false.). Each lane supplies the fields of the walker being updated.
-!> @param [inout] G(Ndim,Ndim,N_FL,nw)  Green functions of the group
-!> @param [inout] Phase(nw)  updated for the walkers that accept
-!> @param [in] Hs_new(nw), S0_ratio(nw), T0_proposal_ratio(nw), decision(nw)  per walker, as the arguments of Upgrade2
-!> @param [out] toggle(nw)  .true. where the move was accepted
-!--------------------------------------------------------------------
-      Subroutine Upgrade_group(lanes, G, nw, N_op, NT, Phase, Hs_new, S0_ratio, T0_proposal_ratio, decision, toggle)
-        Use Random_Wrap, only: legacy_draw_t
-        Use field_state_mod, only: field_view_t, Fields_views_valid
-        Use Hamiltonian_main, only: Ndim, N_FL
-        Use Control, only: Control_upgrade, Control_upgrade_eff
-#ifdef ALF_TRACE_UPDATES
-        Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL
-#endif
-        Implicit none
-        Type(field_view_t), intent(in) :: lanes(:)
-        Integer                  , INTENT(IN)    :: nw, N_op, Nt
-        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw)
-        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
-        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Hs_new(nw)
-        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio(nw), T0_proposal_ratio(nw)
-        Type(legacy_draw_t), intent(in) :: decision(nw)
-        Logical                  , INTENT(OUT)   :: toggle(nw)
-
-        Complex (Kind=Kind(0.d0)) :: prev(nw), ratio(nw)
-        Real    (Kind=Kind(0.d0)) :: Weight(nw), draw(nw)
+        Integer                  , INTENT(IN)    :: nw, n_op, nt
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: G(Ndim,Ndim,N_FL,nw), Phase(nw), prev(nw)
+        Complex (Kind=Kind(0.d0)), INTENT(IN)    :: hs_new(nw)
+        Real    (Kind=Kind(0.d0)), INTENT(IN)    :: s0(nw), t0(nw)
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: ratio(nw)
+        Real    (Kind=Kind(0.d0)), INTENT(INOUT) :: weight(nw), draw(nw)
+        Logical                  , INTENT(INOUT) :: accept(nw)
+        Logical                  , INTENT(IN)    :: final, explicit_g
         Integer :: w
 
-        If (.not.Fields_views_valid(lanes,nw,.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        Do w=1,nw
-           If (.not.associated(lanes(w)%report)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-           If (.not.lanes(w)%rng%next(decision(w))) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        Enddo
-        prev = cmplx(1.d0, 0.d0, kind(0.d0))
-        Call Local_ratio(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, prev, ratio, .false.)
+        ! ratio(w) = W(C')/W(C) * prev(w) (the product with prev inside the variant: KNOWN_ISSUES T22-1)
+        Call Local_ratio(lanes, G, Ndim, N_FL, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
         Do w = 1, nw
-           Call lanes(w)%rng%consume(decision(w),draw(w))
-           Call Final_decide(lanes(w)%report,decision(w)%offset(),Phase(w), ratio(w), S0_ratio(w), T0_proposal_ratio(w), draw(w), Weight(w), toggle(w))
-           If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase=Phase(w)
+           draw(w) = lanes(w)%rng%uniform()
+           If (final) then
+              Call Final_decide(lanes(w)%report, lanes(w)%rng%position(), Phase(w), ratio(w), s0(w), t0(w), draw(w), weight(w), accept(w))
+              If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase = Phase(w)
+           Else
+              weight(w) = 1.5D0
+              prev(w) = ratio(w)
+              If (replay_mode /= 0) call Replay_decision(lanes(w)%report, REPLAY_LOCAL, weight(w), draw(w), lanes(w)%rng%position())
+              call Rule_decide(weight(w), draw(w), accept(w))
+           Endif
         Enddo
-        Call Local_accept(lanes, G, Ndim, N_FL, nw, N_op, NT, Hs_new, toggle, .false.)
+        ! The decision consumes this proposal even on rejection.
+        Call Local_accept(lanes, G, Ndim, N_FL, nw, n_op, nt, hs_new, accept, explicit_g)
+        If (.not. final) return
         Do w = 1, nw
 #ifdef ALF_TRACE_UPDATES
-           Call Trace_update_write(lanes(w)%report, MOVE_LOCAL, nt, n_op, ratio(w), Weight(w), draw(w), toggle(w), Phase(w))
+           ! With an explicit G a final decision closes a global tau move (see explicit_g above), otherwise it is a sequential vertex.
+           Call Trace_update_write(lanes(w)%report, merge(MOVE_GLOBAL_TAU, MOVE_LOCAL, explicit_g), &
+                & nt, n_op, ratio(w), weight(w), draw(w), accept(w), Phase(w))
 #endif
-           Call Control_upgrade(lanes(w)%report%stats,toggle(w))
-           Call Control_upgrade_eff(lanes(w)%report%stats,toggle(w))
+           Call Control_upgrade(lanes(w)%report%stats, accept(w))
+           Call Control_upgrade_eff(lanes(w)%report%stats, accept(w))
         Enddo
-      End Subroutine Upgrade_group
+      End Subroutine Upgrade_run
 
-!> The decision of Upgrade2 (mode Final) for one walker, by the shared rules: the weight, the comparison with the
+!> The final decision of Upgrade2 for one walker, by the shared rules: the weight, the comparison with the
 !> random number, the phase of an accepted move.
 !> Guard: |R|**2 of an accepted ratio R overflows for |R| above about 1e154; production flags then give the phase (0,0)
 !> (luisthremer/ALF#526). The run stops here, since nothing after this would notice a finite wrong phase. A phase that is

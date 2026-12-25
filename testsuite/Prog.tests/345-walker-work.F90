@@ -20,7 +20,8 @@ Program check_345
   Use Hop_mod, only: Hop_declare_settings, Hop_mod_init
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Propagate_slice_pick, Local_update_pick
-  Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO
+  Use visit_mod, only: update_plan_t, Plan_make
+  Use slice_update_mod, only: Update_slice
   Use householder_qr_mod, only: Householder_qr_declare_settings
   Use stabilisation_mod, only: Stab_pick, Stab_begin, Stabilise
   Use UDV_State_mod, only: UDV_State, UDV_LAYOUT
@@ -320,12 +321,15 @@ Contains
   Subroutine wrap_and_check(i,d,k)
     Integer, intent(in) :: i,d,k
     Integer :: b
+    Type(field_view_t) :: lane(1)
+    Type(update_plan_t) :: plan
+    Complex(dp) :: phase(1)
 
-    If (d>0) then
-       Call WRAPGRUP([field_view_t(w(i)%sigma,updates=w(i)%updates,report=w(i)%report)],w(i)%GR,k-1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
-    Else
-       Call WRAPGRDO([field_view_t(w(i)%sigma,updates=w(i)%updates,report=w(i)%report)],w(i)%GR,k+1,w(i)%Phase,.false.,1,0,0,.false.,0.d0,0.d0,0,0.d0,0.d0)
-    Endif
+    lane(1) = field_view_t(w(i)%sigma,w(i)%rng,w(i)%logical_id,updates=w(i)%updates,report=w(i)%report)
+    Call Plan_make(plan, 1, 1, 0, .false., .false.)     ! no vertex is updated
+    phase = w(i)%Phase
+    Call Update_slice(lane, w(i)%GR, 1, k-d, d, phase, plan)
+    w(i)%Phase = phase(1)
     If (any(w(i)%sigma%f(1,:)/=field(:,i))) Call fail('unexpected field change')
     If (both_live() .and. mode=='bad-G' .and. i==2 .and. k==2) w(i)%GR=w(1)%GR
     Call check_green(i,k)

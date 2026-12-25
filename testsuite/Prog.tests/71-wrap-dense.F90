@@ -14,8 +14,8 @@
 ! Checks (max |G_code - G_dense| / max |G_dense| over both flavours):
 !   (a) Propagate_slice (slot, host variant) up G(t-1) -> G(t,0) and down G(t,0) -> G(t-1)
 !   (b) Wrapgr_PlaceGR up 0 -> 6, 2 -> 5 and down 6 -> 0, 4 -> 1 on slice t
-!   (c) WRAPGRUP and WRAPGRDO without updates: G(t-1) -> G(t) and G(t) -> G(t-1)
-!   (d) a sweep up (WRAPGRUP, t = 1..L) and down (WRAPGRDO, t = L..1) with sequential updates (standard Upgrade2): after every slice
+!   (c) Update_slice up and down without updates: G(t-1) -> G(t) and G(t) -> G(t-1)
+!   (d) a sweep up (Update_slice, t = 1..L) and down (t = L..1) with sequential updates (standard Upgrade2): after every slice
 !       G equals the dense G of the fields as they are now; the sweeps must have changed fields (else the check is vacuous)
 ! usage: 71-wrap-dense plain|checkerboard [control]   control = vorder | torder | vsign: the dense side gets the wrong vertex order,
 ! the wrong checkerboard order (checkerboard only) or the wrong sign of the vertex exponent; the program then succeeds only if every
@@ -31,7 +31,9 @@ Program Wrap_dense
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use Fields_mod, only: Fields_init
   Use Hop_mod, only: Hop_mod_init, Hop_declare_settings
-  Use Wrapgr_mod, only: WRAPGRUP, WRAPGRDO, Wrapgr_PlaceGR
+  Use Wrapgr_mod, only: Wrapgr_PlaceGR
+  Use visit_mod, only: update_plan_t, Plan_make
+  Use slice_update_mod, only: Update_slice
   Use Lowrank_update_mod, only: Lowrank_declare_settings
   Use accelerate_mod, only: Local_update_pick, Propagate_slice, Propagate_slice_pick
   Use Random_Wrap, only: legacy_rng_t
@@ -42,13 +44,15 @@ Program Wrap_dense
   Type(local_update_t), target :: work_local
   Type(legacy_rng_t), target :: test_rng
   Type(walker_report_t), target :: test_report
+  Type(field_view_t) :: lane(1)
+  Type(update_plan_t) :: plan
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 4, NFL = 2, NB = 4
   Real (Kind=dp), parameter :: dtau = 0.2d0, mu = 0.3d0
   Real (Kind=dp), parameter :: TOL = 1.d-11, TOL_SWEEP = 1.d-11
   Integer, parameter :: bond(2, NB) = Reshape([1, 2, 2, 3, 3, 4, 4, 1], [2, NB])
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
-  Complex (Kind=dp) :: Tb(NS, NS, NB, NFL), Ov(NS, NS, NOP), BT(NS, NS, NFL), Phase
+  Complex (Kind=dp) :: Tb(NS, NS, NB, NFL), Ov(NS, NS, NOP), BT(NS, NS, NFL), Phase(1)
   Complex (Kind=dp), allocatable :: G(:, :, :), Gd(:, :, :)
   Real (Kind=dp) :: gv(NOP, NFL), thop(NB)
   Integer :: f(NOP, L), f0(NOP, L), i, j, k, n, nf, t, nchecks, nfail, nchanged
@@ -198,29 +202,32 @@ Program Wrap_dense
 
   ! (c) one slice without updates (empty sequential range, no global tau moves)
   Phase = (1.d0, 0.d0)
+  lane(1) = field_view_t(trial,test_rng,0,updates=work_local,report=test_report)
+  Call Plan_make(plan, 1, 1, 0, .false., .false.)
   Call dense_G(t - 1, NOP, G)
-  Call WRAPGRUP([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, t - 1, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call Update_slice(lane, G, 1, t - 1, +1, Phase, plan)
   Call dense_G(t, NOP, Gd)
-  Call report('(c) WRAPGRUP, no update  G(t-1) -> G(t)', G, Gd, TOL, 'TV')
+  Call report('(c) Update_slice up, no update  G(t-1) -> G(t)', G, Gd, TOL, 'TV')
   Call dense_G(t, NOP, G)
-  Call WRAPGRDO([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, t, Phase, .false., 1, 0, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+  Call Update_slice(lane, G, 1, t, -1, Phase, plan)
   Call dense_G(t - 1, NOP, Gd)
-  Call report('(c) WRAPGRDO, no update  G(t) -> G(t-1)', G, Gd, TOL, 'TV')
+  Call report('(c) Update_slice down, no update  G(t) -> G(t-1)', G, Gd, TOL, 'TV')
 
   ! (d) sweeps with sequential updates: after every slice G is the dense G of the fields as they are now
   f0 = f
+  Call Plan_make(plan, 1, 1, NOP, .false., .false.)
   Call dense_G(0, NOP, G)
   Do t = 1, L
-     Call WRAPGRUP([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, t - 1, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call Update_slice(lane, G, 1, t - 1, +1, Phase, plan)
      Call read_fields()
      Call dense_G(t, NOP, Gd)
-     Call report('(d) sweep up,   updates: G after WRAPGRUP', G, Gd, TOL_SWEEP, 'TV')
+     Call report('(d) sweep up,   updates: G after Update_slice', G, Gd, TOL_SWEEP, 'TV')
   Enddo
   Do t = L, 1, -1
-     Call WRAPGRDO([field_view_t(trial,test_rng,0,updates=work_local,report=test_report)], G, t, Phase, .false., 1, NOP, 0, .false., 0.d0, 0.d0, 0, 0.d0, 0.d0)
+     Call Update_slice(lane, G, 1, t, -1, Phase, plan)
      Call read_fields()
      Call dense_G(t - 1, NOP, Gd)
-     Call report('(d) sweep down, updates: G after WRAPGRDO', G, Gd, TOL_SWEEP, 'TV')
+     Call report('(d) sweep down, updates: G after Update_slice', G, Gd, TOL_SWEEP, 'TV')
   Enddo
   nchanged = count(f /= f0)
   Write(*, '(A,I0,A,I0)') ' fields changed by the sweeps: ', nchanged, ' of ', NOP * L

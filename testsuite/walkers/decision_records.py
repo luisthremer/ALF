@@ -7,9 +7,7 @@ other. A forced replay takes the decision from its file, and exact results canno
 therefore the record of the unbroken CPU code in decision_records/<case>.<generator>.txt.
 
 A record holds four walkers with walker_group_size = 4. The same record judges four groups of one walker, and walker 0 alone
-(N_walkers = 1). Today only the cases of GROUP_ROUTE update the four walkers as a real group, with one slot call per group.
-The others loop over the walkers inside the group, so for them width 4 says nothing about a grouped decision. The info file
-must name the expected route; a case that changes its route fails until GROUP_ROUTE is changed.
+(N_walkers = 1). At width 4 the info file must say that the group was updated in one slot call per slice, in every case.
 
 Every kind of move in a record has accepted and rejected proposals, and at least one decision that a 25 % larger weight would
 turn, so that a wrong acceptance cannot pass because the record is too short. Where ALF refuses four walkers the record holds
@@ -90,9 +88,6 @@ TEMPERING = {
     "tempering": ([dict(CHAIN, Mz=True, ham_U=8.0, Beta=0.8), dict(CHAIN, Mz=True, ham_U=1.0, Beta=0.8)],
                   dict(Tempering_calc_det=True), ["local", "tempering"]),
 }
-# Cases whose sequential vertices take all walkers of a group in one slot call (Wrapgr_group_supported: diagonal vertices with
-# a discrete field, the plain vertex loop). Every other case with four walkers loops over them.
-GROUP_ROUTE = ("hubbard_mz", "hubbard_su2", "plain_vanilla")
 # Models whose vertices a device block decides (one flavour, vertices that are not diagonal): checked with the CPU record
 VERTEX_BLOCKS = ("kondo", "tv", "spin_peierls")
 
@@ -163,12 +158,10 @@ class Runner:
         require(text in log, f"another refusal than recorded: {log[-800:]}")
 
 
-def check_route(info, grouped):
+def check_route(info):
     """The info file says whether the group was updated in one slot call, and counts these slices."""
     how, count = group_report(info)
-    expected = "one slot call per group" if grouped else "loop over the walkers"
-    require(how is not None and how.startswith(expected) and count is not None and (count > 0) == grouped,
-            f"width 4 took another route (see GROUP_ROUTE): expected '{expected}', found '{how}', {count} grouped slices")
+    require(how == "one slot call per group" and count, f"width 4 is not one slot call per group: '{how}', {count} grouped slices")
 
 
 def check_phase_lines(directory):
@@ -251,7 +244,7 @@ def check(runner, name, rng, record_mode):
     for walkers, width in layouts:
         rows, files = runner.trace(rng, sets, walkers, width, moves, **options)
         if width > 1:
-            check_route(files[0].parent / "info", name in GROUP_ROUTE)
+            check_route(files[0].parent / "info")
         judge = [row for row in record if row.walker < walkers]
         found = decision_trace.first_difference(judge, rows)
         if found:
@@ -265,7 +258,7 @@ def check(runner, name, rng, record_mode):
         require({row.move for row in rows} == {"vertex_block"}, "a vertex left the block")
         agree(record, rows, "vertex blocks, 4 walkers, width 1")
         blocks = ", vertex blocks"
-    route = "" if refused or name in TEMPERING else ", width 4 as a group" if name in GROUP_ROUTE else ", width 4 in a loop"
+    route = "" if refused or name in TEMPERING else ", width 4 as a group"
     print(f"PASS {name} {rng}: {len(record)} decisions, {sum(row.decision for row in record)} accepted, walkers and widths "
           f"{layouts}{route}{blocks}" + (", four walkers refused" if refused else ""), flush=True)
 
