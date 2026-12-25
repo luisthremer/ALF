@@ -940,7 +940,11 @@ Contains
           enddo
        endif
        if (.not. (work%lr .or. work%lrg)) call gpu_lr_flush_all(work%gpu_counts, 2)   ! standard update of this site: G_d must be current
-       if (.not. allocated(work%l_gb)) allocate(work%l_gb(V_NMAX,V_NMAX,N_FL), work%l_Dl(V_NMAX,N_FL), work%l_Delta(N_FL), work%l_gpp(N_FL), work%l_gen(N_FL))
+       ! Not through work: amdflang 23.0.0git refuses it (KNOWN_ISSUES AF2).
+      if (.not. allocated(work%l_gb)) then
+         allocate(lanes(1)%updates%l_gb(V_NMAX,V_NMAX,N_FL), lanes(1)%updates%l_Dl(V_NMAX,N_FL), &
+              & lanes(1)%updates%l_Delta(N_FL), lanes(1)%updates%l_gpp(N_FL), lanes(1)%updates%l_gen(N_FL))
+      endif
        Ratio_fl = cmplx(1.d0,0.d0,kind(0.d0)); work%l_Delta = cmplx(0.d0,0.d0,kind(0.d0)); work%l_gpp = work%l_Delta
 
        ! Compute the ratio (Upgrade2)
