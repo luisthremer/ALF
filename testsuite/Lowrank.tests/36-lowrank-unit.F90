@@ -2031,6 +2031,289 @@ contains
 end module lowrank_slot_section
 
 
+! A walker group in the slot operations of delayed and submatrix (issue #503; ctest slot-local-update = argument "slot").
+! The slot gets a group of 1 or of 4 walkers. The reference takes every walker alone through the kernels (Lowrank_flush,
+! Op_Wrapup / Op_Wrapdo, Lowrank_wrap_hook, Lowrank_propose, Lowrank_accept) without a low-rank slot operation; a vertex that
+! is not eligible takes the standard host operations. After every slice G, and at the end the fields, the random numbers and
+! the counts of accepted moves and flushes are compared bit for bit. N_delay = 3 flushes at the capacity; in the middle of
+! every slice an explicit LOCAL_FLUSH_NOW follows. An accept takes its walker's draw and a ratio away from zero (G stays
+! well conditioned), so the walkers of a group accept at different vertices.
+! N_delay = -1: three sweeps. The reference sets the N_delay of the documented schedule itself (sweep 1: n0, then the
+! candidates in turn, one per slice call), so it does not use the timing. Layouts: one group of four, two groups of two
+! that change after a sweep (main.F90), four groups of one that change after a slice (the loop over the walkers).
+module lowrank_group_section
+   use field_state_mod, only: field_view_t, local_update_t
+   use lowrank_unit_harness, only: test_rng, dp, N_SLICES, M_ops, setup_case, random_initial_G, clear_case, case_name, &
+        &                          CASE_MZ, CASE_MIXED, CASE_CONTINUOUS, CASE_KONDO_J, CASE_BIGOP
+   use lowrank_auto_section, only: info_count_prefix
+   use Fields_mod, only: Fields
+   use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Calc_Fl_map, Op_V
+   use Operator_mod, only: Op_Wrapup, Op_Wrapdo
+   use upgrade_mod, only: Upgrade_ratio_host, Upgrade_accept_host
+   use Random_Wrap, only: legacy_rng_t
+   use Lowrank_update_mod, only: Lowrank_init, Lowrank_finalize, Lowrank_eligible, Lowrank_propose, Lowrank_accept, &
+        &                        Lowrank_wrap_hook, Lowrank_flush, Lowrank_set_N_delay, Lowrank_current_N_delay
+   use accelerate_mod, only: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_update_pick, LOCAL_FLUSH_NOW, &
+        &                    LOCAL_SLICE_ENTER, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END
+   implicit none
+   private
+   public :: run_group_section
+
+   integer, parameter :: NW = 4
+   type(Fields),         target :: sig(NW)
+   type(local_update_t), target :: work(NW)
+   type(legacy_rng_t),   target :: rng(NW)
+   complex(dp), allocatable     :: G(:,:,:,:)
+
+contains
+
+   ! Slice call s of a sweep = up 1 .. N_SLICES, down N_SLICES .. 1
+   subroutine slice_of(s, nt, dir, point)
+      integer, intent(in)  :: s
+      integer, intent(out) :: nt, dir, point
+      integer :: k
+      k = mod(s - 1, 2 * N_SLICES) + 1
+      dir = merge(1, -1, k <= N_SLICES)
+      nt  = merge(k, 2 * N_SLICES + 1 - k, dir > 0)
+      point = merge(LOCAL_SWEEP_END, LOCAL_SLICE_END, k == 2 * N_SLICES)
+   end subroutine slice_of
+
+   subroutine start(trial, G0)
+      type(Fields), intent(in) :: trial
+      complex(dp),  intent(in) :: G0(:,:,:,:)
+      integer :: w, n, nt
+      G = G0
+      do w = 1, NW
+         sig(w)  = trial
+         work(w) = local_update_t()
+         call rng(w)%fresh(9000 + 17 * w, 0, w)
+         do nt = 1, N_SLICES
+            do n = 1, M_ops
+               sig(w)%f(n,nt) = sig(w)%flip(n, nt, rng(w))
+            enddo
+         enddo
+      enddo
+   end subroutine start
+
+   ! One slice of walkers a .. b in one call per slot operation
+   subroutine slice_group(a, b, s)
+      integer, intent(in) :: a, b, s
+      type(field_view_t) :: lanes(b-a+1)
+      complex(dp) :: hs(b-a+1), hs_new(b-a+1), prev(b-a+1), ratio(b-a+1)
+      logical     :: acc(b-a+1)
+      integer     :: i, n, nt, dir, point, w, m
+      m = b - a + 1
+      do w = 1, m
+         lanes(w) = field_view_t(sig(a+w-1), rng(a+w-1), a+w-1, updates=work(a+w-1))
+      enddo
+      prev = cmplx(1.d0, 0.d0, dp)
+      call slice_of(s, nt, dir, point)
+      call Local_flush(lanes, G(:,:,:,a:b), Ndim, N_FL, m, LOCAL_SLICE_ENTER)
+      call Local_flush(lanes, G(:,:,:,a:b), Ndim, N_FL, m, LOCAL_SLICE_BEGIN)
+      do i = 1, M_ops
+         n = merge(i, M_ops + 1 - i, dir > 0)
+         do w = 1, m
+            hs(w) = lanes(w)%sigma%f(n,nt)
+         enddo
+         call Local_wrap(lanes, G(:,:,:,a:b), Ndim, N_FL, m, n, nt, hs, merge(1, 2, dir > 0), dir, .false.)
+         do w = 1, m
+            hs_new(w) = lanes(w)%sigma%flip(n, nt, lanes(w)%rng)
+         enddo
+         call Local_ratio(lanes, G(:,:,:,a:b), Ndim, N_FL, m, n, nt, hs_new, prev, ratio, .false.)
+         do w = 1, m
+            acc(w) = take(ratio(w), lanes(w)%rng)
+         enddo
+         call Local_accept(lanes, G(:,:,:,a:b), Ndim, N_FL, m, n, nt, hs_new, acc, .false.)
+         if (dir < 0) then
+            do w = 1, m
+               hs(w) = lanes(w)%sigma%f(n,nt)
+            enddo
+         endif
+         call Local_wrap(lanes, G(:,:,:,a:b), Ndim, N_FL, m, n, nt, hs, merge(2, 1, dir > 0), dir, .false.)
+         if (i == M_ops / 2) call Local_flush(lanes, G(:,:,:,a:b), Ndim, N_FL, m, LOCAL_FLUSH_NOW)
+      enddo
+      call Local_flush(lanes, G(:,:,:,a:b), Ndim, N_FL, m, point)
+   end subroutine slice_group
+
+   logical function take(ratio, stream)
+      complex(dp), intent(in) :: ratio
+      type(legacy_rng_t), intent(inout) :: stream
+      real(dp) :: x
+      x = stream%uniform()
+      take = x < 0.6d0 .and. abs(ratio) > 0.3d0
+   end function take
+
+   ! The same slice of walker w alone, from the kernels
+   subroutine slice_alone(w, s)
+      integer, intent(in) :: w, s
+      type(field_view_t) :: lane(1)
+      complex(dp) :: hs, hs_new(1), one(1), ratio(1)
+      logical     :: acc(1), lr
+      integer     :: i, n, nt, dir, point
+      lane(1) = field_view_t(sig(w), rng(w), w, updates=work(w))
+      one = cmplx(1.d0, 0.d0, dp)
+      call slice_of(s, nt, dir, point)
+      do i = 1, M_ops
+         n = merge(i, M_ops + 1 - i, dir > 0)
+         lr = Lowrank_eligible(n)
+         hs = sig(w)%f(n,nt)
+         if (.not. lr) call Lowrank_flush(work(w)%pending, G(:,:,:,w))
+         call wrap_alone(w, n, nt, hs, merge(1, 2, dir > 0), dir, lr)
+         hs_new(1) = sig(w)%flip(n, nt, rng(w))
+         if (lr) then
+            call Lowrank_propose(work(w)%pending, sig(w), G(:,:,:,w), n, nt, hs_new(1), ratio(1))
+         else
+            call Upgrade_ratio_host(lane, G(:,:,:,w:w), Ndim, N_FL, 1, n, nt, hs_new, one, ratio, .false.)
+         endif
+         acc(1) = take(ratio(1), rng(w))
+         if (.not. lr) then
+            call Upgrade_accept_host(lane, G(:,:,:,w:w), Ndim, N_FL, 1, n, nt, hs_new, acc, .false.)
+         elseif (acc(1)) then
+            call Lowrank_accept(work(w)%pending, sig(w), G(:,:,:,w), n, nt, hs_new(1))
+         endif
+         if (dir < 0) hs = sig(w)%f(n,nt)
+         call wrap_alone(w, n, nt, hs, merge(2, 1, dir > 0), dir, lr)
+         if (i == M_ops / 2) call Lowrank_flush(work(w)%pending, G(:,:,:,w))
+      enddo
+      call Lowrank_flush(work(w)%pending, G(:,:,:,w))
+   end subroutine slice_alone
+
+   subroutine wrap_alone(w, n, nt, hs, kind_w, dir, lr)
+      integer,     intent(in) :: w, n, nt, kind_w, dir
+      complex(dp), intent(in) :: hs
+      logical,     intent(in) :: lr
+      integer :: nf, nf_eff
+      do nf_eff = 1, N_FL_eff
+         nf = Calc_Fl_map(nf_eff)
+         if (dir > 0) then
+            call Op_Wrapup(G(:,:,nf,w), Op_V(n,nf), hs, Ndim, kind_w, nt)
+         else
+            call Op_Wrapdo(G(:,:,nf,w), Op_V(n,nf), hs, Ndim, kind_w, nt)
+         endif
+      enddo
+      if (lr) call Lowrank_wrap_hook(work(w)%pending, n, nt, hs, kind_w, dir, G(:,:,:,w))
+   end subroutine wrap_alone
+
+   subroutine run_group_section(n_fail)
+      integer, intent(inout) :: n_fail
+      integer, parameter :: CASES(5) = [CASE_MZ, CASE_MIXED, CASE_CONTINUOUS, CASE_KONDO_J, CASE_BIGOP]
+      integer, parameter :: NDELAY(4) = [1, 3, 1000, -1], WIDTH(3) = [1, 4, 2]
+      character(len=9), parameter :: VARIANTS(2) = [character(len=9) :: 'delayed', 'submatrix']
+      integer, parameter :: N0_MZ(2) = [2, 16]     ! static n0 of case mz, see run_auto_section
+      type(Fields), target :: trial
+      complex(dp), allocatable :: G0(:,:,:,:), Gref(:,:,:,:,:), Aex(:,:), fref(:,:,:)
+      real(dp) :: next_ref(NW), next
+      integer  :: ic, iv, id, il, s, w, first, gw, ns, nd, nf, c0, cand(3), acc_ref(NW), flush_ref(NW)
+      logical  :: ok, tune
+      character(len=4) :: flag
+
+      write(6,'(A)') '36-lowrank-unit slot: walker groups against every walker alone, bit for bit'
+      write(6,'(A13,1X,A9,1X,A7,1X,A5,1X,A8,1X,A8,1X,A4)') 'case', 'variant', 'N_delay', 'width', 'accepted', 'flushes', ''
+      do ic = 1, size(CASES)
+         call test_rng%fresh(7000 + CASES(ic), 0, 0)
+         call setup_case(trial, CASES(ic))
+         allocate(G0(Ndim,Ndim,N_FL,NW), Aex(Ndim,Ndim))
+         do w = 1, NW
+            do nf = 1, N_FL
+               call random_initial_G(G0(:,:,nf,w), Aex)
+            enddo
+         enddo
+         do iv = 1, size(VARIANTS)
+            cand = [N0_MZ(iv) / 2, N0_MZ(iv), 2 * N0_MZ(iv)]
+            do id = 1, size(NDELAY)
+               tune = NDELAY(id) == -1
+               if (tune .and. CASES(ic) /= CASE_MZ) cycle
+               ns = 2 * N_SLICES * merge(3, 1, tune)
+               if (allocated(Gref)) deallocate(Gref)
+               allocate(Gref(Ndim,Ndim,N_FL,NW,ns))
+               ! every walker alone
+               call start(trial, G0)
+               call Lowrank_init(trim(VARIANTS(iv)), NDELAY(id))
+               do w = 1, NW
+                  do s = 1, ns
+                     if (tune) then
+                        nd = N0_MZ(iv)
+                        if (s > 2 * N_SLICES) nd = cand(mod(s - 1, 3) + 1)   ! 6 slice calls per sweep
+                        call Lowrank_set_N_delay(nd)
+                     endif
+                     call slice_alone(w, s)
+                     Gref(:,:,:,w,s) = G(:,:,:,w)
+                  enddo
+                  next_ref(w)  = rng(w)%uniform()
+                  acc_ref(w)   = work(w)%pending%counts%accepted
+                  flush_ref(w) = work(w)%pending%counts%flushes
+               enddo
+               call Lowrank_finalize()
+               if (allocated(fref)) deallocate(fref)
+               allocate(fref(M_ops,N_SLICES,NW))
+               do w = 1, NW
+                  fref(:,:,w) = sig(w)%f
+               enddo
+               ok = all(abs(Gref) < 1.d6) .and. all(acc_ref > 0) .and. any(fref(:,:,1) /= fref(:,:,2))
+               call report(ok, 0)
+               ! in groups
+               do il = 1, size(WIDTH)
+                  gw = WIDTH(il)
+                  call start(trial, G0)
+                  c0 = info_count_prefix('Auto N_delay: candidates')
+                  call Lowrank_init(trim(VARIANTS(iv)), NDELAY(id))
+                  call Local_update_pick(trim(VARIANTS(iv)))
+                  ok = .true.
+                  if (gw == 1) then
+                     do s = 1, ns
+                        do w = 1, NW
+                           call slice_group(w, w, s)
+                           ok = ok .and. all(G(:,:,:,w) == Gref(:,:,:,w,s))
+                        enddo
+                     enddo
+                  else
+                     do nf = 0, ns - 1, 2 * N_SLICES                  ! a sweep of every group in turn
+                        do first = 1, NW, gw
+                           do s = nf + 1, nf + 2 * N_SLICES
+                              call slice_group(first, first + gw - 1, s)
+                              ok = ok .and. all(G(:,:,:,first:first+gw-1) == Gref(:,:,:,first:first+gw-1,s))
+                           enddo
+                        enddo
+                     enddo
+                  endif
+                  do w = 1, NW
+                     next = rng(w)%uniform()
+                     ok = ok .and. all(sig(w)%f == fref(:,:,w)) .and. next == next_ref(w) .and. &
+                          & work(w)%pending%counts%accepted == acc_ref(w) .and. work(w)%pending%counts%flushes == flush_ref(w)
+                  enddo
+                  if (tune) then     ! every group decided once, from proposals of every candidate
+                     ok = ok .and. info_count_prefix('Auto N_delay: candidates') == c0 + NW / gw
+                     do first = 1, NW, gw
+                        ok = ok .and. any(cand == Lowrank_current_N_delay(first))
+                     enddo
+                  endif
+                  call Lowrank_finalize()
+                  call Local_update_pick('standard')
+                  call report(ok, gw)
+               enddo
+            enddo
+         enddo
+         deallocate(G0, Aex)
+         call clear_case(trial)
+      enddo
+
+   contains
+      subroutine report(good, width)      ! width 0: the reference itself
+         logical, intent(in) :: good
+         integer, intent(in) :: width
+         flag = ''
+         if (.not. good) then
+            flag = 'FAIL'
+            n_fail = n_fail + 1
+         endif
+         write(6,'(A13,1X,A9,1X,I7,1X,I5,1X,I8,1X,I8,1X,A4)') case_name(CASES(ic)), VARIANTS(iv), NDELAY(id), width, &
+              & sum(acc_ref), sum(flush_ref), flag
+      end subroutine report
+   end subroutine run_group_section
+
+end module lowrank_group_section
+
+
 program lowrank_unit
   Use field_state_mod, only: field_view_t, local_update_t
    use lowrank_unit_harness
@@ -2038,6 +2321,7 @@ program lowrank_unit
    use lowrank_kernel_equiv_section, only: run_kernel_equivalence
    use lowrank_auto_section, only: run_auto_section, lowrank_auto_terminate
    use lowrank_slot_section, only: run_slot_section
+   use lowrank_group_section, only: run_group_section
    use Lowrank_update_mod, only: Lowrank_declare_settings
    use accelerate_mod, only: Local_update_pick
 #ifdef MPI
@@ -2079,6 +2363,7 @@ program lowrank_unit
    if (trim(arg1) == 'slot') then
       ! Argument "slot" (ctest slot-local-update): only the S3 section of the slot local_update
       call run_slot_section(n_fail)
+      call run_group_section(n_fail)
       if (n_fail > 0) then
          write(6,'(A,I0,A)') '36-lowrank-unit slot: ', n_fail, ' row(s) FAILED'
          error stop 1

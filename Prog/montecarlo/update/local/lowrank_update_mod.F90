@@ -79,7 +79,9 @@
 !> Lowrank_eligible, Lowrank_propose, Lowrank_accept, Lowrank_wrap_hook, Lowrank_flush, the slot operations
 !> Lowrank_*_slot (offered by Lowrank_declare_settings), Lowrank_current_G (read-only G for tests), Lowrank_static_N_delay
 !> (automatic N_delay, N_delay = 0) and Lowrank_set_N_delay with the timing of the candidates (N_delay = -1). Delayed and submatrix share the interface.
-!> Each walker owns lowrank_state_t. Only layout, tuning and run-wide counters live here.
+!> Every slot operation takes a walker group of nw >= 1 and loops over its walkers: walker w has its own pending state
+!> (lanes(w)%updates%pending) and its own G(:,:,:,w), so its arithmetic does not depend on the group. The N_delay in use
+!> and its timing belong to the group (tuning_t, "Timed automatic N_delay" below). The layout exists once per run.
 !>
 !> DETAILS
 !>
@@ -139,15 +141,18 @@
 !> NTAU = Ltrot .. 1), so the call of WRAPGRDO with NTAU = 1 ends a sweep (flag sweep_end of
 !> Lowrank_tune_slice_end); main.F90 needs no hook for this. Sweep 1 is not timed (warm-up). In sweeps 2
 !> and 3 the i-th slice call runs with candidate mod(i-1, ncand)+1 and adds its wall time and its number of
-!> Lowrank_ratio_slot proposals to that candidate. At the end of sweep 3 the candidate with the least wall
-!> seconds per proposal is chosen if it beats n0 by more than 5 % (TUNE_GAIN), else n0 (n0 also if a
-!> candidate had no proposal), and stays fixed for the rest of the run. MPI: the sums are reduced over
-!> Group_Comm, group rank 0 decides and broadcasts (the only collective; every rank of the group reaches
-!> it at the same slice call). The decision is logged as "Auto N_delay: candidates a b c: t_a t_b t_c
-!> s/proposal, chosen n" in info. A run shorter than three sweeps keeps cycling the candidates and logs
-!> nothing. The arrays are sized for the largest candidate, so switching never reallocates; a switch
-!> happens only between slices, where G is flushed. The chain is that of a fixed N_delay up to roundoff
-!> (near-ties of accept decisions aside), whichever candidate runs.
+!> Lowrank_ratio_slot proposals (one per walker of the group) to that candidate. At the end of sweep 3 the
+!> candidate with the least wall seconds per proposal is chosen if it beats n0 by more than 5 % (TUNE_GAIN), else
+!> n0 (n0 also if a candidate had no proposal), and stays fixed for the rest of the run. MPI: the sums are reduced
+!> over Group_Comm, its rank 0 decides and broadcasts (the only collective; every rank reaches it at the same slice
+!> call of the same walker group). Every walker group tunes for itself: a slice call of a group counts once,
+!> whatever its width, so a walker sees the candidates in the order it sees them when it runs alone. The record of
+!> a group (tuning_t) is found by the logical_id of its first walker. Where the sweep loops over the walkers of a
+!> group, each walker is a group of one here. A run with several groups logs one decision line for each. The
+!> decision is logged as "Auto N_delay: candidates a b c: t_a t_b t_c s/proposal, chosen n" in info. A run shorter
+!> than three sweeps keeps cycling the candidates and logs nothing. The arrays are sized for the largest candidate,
+!> so switching never reallocates; a switch happens only between slices, where G is flushed. The chain is that of a
+!> fixed N_delay up to roundoff (near-ties of accept decisions aside), whichever candidate runs.
 !>
 !> Numerics compared with the baseline: the determinant ratios and Green functions are the same
 !> quantities, computed in a different summation order (roundoff-level differences only). The random
@@ -185,9 +190,8 @@ module Lowrank_update_mod
    Logical              :: lr_initialised = .false.  ! true after Lowrank_init (any scheme)
    Logical              :: lr_dev_auto_std = .false. ! P2.6.2: Sequential_scheme = auto resolved to standard by the GPU rule
    Integer              :: lr_scheme  = SCHEME_STANDARD
-   Integer              :: lr_N_delay = 0
    Integer              :: N_cols_max = 0       ! allocated columns per flavour (capacity, see the header)
-   Integer              :: n_pend     = 0       ! aggregate for the run-wide resize and shutdown guards
+   Integer              :: n_pend     = 0       ! aggregate for the run-wide resize, shutdown and group-slot guards
    Integer              :: lr_M = 0, lr_Ndim = 0, lr_N_FL_eff = 0  ! sizes at init, checked in Lowrank_propose
    Logical, allocatable :: eligible(:)          ! eligible(n), n = 1..size(Op_V,1)
    Integer :: generation = 0  ! shared layout version, changed only by Lowrank_init
@@ -202,17 +206,22 @@ module Lowrank_update_mod
 
    ! ---- timed automatic N_delay, N_delay = -1 (module header) -------------
    Real (Kind=Kind(0.d0)), parameter :: TUNE_GAIN = 0.95d0  ! a candidate wins only if < 0.95 x n0's time per proposal
-   Logical                  :: tune_requested = .false.  ! N_delay = -1 with at least 2 distinct candidates
-   Logical                  :: tune_active = .false.     ! sweeps 2-3: the slice calls are timed
-   Logical                  :: tune_done = .true.        ! nothing (more) to time: decided, or not requested
-   Integer                  :: tune_sweeps = 0           ! completed sweeps (counted up to 3)
    Integer                  :: tune_ncand = 0
    Integer                  :: tune_cand(3) = 0          ! distinct candidates, ascending
-   Integer                  :: tune_cur = 0              ! candidate of the open slice call (0: none open)
-   Real (Kind=Kind(0.d0))   :: tune_time(3) = 0.d0       ! wall seconds per candidate
-   Integer (Kind=Kind(0_8)) :: tune_nprop(3) = 0         ! Lowrank_ratio_slot proposals per candidate
-   Integer (Kind=Kind(0_8)) :: tune_ncalls = 0           ! timed slice calls so far
-   Integer (Kind=Kind(0_8)) :: tune_t0 = 0  ! start of the open timing call
+   ! The N_delay in use and its timing, one record per walker group
+   type :: tuning_t
+      Integer                  :: N_delay = 0
+      Logical                  :: active = .false.     ! sweeps 2-3: the slice calls are timed
+      Logical                  :: done = .true.        ! nothing (more) to time: decided, or not requested
+      Integer                  :: sweeps = 0           ! completed sweeps (counted up to 3)
+      Integer                  :: cur = 0              ! candidate of the open slice call (0: none open)
+      Real (Kind=Kind(0.d0))   :: time(3) = 0.d0       ! wall seconds per candidate
+      Integer (Kind=Kind(0_8)) :: nprop(3) = 0         ! Lowrank_ratio_slot proposals per candidate
+      Integer (Kind=Kind(0_8)) :: ncalls = 0           ! timed slice calls so far
+      Integer (Kind=Kind(0_8)) :: t0 = 0               ! start of the open timing call
+   end type tuning_t
+   type(tuning_t)              :: tuning_start         ! record of a group that has made no call yet (Lowrank_init)
+   type(tuning_t), allocatable :: tuning(:)            ! (0:), index = logical_id of the first walker (Tuning_index)
 
    Complex (Kind=Kind(0.d0)), parameter :: cone  = cmplx( 1.d0, 0.d0, kind(0.d0))
    Complex (Kind=Kind(0.d0)), parameter :: cmone = cmplx(-1.d0, 0.d0, kind(0.d0))
@@ -241,15 +250,15 @@ contains
       integer :: i
       sfx = ''
       if (present(host_suffix)) sfx = host_suffix
-      ! standard takes a walker group (upgrade_mod); the low-rank variants serve one walker (their state exists once)
+      ! every host variant takes a walker group
       call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
            &                Upgrade_flush_host, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_add('auto'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
       call Local_update_declare()
       Do i = 1, 3
          vname = trim(names(i))//trim(sfx)
@@ -439,12 +448,12 @@ contains
       tune_cand  = 0
       if (N_delay >= 1) then
          lr_n0      = 0
-         lr_N_delay = N_delay
+         tuning_start%N_delay = N_delay
       else
          lr_n0      = Lowrank_static_N_delay(lr_scheme, Ndim, max_pend)
-         lr_N_delay = lr_n0
+         tuning_start%N_delay = lr_n0
       endif
-      N_delay_cap = lr_N_delay
+      N_delay_cap = tuning_start%N_delay
       if (N_delay == -1) then
          ! candidates {n0/2, n0, 2 n0}, each through steps 3-4 of the static rule; non-decreasing, so drop repeats;
          ! the arrays are sized for the largest one, so that Lowrank_set_N_delay never reallocates
@@ -498,11 +507,9 @@ contains
       lr_info_file  = "info"
       if (present(file_info)) lr_info_file = file_info
       ! Timing (N_delay = -1) needs two distinct candidates; otherwise N_delay = n0 for the whole run
-      tune_requested = (N_delay == -1 .and. tune_ncand >= 2)
-      tune_active    = .false.
-      tune_done      = .not. tune_requested
-      tune_sweeps    = 0
-      tune_cur       = 0
+      tuning_start%done = .not. (N_delay == -1 .and. tune_ncand >= 2)
+      allocate (tuning(0:0))
+      tuning = tuning_start
       if (print_info) then
          write(output_unit,'(A)') trim(line)
          if (n_inel > 0) write(output_unit,'(A)') trim(line_inel)
@@ -581,21 +588,51 @@ contains
 !> @brief
 !> The N_delay in use (fixed, the static n0, a timing candidate or the tuned value; 0 if no low-rank
 !> scheme is active).
+!> @param [in] group  Integer, optional (default 0): logical_id of the first walker of the walker group
 !--------------------------------------------------------------------
-   integer function Lowrank_current_N_delay()
+   integer function Lowrank_current_N_delay(group)
       Implicit none
-      Lowrank_current_N_delay = lr_N_delay
+      Integer, optional, Intent(In) :: group
+      Integer :: g
+      g = 0
+      if (present(group)) g = max(group, 0)
+      Lowrank_current_N_delay = tuning_start%N_delay       ! also for a group without a record yet
+      if (.not. allocated(tuning)) return
+      if (g <= ubound(tuning,1)) Lowrank_current_N_delay = tuning(g)%N_delay
    end function Lowrank_current_N_delay
+
+!--------------------------------------------------------------------
+!> @brief
+!> Index in tuning of a walker group, given by the logical_id of its first walker (default and a view without
+!> identity: 0). The first call of a group adds its record.
+!--------------------------------------------------------------------
+   integer function Tuning_index(group) result(g)
+      Implicit none
+      Integer, optional, Intent(In) :: group
+      type(tuning_t), allocatable :: grown(:)
+      g = 0
+      if (present(group)) g = max(group, 0)
+      if (allocated(tuning)) then
+         if (g <= ubound(tuning,1)) return
+      endif
+      allocate (grown(0:g))
+      grown = tuning_start
+      if (allocated(tuning)) grown(0:ubound(tuning,1)) = tuning
+      call move_alloc(grown, tuning)
+   end function Tuning_index
 
 !--------------------------------------------------------------------
 !> @brief
 !> Sets the N_delay in use. Requires a flushed state (no accepted vertex pending) and
 !> 1 <= n <= the N_delay the arrays were sized for at Lowrank_init (fixed N_delay: itself; N_delay = 0:
 !> n0; N_delay = -1: the largest timing candidate); terminates otherwise. No reallocation.
+!> group: as in Lowrank_current_N_delay.
 !--------------------------------------------------------------------
-   subroutine Lowrank_set_N_delay(n)
+   subroutine Lowrank_set_N_delay(n, group)
       Implicit none
       Integer, Intent(In) :: n
+      Integer, optional, Intent(In) :: group
+      Integer :: g
       if (lr_scheme == SCHEME_STANDARD) then
          Write(error_unit,'(A)') ' Lowrank_set_N_delay: no low-rank scheme active'
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
@@ -610,7 +647,8 @@ contains
               &                             ' outside 1 .. ', lr_N_delay_cap, ' (allocated capacity)'
          CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
-      lr_N_delay = n
+      g = Tuning_index(group)
+      tuning(g)%N_delay = n
    end subroutine Lowrank_set_N_delay
 
 !--------------------------------------------------------------------
@@ -620,13 +658,16 @@ contains
 !> flushed. In sweeps 2-3 it selects the candidate mod(i-1, ncand)+1 for the i-th call and starts the
 !> clock. No-op otherwise (the whole timing machinery costs one logical test per slice call).
 !--------------------------------------------------------------------
-   subroutine Lowrank_tune_slice_begin()
+   subroutine Lowrank_tune_slice_begin(group)
       Implicit none
-      if (.not. tune_active) return
-      tune_ncalls = tune_ncalls + 1
-      tune_cur    = int(mod(tune_ncalls - 1_8, int(tune_ncand, 8))) + 1
-      call Lowrank_set_N_delay(tune_cand(tune_cur))
-      call system_clock(count=tune_t0)
+      Integer, optional, Intent(In) :: group
+      Integer :: g
+      g = Tuning_index(group)
+      if (.not. tuning(g)%active) return
+      tuning(g)%ncalls = tuning(g)%ncalls + 1
+      tuning(g)%cur    = int(mod(tuning(g)%ncalls - 1_8, int(tune_ncand, 8))) + 1
+      call Lowrank_set_N_delay(tune_cand(tuning(g)%cur), g)
+      call system_clock(count=tuning(g)%t0)
    end subroutine Lowrank_tune_slice_begin
 
 !--------------------------------------------------------------------
@@ -641,20 +682,26 @@ contains
 !>  True for the last slice call of a sweep (WRAPGRDO with NTAU = 1).
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_tune_slice_end(sweep_end)
+   subroutine Lowrank_tune_slice_end(sweep_end, group)
       Implicit none
       Logical, Intent(In) :: sweep_end
+      Integer, optional, Intent(In) :: group
       Integer (Kind=Kind(0_8)) :: t1, rate
-      if (tune_done) return
-      if (tune_active .and. tune_cur > 0) then
-         call system_clock(count=t1, count_rate=rate)
-         tune_time(tune_cur)  = tune_time(tune_cur) + real(t1 - tune_t0, kind(0.d0)) / real(rate, kind(0.d0))
-         tune_cur = 0
-      endif
-      if (.not. sweep_end) return
-      tune_sweeps = tune_sweeps + 1
-      if (tune_sweeps == 1) tune_active = .true.   ! sweeps 2 and 3 are timed
-      if (tune_sweeps == 3) call Tune_decide()
+      Integer :: g
+      g = Tuning_index(group)
+      associate (tune => tuning(g))
+         if (tune%done) return
+         if (tune%active .and. tune%cur > 0) then
+            call system_clock(count=t1, count_rate=rate)
+            tune%time(tune%cur) = tune%time(tune%cur) + real(t1 - tune%t0, kind(0.d0)) / real(rate, kind(0.d0))
+            tune%cur = 0
+         endif
+         if (.not. sweep_end) return
+         tune%sweeps = tune%sweeps + 1
+         if (tune%sweeps == 1) tune%active = .true.   ! sweeps 2 and 3 are timed
+         if (tune%sweeps < 3) return
+      end associate
+      call Tune_decide(g)
    end subroutine Lowrank_tune_slice_end
 
 !--------------------------------------------------------------------
@@ -665,9 +712,10 @@ contains
 !> logs the line "Auto N_delay: candidates a b c: t_a t_b t_c s/proposal, chosen n" (ES10.3), or
 !> "Auto N_delay: tuning skipped (no proposals), N_delay = n0".
 !--------------------------------------------------------------------
-   subroutine Tune_decide()
+   subroutine Tune_decide(g)
       Use Hamiltonian_main, only: Group_Comm
       Implicit none
+      Integer, Intent(In) :: g   ! index in tuning
       Real (Kind=Kind(0.d0))   :: t(3), spp(3)
       Integer (Kind=Kind(0_8)) :: np(3)
       Integer :: k, i0, ich, unit_info
@@ -675,8 +723,8 @@ contains
       Character (len=256) :: line
       Character (len=16)  :: buf
       Real (Kind=Kind(0.d0))   :: x
-      t  = tune_time
-      np = tune_nprop
+      t  = tuning(g)%time
+      np = tuning(g)%nprop
       do k = 1, 3
          call comm_reduce_sum(t(k),  Group_Comm)
          call comm_reduce_sum(np(k), Group_Comm)
@@ -703,10 +751,10 @@ contains
       x = real(ich, kind(0.d0))
       call comm_bcast(x, Group_Comm)
       ich = nint(x)
-      tune_active = .false.
-      tune_done   = .true.
-      tune_cur    = 0
-      call Lowrank_set_N_delay(tune_cand(ich))
+      tuning(g)%active = .false.
+      tuning(g)%done   = .true.
+      tuning(g)%cur    = 0
+      call Lowrank_set_N_delay(tune_cand(ich), g)
 
       if (no_prop) then
          write(line,'(A,I0)') 'Auto N_delay: tuning skipped (no proposals), N_delay = ', lr_n0
@@ -765,23 +813,16 @@ contains
       if (allocated(eligible)) deallocate (eligible)
       lr_initialised = .false.
       lr_scheme  = SCHEME_STANDARD
-      lr_N_delay = 0
+      if (allocated(tuning)) deallocate (tuning)
+      tuning_start = tuning_t()
       N_cols_max = 0
       n_pend     = 0
       lr_n0          = 0
       lr_N_delay_cap = 0
       lr_print_info  = .false.
       lr_info_file   = "info"
-      tune_requested = .false.
-      tune_active    = .false.
-      tune_done      = .true.
-      tune_sweeps    = 0
       tune_ncand     = 0
       tune_cand      = 0
-      tune_cur       = 0
-      tune_time      = 0.d0
-      tune_nprop     = 0
-      tune_ncalls    = 0
       lr_M = 0; lr_Ndim = 0; lr_N_FL_eff = 0
    end subroutine Lowrank_finalize
 
@@ -1169,8 +1210,9 @@ contains
 !> \verbatim
 !>  Must be those of the preceding Lowrank_propose.
 !> \endverbatim
+!> @param [in] group  Integer, optional (default 0): the walker group whose N_delay applies (Lowrank_current_N_delay)
 !--------------------------------------------------------------------
-   subroutine Lowrank_accept(state, nsigma, GR, n_op, nt, Hs_new)
+   subroutine Lowrank_accept(state, nsigma, GR, n_op, nt, Hs_new, group)
      Use Fields_mod, only: Fields
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff, Calc_Fl_map
@@ -1181,6 +1223,7 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
       Integer,                   Intent(In)    :: n_op, nt
       Complex (Kind=Kind(0.d0)), Intent(In)    :: Hs_new
+      Integer, optional,         Intent(In)    :: group
 
       Complex (Kind=Kind(0.d0)) :: z
       Complex (Kind=Kind(0.d0)) :: K(N_P_LIM,N_P_LIM), Xm(N_P_LIM,N_P_LIM), Tm(N_P_LIM,N_P_LIM)
@@ -1223,7 +1266,7 @@ contains
          if (all(state%prop_Delta(1:r,nf_eff) == czero)) cycle      ! no update in this flavour
          if (.not. Op_V(n_op,Calc_Fl_map(nf_eff))%diag) nd_here = .true.
       Enddo
-      call Accept_capacity(state, nd_here, ncap)
+      call Accept_capacity(state, nd_here, Lowrank_current_N_delay(group), ncap)
       if (any(state%n_cols > 0 .and. state%n_cols + r_add > ncap)) call Lowrank_flush(state, GR)
       if (nd_here .and. lr_scheme == SCHEME_SUBMATRIX) state%blk_nondiag = .true.
 
@@ -1370,36 +1413,52 @@ contains
 !> submatrix N_delay, or min(N_delay, K_ND) if this accept (nd_here) or the current block (blk_nondiag)
 !> has non-diagonal content (accuracy guard).
 !--------------------------------------------------------------------
-   subroutine Accept_capacity(state, nd_here, ncap)
+   subroutine Accept_capacity(state, nd_here, N_delay, ncap)
       Implicit none
       Type(lowrank_state_t), intent(inout) :: state
       Logical, Intent(In)  :: nd_here
+      Integer, Intent(In)  :: N_delay
       Integer, Intent(Out) :: ncap
       if (lr_scheme == SCHEME_SUBMATRIX) then
-         ncap = lr_N_delay
-         if (nd_here .or. state%blk_nondiag) ncap = min(lr_N_delay, K_ND)
+         ncap = N_delay
+         if (nd_here .or. state%blk_nondiag) ncap = min(N_delay, K_ND)
       else
-         ncap = min(lr_N_delay, N_cols_max)
+         ncap = min(N_delay, N_cols_max)
       endif
    end subroutine Accept_capacity
 
-   subroutine Require_single_owner(lanes, nw)
+!--------------------------------------------------------------------
+!> @brief
+!> A group of nw >= 1 walkers: one view per walker, each with its update state. distinct = .true. (the slice bracket,
+!> not every vertex): no two walkers share an update state, i.e. pending corrections cannot mix.
+!--------------------------------------------------------------------
+   subroutine Require_group(lanes, nw, distinct)
       Use field_state_mod, only: field_view_t
       Type(field_view_t), intent(in) :: lanes(:)
       Integer, intent(in) :: nw
-      if (nw /= 1 .or. size(lanes) /= 1) then
-         write(error_unit,*) 'Low-rank update requires one walker'
+      Logical, intent(in) :: distinct
+      Integer :: w, prior
+      if (nw < 1 .or. size(lanes) /= nw) call Refuse('one view per walker')
+      do w = 1, nw
+         if (.not. associated(lanes(w)%updates)) call Refuse('update state for every walker')
+         if (.not. distinct) cycle
+         do prior = 1, w - 1
+            if (associated(lanes(w)%updates, lanes(prior)%updates)) call Refuse('a separate update state for every walker')
+         enddo
+      enddo
+   contains
+      subroutine Refuse(what)
+         Character (len=*), intent(in) :: what
+         write(error_unit,'(2A)') ' Low-rank update of a walker group requires ', what
          call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      endif
-      if (.not.associated(lanes(1)%updates)) call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-   end subroutine Require_single_owner
+      end subroutine Refuse
+   end subroutine Require_group
 
 !--------------------------------------------------------------------
 !> @brief
 !> Variants delayed, submatrix and auto of the slot local_update, operation wrap: the wrap of vertex n_op (host
 !> Op_Wrapup / Op_Wrapdo, Upgrade_wrap_host) and Lowrank_wrap_hook for the pending state. A vertex that is not
-!> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. A walker group of one: the
-!> sweep still visits one owner at a time for these variants (KNOWN_ISSUES RA1).
+!> eligible or must see the explicit G (explicit_g) is flushed first and gets no hook. Per walker of the group.
 !--------------------------------------------------------------------
    subroutine Lowrank_wrap_slot(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
       Use field_state_mod, only: field_view_t
@@ -1410,11 +1469,15 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In) :: field(nw)
       Logical, Intent(In) :: explicit_g
       Logical :: lr
-      call Require_single_owner(lanes, nw)
+      Integer :: w
+      call Require_group(lanes, nw, .false.)
       lr = (.not. explicit_g) .and. Lowrank_eligible(n_op)
-      if (.not. lr) call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
+      if (.not. lr) call Flush_group(lanes, G, n, nfl, nw)
       call Upgrade_wrap_host(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
-      if (lr) call Lowrank_wrap_hook(lanes(1)%updates%pending, n_op, nt, field(1), wkind, dir, G(:,:,:,1))
+      if (.not. lr) return
+      do w = 1, nw
+         call Lowrank_wrap_hook(lanes(w)%updates%pending, n_op, nt, field(w), wkind, dir, G(:,:,:,w), lanes(1)%logical_id)
+      enddo
    end subroutine Lowrank_wrap_slot
 
 !--------------------------------------------------------------------
@@ -1432,19 +1495,23 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw), prev(nw)
       Complex (Kind=Kind(0.d0)), Intent(Out) :: ratio(nw)
       Logical, Intent(In) :: explicit_g
+      Integer :: w, it
      If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      call Require_single_owner(lanes, nw)
+      call Require_group(lanes, nw, .false.)
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_ratio_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
          return
       endif
-      call Lowrank_propose(lanes(1)%updates%pending, lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1), ratio(1))
-      associate (counts => lanes(1)%updates%pending%counts)
-         counts%proposals = counts%proposals + 1
-      end associate
-      ! N_delay is a rank setting. Only an open timed slice contributes.
-      if (tune_cur > 0) tune_nprop(tune_cur) = tune_nprop(tune_cur) + 1
-      ratio(1) = ratio(1) * prev(1)               ! prev = 1 here (single flips of WRAPGR): exact
+      do w = 1, nw
+         associate (pending => lanes(w)%updates%pending)
+            call Lowrank_propose(pending, lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w), ratio(w))
+            pending%counts%proposals = pending%counts%proposals + 1
+         end associate
+         ratio(w) = ratio(w) * prev(w)               ! prev = 1 here (single flips of WRAPGR): exact
+      enddo
+      ! N_delay is a rank setting of the group. Only an open timed slice contributes.
+      it = Tuning_index(lanes(1)%logical_id)
+      if (tuning(it)%cur > 0) tuning(it)%nprop(tuning(it)%cur) = tuning(it)%nprop(tuning(it)%cur) + nw
    end subroutine Lowrank_ratio_slot
 
 !--------------------------------------------------------------------
@@ -1461,14 +1528,18 @@ contains
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
       Complex (Kind=Kind(0.d0)), Intent(In) :: hs_new(nw)
       Logical, Intent(In) :: acc(nw), explicit_g
+      Integer :: w
      If (.not. Fields_views_valid(lanes, nw)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      call Require_single_owner(lanes, nw)
+      call Require_group(lanes, nw, .false.)
       if (explicit_g .or. .not. Lowrank_eligible(n_op)) then
          call Upgrade_accept_host(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
          return
       endif
-      if (acc(1)) call Lowrank_accept(lanes(1)%updates%pending, lanes(1)%sigma, G(:,:,:,1), n_op, nt, hs_new(1))
-      lanes(1)%updates%pending%prop_valid = .false.
+      do w = 1, nw
+         if (acc(w)) call Lowrank_accept(lanes(w)%updates%pending, lanes(w)%sigma, G(:,:,:,w), n_op, nt, hs_new(w), &
+              &                          lanes(1)%logical_id)
+         lanes(w)%updates%pending%prop_valid = .false.
+      enddo
    end subroutine Lowrank_accept_slot
 
 !--------------------------------------------------------------------
@@ -1482,24 +1553,39 @@ contains
       Implicit none
      Type(field_view_t), intent(in) :: lanes(:)
       Integer, Intent(In) :: n, nfl, nw, point
+      Integer :: w
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
-      call Require_single_owner(lanes, nw)
+      call Require_group(lanes, nw, .true.)
+      if (point /= LOCAL_SLICE_BEGIN .and. point /= LOCAL_SLICE_ENTER) call Flush_group(lanes, G, n, nfl, nw)
       select case (point)
       case (LOCAL_SLICE_BEGIN)
-         call Lowrank_tune_slice_begin()
+         call Lowrank_tune_slice_begin(lanes(1)%logical_id)
       case (LOCAL_SLICE_END, LOCAL_SWEEP_END)
-         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
-         call Lowrank_assert_flushed("slice end", lanes(1)%updates%pending)
-         call Lowrank_tune_slice_end(point == LOCAL_SWEEP_END)
+         do w = 1, nw
+            call Lowrank_assert_flushed("slice end", lanes(w)%updates%pending)
+         enddo
+         call Lowrank_tune_slice_end(point == LOCAL_SWEEP_END, lanes(1)%logical_id)
       case (LOCAL_SLICE_ENTER)
-         call Lowrank_assert_flushed("slice entry", lanes(1)%updates%pending)
+         do w = 1, nw
+            call Lowrank_assert_flushed("slice entry", lanes(w)%updates%pending)
+         enddo
       case (LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT)
-         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
          call Local_gstore_host(lanes, G, n, nfl, nw, point)
-      case default
-         call Lowrank_flush(lanes(1)%updates%pending, G(:,:,:,1))
       end select
    end subroutine Lowrank_flush_slot
+
+   !> Lowrank_flush of every walker of a group.
+   subroutine Flush_group(lanes, G, n, nfl, nw)
+      Use field_state_mod, only: field_view_t
+      Implicit none
+      Type(field_view_t), intent(in) :: lanes(:)
+      Integer, Intent(In) :: n, nfl, nw
+      Complex (Kind=Kind(0.d0)), Intent(InOut) :: G(n, n, nfl, nw)
+      Integer :: w
+      do w = 1, nw
+         call Lowrank_flush(lanes(w)%updates%pending, G(:,:,:,w))
+      enddo
+   end subroutine Flush_group
 
 !--------------------------------------------------------------------
 !> @author
@@ -1556,7 +1642,7 @@ contains
 !>  G0 after ALF's wrap. Modified only by the capacity flush of the submatrix scheme.
 !> \endverbatim
 !--------------------------------------------------------------------
-   subroutine Lowrank_wrap_hook(state, n_op, nt, HS_field, wkind, dir, GR)
+   subroutine Lowrank_wrap_hook(state, n_op, nt, HS_field, wkind, dir, GR, group)
 
       Use Hamiltonian_main, only: Op_V, Ndim, N_FL, N_FL_eff, Calc_Fl_map
       Use Fields_mod, only: Fields
@@ -1566,6 +1652,7 @@ contains
       Integer,                   Intent(In)    :: n_op, nt, wkind, dir
       Complex (Kind=Kind(0.d0)), Intent(In)    :: HS_field
       Complex (Kind=Kind(0.d0)), Intent(InOut) :: GR(Ndim,Ndim,N_FL)
+      Integer, optional,         Intent(In)    :: group   ! as in Lowrank_accept
 
       Type (Fields)             :: nsigma_single
       Complex (Kind=Kind(0.d0)) :: phi, g_loc, t
@@ -1707,9 +1794,9 @@ contains
       ! Submatrix capacity: flush after the padding and transform if a pending rank reached N_delay
       if (lr_scheme == SCHEME_SUBMATRIX) then
          if (state%blk_nondiag) then
-            if (maxval(state%n_cols) >= min(lr_N_delay, K_ND)) call Lowrank_flush(state, GR)
+            if (maxval(state%n_cols) >= min(Lowrank_current_N_delay(group), K_ND)) call Lowrank_flush(state, GR)
          else
-            if (maxval(state%n_cols) >= lr_N_delay) call Lowrank_flush(state, GR)
+            if (maxval(state%n_cols) >= Lowrank_current_N_delay(group)) call Lowrank_flush(state, GR)
          endif
       endif
 
