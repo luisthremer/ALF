@@ -457,6 +457,36 @@
         LRC_S0 = exp( -Dtau*real(N_SUN,kind(0.d0)) * X /4.d0 )
 
       end function LRC_S0
+
+!--------------------------------------------------------------------
+!> @brief
+!> Logarithm of the bare-action ratio of two configurations of one time slice, -S0(A_new) + S0(A_old), with
+!> S0(A) = dtau N_SUN/4 sum_ij A_i V^{-1}_ij A_j. All fields may differ.
+!--------------------------------------------------------------------
+      Real (Kind=kind(0.d0)) function LRC_delta_S0(dtau,A_old,A_new,N_SUN)
+
+        Integer, intent(IN) :: N_SUN
+        Real (Kind=kind(0.d0)), intent(in)  :: dtau
+        Real (Kind=kind(0.d0)), dimension(:), intent(in)  :: A_old, A_new
+
+        ! V^{-1} is symmetric: A_new V^{-1} A_new - A_old V^{-1} A_old = (A_new - A_old) V^{-1} (A_new + A_old)
+        LRC_delta_S0 = -dtau*real(N_SUN,kind(0.d0))/4.d0 * dot_product(A_new - A_old, matmul(A_new + A_old, V_int_m1))
+
+      end function LRC_delta_S0
+
+!--------------------------------------------------------------------
+!> @brief
+!> Derivative of the bare action of a time slice, dS0/dA_n = dtau N_SUN/2 sum_j V^{-1}_jn A_j (S0 as in LRC_delta_S0).
+!--------------------------------------------------------------------
+      Real (Kind=kind(0.d0)) function LRC_dS0(n,dtau,A,N_SUN)
+
+        Integer, intent(IN) :: n, N_SUN
+        Real (Kind=kind(0.d0)), intent(in)  :: dtau
+        Real (Kind=kind(0.d0)), dimension(:), intent(in)  :: A
+
+        LRC_dS0 = dtau*real(N_SUN,kind(0.d0))/2.d0 * dot_product(V_int_m1(:,n), A)
+
+      end function LRC_dS0
 !--------------------------------------------------------------------
 !> @author
 !> ALF-project

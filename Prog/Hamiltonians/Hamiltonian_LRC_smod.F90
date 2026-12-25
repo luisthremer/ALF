@@ -844,7 +844,7 @@ dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
           do n = 1,N_op
              if (OP_V(n,1)%type == 3 ) then
                 do nt = 1,Ltrot
-                   Forces_0(n,nt) = real(nsigma%f(n,nt), kind(0.d0) )
+                   Forces_0(n,nt) = LRC_dS0(n, dtau, real(nsigma%f(:,nt), kind(0.d0)), N_SUN)
                 enddo
              endif
           enddo
@@ -869,7 +869,7 @@ dest_scal(2)%Obs_vec(1)  =  dest_scal(2)%Obs_vec(1) + Zpot * ZP*ZS
           Integer, Intent(in)                 :: n, nt
 
           Force_0 = 0.d0
-          if (OP_V(n,1)%type == 3 ) Force_0 = real(nsigma%f(n,nt), kind(0.d0))
+          if (OP_V(n,1)%type == 3 ) Force_0 = LRC_dS0(n, dtau, real(nsigma%f(:,nt), kind(0.d0)), N_SUN)
 
         end Subroutine Ham_Langevin_HMC_S0_single
 
