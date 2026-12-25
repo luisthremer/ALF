@@ -27,3 +27,19 @@ set_tests_properties(shell-walker-groups-detached PROPERTIES
   PASS_REGULAR_EXPRESSION "Walker left the Green function of its group" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 set_tests_properties(shell-walker-groups-rebound PROPERTIES
   PASS_REGULAR_EXPRESSION "Changed group order" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+
+# the stabilisation step (luisthremer/ALF#504)
+add_executable(stabilise_shell stabilise_shell.F90)
+target_compile_options(stabilise_shell PRIVATE ${FLAG_LIST})
+target_include_directories(stabilise_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+target_link_libraries(stabilise_shell ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+foreach(case compare threads order half swap)
+  if("${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME shell-stabilise-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:stabilise_shell> ${MPIEXEC_POSTFLAGS} ${case})
+  else()
+    add_test(NAME shell-stabilise-${case} COMMAND stabilise_shell ${case})
+  endif()
+  set_tests_properties(shell-stabilise-${case} PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+endforeach()
