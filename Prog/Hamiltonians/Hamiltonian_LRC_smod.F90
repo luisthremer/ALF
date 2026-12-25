@@ -145,6 +145,7 @@
         procedure, nopass :: Global_move_tau
         procedure, nopass :: Overide_global_tau_sampling_parameters
         procedure, nopass :: S0
+        procedure, nopass :: Get_Delta_S0_global
         procedure, nopass :: Ham_Langevin_HMC_S0
         procedure, nopass :: Ham_Langevin_HMC_S0_single
         procedure, nopass :: write_parameters_hdf5
@@ -500,6 +501,25 @@
           Deallocate(V)
           
         end function S0
+
+!--------------------------------------------------------------------
+!> @brief
+!> -S0(nsigma) + S0(nsigma_old) for any two configurations. The action couples all fields of a time slice.
+!--------------------------------------------------------------------
+        Real (Kind=Kind(0.d0)) function Get_Delta_S0_global(nsigma, nsigma_old)
+          Implicit none
+          Type(Fields), intent(in) :: nsigma
+          Type(Fields), intent(in) :: nsigma_old
+
+          Integer :: nt
+
+          Get_Delta_S0_global = 0.d0
+          do nt = 1,Ltrot
+             Get_Delta_S0_global = Get_Delta_S0_global + LRC_delta_S0(dtau, real(nsigma_old%f(:,nt), kind(0.d0)), &
+                  &                                                   real(nsigma%f(:,nt), kind(0.d0)), N_SUN)
+          enddo
+
+        end function Get_Delta_S0_global
 !--------------------------------------------------------------------
 !> @author
 !> ALF Collaboration

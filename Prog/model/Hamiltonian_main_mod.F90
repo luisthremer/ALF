@@ -475,25 +475,37 @@
              Type (Fields),  INTENT(IN) :: nsigma_old
 
              Logical, save              :: first_call=.True.
-             integer                    :: field_id, tau, Nfields, Ntau
-             Complex (kind=kind(0.0d0)) :: Hs_old
+             integer                    :: field_id, tau
+             Type (Fields)              :: step
+             Real (kind=kind(0.0d0))    :: log_ratio, ratio
 
-             Delta_S0_global_base = 1.d0
-             Nfields=size(nsigma_old%f,1)
-             Ntau=size(nsigma_old%f,2)
-             do tau=1,Ntau
-                do field_id=1,Nfields
-                   ! S0 returns S0=exp(-S0(HS_old))/exp(-S0(nsigma))
-                   ! purposly call ham%S0 instead of S0_base such that S0 may be provided in derived Hamiltonian
-                   Hs_old  =nsigma_old%f(field_id,tau)
-                   ! note we need exp(-S0(new))/exp(-S0(old)) but nsigma is already the new config and we provide HS_old
-                   ! in contrast to HS_new. Hence, S0 returns the inverse of whar we need!
-                   Delta_S0_global_base=Delta_S0_global_base/ham%S0(nsigma, field_id,tau,Hs_old)
+             ! S0(step, n, tau, Hs_new) = exp(-S0(field n changed)) / exp(-S0(step)), all other fields as in step. The fields
+             ! are changed one after the other from the old to the new configuration, so that every factor belongs to a
+             ! configuration in between: a bare action that couples two changed fields is counted in full.
+             ! Unchanged fields are left out: S0 of a two-valued field may take the flip for granted and not look at Hs_new.
+             ! ham%S0, not S0_base: the Hamiltonian may provide its own.
+             Call step%make_like(nsigma_old)
+             step%f = nsigma_old%f
+             log_ratio = 0.d0
+             Delta_S0_global_base = 0.d0
+             do tau=1,size(nsigma_old%f,2)
+                do field_id=1,size(nsigma_old%f,1)
+                   if (step%f(field_id,tau) == nsigma%f(field_id,tau)) cycle
+                   ratio = ham%S0(step, field_id, tau, nsigma%f(field_id,tau))
+                   if (.not. Is_finite(ratio)) then
+                      write(error_unit,*) "Delta_S0_global: the bare-action ratio of a single field is not finite."
+                      write(error_unit,*) "The Hamiltonian has to provide Get_Delta_S0_global, which returns the logarithm."
+                      CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+                   endif
+                   if (ratio <= 0.d0) return      ! a configuration of weight zero
+                   log_ratio = log_ratio + log(ratio)
+                   step%f(field_id,tau) = nsigma%f(field_id,tau)
                 enddo
              enddo
 
              if (first_call) then
                 write(output_unit,*)
+             Delta_S0_global_base = exp(min(log_ratio, log(huge(1.d0))))
                 write(output_unit,*) "ATTENTION:     The base implementation of Delta_S0_global is used!"
                 write(output_unit,*) "This relies on a proper version of S0, but may be inefficient for some models."
                 write(output_unit,*) "Consider overwriting this function to benefit from model specific properties."
@@ -530,8 +542,14 @@
 
              Logical, save              :: first_call=.True.
 
-             Get_Delta_S0_global_base = log(ham%Delta_S0_global(nsigma, nsigma_old)) ! to avoid overflows we return the log of the ratio
+             ratio = ham%Delta_S0_global(nsigma, nsigma_old)
+             if (ratio > 0.d0) then
+                Get_Delta_S0_global_base = log(ratio) ! to avoid overflows we return the log of the ratio
+             else
+                Get_Delta_S0_global_base = -0.25d0*huge(1.d0) ! weight zero; finite, so that sums with it stay defined
+             endif
 
+             Real (kind=kind(0.0d0))    :: ratio
              if (first_call) then
                 write(output_unit,*)
                 write(output_unit,*) "ATTENTION:     The base implementation of Get_Delta_S0_global is used!"

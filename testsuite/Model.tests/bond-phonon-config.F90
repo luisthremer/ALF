@@ -11,12 +11,9 @@
 !   and the bare action from S0, against W(C')/W(C), and G after the move;
 !   (c) S0 of single moves against the direct sum; (d) the force against the central difference of the direct S0;
 !   (e) Get_Delta_S0_global against S0(new) - S0(old), when one field changes, when two coupled fields change (the same bond on
-!   neighbouring slices, across the period), and for the global move of the model.
-! usage: bond-phonon-config [field|product]     negative controls, each must be detected:
-!   field: the reference is told another field (all checks that use it must fail);
-!   product: (e) calls Delta_S0_global, which this model does not override: the default of the base class.  It multiplies the
-!   single-field ratios, all taken at the new configuration: right for one field, wrong for two coupled fields (luisthremer/ALF#471).
-!   When #471 is fixed this control stops being "detected"; it must then become a check that the default agrees.
+!   neighbouring slices, across the period), and for the global move of the model; the same for Delta_S0_global, which this model
+!   does not override: the default of the base class (luisthremer/ALF#471).
+! usage: bond-phonon-config [field]     negative control: the reference is told another field, every check must fail.
 Program Bond_Phonon_config
 #ifdef MPI
   Use mpi
@@ -55,7 +52,6 @@ Program Bond_Phonon_config
   nfail = 0; nchecks = 0; control = 0
   Call get_command_argument(1, arg)
   If (trim(arg) == 'field')   control = 1
-  If (trim(arg) == 'product') control = 2
 
   Open(newunit=unit_para, file=Tempering_folder(0)//'parameters', status='replace', action='write')
   Write(unit_para, '(A,I0,A)') '&VAR_lattice L1 = ', NS, ' /'
@@ -190,21 +186,12 @@ Program Bond_Phonon_config
      dev_M = max(dev_M, delta_dev(f2))
   Enddo
 
-  If (control /= 2) then
-     Call report('(a) G(4)', dev_G, 1.d-11)
-     Call report('(b) ratio of one move', dev_R, 1.d-10)
-     Call report('(b) G after the move', dev_G2, 1.d-10)
-     Call report('(c) S0, one field', dev_S, 1.d-11)
-     Call report('(d) force', dev_F, 1.d-7)
-  endif
-  If (control == 2) then
-     If (dev_1 > 1.d-11) then
-        Write(error_unit, *) 'base-class default: one changed field must agree, deviation ', dev_1
-        error stop 1
-     endif
-  else
-     Call report('(e) difference, one field', dev_1, 1.d-11)
-  endif
+  Call report('(a) G(4)', dev_G, 1.d-11)
+  Call report('(b) ratio of one move', dev_R, 1.d-10)
+  Call report('(b) G after the move', dev_G2, 1.d-10)
+  Call report('(c) S0, one field', dev_S, 1.d-11)
+  Call report('(d) force', dev_F, 1.d-7)
+  Call report('(e) difference, one field', dev_1, 1.d-11)
   Call report('(e) difference, two coupled fields', dev_2, 1.d-11)
   Call report('(e) difference, global move', dev_M, 1.d-11)
 
@@ -262,19 +249,15 @@ Contains
     v(1) = field_view_t(sigma, walker%rng, 0, updates=work, report=walker%report)
   end Function view
 
-  !> | Get_Delta_S0_global(x, f) + S0(x) - S0(f) |; control product: the default of the base class instead
+  !> | Get_Delta_S0_global(x, f) + S0(x) - S0(f) |, the larger one of the model's function and of the default of the base class
   Real (Kind=dp) Function delta_dev(x)
     Real (Kind=dp), intent(in) :: x(NV, L)
-    Real (Kind=dp) :: got, y(NV, L)
+    Real (Kind=dp) :: y(NV, L), want
     Call put(sigma, x)
-    If (control == 2) then
-       got = log(ham%Delta_S0_global(sigma, sigma_old))
-    else
-       got = ham%Get_Delta_S0_global(sigma, sigma_old)
-    endif
     y = x
     If (control == 1) y(NS+2, 2) = y(NS+2, 2) + 0.3d0
-    delta_dev = abs(got + bare_action(y) - bare_action(f))
+    want = bare_action(f) - bare_action(y)
+    delta_dev = max(abs(ham%Get_Delta_S0_global(sigma, sigma_old) - want), abs(log(ham%Delta_S0_global(sigma, sigma_old)) - want))
   end Function delta_dev
 
   Real (Kind=dp) Function bare_action(x)

@@ -147,6 +147,7 @@
         procedure, nopass :: GR_reconstruction
         procedure, nopass :: GRT_reconstruction
         procedure, nopass :: S0
+        procedure, nopass :: Get_Delta_S0_global
         procedure, nopass :: Hamiltonian_set_nsigma
         ! procedure, nopass :: ##PROCEDURE_NAME##  ! Some other procedure defined in ham_base
         procedure, nopass :: write_parameters_hdf5
@@ -536,6 +537,37 @@
              
           endif
         end function S0
+
+!--------------------------------------------------------------------
+!> @brief
+!> -S0(nsigma) + S0(nsigma_old) for any two configurations, with the action of the phonons (imaginary part of the type 4
+!> fields) S0 = sum_{b,t} M/(2 dtau) (phi(b,t+1) - phi(b,t))^2 + dtau k/2 (phi(b,t) + J/(4k))^2, periodic in time as in S0.
+!--------------------------------------------------------------------
+        Real (Kind=Kind(0.d0)) function Get_Delta_S0_global(nsigma, nsigma_old)
+          Implicit none
+          Type(Fields), intent(in) :: nsigma
+          Type(Fields), intent(in) :: nsigma_old
+
+          Real (Kind=Kind(0.d0)) :: shift
+          Integer                :: n, nt, ntp1
+
+          Get_Delta_S0_global = 0.d0
+          do n = 1,size(nsigma%f,1)
+             if (nsigma%t(n) /= 4) cycle
+             shift = Ham_Jx/(4.d0*Ham_k)
+             if (invlistb(n,2) == 2) shift = Ham_Jy/(4.d0*Ham_k)
+             do nt = 1,Ltrot
+                ntp1 = nt + 1
+                if (ntp1 > Ltrot) ntp1 = 1
+                Get_Delta_S0_global = Get_Delta_S0_global &
+                     & - Ham_M/(2.d0*Dtau) * ( aimag(nsigma%f(n,ntp1)     - nsigma%f(n,nt)    )**2   &
+                     &                        -aimag(nsigma_old%f(n,ntp1) - nsigma_old%f(n,nt))**2 ) &
+                     & - Ham_k*Dtau/2.d0   * ( (aimag(nsigma%f(n,nt))     + shift)**2                &
+                     &                        -(aimag(nsigma_old%f(n,nt)) + shift)**2 )
+             enddo
+          enddo
+
+        end function Get_Delta_S0_global
 !--------------------------------------------------------------------
 !> @author
 !> ALF Collaboration
