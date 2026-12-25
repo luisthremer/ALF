@@ -1642,7 +1642,7 @@
         Logical                           :: Bulk
         Complex(Kind=Kind(0.d0))          :: Z,  Z1, Z2
 
-        Integer                           :: N_pinned_vertices
+        Integer                           :: N_pinned_vertices, hop_type
 
         
         N_FL =  size(this,1)
@@ -1679,7 +1679,15 @@
            if (.not.(test_checkerboard_decomposition(this(1), Latt, invlist)))  CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
         end If
 
-        select case (inquire_hop(this))
+        hop_type = inquire_hop(this)
+        if (hop_type == 0 .and. present(pinned_vertices)) then
+           ! No hopping and no chemical potential, but a pinning field on a site: the one-body part is diagonal, not zero.
+           do n = 1, N_pinned_vertices
+              if (pinned_vertices(n,1) == pinned_vertices(n,2) .and. any(abs(pinning_offset(n,:)) > 0.d0)) hop_type = 1
+           enddo
+        endif
+
+        select case (hop_type)
         case(0)  !  Zero
            allocate(Op_T(1,N_FL))
            do nf = 1,N_FL

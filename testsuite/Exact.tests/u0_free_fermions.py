@@ -7,6 +7,7 @@ Reference (per run, N_SUN * N_FL = 2 species):  eps_k = -2 t sum_d cos(k_d) - mu
     Kin_scal  = Ener_scal = 2 sum_k eps_k f(eps_k),   Part_scal = 2 sum_k f(eps_k),   Pot_scal = 0.
 The kinetic energy contains the chemical potential (T_Loc = -mu), the energy is Kin + Pot.  Tolerance: relative 1e-10 (round-off of the
 stabilised chain at beta <= 4 is ~1e-13).
+Also a pinned site without hopping and chemical potential (ham_h0 = 1, beta = 2, #475): SpinZ_local = -tanh(beta h0 / 2) there, 0 elsewhere.
 usage: u0_free_fermions.py <ALF.out> <Start dir> [--control mu|beta]
 --control: the reference is computed with a perturbed mu / beta; the test passes only if the comparison then FAILS by > 1e3 x tolerance.
 """
@@ -30,6 +31,20 @@ def reference(kind, mu, beta):
     f = [1 / (math.exp(beta * e) + 1) for e in eps]
     kin = 2 * sum(e * x for e, x in zip(eps, f)); part = 2 * sum(f)
     return {"Kin_scal": kin, "Ener_scal": kin, "Part_scal": part, "Pot_scal": 0.0}
+
+def pinned_atom(exe, start):
+    """largest deviation of SpinZ_local from the exact values; the pinned site is the one with a value"""
+    d = run_alf(exe, start, dict(Lattice_type='"Square"', L1="2", L2="2", ham_U="0.d0", ham_T="0.d0", ham_chem="0.d0", ham_h0="1.d0", Mz=".T.",
+                                 Beta="2.d0", Dtau="0.1d0", Nwrap="10", NSweep="2", NBin="1", Ltau="0", Checkerboard=".F.", Symm=".F."), "pinned_atom")
+    try:
+        text = open(os.path.join(d, "SpinZ_local")).read()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    m = sorted(float(l.strip("( ").split(",")[0]) for l in text.splitlines() if l.lstrip().startswith("("))
+    want = [-math.tanh(1.0), 0.0, 0.0, 0.0]
+    dev = max(abs(a - b) for a, b in zip(m, want)) if len(m) == 4 else float("inf")
+    print("pinned_atom      SpinZ_local", m, "dev %.2e" % dev)
+    return dev
 
 def main():
     exe, start = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -57,6 +72,7 @@ def main():
         finally:
             shutil.rmtree(d, ignore_errors=True)
     if control is None:
+        failed = pinned_atom(exe, start) > TOL or failed
         print("PASS" if not failed else "FAIL: deviation above %.0e" % TOL); sys.exit(1 if failed else 0)
     ok = worst > 1e3 * TOL
     print("control %s: worst deviation %.2e (needs > %.0e): %s" % (control, worst, 1e3 * TOL, "detected" if ok else "NOT DETECTED"))
