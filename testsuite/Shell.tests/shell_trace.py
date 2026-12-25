@@ -10,15 +10,14 @@ digest is that of the columns without the walkers, for a comparison between widt
 Tracing must not change the run. Two checks, neither of which uses the trace:
 - output: every file of the run has the same bytes as that of Prog/ALF.out (--plain). HDF5 stores in each file when its
   objects were made: in an .h5 file bytes may differ only inside such a time stamp (same_h5), and so may the digest of
-  that file in Langevin_step_<n>. info has the same lines
-  apart from times and git data;
+  that file in Langevin_step_<n>. info has the same lines apart from times and git data;
 - route: the same program without the trace (word off) counts the same calls of every step, the same calls of slot measure
   per walker and, in a GPU build, the same launches and bytes (slot_counts.txt, counted in every run). A shell that takes a
   loop over the walkers where it would have called the group once is caught here.
 
 Not judged: whether a variant computes the right thing (a propagator that does nothing gives a perfect trace).
 
-Known differences are in GAPS, each with its issue; each one that occurs is printed. A gap that has closed needs no change
+Known differences are in GAPS, each with its issue (#505 is done, that one stays); each one that occurs is printed. A gap that has closed needs no change
 here. A route that the shell does not cover writes a row `untraced <name> issue <n>`. Each case names the ones it switches
 on: one more or one less fails, and a pass says which they are.
 
@@ -88,8 +87,8 @@ COLUMNS = ("pass", "visit", "step", "slot", "slice", "walkers", "nw", "calls", "
 HEADER = ["# ALF shell trace 2", "# " + " ".join(COLUMNS)]
 NAMELESS = ("propagate_slice", "time_displaced")  # their calls do not name the walkers: #502 and #515
 GAPS = {  # (route, step) -> why its rows may be missing or stand outside a step
-    ("host", "sync"): "#505: one measurement call for the group has no synchronisation step of its own",
-    ("resident", "sync"): "#505: one measurement call for the group has no synchronisation step of its own",
+    ("host", "sync"): "by design since #505: the one measurement call for the group has no synchronisation step of its own",
+    ("resident", "sync"): "by design since #505: the one measurement call for the group has no synchronisation step of its own",
     ("resident", "stab_begin"): "#513: the resident route returns before the timer call",
     ("resident", "stabilise"): "#513: the resident route returns before the timer call",
     ("resident", "tau_m"): "#515: the resident route returns before the timer call",

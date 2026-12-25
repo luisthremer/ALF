@@ -3,7 +3,8 @@
 modules offer, read from their source and not from a list that somebody keeps.
 
 A slot module is a source file below Prog/ or Libraries/ that declares a slot (call Accel_declare_slot). Its operations are
-its module-level procedure pointers. The generated Operations_check_known stops the run if the trace does not know one of
+its module-level procedure pointers; one that is not declared alone on its line, `... :: name => null()`, is an error
+here, so none is passed over. The generated Operations_check_known stops the run if the trace does not know one of
 them (Shell_trace_require). Operations_remember and Operations_compare, before and after the trace is turned on, stop the
 run if an operation that the chosen variant has got lost, or appeared: the shell asks for some of them to choose its route.
 
@@ -14,7 +15,7 @@ import re
 import sys
 import tempfile
 
-POINTER = re.compile(r"^\s*procedure\s*\(\s*\w+\s*\)\s*,([^:!]*)::\s*(\w+)\s*=>", re.I)
+POINTER = re.compile(r"^\s*procedure\s*\(\s*\w+\s*\)\s*,([^:!]*)::\s*(\w+)\s*=>\s*null\s*\(\s*\)\s*(?:!.*)?$", re.I)
 
 
 def operations(repo):
@@ -34,9 +35,15 @@ def operations(repo):
                 joined = re.sub(r"&\s*(![^\n]*)?\n\s*&?", " ", text)
                 for line in re.findall(r"(?im)^\s*public\s*::([^\n!]*)", joined):
                     public |= {w.strip().lower() for w in line.split(",")}
-                head = re.split(r"(?im)^\s*contains\s*$", re.sub(r"(?ims)^\s*type\b(?!\s*\().*?^\s*end\s*type\b[^\n]*", "", text))[0]
-                own = [(module, m.group(2), m.group(2).lower() in public) for m in map(POINTER.match, head.splitlines())
-                       if m and "pointer" in m.group(1).lower()]
+                head = re.split(r"(?im)^\s*contains\s*$", re.sub(r"(?ims)^\s*type\b(?!\s*\().*?^\s*end\s*type\b[^\n]*", "", joined))[0]
+                own = []
+                for line in head.splitlines():
+                    if not re.match(r"(?i)^\s*procedure\s*\(", line):
+                        continue
+                    m = POINTER.match(line)
+                    if not m or "pointer" not in m.group(1).lower():
+                        sys.exit("%s: cannot read this declaration, write one pointer per line: %s" % (name, line.strip()))
+                    own.append((module, m.group(2), m.group(2).lower() in public))
                 if own:
                     found += own
                 else:
@@ -96,7 +103,18 @@ end module
     assert found == [("slot_x_mod", "X_run", True), ("slot_x_mod", "X_new", True), ("slot_x_mod", "chosen", False)] and not empty, found
     text = source(found)
     assert "Shell_trace_require('slot_x_mod', 'X_new')" in text and "associated(X_new)" in text and "associated(chosen)" not in text
-    print("PASS selftest: a new operation of a slot module is found")
+    for hidden in ("procedure(x_if), pointer :: X_new, X_two", "procedure(x_if), pointer :: X_new => null(), X_two => null()"):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/Prog")
+            with open(d + "/Prog/slot_x_mod.F90", "w") as f:
+                f.write(slot.replace("procedure(x_if), pointer :: chosen => null()", hidden))
+            try:
+                operations(d)
+            except SystemExit as stop:
+                assert "X_two" in str(stop), stop
+            else:
+                raise AssertionError("not refused: " + hidden)
+    print("PASS selftest: a new operation of a slot module is found, one that cannot be read is refused")
 
 
 def main():
