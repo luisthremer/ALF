@@ -1048,9 +1048,8 @@ set(EXPECT_EXIT ${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.cmake)
 foreach(bad abc -1 0)
   add_test(NAME 45-unstable-threshold-bad-${bad}
     COMMAND ${CMAKE_COMMAND} -DCMD=$<TARGET_FILE:45-unstable-threshold> -DEXPECTED=2
-      -DENVVAR=ALF_TEST_THRESHOLD=${bad} -P ${EXPECT_EXIT})
-  set_tests_properties(45-unstable-threshold-bad-${bad} PROPERTIES
-    PASS_REGULAR_EXPRESSION "not a positive number" TIMEOUT 60)
+      -DENVVAR=ALF_TEST_THRESHOLD=${bad} "-DTEXT=not a positive number" -P ${EXPECT_EXIT})
+  set_tests_properties(45-unstable-threshold-bad-${bad} PROPERTIES TIMEOUT 60)
 endforeach()
 add_test(45-unstable-threshold-nan-tau 45-unstable-threshold)
 set_tests_properties(45-unstable-threshold-nan-tau PROPERTIES ENVIRONMENT "ALF_TEST_THRESHOLD=nan-tau" TIMEOUT 60

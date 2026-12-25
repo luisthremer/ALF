@@ -27,11 +27,13 @@ foreach(iter ${analysistests})
 endforeach(iter)
 
 enable_testing()
+set(EXPECT_EXIT ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/expect_exit.cmake)
 add_test(1-maxent-kernel-overflow 1-maxent-kernel-overflow)
 add_test(2-tau-integral 2-tau-integral)
 set_tests_properties(2-tau-integral PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 2-tau-integral" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
-add_test(3-skip-rebin-fail 3-skip-rebin-fail)
-set_tests_properties(3-skip-rebin-fail PROPERTIES WILL_FAIL TRUE FAIL_REGULAR_EXPRESSION "not stopped" TIMEOUT 60)
+add_test(NAME 3-skip-rebin-fail COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:3-skip-rebin-fail>" -DEXPECTED=nonzero
+  "-DTEXT=N_skip must be >= 0 and N_rebin >= 1" -P ${EXPECT_EXIT})
+set_tests_properties(3-skip-rebin-fail PROPERTIES TIMEOUT 60)
 # 4-tau-suscep-errors writes parameters, tsus_tauJK and g_dat folders: own working directory
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/4-tau-suscep-errors.run)
 add_test(NAME 4-tau-suscep-errors COMMAND 4-tau-suscep-errors WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/4-tau-suscep-errors.run)

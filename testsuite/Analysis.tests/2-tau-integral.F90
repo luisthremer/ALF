@@ -3,6 +3,7 @@
 Program tau_integral_test
   Use ana_mod, only: Tau_integral
   Implicit none
+  Integer, parameter :: i8 = selected_int_kind(18)
   Integer :: Ltrot, Lt, Lt_eff, nt, nfail, k
   Real (Kind=Kind(0.d0)) :: beta, dtau, brute
   Complex (Kind=Kind(0.d0)), allocatable :: c(:)
@@ -33,7 +34,7 @@ Program tau_integral_test
            Lt_eff = Lt
         endif
         r = Tau_integral(c, Lt_eff, PH)
-        if (abs(dble(r)-brute) > 1.d-13*brute) then
+        if (nonfinite(dble(r)) .or. abs(dble(r)-brute) > 1.d-13*brute) then
            nfail = nfail + 1
            write(*,*) 'mismatch Ltrot, PH:', Ltrot, PH, dble(r), brute
         endif
@@ -44,10 +45,16 @@ Program tau_integral_test
   Lt = 4
   allocate(c(Lt)); c = [1.d0, 2.d0, 2.d0, 1.d0]
   r = Tau_integral(c, 2, .true.)
-  if (abs(dble(r)-5.d0) > 1.d-14) nfail = nfail + 1
+  if (nonfinite(dble(r)) .or. abs(dble(r)-5.d0) > 1.d-14) nfail = nfail + 1
   if (nfail /= 0) then
      write(*,*) 'FAIL: 2-tau-integral', nfail
      stop 1
   endif
   write(*,*) 'PASS: 2-tau-integral'
+contains
+  !> .true. for NaN and Inf, which pass every "> tolerance" test (#283). Integer arithmetic: -ffast-math cannot fold it.
+  elemental logical function nonfinite(x)
+    real (Kind=Kind(0.d0)), intent(in) :: x
+    nonfinite = iand(ishft(transfer(x, 0_i8), -52), int(z'7FF', i8)) == int(z'7FF', i8)
+  end function nonfinite
 End Program tau_integral_test
