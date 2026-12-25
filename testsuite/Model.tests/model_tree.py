@@ -11,7 +11,7 @@ def copy_tree(root, work):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     prog = os.path.join(work, "Prog")
-    shutil.copytree(os.path.join(root, "Prog"), prog, symlinks=True)
+    shutil.copytree(os.path.join(root, "Prog"), prog, symlinks=True, ignore=shutil.ignore_patterns("*.tmp"))
     os.symlink(os.path.join(root, "Libraries"), os.path.join(work, "Libraries"))
     return prog
 
