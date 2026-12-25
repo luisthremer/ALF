@@ -379,6 +379,37 @@ def files(d):
             and not f.startswith("Langevin_step_") and not os.path.isdir(os.path.join(d, f))]
 
 
+NONFINITE = re.compile(r"(?i)(?<![A-Za-z_])[-+]?(?:nan|inf|infinity)(?![A-Za-z_])|\*{5,}")
+
+
+def nonfinite(f):
+    """True if a text file holds a NaN, an Inf or a number that did not fit into its field."""
+    return bool(NONFINITE.search(open(f, errors="replace").read()))
+
+
+def unpaired(a, b):
+    """Complaints about files that only one of the two run directories has."""
+    fa, fb = set(files(a)), set(files(b))
+    return [f + " (missing)" for f in sorted(fa - fb)] + [f + " (only in the reference)" for f in sorted(fb - fa)]
+
+
+def h5diff(fa, fb, *options):
+    """None if two HDF5 files agree, else the complaint. A missing h5diff is one: the files are not compared."""
+    if not shutil.which("h5diff"):
+        return "%s (not compared: h5diff not found)" % os.path.basename(fa)
+    # h5diff alone takes two NaN as equal; the dump shows them
+    for f in (fa, fb):
+        r = subprocess.run(["h5dump", f], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True) \
+            if shutil.which("h5dump") else None
+        if r is None or r.returncode != 0:
+            return "%s (not compared: h5dump failed)" % os.path.basename(fa)
+        if re.search(r"(?i)(?<![A-Za-z_])-?(?:nan|inf)(?![A-Za-z_])", r.stdout):
+            return "%s (NaN or Inf)" % os.path.basename(fa)
+    if subprocess.call(["h5diff"] + list(options) + [fa, fb], stdout=subprocess.DEVNULL) != 0:
+        return "%s (h5diff %s)" % (os.path.basename(fa), " ".join(options) or "exact")
+    return None
+
+
 def numdiff(fa, fb):
     """(max abs difference, max of |x-y|/max(1,|y|)) over the numbers of two text files; None if the layout differs."""
     ta, tb = open(fa, errors="replace").read(), open(fb, errors="replace").read()
@@ -447,18 +478,19 @@ def null_level(d_cpu, d_null):
 
 def compare(a, b, strict, tol=TOL):
     """(files that are not within the rules, {file: (max abs diff, max scaled diff)} of the numeric files).  strict: every file
-    byte-identical; else confout_* byte-identical and every other file equal to tol (scaled)."""
-    bad, diffs = [], {}
-    for f in files(a):
+    byte-identical; else confout_* byte-identical and every other file equal to tol (scaled). Both directories must hold the
+    same files, with finite numbers (KNOWN_ISSUES CX16)."""
+    bad, diffs = unpaired(a, b), {}
+    if not files(a):
+        bad.append("no output file")
+    for f in sorted(set(files(a)) & set(files(b))):
         fa, fb = os.path.join(a, f), os.path.join(b, f)
-        if not os.path.exists(fb):
-            bad.append(f + " (missing)")
-        elif f.endswith(".h5"):
-            if shutil.which("h5diff"):
-                if subprocess.call(["h5diff", fa, fb], stdout=subprocess.DEVNULL) != 0:
-                    bad.append(f)
-            else:
-                print("note: no h5diff, %s not compared" % f)
+        if f.endswith(".h5"):
+            why = h5diff(fa, fb)
+            if why:
+                bad.append(why)
+        elif nonfinite(fa) or nonfinite(fb):
+            bad.append(f + " (NaN or Inf)")
         elif filecmp.cmp(fa, fb, shallow=False):
             diffs[f] = (0.0, 0.0)
         elif strict or f.startswith("confout"):

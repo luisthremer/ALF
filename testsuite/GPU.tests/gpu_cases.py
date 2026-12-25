@@ -23,19 +23,20 @@ def compare(a, b, strict, tol, confout_numeric=False):
     confout_numeric (case env P25_CONFOUT_NUMERIC=1, continuous fields of Langevin runs): confout under the tolerance rule too, since
     the field update uses the forces and round-off of the forces enters the fields"""
     import filecmp
-    bad, diffs = [], {}
-    for f in e2e.files(a):
+    bad, diffs = e2e.unpaired(a, b), {}
+    if not e2e.files(a):
+        bad.append("no output file")
+    for f in sorted(set(e2e.files(a)) & set(e2e.files(b))):
         fa, fb = os.path.join(a, f), os.path.join(b, f)
-        if not os.path.exists(fb):
-            bad.append(f + " (missing)")
-        elif f.endswith(".h5"):   # HDF5 files carry creation times: never byte-compared
+        if f.endswith(".h5"):   # HDF5 files carry creation times: never byte-compared
             exact = strict or (f.startswith("confout") and not confout_numeric)
-            if not shutil.which("h5diff"):
-                print("note: no h5diff, %s not compared" % f)
-            elif subprocess.call(["h5diff"] + ([] if exact else ["-d", repr(tol)]) + [fa, fb], stdout=subprocess.DEVNULL) != 0:
-                bad.append(f + (" (h5diff exact)" if exact else " (h5diff -d %.1e)" % tol))
+            why = e2e.h5diff(fa, fb, *([] if exact else ["-d", repr(tol)]))
+            if why:
+                bad.append(why)
             else:
                 diffs[f] = (0.0, 0.0)   # equal (exact or within h5diff -d tol), no number to report
+        elif e2e.nonfinite(fa) or e2e.nonfinite(fb):
+            bad.append(f + " (NaN or Inf)")
         elif filecmp.cmp(fa, fb, shallow=False):
             diffs[f] = (0.0, 0.0)
         elif strict or (f.startswith("confout") and not confout_numeric):

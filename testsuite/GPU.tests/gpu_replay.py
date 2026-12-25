@@ -361,10 +361,13 @@ def run_case(a, label, edits, env, expect, groups, record=None):
         gp = e2e.green_precision(sr)
         null = e2e.null_level(sr, sn)
         tol = max(tol, e2e.tolerance_rule(gp[0] if gp else None, null))
+        bad += [f + " only in the replay run" for f in sorted(set(outputs(sp)) - set(outputs(sr)))]
         for f in outputs(sr):
             fa, fb = os.path.join(sp, f), os.path.join(sr, f)
             if not os.path.exists(fa):
                 bad.append(f + " missing in the replay run")
+            elif not f.endswith(".h5") and (e2e.nonfinite(fa) or e2e.nonfinite(fb)):
+                bad.append(f + " holds NaN or Inf")
             elif filecmp.cmp(fa, fb, shallow=False):
                 continue
             elif expect == "refused" or (f.startswith("confout") and not continuous):

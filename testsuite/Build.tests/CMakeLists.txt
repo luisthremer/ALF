@@ -51,3 +51,5 @@ add_test(NAME operator-flags COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME restart-jobs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/restart_jobs_test.py)
 # No model computes the weight, the sign or the count of a measurement itself (ADR 0018, luisthremer/ALF#458)
 add_test(NAME measure-weight COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/measure_weight_test.py)
+# The tools that compare runs reject missing files, numbers that are not finite, missing bins and a scheme that did not run
+add_test(NAME comparison-tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/comparison_tools_test.py)

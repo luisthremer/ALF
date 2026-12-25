@@ -98,13 +98,25 @@ def launch(exe, d, sets=None):
             os.replace(os.path.join(d, "Temp_0", f), os.path.join(d, f))
     return d
 
-def bins(d, name):
-    """[(value, sign)] per bin of a scalar observable file (`N (re, im) sign` per line; the value is the bin mean of O*sign)."""
+NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[EeDd][-+]?\d+)?)"
+SCALAR_ROW = re.compile(r"\s*\d+\s+\(\s*%s\s*,\s*%s\s*\)\s+%s\s*$" % (NUMBER, NUMBER, NUMBER))
+
+def bins(d, name, expect=None):
+    """[(value, sign)] per bin of a scalar observable file (`N (re, im) sign` per line; the value is the bin mean of O*sign).
+    Every line must hold finite numbers and there must be `expect` bins (default: NBin of d/parameters): a row that is left
+    out would let a broken run pass (KNOWN_ISSUES CX18)."""
+    path = os.path.join(d, name)
+    if expect is None:
+        expect = int(re.search(r"(?mi)^\s*NBin\s*=\s*(\d+)", open(os.path.join(d, "parameters")).read()).group(1))
     out = []
-    for l in open(os.path.join(d, name)):
-        m = re.match(r"\s*\d+\s+\(\s*([-+0-9.EeDd]+)\s*,\s*([-+0-9.EeDd]+)\s*\)\s+([-+0-9.EeDd]+)", l)
-        if m:
-            out.append((float(m.group(1).replace("D", "E")), float(m.group(3).replace("D", "E"))))
+    for no, l in enumerate(open(path), 1):
+        m = SCALAR_ROW.match(l)
+        row = [float(x.replace("D", "E").replace("d", "e")) for x in m.groups()] if m else []
+        if not row or not all(math.isfinite(x) for x in row):
+            sys.exit("FAIL: %s, line %d is no bin of finite numbers: %s" % (path, no, l.strip()[:120]))
+        out.append((row[0], row[2]))
+    if len(out) != expect:
+        sys.exit("FAIL: %s has %d bins, expected %d" % (path, len(out), expect))
     return out
 
 def jackknife(b, skip=1):

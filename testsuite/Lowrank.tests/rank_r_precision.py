@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from compare_schemes import SCHEMES, execute, make_text, prepare, with_scheme  # noqa: E402
+from compare_schemes import SCHEMES, execute, lowrank_counts, make_text, prepare, with_scheme  # noqa: E402
 
 BASE = {"ham_name": "Spin_Peierls", "Model": "Spin_Peierls", "L1": 12, "L2": 12, "Beta": 2.0, "ham_U": 1.5,
         "ham_Lambda": 0.1, "ham_omega0": 0.5, "N_SUN": 2, "N_FL": 1, "NSweep": 4, "NBin": 1, "Ltau": 0}
@@ -29,6 +29,21 @@ def precision_mean(d):
     info = os.path.join(d, "info")
     m = re.search(r"Precision Green\s+Mean, Max :\s*(\S+)\s+(\S+)", open(info).read() if os.path.exists(info) else "")
     return float(m.group(1).replace("D", "E")) if m else float("nan")
+
+
+def wrong_scheme(d, scheme):
+    """What the info file says against the requested scheme, or None: a run that fell back to standard compares standard with
+    itself (KNOWN_ISSUES CX24)."""
+    info = os.path.join(d, "info")
+    text = open(info).read() if os.path.exists(info) else ""
+    proposals, accepted = lowrank_counts(d)
+    if scheme == "standard":
+        return "low-rank updates in the standard run" if proposals else None
+    if not re.search(r"Sequential scheme: %s\s*, N_delay = %d\b" % (scheme, N_DELAY), text, re.I):
+        return "no line 'Sequential scheme: %s, N_delay = %d'" % (scheme, N_DELAY)
+    if not proposals or not accepted:
+        return "%d low-rank proposals, %d accepted" % (proposals, accepted)
+    return None
 
 
 def main():
@@ -53,8 +68,9 @@ def main():
     with ThreadPoolExecutor(max_workers=len(SCHEMES)) as pool:
         for scheme, rc, d in pool.map(run, SCHEMES):
             mean[scheme] = precision_mean(d)
-            if rc != 0:
-                print("FAIL %-10s rc=%s" % (scheme, rc))
+            why = "rc=%s" % rc if rc != 0 else wrong_scheme(d, scheme)
+            if why:
+                print("FAIL %-10s %s" % (scheme, why))
                 bad += 1
     for scheme in SCHEMES:
         ratio = mean[scheme] / mean["standard"] if mean["standard"] > 0 else float("inf")

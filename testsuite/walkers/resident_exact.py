@@ -23,7 +23,7 @@ def free_check(result, case, offset=0.):
     kin = 2 * math.fsum(e * f for e, f in zip(energies, filling))
     worst = 0.
     for name, value in dict(Kin=kin, Ener=kin, Part=2*math.fsum(filling), Pot=0.).items():
-        samples = exact_lib.bins(result.path, name + "_scal")
+        samples = exact_lib.bins(result.path, name + "_scal", nbins)
         require(len(samples) == nbins, f"{name}: wrong bin count")
         for sample, sign in samples:
             require(sign == 1, f"{name}: free sign")
@@ -79,7 +79,7 @@ def ring_statistics(path, references, count):
     """Same ratio jackknife and 4σ/2% limits as T15. A bin already pools all four owners."""
     failed = []
     for name, reference in references.items():
-        records = exact_lib.bins(path, name + "_scal")
+        records = exact_lib.bins(path, name + "_scal", count)
         require(len(records) == count, f"{path}: incomplete {name}")
         require(all(abs(sign - 1.) <= 1.e-12 for _, sign in records), f"{path}: wrong {name} sign")
         mean, error = exact_lib.jackknife(records, skip=1)
