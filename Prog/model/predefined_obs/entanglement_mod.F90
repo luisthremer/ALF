@@ -390,8 +390,8 @@ Module entanglement_mod
             if (x==0) start_flav = start_flav + 1
             J = I-1
             DO while(J >= 1)
-              if(Nsites(J) <= x) exit
-              SortedFlavors(J+1) = J 
+              if(Nsites(SortedFlavors(J)) <= x) exit
+              SortedFlavors(J+1) = SortedFlavors(J)
               J = J - 1
             end do
             SortedFlavors(J+1) = I
@@ -525,8 +525,8 @@ Module entanglement_mod
             if (x==0) start_flav = start_flav + 1
             J = I-1
             DO while(J >= 1)
-              if(Nsites(eff_ind_inv(1,J),eff_ind_inv(2,J)) <= x) exit
-              SortedFlavors(J+1) = J 
+              if(Nsites(eff_ind_inv(1,SortedFlavors(J)),eff_ind_inv(2,SortedFlavors(J))) <= x) exit
+              SortedFlavors(J+1) = SortedFlavors(J)
               J = J - 1
             end do
             SortedFlavors(J+1) = I

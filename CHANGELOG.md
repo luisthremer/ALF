@@ -23,6 +23,12 @@ channels are not affected. Run `Max_SAC.out` again, or recompute the function fr
   independent of the earlier ones. It now continues the sequence and gives the numbers of one long run.
 - `N_Cov = 1` with fewer bins than time slices gave NaN or meaningless spectra. The program now stops with a message.
 
+### 2026-12-25 Renyi entropy with patches of different size for three or more flavours (#297)
+
+`Calc_Renyi_Ent` and `Calc_Mutual_Inf` with patches that depend on the flavour (or on flavour and colour) could use one
+patch twice and leave out another, if there are at least three of them and their sizes differ. **Such results are wrong**
+and cannot be repaired from the bins. The same patch for all flavours, or two flavours, is not affected.
+
 ### 2026-12-22 Changing `Nwrap` on continuation (#340)
 
 When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the

@@ -69,6 +69,7 @@ Program entanglement_test
         Call check(icase, val(icase), (0.d0, 0.d0))
      endif
   enddo
+  If (mpi_enabled .and. comm_size(comm_world()) == 2 .and. .not. print_gold) Call check_patch_sizes()
   If (mpi_enabled .and. comm_size(comm_world()) /= 2 .and. rank == 0) &
        &  write(output_unit,*) "golden values need exactly 2 ranks, checked nothing"
   If (.not. print_gold) then
@@ -91,10 +92,47 @@ Contains
 #endif
   End Subroutine MPI_init_if
 
+  !> Patches of different size per flavour (and colour), in every order (#297). The determinant of the replica pair
+  !> factorises, so the result is the product of the one-flavour results.
+  Subroutine check_patch_sizes()
+    Integer, parameter :: sizes(4) = [0, 1, 2, 4]
+    Integer :: L3(ns,3), L32(ns,3,2), n3(3), n32(3,2), a, b, c, f, k
+    Complex (Kind=Kind(0.d0)) :: want
+    Do f = 1, 3
+       L3(:,f) = cshift(Lst, 2*f)
+       L32(:,f,1) = cshift(Lst, f)
+       L32(:,f,2) = cshift(Lst, f + 3)
+    enddo
+    k = 100
+    Do a = 1, 4
+       Do b = 1, 4
+          Do c = 1, 4
+             n3 = [sizes(a), sizes(b), sizes(c)]
+             If (all(n3 == 0)) cycle   ! defined as 0
+             k = k + 1
+             want = 1.d0
+             Do f = 1, 3
+                If (n3(f) > 0) want = want*Calc_Renyi_Ent(GRC3(:,:,f:f), L3(1:n3(f),f), n3(f), f)
+             enddo
+             Call check(k, Calc_Renyi_Ent(GRC3, L3, n3, [1, 2, 3]), want)
+             n32(:,1) = n3
+             n32(:,2) = [sizes(b), 3, sizes(a)]
+             want = 1.d0
+             Do nc = 1, 2
+                Do f = 1, 3
+                   If (n32(f,nc) > 0) want = want*Calc_Renyi_Ent(GRC3(:,:,f:f), L32(1:n32(f,nc),f,nc), n32(f,nc), 1)
+                enddo
+             enddo
+             Call check(100+k, Calc_Renyi_Ent(GRC3, L32, n32), want)
+          enddo
+       enddo
+    enddo
+  End Subroutine check_patch_sizes
+
   Subroutine check(k, got, want)
     Integer, intent(in) :: k
     Complex (Kind=Kind(0.d0)), intent(in) :: got, want
-    If (abs(got - want) > 1.d-11*max(1.d0, abs(want))) then
+    If (.not. abs(got - want) <= 1.d-11*max(1.d0, abs(want))) then
        nfail = nfail + 1
        write(error_unit,*) "case", k, "got", got, "want", want
     endif
