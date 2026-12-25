@@ -45,6 +45,12 @@ module time_displaced_mod
   public :: Tau_step_add, Tau_step_declare, Tau_step_pick, Tau_step_on_device
   public :: Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
   public :: Tau_resident_slice, Tau_resident_stab
+  public :: Tau_spec
+
+  !> Kinds of the recomputation at a stabilisation slice (tau_spec_t%refresh).
+  !> TAU_SOLVE: all four functions from the right and left states (slot Tau_step_stab, finite temperature).
+  !> TAU_GREEN: the Green function of the slice, which then multiplies GT0 and G0T (Tau_p_refresh, projector).
+  Integer, parameter, public :: TAU_SOLVE = 1, TAU_GREEN = 2
 
   Integer, parameter :: unallocated_work=0, idle=1, active=2
 
@@ -71,6 +77,21 @@ module time_displaced_mod
   Type, public :: tau_member_t
      Type(Device_workspace), pointer :: device=>null()
   End Type
+
+  !> @brief What one time-displaced walk does; the order of its steps is written once, in Tau_walk (tau_m_mod).
+  !> @details The walk starts with G on slice Stab_nt(start) and visits every slice up to last. On origin all four
+  !> functions are set to their equal-time values (displacement 0). On origin+1..last_tau they are propagated and
+  !> measured. On the other slices only GTT moves: to reach origin, to finish the forces, or to reach a slice where the
+  !> precision can be checked. The recomputation takes place at the stabilisation slices up to last_refresh.
+  Type, public :: tau_spec_t
+     Integer :: start = 0            !< index of the stabilisation slice where the walk starts
+     Integer :: origin = 0           !< reference slice t0 of the time displacement
+     Integer :: last_tau = 0         !< last slice with a time-displaced measurement
+     Integer :: last = 0             !< last slice of the walk
+     Integer :: last_refresh = 0     !< last slice where the recomputation may take place
+     Integer :: refresh = TAU_SOLVE  !< kind of the recomputation
+     Logical :: has_forces = .false. !< Langevin, HMC: GTT moves with the forces and is measured at equal time too
+  End Type tau_spec_t
 
   !> Precision numbers of one pair at a stabilisation point (Control_Precision_tau_vals).
   type :: tau_check_t
@@ -146,6 +167,44 @@ module time_displaced_mod
   type(proc_t), allocatable, save :: procs(:)
 
 contains
+
+  !> @brief The walk for the settings of the run.
+  !> @param[in] start  index of the stabilisation slice where G is given. Finite temperature: 0. Projector: 0, or in the
+  !>                   downward sweep the last one with Stab_nt(start) <= Thtrot+1.
+  !> @details Known defect, kept because a fix changes results: the time-displaced output of the projector depends on
+  !> Nwrap, for identical fields (luisthremer/ALF#425). Nwrap enters the projector walk here, through start and the
+  !> slices stab_nt of the recomputation.
+  Pure Function Tau_spec(projector, start, stab_nt, ltrot, thtrot, has_forces) Result(spec)
+    Logical, intent(in) :: projector, has_forces
+    Integer, intent(in) :: start, stab_nt(0:), ltrot, thtrot
+    Type(tau_spec_t) :: spec
+    Integer :: next
+
+    spec%start = start
+    spec%has_forces = has_forces
+    spec%last = ltrot
+    If (.not. projector) then
+       spec%refresh = TAU_SOLVE
+       spec%origin = 0
+       spec%last_tau = ltrot
+       spec%last_refresh = ltrot
+       Return
+    Endif
+    spec%refresh = TAU_GREEN
+    spec%origin = thtrot+1
+    spec%last_tau = ltrot-thtrot+1
+    ! The forces need every slice up to Ltrot. Nothing follows Ltrot, so nothing is recomputed there.
+    spec%last_refresh = ltrot-1
+    If (has_forces) Return
+    spec%last = spec%last_tau
+    spec%last_refresh = spec%last_tau-1
+    ! No stabilisation slice among the measured ones: go on to the next one, only to check the precision of GTT.
+    next = minval(stab_nt, mask=stab_nt > spec%origin)
+    If (next > spec%last_refresh) then
+       spec%last = next
+       spec%last_refresh = next
+    Endif
+  End Function Tau_spec
 
   Subroutine tau_error(why)
     Use iso_fortran_env, only: error_unit
