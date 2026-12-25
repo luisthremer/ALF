@@ -19,6 +19,15 @@ for directory in dirs:
 res = load_res(dirs)
 res.to_json("results.json")
 
+# The extrapolation needs every time step of the test exactly once: a missing or doubled run would shift it unnoticed.
+expected = sorted(float(sim["dtau"]) for sim in spec["sim_dicts"])
+found = sorted(float(dtau) for dtau in res.dtau)
+if len(set(expected)) < 3 or len(found) != len(expected) or not np.allclose(found, expected, rtol=0, atol=1e-4):
+    print(f"Time steps of the results: {found}")
+    print(f"Time steps of the test:    {expected}")
+    print("Results incomplete, test failed!")
+    sys.exit(1)
+
 def func(x, y0, a):
     return y0 + a*x**2
 x = res.dtau
@@ -47,10 +56,10 @@ print(f"Extrapolated value: {popt[0]}+-{perr[0]}")
 print(f"Absolute deviation: {delta}")
 print(f"Deviation/error: {sigma}")
 test_failed = False
-if abs(delta) > spec["max_delta"]:
+if not abs(delta) <= spec["max_delta"]:  # also for NaN
     print("Deviation too big, test failed!")
     test_failed = True
-if sigma > spec["max_sigma"]:
+if not sigma <= spec["max_sigma"]:
     print("Deviation/error too big, test failed!")
     test_failed = True
 if test_failed:
