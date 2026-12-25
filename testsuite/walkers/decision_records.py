@@ -74,7 +74,7 @@ CASES = {
     # degenerate eigenvectors, so another library proposes other fields. Without the tail the matrix is diagonal.
     "lrc_global_tau": (dict(Model="LRC", Lattice_type="Square", ham_alpha=0.0, Global_tau_moves=True, Percent_change=0.5),
                        ["global_tau"], None),
-    "z2_matter": (dict(Model="Z2_Matter", Lattice_type="Square", Ham_T=0.0, Beta=0.2), ["local"], None),
+    "z2_matter": (dict(Model="Z2_Matter", Lattice_type="Square", Ham_T=0.0, Beta=0.5, Dtau=0.25), ["local"], None),
     "z2_matter_s0_tau": (dict(Model="Z2_Matter", Lattice_type="Square", Beta=2.0, Dtau=0.5, NSweep=4, Propose_S0=True, Global_tau_moves=True,
                               N_Global_tau=2, Nt_sequential_start=1, Nt_sequential_end=8), ["local", "global_tau"], None),
     "spin_peierls": (dict(Model="Spin_Peierls", Lattice_type="Square", N_SUN=2, N_FL=1, Beta=0.3), ["local"], None),
