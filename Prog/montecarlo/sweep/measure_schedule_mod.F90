@@ -7,7 +7,16 @@
 !> entry per walk, in the order of the sweep: what kind of walk it is, how often it runs per sweep and which slices it
 !> measures at equal time. Measure_schedule_build fills it once per run from the settings, after the update schemes
 !> have adjusted them. The sweep, the driver of the continuous updates and the check of the progress counters
-!> (restart_set_mod) read it; none of them has its own copy of the rule.
+!> (restart_set_mod) read it.
+!>
+!> Some places still decide themselves. They agree with the table today; a change of the table does not reach them.
+!> They go to the table in the follow-up of luisthremer/ALF#458:
+!> - LANGEVIN_FORCES is read only by the counter check (Measure_per_sweep). The Langevin update decides with its argument
+!>   LTAU, and the driver passes it get_Ltau, get_LOBS_ST and get_LOBS_EN.
+!> - The HMC and MALA steps of qmc_driver_mod test get_sequential() for the measurements after the last update.
+!> - Tau_m and Tau_p test the name of the update scheme for the equal-time measurements and their weight.
+!> - Restore_continuous_cache (qmc_driver_mod) takes Ltau, the projector and the window from the settings.
+!> - The device audit in gpu_execution_mod counts the slices from the window itself.
 !>
 !> | Walk            | Runs                                                              | Equal time                |
 !> |-----------------|-------------------------------------------------------------------|---------------------------|

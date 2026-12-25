@@ -68,8 +68,9 @@ load/store/host_sweep/obs_flush` (ALF_GPU); empty otherwise. They call `device_p
   (kind, runs per sweep, slices measured at equal time). `Measure_schedule_build` fills it once per run, called by
   `Sweep_parallel_setup`; `Measure_walk(which)` returns an entry, `Measure_per_sweep` the counts that
   `restart_set_mod` compares with the progress counters. Change the schedule there and in the literals of
-  `88-measure-schedule` only. Still outside: the equal-time decision inside the Langevin update, the tau walks'
-  own test for continuous updates, and the audit of `gpu_execution_mod`.
+  `88-measure-schedule`, and in the places that still decide themselves (listed in the module header): the Langevin
+  update (`LANGEVIN_FORCES` is read only by the counter check), the driver's test of `get_sequential()` in the HMC and
+  MALA steps, the tau walks' own test of the scheme name, `Restore_continuous_cache`, and the audit of `gpu_execution_mod`.
 - `Sweep_up(group)`: τ = 0→Ltrot; see §2. Equal-time measurement on the slices of the entry `LOCAL_UP` (down: `LOCAL_DOWN`).
 - `Sweep_down(group)`: τ = Ltrot→1; stabilisation, Tau_p mid-sweep (projector), final G on slice 0,
   Tau_m (finite T, Ltau=1) at the end, Tau_p fallback.
