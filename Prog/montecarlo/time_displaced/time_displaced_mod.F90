@@ -38,6 +38,7 @@ module time_displaced_mod
   Use UDV_State_mod, only: UDV_State
   Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   Use accel_config_mod, only: Accel_declare_slot, Accel_get_str
+  use accel_coverage_mod, only: WATCH_VARIANT
   Implicit none
   private
 
@@ -314,6 +315,7 @@ contains
     i = variants%add('time_displaced', name, status, on_device, present(group_slice), grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
+    if (index(name, WATCH_VARIANT) == 1) procs(i) = procs(variants%chosen)   ! a watched variant keeps every operation of the one it wraps
     if (present(group_slice)) then
        procs(i)%group_slice => group_slice
        procs(i)%group_stab => group_stab

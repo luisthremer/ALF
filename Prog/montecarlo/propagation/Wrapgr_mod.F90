@@ -53,6 +53,7 @@ Module Wrapgr_mod
   Use accelerate_mod, only: Local_wrap, Local_flush, LOCAL_FLUSH_NOW, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   Use visit_mod, only: proposal_t
   use upgrade_mod, only: Upgrade2
+  use accel_coverage_mod, only: Coverage_untraced
   use Langevin_HMC_mod, only: Calculate_Force
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 
@@ -127,6 +128,7 @@ Contains
     Logical :: Acc
     Type(proposal_t) :: prop
 
+    Call Coverage_untraced('sequential_MALA', 521)
     Call prop%alloc(1)
     nsigma_st = lanes(1)%sigma%f(n,nt)
     phase_st = Phase
@@ -314,6 +316,7 @@ Contains
     Call prop%alloc(1)
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
 
+    Call Coverage_untraced('global_tau_moves', 521)
     Do ng_c = 1,N_Global_tau
        ! New configuration
        Call ham%Global_move_tau(lanes(1)%sigma, lanes(1)%rng, T0_Proposal_ratio, S0_ratio,  Flip_list, Flip_length,Flip_value,ntau )
@@ -425,6 +428,7 @@ Contains
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
     Allocate ( Forces_old(Size(Op_V,1)), Forces_new(Size(Op_V,1)), Forces_0_old(Size(Op_V,1)), Forces_0_new(Size(Op_V,1)))
 
+    Call Coverage_untraced('global_tau_MALA', 521)
     Do ng_c = 1,N_Global_tau_MALA
        Phase_st = Phase
        ! New configuration
