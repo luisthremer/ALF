@@ -1,7 +1,7 @@
 ! Ticket #180: an array larger than one shared memory chunk (shm_chunk_gb) must stop the run, not be mapped past
 ! the end of the window. Run with 2 MPI ranks and a tiny chunk (0.0001 GB = 13421 reals = 6710 complex numbers).
 ! Argument: case "fit" (an array that fits must still be allocated, prints PASS) or "<real|cmplx><1|2|3|4>d" (an array
-! of more than 13421 elements: the run must stop with the shm_chunk_gb message, PASS_REGULAR_EXPRESSION in
+! of more than 13421 elements: the run must stop with the shm_chunk_gb message, judged by proc_run.py as set in
 ! CMakeLists.txt; "NOT STOPPED" means the oversized array was accepted).
 Program shm_chunk_bounds_test
 #ifdef MPI
