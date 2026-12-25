@@ -159,6 +159,7 @@ Contains
     prop%t0(1) = 1.d0
     Phase1(1) = Phase
     Call Upgrade2(lanes, GR, 1, n, nt, Phase1, prop, final=.false., explicit_g=.true.)
+    Phase = Phase1(1)      ! unchanged; see the note at the same place in Wrapgr_Langevin_update
     Prev_Ratiotot = prop%prev(1)
     Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
 
@@ -481,6 +482,9 @@ Contains
           Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, ntau, HS_Field, 2, +1, .true.)
            m = n
         enddo
+        ! Unchanged by a step that is not final. Taken from the call all the same: if the compiler knows that Phase is still
+        ! Phase_st, it shares their products and the last bits of a production build change.
+        Phase = Phase1(1)
         Prev_Ratiotot = prop%prev(1)
         phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
 

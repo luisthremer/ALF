@@ -24,8 +24,8 @@ that the route named by the case was entered at least once; it does not say that
 function ran it. The model guards of tV and Hubbard_Plain_Vanilla rest on the model name the run reports (beside the
 vertex numbers of the trace).
 
-Every output file must be byte-identical; in the info files lines with
-times, git data and the timed N_delay are ignored, and so are the two report boxes DEVICE COVERAGE (accel_coverage_mod,
+Every output file must be byte-identical (a trace of several walkers: the rows of each walker, rows_by_walker); in the
+info files lines with times, git data and the timed N_delay are ignored, and so are the two report boxes DEVICE COVERAGE (accel_coverage_mod,
 ADR 0011) and SLOT KINDS (slot registry): each box is the lines from its own first line (dashes, its name, dashes) to its
 own closing line (dashes only); a first line without a closing line is no box, nothing after it is dropped. A box is an
 account of the build, not a result; a reference commit without it and a head with it must not differ because of it.
@@ -338,6 +338,14 @@ def default_rng_info(lines):
             + lines[end + 1:])
 
 
+def rows_by_walker(path):
+    """The rows of a trace, those of each walker in the order written. The walkers draw from separate streams and share
+    nothing, so how the program interleaves them (walker after walker in a slice, or vertex after vertex, #502) is no
+    result; every row, its text and its place in the sequence of its walker are."""
+    with open(path) as src:
+        return sorted(src, key=lambda line: line.split()[:1])
+
+
 def differ(a, b, *, expect_rng=False):
     out = []
     for root, _, files in os.walk(a):
@@ -353,6 +361,9 @@ def differ(a, b, *, expect_rng=False):
                 if expect_rng:
                     expected = default_rng_info(expected)
                 if expected != info_lines(fb):
+                    out.append(f)
+            elif f.startswith("trace_updates"):
+                if rows_by_walker(fa) != rows_by_walker(fb):
                     out.append(f)
             elif not filecmp.cmp(fa, fb, shallow=False):
                 out.append(f)
