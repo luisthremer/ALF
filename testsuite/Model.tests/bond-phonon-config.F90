@@ -14,8 +14,9 @@
 !   neighbouring slices, across the period), and for the global move of the model.
 ! usage: bond-phonon-config [field|product]     negative controls, each must be detected:
 !   field: the reference is told another field (all checks that use it must fail);
-!   product: (e) uses the product of single-field ratios at the new configuration, the default of the base class (luisthremer/ALF#471):
-!   right for one field, wrong for two coupled fields.
+!   product: (e) calls Delta_S0_global, which this model does not override: the default of the base class.  It multiplies the
+!   single-field ratios, all taken at the new configuration: right for one field, wrong for two coupled fields (luisthremer/ALF#471).
+!   When #471 is fixed this control stops being "detected"; it must then become a check that the default agrees.
 Program Bond_Phonon_config
 #ifdef MPI
   Use mpi
@@ -199,7 +200,7 @@ Program Bond_Phonon_config
   endif
   If (control == 2) then
      If (dev_1 > 1.d-11) then
-        Write(error_unit, *) 'product rule: one changed field must agree, deviation ', dev_1
+        Write(error_unit, *) 'base-class default: one changed field must agree, deviation ', dev_1
         error stop 1
      endif
   else
@@ -260,19 +261,13 @@ Contains
     v(1) = field_view_t(sigma, walker%rng, 0, updates=work, report=walker%report)
   end Function view
 
-  !> | Get_Delta_S0_global(x, f) + S0(x) - S0(f) |; control product: the product rule instead of the model's routine
+  !> | Get_Delta_S0_global(x, f) + S0(x) - S0(f) |; control product: the default of the base class instead
   Real (Kind=dp) Function delta_dev(x)
     Real (Kind=dp), intent(in) :: x(NV, L)
     Real (Kind=dp) :: got, y(NV, L)
-    Integer :: a, b
     Call put(sigma, x)
     If (control == 2) then
-       got = 0.d0
-       Do b = 1, L
-          Do a = 1, NV
-             got = got - log(ham%S0(sigma, a, b, cmplx(f(a, b), 0.d0, dp)))
-          Enddo
-       Enddo
+       got = log(ham%Delta_S0_global(sigma, sigma_old))
     else
        got = ham%Get_Delta_S0_global(sigma, sigma_old)
     endif

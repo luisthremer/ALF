@@ -82,7 +82,7 @@ a configuration. Then `Setup_fields` allocates each walker's fields, sets its ge
 ### 1.2 `Prog/Hamiltonians/` (submodules of `Hamiltonian_main`)
 | File | Lines | Overrides beyond Ham_set/Alloc_obs/Obser/ObserT/write_parameters_hdf5 | Namelists |
 |---|---|---|---|
-| `Hamiltonian_##NAME##_smod.F90` | 443 | template | `VAR_##XYZ##` (empty) |
+| `Hamiltonian_##NAME##_smod.F90` | 455 | template | VAR_lattice, VAR_Model_Generic, `VAR_##NAME##` |
 | `Hamiltonian_Hubbard_smod.F90` | 1170 | S0, Ham_Langevin_HMC_S0(_single), Get_Delta_S0_global, Global_move_tau, Overide_..., Global_move, Global_MALA_move | VAR_lattice, VAR_Model_Generic, VAR_Hubbard |
 | `Hamiltonian_Hubbard_Plain_Vanilla_smod.F90` | 866 | weight/GR/GRT_reconstruction | VAR_lattice, VAR_Hubbard_Plain_Vanilla (sets N_SUN=1, N_FL=2 in code :234-235) |
 | `Hamiltonian_Kondo_smod.F90` | 850 | — | VAR_lattice, VAR_Model_Generic, VAR_Kondo |
