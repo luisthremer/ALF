@@ -22,7 +22,7 @@ DecisionCode   Final_decide and Std_ratio, compiled three ways and compared on o
                                 scaled first, to 1e-14: for every finite R but zero, from the smallest to the largest number (issue
                                 #550). A stop by the guard (issue #526) is right only for R zero or not finite and for a given
                                 phase that is no unit phase. The bits of the old code are demanded for
-                                3.1e-151 < |R| < 1.2e154 (see check_phase);
+                                3.1e-151 < |R| < 1.21e154 (see check_phase);
                                 outside it lost the phase or digits. Planted faults show that this can fail.
 The compiler is $ALF_FC, else gfortran; without one the second class is skipped.
 """
@@ -524,7 +524,7 @@ program driver
   write(*,'(6(A,I0))') 'tiny |R|, old phase right: rows head ', old_kept(2), ', rule ', old_kept(1), ', visit ', old_kept(3), &
        & '; digits lost by the new code in these: head ', digits_lost(2), ', rule ', digits_lost(1), ', visit ', digits_lost(3)
   write(*,'(A,I0)') 'ratio rows beyond 1e-10 ... 1e10 ', power_rows
-  if (strict) write(*,'(A)') 'limits: none, every row bit for bit; accepted phases for 3.1e-151 < |R| < 1.2e154'
+  if (strict) write(*,'(A)') 'limits: none, every row bit for bit; accepted phases for 3.1e-151 < |R| < 1.21e154'
   write(*,'(A,I0)') 'accepted rows with |R| outside 1e-145 ... 0.9e154: ', no_old
   if (strict) write(*,'(A,I0)') 'of these compared with every bit of the old code: ', n_edge
   if (.not. strict) write(*,'(A)') 'limits: 1e-14; ratio only for 1e-10 < |R| < 1e10; huge means |R| > 0.9e154, tiny |R| < 1e-145'
@@ -585,8 +585,8 @@ contains
   ! Every other accepted row (R zero, Inf or NaN; a given phase that is not finite or vanishes): the guard stops.
   ! The guard stops exactly if the modulus of the new phase is outside its limits. With a given phase of modulus 1 that leaves
   ! three reasons for a stop: R zero, R not finite, given phase no unit phase.
-  ! In addition strict GNU flags demand every bit of the old code for 3.1e-151 < |R| < 1.2e154, where it kept phase and digits. Below
-  ! 1e-145 this leaves out rows in which a product of the given phase and R is subnormal or underflows: there the old code lost
+  ! In addition strict GNU flags demand every bit of the old code for 3.1e-151 < |R| < 1.21e154, where it kept phase and digits.
+  ! Below 1e-145 this leaves out rows in which a product of the given phase and R is subnormal or underflows: there the old code lost
   ! digits of a part of the phase below about 1e-157, and the rule file, which scales R first, does not.
   ! The other modes demand 1e-14 of the old value for 1e-145 < |R| < 0.9e154 where it kept the phase.
   ! Classes, for the count: 0 rejected, 1 right, as the old one, 2 stopped, 3 right, the old one had lost the phase or digits.
@@ -608,7 +608,7 @@ contains
     size_of_r = 3                                      ! ordinary
     if (r > 0.9d154) size_of_r = 1
     if (r < 1.d-145) size_of_r = 2
-    old_bits = r > 3.1d-151 .and. r < 1.2d154
+    old_bits = r > 3.1d-151 .and. r < 1.21d154
     if (size_of_r == 2) old_bits = old_bits .and. products_normal(ph_row, rt_row)
     if (strict .and. a_old .and. which == 3 .and. old_bits .and. size_of_r /= 3) n_edge = n_edge + 1
     if (strict .and. (.not. a_old .or. r <= 0.d0 .or. old_bits)) &
