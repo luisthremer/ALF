@@ -208,11 +208,13 @@ contains
   !> @param lost  .true.: publish nothing, run no further bin and pass the loss to QMC_finalize.
   Subroutine Check_bin_written(lost)
     Logical, intent(out) :: lost
-    Character(*), parameter :: files = trim(merge('data.h5              ','the measurement files',hdf5_enabled))
+    Character(:), allocatable :: files
     Integer :: n, failed, comm
     Logical :: all_together
 
     lost = .false.
+    files = 'the measurement files'
+    If (hdf5_enabled) files = 'data.h5'
     all_together = .not.parallel_params_enabled .or. Set_writes_v2()
     comm = comm_world()
     If (.not.all_together) comm = Group_Comm
