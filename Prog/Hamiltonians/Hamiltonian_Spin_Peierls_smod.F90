@@ -277,6 +277,10 @@
              Close(unit_info)
           Endif
 
+          If (Ham_Lambda <= 0.d0 .or. Ham_Omega0 == 0.d0) then
+             write(error_unit,*)   " Spin Peierls: Ham_Lambda has to be positive and Ham_Omega0 nonzero (both are 0 if not set)"
+             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          endif
           Ham_k  =  1.d0/ (2.d0*Ham_Lambda)  !Lambda  =  g^2/2k = 1/2k
           Ham_M  =  Ham_k/(Ham_Omega0**2)    !Omega_0 =  sqrt{k/M}
           
@@ -285,7 +289,7 @@
              CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__) 
           endif
           
-          If  ( Ham_h <=  Eps_small )  SU2_Symm = .true.
+          If  ( abs(Ham_h) <=  Eps_small )  SU2_Symm = .true.
           If (SU2_Symm   .and. (N_FL  .ne. 1 .or.  N_SUN .ne. 2) )  then  
              write(error_unit,*)   " SU(2)  symmetry is present    "
              write(error_unit,*)   " N_FL   has  to be  equal  to 1 "
