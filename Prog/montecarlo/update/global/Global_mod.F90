@@ -49,9 +49,10 @@ Module Global_mod
       Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
            &                      Projector, WF_L, WF_R, reconstruction_needed, LOG_T0_REJECTED
       Use MyMats, only: DET_C_PHASE, DET_C_LU
-      Use Operator_mod, only: Op_phase
+      Use field_state_mod, only: field_view_t
+      Use slot_forces_mod, only: stack_t, Stack_det, Stack_rebuild
+      Use weight_phase_mod, only: Assemble_phase
       Use Control, only: Control_upgrade_Glob, Control_PrecisionP_Glob
-      Use files_mod, only: str_to_upper
       Use accel_coverage_mod, only: Coverage_untraced
       Use Fields_mod, only: Fields
       Use walker_report_mod, only: walker_report_t
@@ -107,134 +108,51 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(solver, nsigma, rng, report, Phase,GR, udvr, udvl, Stab_nt, udvst,N_Global)
-        Use Fields_mod, only: Fields
-
-        Use UDV_State_mod, only: UDV_State
-        use wrapul_mod, only: WRAPUL
-        use cgr1_mod, only: CGR, CGR_workspace
+      Subroutine Global_Updates(lane, stack, Phase, GR, N_Global)
         Implicit none
-        Type(CGR_workspace), intent(inout) :: solver
 
-        !  Arguments
-        Type(Fields), intent(inout) :: nsigma
-        Type(legacy_rng_t), intent(inout) :: rng
-        Type(walker_report_t), intent(inout) :: report
-        COMPLEX (Kind=Kind(0.d0)),                                INTENT(INOUT) :: Phase
-        CLASS   (UDV_State), DIMENSION(:), ALLOCATABLE,           INTENT(INOUT) :: udvl, udvr
+        Type(field_view_t), intent(in) :: lane
+        Type(stack_t), intent(inout) :: stack
+        COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
         COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        CLASS(UDV_State), Dimension(:,:), ALLOCATABLE,            INTENT(INOUT) :: udvst
-        INTEGER, dimension(:),   allocatable,                     INTENT(IN)    :: Stab_nt
-        Integer,                                                  INTENT(IN)    :: N_Global
+        Integer, INTENT(IN) :: N_Global
 
-
-        !  Local variables.
-        Integer :: NST, NSTM, NF, NT, NT1, NVAR,N, N1,N2, I, NC, nf_eff
-        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val
-        Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new
-        Complex (Kind=Kind(0.d0)), allocatable :: Det_vec_test(:,:), Phase_Det_new(:), Phase_Det_old(:)
+        Integer :: N, NC
+        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val, size_clust
+        Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new, Ratio(2)
+        Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
         Type   (Fields)   :: nsigma_old
-
-        Complex (Kind=Kind(0.d0)) :: Ratio(2), Phase_array(N_Fl)
-        Logical :: TOGGLE, L_Test
-        Real    (Kind=Kind(0.d0)) :: size_clust
-        Real    (Kind=Kind(0.d0)) :: ratio_2_test
-        Character (Len=64)  :: storage
-
-
+        Complex (Kind=Kind(0.d0)) :: Phase_array(N_Fl)
+        Logical :: TOGGLE
 
         Call Coverage_untraced('global_moves', 465)
-        n1 = size(nsigma%f,1)
-        n2 = size(nsigma%f,2)
-        NSTM = Size(udvst, 1)
+        Associate (nsigma => lane%sigma, rng => lane%rng, report => lane%report)
         Call nsigma_old%make_like(nsigma)
-
-        Allocate ( Det_vec_old(NDIM,N_FL_eff), Det_vec_new(NDIM,N_FL_eff), Det_vec_test(NDIM,N_FL_eff) )
+        Allocate ( Det_vec_old(NDIM,N_FL_eff), Det_vec_new(NDIM,N_FL_eff) )
         Allocate ( Phase_Det_new(N_FL_eff), Phase_Det_old(N_FL_eff) )
 
-        L_test = .false.
-        ! Set old weight.
-        storage = "Full"
-        Call Compute_Fermion_Det(nsigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
-        Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
-        Do nf_eff = 1,N_Fl_eff
-           nf=Calc_FL_map(nf_eff)
-           Phase_array(nf) = Phase_det_old(nf_eff)
-           Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
-        Enddo
-        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-        Phase_old=product(Phase_array)
-        Phase_old=Phase_old**N_SUN
+        ! The left stack is that of the present fields: weight of the old configuration
+        Call Stack_det(lane, stack, .false., Phase_det_old, Det_Vec_old)
+        Call Det_phase(nsigma, Phase_det_old, Phase_old)
 
-        If (L_test) then
-           ! Testing
-           Do nf_eff = 1,N_FL_eff
-              nf=Calc_Fl_map(nf_eff)
-              if (Projector) then
-                 CALL udvr(nf_eff)%reset('r',WF_R(nf)%P)
-              else
-                 CALL udvr(nf_eff)%reset('r')
-              endif
-           Enddo
-           NVAR = 1
-           Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
-           do nf_eff = 1,N_Fl_eff
-              nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff), solver)
-              call Op_phase(Z,OP_V,Nsigma,nf)
-              Phase_array(nf)=Z
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-           Phase=product(Phase_array)
-           Phase=Phase**N_SUN
-           Do nf_eff = 1,N_FL_eff
-              nf=Calc_Fl_map(nf_eff)
-              Call DET_C_LU(GR(:,:,nf),Det_vec_test(:,nf_eff),Ndim)
-              !!!ATTENTION HOW DOES BELOW DEPEND ON NF BLOCK symm
-              Z = Phase_det_old(nf_eff)
-              ratio_2_test=0.d0
-              DO I = 1,Ndim
-                 Z = Z*Det_vec_test(I,nf_eff)/ABS(Det_vec_test(I,nf_eff))
-                 ratio_2_test=ratio_2_test+log(ABS(Det_vec_test(I,nf_eff)))+Det_vec_old(I,nf_eff)
-              Enddo
-              Z=Z*cmplx(exp(ratio_2_test),0.d0,kind(0.d0))
-              Write(6,*) 'Testing weight: ', Z
-              if(abs(ratio_2_test)>650) write(6,*) "Weight is about to reach double underflow!"
-           Enddo
-        Endif
-
-        ! Store old configuration
+        !> Store old configuration
         nsigma_old%f = nsigma%f
-        ! Phase_old, Phase_det_old and Det_vec_old  are all set.
+        TOGGLE = .false.
         NC = 0
         Do n = 1,N_Global
-           ! Draw a new spin configuration. This is provided by the user in the Hamiltonian module
+           !> Draw a new spin configuration. This is provided by the user in the Hamiltonian module
+           !> Note that nsigma is a variable in the module Hamiltonian
            Call ham%Global_move_log_T0(nsigma, rng, log_T0_Proposal_ratio,nsigma_old,size_clust)
-           if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then  
+           if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then
               NC = NC + 1
-              ! Compute the new Green function
-              storage = "Empty"
-              Call Compute_Fermion_Det(nsigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-
-              Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
-              Do nf_eff = 1,N_Fl_eff
-                 nf=Calc_FL_map(nf_eff)
-                 Phase_array(nf) = Phase_det_new(nf_eff)
-                 Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
-              Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-              Phase_new=product(Phase_array)
-              Phase_new=Phase_new**N_SUN
+              !> Compute the new Green function
+              Call Stack_det(lane, stack, .true., Phase_det_new, Det_Vec_new)
+              Call Det_phase(nsigma, Phase_det_new, Phase_new)
 
               Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
                    &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
-
-              !Write(6,*) 'Ratio_global: ', Ratiotot
-
               if (Predicted_phase(Phase_old, Ratiotot, Ratio, Z)) Call Control_PrecisionP_Glob(report%stats, Z,Phase_new)
-              !Write(6,*) Z, Phase_new
-
 
               ranf_val = rng%uniform()
               call Decide_move(report, REPLAY_GLOBAL, rng%position(), Phase_old, Ratiotot, 1.d0, 1.d0, ranf_val, Weight, TOGGLE)
@@ -256,48 +174,29 @@ Module Global_mod
         Enddo
 
         If (NC > 0 ) then
-           If (.not.TOGGLE) then
-              DO nf_eff = 1,N_FL_eff
-                nf=Calc_Fl_map(nf_eff)
-                if (Projector) then
-                  CALL udvl(nf_eff)%reset('l',WF_L(nf)%P)
-                else
-                  CALL udvl(nf_eff)%reset('l')
-                endif
-              ENDDO
-              DO NST = NSTM-1,1,-1
-                 NT1 = Stab_nt(NST+1)
-                 NT  = Stab_nt(NST  )
-                 !Write(6,*) NT1,NT, NST
-                 CALL WRAPUL(nsigma, NT1,NT, udvl)
-                 Do nf_eff = 1,N_FL_eff
-                    udvst(NST, nf_eff) = udvl(nf_eff)
-                 ENDDO
-              ENDDO
-              NT1 = stab_nt(1)
-              CALL WRAPUL(nsigma, NT1,0, udvl)
-           Endif
-           !Compute the Green functions so as to provide correct starting point for the sequential updates.
-           NVAR  = 1
-           Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
-           do nf_eff = 1,N_Fl_eff
-              nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff), udvl(nf_eff), solver)
-              call Op_phase(Z,OP_V,Nsigma,nf)
-              Phase_array(nf)=Z
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-           Phase=product(Phase_array)
-           Phase=Phase**N_SUN
+           ! after an accepted last move the left stack is that of the fields already
+           Call Stack_rebuild(lane, stack, GR, TOGGLE, Phase_array)
+           Call Assemble_phase(nsigma, Phase_array, Phase)
         endif
 
-
         call nsigma_old%clear
-        Deallocate ( Det_vec_old  , Det_vec_new, Det_vec_test  )
-        Deallocate ( Phase_Det_new, Phase_Det_old )
-
+        End associate
 
       End Subroutine Global_Updates
+
+      !> @brief The phase of a configuration from the phases of its determinants.
+      Subroutine Det_phase(sigma, phase_det, phase)
+        Type(Fields), intent(in) :: sigma
+        Complex (Kind=Kind(0.d0)), intent(in) :: phase_det(:)
+        Complex (Kind=Kind(0.d0)), intent(out) :: phase
+        Complex (Kind=Kind(0.d0)) :: phase_array(N_FL)
+        Integer :: nf_eff
+        phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
+        Do nf_eff = 1,N_Fl_eff
+           phase_array(Calc_Fl_map(nf_eff)) = phase_det(nf_eff)
+        Enddo
+        Call Assemble_phase(sigma, phase_array, phase)
+      End Subroutine Det_phase
 
 
 !--------------------------------------------------------------------
@@ -488,26 +387,18 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Compute_Fermion_Det(nsigma, Phase_det,Det_Vec, udvl, udvst, Stab_nt, storage)
-        Use Fields_mod, only: Fields
-!--------------------------------------------------------------------
-
+      Subroutine Stack_det_host(lane, stack, rebuild, Phase_det, Det_Vec)
         Use UDV_Wrap_mod, only: UDV_WRAP
         Use UDV_State_mod, only: UDV_State
-        use wrapul_mod, only: WRAPUL
-
+        Use stack_rebuild_mod, only: Rebuild_left
         Implicit none
 
-        Type(Fields), intent(in) :: nsigma
-        REAL    (Kind=Kind(0.d0)), Dimension(:,:), Intent(OUT)  ::  Det_Vec
-        Complex (Kind=Kind(0.d0)), Dimension(:)  , Intent(OUT)  ::  Phase_det
-        CLASS(UDV_State), DIMENSION(:)  , ALLOCATABLE,  INTENT(INOUT) :: udvl
-        CLASS(UDV_State), Dimension(:,:), ALLOCATABLE,  INTENT(INOUT) :: udvst
-        INTEGER,          dimension(:),   allocatable,    INTENT(IN)  :: Stab_nt
-        Character (Len=64), Intent(IN) :: storage
+        Type(field_view_t), intent(in) :: lane
+        Type(stack_t), intent(inout) :: stack
+        Logical, intent(in) :: rebuild
+        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase_det(:)
+        REAL    (Kind=Kind(0.d0)), intent(inout) :: Det_Vec(:,:)
 
-
-        !> Local variables
         Integer ::  N_size, NCON, I,  J, N_part, info, NSTM, N, nf, nst, nt, nt1, nf_eff
         Integer, allocatable :: ipiv(:)
         COMPLEX (Kind=Kind(0.d0)) :: alpha,beta, Z, Z1
@@ -517,33 +408,14 @@ Module Global_mod
 
         !! TODO adapt to flavor symmetry
 
+        associate (udvl => stack%udvl, udvst => stack%udvst)
         if(udvl(1)%side .ne. "L" .and. udvl(1)%side .ne. "l" ) then
-           write(error_unit,*) "Compute_Fermion_Det: calling wrong decompose"
+           write(error_unit,*) "Stack_det_host: calling wrong decompose"
            CALL Terminate_on_error(ERROR_GLOBAL_UPDATES,__FILE__,__LINE__)
         endif
 
         NSTM = Size(udvst, 1)
-        If (str_to_upper(storage) == "EMPTY" ) then
-           DO nf_eff = 1,N_FL_eff
-              nf=Calc_Fl_map(nf_eff)
-              if (Projector) then
-                 CALL udvl(nf_eff)%reset('l',WF_L(nf)%P)
-              else
-                 CALL udvl(nf_eff)%reset('l')
-              endif
-           ENDDO
-           DO NST = NSTM-1,1,-1
-              NT1 = Stab_nt(NST+1)
-              NT  = Stab_nt(NST  )
-              !Write(6,*) 'Call wrapul', NT1,NT, udvl(1)%d(1), udvl(1)%N_part, udvl(1)%Ndim
-              CALL WRAPUL(nsigma, NT1,NT, udvl)
-              Do nf_eff = 1,N_FL_eff
-                 udvst(NST, nf_eff) = udvl(nf_eff)
-              ENDDO
-           ENDDO
-           NT1 = stab_nt(1)
-           CALL WRAPUL(nsigma, NT1,0, udvl)
-        Endif
+        If (rebuild) Call Rebuild_left(lane, stack)
 
         if (Projector) then
            N_part=udvst(1,1)%N_part
@@ -661,8 +533,9 @@ Module Global_mod
         Enddo
         Deallocate (TP)
         CALL udvlocal%dealloc
+        end associate
 
-      end subroutine Compute_Fermion_Det
+      end subroutine Stack_det_host
 
 
 

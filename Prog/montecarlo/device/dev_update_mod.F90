@@ -1,0 +1,336 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!> @brief
+!> Device variants of the slots local_update, propagate_slice and langevin_forces for a walker group.
+!> @details
+!> One vertex visit: gather K = 1 + D (1 - G) on the sites of the vertex, its determinant gives the ratio; an accepted visit
+!> solves for the correction and adds it. Nothing stays pending between two calls, so a flush has nothing to do.
+!> The decision, the random numbers and the phases stay in the shell (upgrade_mod). Matrices never leave the device here.
+#ifdef ALF_GPU
+Module dev_update_mod
+  Use Hamiltonian_main, only: Op_V, Ltrot
+  Use field_state_mod, only: field_view_t
+  Use Fields_mod, only: Field_Phi
+  Use slot_forces_mod, only: stack_t
+  Use weight_phase_mod, only: g_check_t
+  Use upgrade_mod, only: Ratio_assemble
+  Use vertex_rules_mod, only: Rule_flavour_factor
+  Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE
+  Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy
+  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
+       &                   Dev_hop_left, Dev_hop_right, SL, SR, HOP, HOP_INV
+  Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
+  Implicit none
+  Private
+  Public :: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate
+  Public :: Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
+
+  Integer, parameter :: dp = kind(0.d0)
+
+Contains
+
+  Subroutine Dev_wrap(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op, nt, wkind, dir
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Complex (dp), intent(in) :: field(nw)
+    Logical, intent(in) :: explicit_g
+    ! kinds of Dev_one_vertex: 4 e^x U^H, 5 U e^-x, 6 U, 7 U^H
+    Integer, parameter :: left(2,2) = reshape([5, 7, 4, 6], [2,2]), right(2,2) = reshape([4, 6, 5, 7], [2,2])   ! (wkind, dir)
+    Type (dev_group_t), pointer :: d
+    Complex (dp) :: phi(nw)
+    Integer :: w0, fe, k, w
+    Call Dev_find(lanes, d, w0)
+    k = merge(2, 1, dir > 0)
+    Do w = 1, nw
+       phi(w) = Field_Phi(Op_V(n_op,1)%type, field(w))
+    Enddo
+    Do fe = 1, model%nfe
+       If (wkind == 2 .and. model%vdiag(n_op,fe)) cycle
+       Call Dev_one_vertex(d, .true., nw, fe, n_op, nt, left(wkind,k), phi, nfl, G(1,1,model%fl(fe),1))
+       Call Dev_one_vertex(d, .false., nw, fe, n_op, nt, right(wkind,k), phi, nfl, G(1,1,model%fl(fe),1))
+    Enddo
+  End Subroutine Dev_wrap
+
+  !> @brief N_non_zero of the vertex for every computed flavour.
+  Function orders(n_op) result(np)
+    Integer, intent(in) :: n_op
+    Integer :: np(model%nfe), fe
+    Do fe = 1, model%nfe
+       np(fe) = Op_V(n_op,model%fl(fe))%N_non_zero
+    Enddo
+  End Function orders
+
+  Subroutine Dev_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op, nt
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Complex (dp), intent(in) :: hs_new(nw), prev(nw)
+    Complex (dp), intent(out) :: ratio(nw)
+    Logical, intent(in) :: explicit_g
+    Type (dev_group_t), pointer :: d
+    Complex (dp) :: dphi(nw), fl(nfl), z
+    Real (dp) :: fl_re, fl_im
+    Integer :: w0, w, fe, np(model%nfe), nfe, q
+    Call Dev_find(lanes, d, w0)
+    nfe = model%nfe
+    q = model%qmax
+    np = orders(n_op)
+    Do w = 1, nw
+       dphi(w) = Field_Phi(Op_V(n_op,1)%type, hs_new(w)) - lanes(w)%sigma%Phi(n_op,nt)
+    Enddo
+    Call Ker_visit_gather(n, nfl, nfe, nw, G, q, model%fl, np, model%vps(n_op,:), model%ves(n_op,:), model%vg(n_op,:,nt), dphi, &
+         & size(model%sites), model%sites, size(model%eval), model%eval, d%K, d%D2)
+    Call Ker_visit_det(nfe, nw, q, np, d%K, d%W, d%vdet)
+    Call Dev_get_z(nfe*nw, d%vdet)
+    d%launches = d%launches+2
+    d%visits = d%visits+1
+    Do w = 1, nw
+       fl = 1.d0
+       Do fe = 1, nfe
+          z = exp(dphi(w)*model%vg(n_op,fe,nt)*Op_V(n_op,model%fl(fe))%alpha)
+          Call Rule_flavour_factor(real(d%vdet(fe,w),dp), aimag(d%vdet(fe,w)), real(z,dp), aimag(z), fl_re, fl_im)
+          fl(model%fl(fe)) = cmplx(fl_re, fl_im, dp)
+       Enddo
+       Call Ratio_assemble(lanes(w)%sigma, n_op, nt, hs_new(w), prev(w), fl, ratio(w))
+       lanes(w)%updates%vertex = n_op
+       lanes(w)%updates%slice = nt
+       lanes(w)%updates%proposed = hs_new(w)
+       lanes(w)%updates%valid = .true.
+    Enddo
+  End Subroutine Dev_ratio
+
+  Subroutine Dev_accept(lanes, G, n, nfl, nw, n_op, nt, hs_new, acc, explicit_g)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op, nt
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Complex (dp), intent(in) :: hs_new(nw)
+    Logical, intent(in) :: acc(nw), explicit_g
+    Type (dev_group_t), pointer :: d
+    Integer :: w0, w, np(model%nfe), nfe, q, yes(nw)
+    Do w = 1, nw
+       Associate (work => lanes(w)%updates)
+         If (.not. work%valid .or. work%vertex /= n_op .or. work%slice /= nt .or. work%proposed /= hs_new(w)) &
+              & Call Dev_error('decision without its proposal')
+         work%valid = .false.
+       End associate
+       yes(w) = merge(1, 0, acc(w))
+       If (acc(w)) lanes(w)%sigma%f(n_op,nt) = hs_new(w)
+    Enddo
+    If (.not. any(acc)) Return
+    Call Dev_find(lanes, d, w0)
+    nfe = model%nfe
+    q = model%qmax
+    np = orders(n_op)
+    Call Ker_visit_solve(nfe, nw, q, np, d%D2, d%K, d%W, d%C2)
+    Call Ker_visit_columns(n, nfl, nfe, nw, G, q, model%fl, np, model%vps(n_op,:), size(model%sites), model%sites, d%C2, d%X, d%Y)
+    Call Ker_visit_update(n, nfl, nfe, nw, yes, G, q, model%fl, np, d%X, d%Y)
+    d%launches = d%launches+3
+  End Subroutine Dev_accept
+
+  Subroutine Dev_flush(lanes, G, n, nfl, nw, point)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, point
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Complex (dp), pointer, contiguous :: GS(:,:,:,:)
+    If (point == LOCAL_G_SAVE) Call Dev_store(lanes, G, n, nfl, nw, GS)
+    If (point == LOCAL_G_RESTORE) Call Dev_recall(lanes, G, n, nfl, nw)
+  End Subroutine Dev_flush
+
+  Subroutine Dev_store(lanes, G, n, nfl, nw, GS)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw
+    Complex (dp), intent(in) :: G(n, n, nfl, nw)
+    Complex (dp), pointer, contiguous, intent(out) :: GS(:,:,:,:)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find(lanes, d, w0)
+    Call Dev_need(d, 'store')
+    GS => d%Gst(:,:,:,w0:w0+nw-1)
+    Call Ker_copy(size(G), G, GS)
+    d%launches = d%launches+1
+  End Subroutine Dev_store
+
+  Subroutine Dev_recall(lanes, G, n, nfl, nw)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find(lanes, d, w0)
+    If (.not. allocated(d%Gst)) Call Dev_error('G is called back before it was stored')
+    Call Ker_copy(size(G), d%Gst(1,1,1,w0), G)
+    d%launches = d%launches+1
+  End Subroutine Dev_recall
+
+  Subroutine Dev_force(lanes, G, n, nfl, nw, n_op, Z)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, n_op
+    Complex (dp), intent(in) :: G(n, n, nfl, nw)
+    Complex (dp), intent(out) :: Z(nfl,nw)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0, fe
+    Call Dev_find(lanes, d, w0)
+    Call Ker_force(n, nfl, model%nfe, nw, G, model%fl, model%vnp(n_op,:), model%vps(n_op,:), model%vus(n_op,:), size(model%sites), &
+         & model%sites, size(model%omat), model%omat, d%force)
+    Call Dev_get_z(model%nfe*nw, d%force)
+    d%launches = d%launches+1
+    Z = 0.d0
+    Do fe = 1, model%nfe
+       Z(model%fl(fe),:) = d%force(fe,1:nw)
+    Enddo
+  End Subroutine Dev_force
+
+  Subroutine Dev_propagate(lanes, G, n, nfl, nw, t, dir)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, t, dir
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0, fe, nh
+    Call Dev_find(lanes, d, w0)
+    nh = model%nhop
+    Do fe = 1, model%nfe
+       If (dir > 0) then
+          Call Dev_hop_left(d, nw, fe, HOP, t, nh, 1, n, nfl, G(1,1,model%fl(fe),1), d%a)
+          Call Dev_hop_right(d, nw, fe, HOP_INV, t, nh, 1, n, nfl, G(1,1,model%fl(fe),1), d%a)
+       else
+          Call Dev_hop_right(d, nw, fe, HOP, t, 1, nh, n, nfl, G(1,1,model%fl(fe),1), d%a)
+          Call Dev_hop_left(d, nw, fe, HOP_INV, t, 1, nh, n, nfl, G(1,1,model%fl(fe),1), d%a)
+       Endif
+    Enddo
+    d%slices = d%slices+1
+  End Subroutine Dev_propagate
+
+  ! ---- the whole stack ------------------------------------------------------------------------------------------------------
+
+  Subroutine Dev_stack_rebuild(lane, stack, G, keep_left, phase_array)
+    Type (field_view_t), intent(in) :: lane
+    Type (stack_t), intent(inout) :: stack
+    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
+    Logical, intent(in) :: keep_left
+    Complex (dp), intent(inout) :: phase_array(:)
+    Type (dev_group_t), pointer :: d
+    Type (g_check_t) :: chk(size(G,3))
+    Integer :: w0
+    Call Dev_find([lane], d, w0)
+    If (.not. keep_left) Call Dev_rebuild_left(d, w0, [lane])
+    Call Dev_reset(d, w0, 1, SR)
+    Call new_green(d, w0, 0, G, phase_array, chk)
+  End Subroutine Dev_stack_rebuild
+
+  Subroutine new_green(d, w0, stored, G, phase_array, chk)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0, stored
+    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
+    Complex (dp), intent(inout) :: phase_array(:)
+    Type (g_check_t), intent(inout) :: chk(:)
+    Complex (dp) :: phase(model%nfe,1)
+    Real (dp) :: logdet(model%nfe,1), check(4,model%nfe,1)
+    Integer :: fe, nf
+    Call Dev_green(d, w0, 1, SR, stored, .true., G, phase, logdet, check)
+    phase_array = 1.d0
+    Do fe = 1, model%nfe
+       nf = model%fl(fe)
+       phase_array(nf) = phase(fe,1)
+       chk(nf) = g_check_t(check(1,fe,1), check(2,fe,1), nint(check(3,fe,1)), nint(check(4,fe,1)))
+    Enddo
+  End Subroutine new_green
+
+  Subroutine Dev_stack_start(lane, stack)
+    Type (field_view_t), intent(in) :: lane
+    Type (stack_t), intent(inout) :: stack
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find([lane], d, w0)
+    Call Dev_reset(d, w0, 1, SR)
+  End Subroutine Dev_stack_start
+
+  Subroutine Dev_stack_refresh(lane, stack, nst, G, phase_array, chk)
+    Type (field_view_t), intent(in) :: lane
+    Type (stack_t), intent(inout) :: stack
+    Integer, intent(in) :: nst
+    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
+    Complex (dp), intent(inout) :: phase_array(:)
+    Type (g_check_t), intent(inout) :: chk(:)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find([lane], d, w0)
+    Call Dev_advance(d, w0, [lane], SR, d%stab_nt(nst-1), d%stab_nt(nst))
+    Call new_green(d, w0, nst, G, phase_array, chk)
+  End Subroutine Dev_stack_refresh
+
+  !> The right side is at its start here: G at slice 0 has the determinant of the configuration.
+  Subroutine Dev_stack_det(lane, stack, rebuild, phase_det, det_vec)
+    Type (field_view_t), intent(in) :: lane
+    Type (stack_t), intent(inout) :: stack
+    Logical, intent(in) :: rebuild
+    Complex (dp), intent(inout) :: phase_det(:)
+    Real (dp), intent(inout) :: det_vec(:,:)
+    Type (dev_group_t), pointer :: d
+    Complex (dp) :: phase(model%nfe,1), none(1)
+    Real (dp) :: logdet(model%nfe,1), check(4,model%nfe,1)
+    Integer :: w0, fe
+    Call Dev_find([lane], d, w0)
+    If (rebuild) Call Dev_rebuild_left(d, w0, [lane])
+    Call Dev_reset(d, w0, 1, SR)
+    Call Dev_green(d, w0, 1, SR, 0, .false., none, phase, logdet, check)
+    Do fe = 1, model%nfe
+       phase_det(fe) = phase(fe,1)
+       det_vec(:,fe) = 0.d0
+       det_vec(1,fe) = logdet(fe,1)
+    Enddo
+  End Subroutine Dev_stack_det
+
+  Subroutine Dev_force_slice(lanes, G, n, nfl, nw, nt, nop, Z)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, nt, nop
+    Complex (dp), intent(inout) :: G(n,n,nfl,nw)
+    Complex (dp), intent(out) :: Z(nfl,nop,nw)
+    Integer :: v, w
+    Complex (dp) :: field(nw)
+    Call Dev_propagate(lanes, G, n, nfl, nw, nt, +1)
+    Z = 0.d0
+    Do v = 1, nop
+       Do w = 1, nw
+          field(w) = lanes(w)%sigma%f(v,nt)
+       Enddo
+       Call Dev_wrap(lanes, G, n, nfl, nw, v, nt, field, 1, +1, .true.)
+       Call Dev_wrap(lanes, G, n, nfl, nw, v, nt, field, 2, +1, .true.)
+       If (Op_V(v,1)%type == 3) Call Dev_force(lanes, G, n, nfl, nw, v, Z(:,v,:))
+    Enddo
+  End Subroutine Dev_force_slice
+
+End Module dev_update_mod
+#endif

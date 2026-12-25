@@ -168,7 +168,8 @@ module Lowrank_update_mod
    use accel_config_mod, only: Accel_declare_int, ACCEL_STABLE
    use accelerate_mod, only: Local_update_add, Local_update_declare, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, LOCAL_SWEEP_END, &
         &                       LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, Local_gstore_host
-   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
+   use upgrade_mod, only: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host, &
+        &                  Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host
    implicit none
    private
 
@@ -243,30 +244,23 @@ contains
 !> N_delay: >= 1 fixed, 0 automatic (static rule), -1 automatic and timed (see Lowrank_init). The slot is declared
 !> here, not only in Accel_declare_slots, because N_delay needs its variants declared.
 !--------------------------------------------------------------------
-   subroutine Lowrank_declare_settings(host_suffix)
-      character(len=*), optional, intent(in) :: host_suffix
-      character(len=16) :: sfx, vname
+   subroutine Lowrank_declare_settings()
+      character(len=16) :: vname
       character(len=16), parameter :: names(3) = [character(len=16) :: 'delayed', 'submatrix', 'auto']
       integer :: i
-      sfx = ''
-      if (present(host_suffix)) sfx = host_suffix
       ! every host variant takes a walker group
-      call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
-           &                Upgrade_flush_host, ACCEL_STABLE, .false.)
-      call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
-      call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
-      call Local_update_add('auto'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
+      call Local_update_add('standard', Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
+           &                Upgrade_flush_host, Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, ACCEL_STABLE, .false.)
+      call Local_update_add('delayed', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, ACCEL_STABLE, .false.)
+      call Local_update_add('submatrix', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, ACCEL_STABLE, .false.)
+      call Local_update_add('auto', Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
+           &                Lowrank_flush_slot, Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, ACCEL_STABLE, .false.)
       call Local_update_declare()
       Do i = 1, 3
-         vname = trim(names(i))//trim(sfx)
+         vname = names(i)
          call Accel_declare_int('Sequential_scheme', vname, 'N_delay', 0, -1, huge(0))
-         if (len_trim(sfx) > 0) then   ! the device variants of a GPU build (Gpu_local_declare_settings) take N_delay as well
-            vname = names(i)
-            call Accel_declare_int('Sequential_scheme', vname, 'N_delay', 0, -1, huge(0))
-         endif
       Enddo
    end subroutine Lowrank_declare_settings
 

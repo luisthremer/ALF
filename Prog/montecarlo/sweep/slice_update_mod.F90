@@ -51,10 +51,8 @@ Module slice_update_mod
   Use upgrade_mod, only: Upgrade2, Commit_slice
   Use Hamiltonian_main, only: Ndim, N_FL, Op_V
   Use Wrapgr_mod, only: Wrapgr_PlaceGR, Wrapgr_Random_update, Wrapgr_Langevin_update, Wrapgr_MALA_visit
-  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, Local_block, Local_block_ready, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, &
-       &                    LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, Local_update_on_device
-  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, Walker_sync_group
-  Use device_memory_mod, only: G_d, residence
+  Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_block, Local_block_ready, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, &
+       &                    LOCAL_SWEEP_END, LOCAL_SLICE_ENTER
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_WRAP
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use QMC_runtime_var, only: get_Propose_S0, get_Nt_sequential_start, get_Nt_sequential_end, &
@@ -65,24 +63,14 @@ Module slice_update_mod
   Implicit none
   private
 
-  public :: Plan_updates, Update_one_call, Wrap_slice, Update_slice
+  public :: Plan_updates, Wrap_slice, Update_slice
 
   contains
-
-    !> @brief Whether one slot call serves the whole group; if not, \p reason says why.
-    Logical Function Update_one_call(reason)
-      Character (len=*), intent(out) :: reason
-      reason = ''
-      If (Local_update_on_device() .and. .not.residence%shape%with_local) &
-           & reason = 'the device mirror holds one walker, issue #461'
-      Update_one_call = (len_trim(reason) == 0)
-    End Function Update_one_call
 
     !> @brief The update plan of a group of nw walkers from the settings of the run, once per sweep.
     Subroutine Plan_updates(plan, nw)
       Type (update_plan_t), intent(out) :: plan
       Integer, intent(in) :: nw
-      Character (len=160) :: reason
 
       Call Plan_make(plan, nw, get_Nt_sequential_start(), get_Nt_sequential_end(), get_Propose_S0(), get_Sequential_MALA())
       plan%n_global_tau      = get_N_Global_tau()
@@ -93,8 +81,6 @@ Module slice_update_mod
       plan%force_mala_tau = get_Max_Force_MALA_global_tau()
       plan%block = Local_block_ready() .and. .not. any(plan%up%mala)
       If (plan%block) Call plan%slice%alloc(nw, size(plan%up%vert))
-      If (nw == 1) return
-      If (.not. Update_one_call(reason)) plan%batch = 1
     End Subroutine Plan_updates
 
     !> @brief One time slice of the group, dir = +1 up from slice ntau or -1 down from slice ntau: propagation of G and
@@ -103,34 +89,16 @@ Module slice_update_mod
       Type (walker_group_t), intent(inout) :: group
       Type (update_plan_t),  intent(inout) :: plan
       Integer,               intent(in)    :: ntau, dir
-      Integer :: iw, last, first
-      Logical :: on_dev
 
       Call Slot_timer_start(ST_WRAP)
       Call Lowrank_assert_flushed("before group slot")
-      on_dev = .false.
-      If (.not. residence%shape%with_local) then
-         Do iw = 1, group%ctx%nw
-            Call Walker_sync_g(group%walkers(iw), SYNC_G_WRAP, on_dev)
-         Enddo
-      Endif
       Call Group_begin(group)
       Associate (ctx => group%ctx)
-         If (residence%shape%with_local) then
-            Call Walker_sync_group(group%walkers, SYNC_G_WRAP, first)
-            Call Update_slice(ctx%lanes, G_d(1,1,1+(first-1)*N_FL), ctx%nw, ntau, dir, ctx%phase, plan)
-         Elseif (on_dev) then     ! one walker per device mirror (Device_setup refuses a larger group)
-            Call Update_slice(ctx%lanes, G_d(1,1,1), ctx%nw, ntau, dir, ctx%phase, plan)
-         Else
-            Do iw = 1, ctx%nw, plan%batch
-               last = iw + plan%batch - 1
-               Call Update_slice(ctx%lanes(iw:last), ctx%G(:,:,:,iw:last), plan%batch, ntau, dir, ctx%phase(iw:last), plan)
-            Enddo
-         Endif
+         Call Update_slice(ctx%lanes, ctx%G, ctx%nw, ntau, dir, ctx%phase, plan)
       End associate
       Call Lowrank_assert_flushed("after group slot")
       Call Group_end(group, updated=.true.)
-      If (plan%batch == group%ctx%nw) Call Group_count_call(group, measurement=.false.)
+      Call Group_count_call(group, measurement=.false.)
       Call Slot_timer_stop(ST_WRAP)
     End Subroutine Wrap_slice
 
@@ -147,7 +115,6 @@ Module slice_update_mod
       Complex (Kind=Kind(0.d0)), intent(inout) :: G(Ndim,Ndim,N_FL,nw), phase(nw)
       Type (update_plan_t), intent(inout) :: plan
       Integer :: nt, nvert
-      Logical :: done
 
       If (.not. Fields_views_valid(lanes, nw, need_rng=.true.)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       nvert = size(Op_V,1)
@@ -155,7 +122,7 @@ Module slice_update_mod
 
       Call Local_flush(lanes, G, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
       If (dir == 1) then
-         Call Propagate_slice(G, Ndim, N_FL, nw, nt, +1)
+         Call Propagate_slice(lanes, G, Ndim, N_FL, nw, nt, +1)
          plan%place(1:nw) = 0
          If (plan%hi >= plan%lo) Call Place(plan%lo-1)
       Else
@@ -165,15 +132,10 @@ Module slice_update_mod
       Endif
 
       Call Local_flush(lanes, G, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
-      ! a device variant may do all vertices of the slice itself: with its own proposals (the individual route), or, for a
-      ! group, with the proposals of the shell (Visit_blocks)
-      Call Local_pass(lanes, G, Ndim, N_FL, nw, nt, plan%lo, plan%hi, dir, phase, plan%propose_s0, done)
-      If (.not. done) then
-         If (dir == 1) then
-            Call Visits(plan%up)
-         Else
-            Call Visits(plan%down)
-         Endif
+      If (dir == 1) then
+         Call Visits(plan%up)
+      Else
+         Call Visits(plan%down)
       Endif
       ! From here G is explicit: the other moves, the hopping, stabilisation and measurement read it.
       ! Slice 1 on the way down ends a sweep.
@@ -188,7 +150,7 @@ Module slice_update_mod
             plan%place(1:nw) = plan%lo-1
             Call Place(0)
          Endif
-         Call Propagate_slice(G, Ndim, N_FL, nw, nt, -1)
+         Call Propagate_slice(lanes, G, Ndim, N_FL, nw, nt, -1)
       Endif
 
     contains

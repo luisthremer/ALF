@@ -53,22 +53,22 @@ module tempering_mod
   Use program_variant_mod, only: tempering_enabled, parallel_params_enabled, Tempering_folder
   Use comm_mod, only: mpi_enabled, comm_world, comm_world_rank, comm_world_size, comm_rank, comm_size, comm_bcast, &
        &              comm_send, comm_recv, comm_sendrecv_replace
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_stack
+  Use field_state_mod, only: field_view_t
+  Use slot_forces_mod, only: stack_t, Stack_det, Stack_rebuild, Forces_on_device
   Use accel_coverage_mod, only: Coverage_untraced
   Use iso_fortran_env, only: error_unit
 #if defined(TEMPERING)
   Use runtime_error_mod, only: ERROR_GLOBAL_UPDATES
   Use QMC_runtime_var, only: get_mpi_per_parameter_set
-  Use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global
-  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
-       &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
-  Use Operator_mod, only: Op_phase
+  Use Global_mod, only: Det_phase, Compute_Ratio_Global
+  Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, Group_Comm
+  Use weight_phase_mod, only: Assemble_phase
+  Use move_decision_mod, only: Decide_exchange
   Use Control, only: Control_upgrade_Temp
   Use Observables, only: Obser_Vec, Obser_Vec_make, Obser_Vec_Init, Print_bin_Vec
   Use Fields_mod, only: Fields
-  Use walker_report_mod, only: walker_report_t
-  Use Random_Wrap, only: legacy_rng_t
-  Use replay_mod, only: replay_mode, Replay_decision, REPLAY_TEMPER
+  Use replay_mod, only: REPLAY_TEMPER
 #ifdef ALF_TRACE_UPDATES
   Use Trace_updates_mod, only: Trace_update_write, MOVE_TEMPERING
 #endif
@@ -184,11 +184,12 @@ contains
   !> @brief The exchange step: exchanges configurations between parameter sets. Call it where Tempering_due(NSW)
   !> is true, with the host walker current (TEMPERING without PARALLEL_PARAMS only).
   Subroutine Tempering_exchange(walker)
-    Type (qmc_walker_t), intent(inout) :: walker
+    Type (qmc_walker_t), target, intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
+    Type (stack_t) :: stack
     Call Coverage_untraced('tempering_exchange', 466)
-    CALL Exchange_Step(walker%cgr, walker%sigma, walker%rng, walker%report, walker%Phase,walker%GR,walker%udvr, walker%udvl,walker%Stab_nt, walker%udvst, &
-         &             get_N_exchange_steps(), get_Tempering_calc_det())
+    stack = Walker_stack(walker)
+    Call Exchange_Step(Walker_view(walker), stack, walker%Phase, walker%GR, get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
 
@@ -331,36 +332,22 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(solver, nsigma, rng, report, Phase,GR, udvr, udvl, Stab_nt, udvst, N_exchange_steps, Tempering_calc_det)
-        Use Fields_mod, only: Fields
-        Use UDV_State_mod, only: UDV_State
-        use wrapul_mod, only: WRAPUL
-        use cgr1_mod, only: CGR, CGR_workspace
-        Implicit none
-        Type(CGR_workspace), intent(inout) :: solver
+      Subroutine Exchange_Step(lane, stack, Phase, GR, N_exchange_steps, Tempering_calc_det)
+        Type(field_view_t), intent(in) :: lane
+        Type(stack_t), intent(inout) :: stack
+        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
+        Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
+        Integer, intent(in) :: N_exchange_steps
+        Logical, intent(in) :: Tempering_calc_det
 
-        !  Arguments
-        Type(Fields), intent(inout) :: nsigma
-        Type(legacy_rng_t), intent(inout) :: rng
-        Type(walker_report_t), intent(inout) :: report
-        COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT)                                :: Phase
-        CLASS(UDV_State), intent(inout), allocatable, Dimension(:)              :: udvl, udvr
-        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        CLASS(UDV_State), intent(inout), allocatable, Dimension(:, :) :: udvst
-        INTEGER, dimension(:),     INTENT   (IN), allocatable         :: Stab_nt
-        INTEGER, INTENT(IN) :: N_exchange_steps
-        Logical, INTENT(IN) :: Tempering_calc_det
-
-
-        !>  Local variables.
-        Integer :: NST, NSTM, NF, nf_eff, NT, NT1, NVAR,N, N1,N2, I, NC, n_step,  N_count
-        Type    (Fields)           :: nsigma_old
-        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, delta_S0_log, ranf_val
-        Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new
+        Integer :: NST, nf_eff, N, I, NC, n_step, N_count
+        Type    (Fields)          :: nsigma_old
+        Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val
+        Complex (Kind=Kind(0.d0)) :: Ratiotot, Phase_old, Phase_new
         Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
         Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
-        Complex (Kind=Kind(0.d0)) :: Ratio(2), Ratio_p(2),Phase_array(N_FL)
-        Logical :: TOGGLE, L_Test
+        Complex (Kind=Kind(0.d0)) :: Ratio(2), Ratio_p(2), Phase_array(N_FL)
+        Logical :: TOGGLE
         Integer, allocatable :: List_partner(:), List_masters(:)
 
         ! Keep track of where the configuration originally came from
@@ -368,15 +355,12 @@ contains
         Integer        :: n_GR
         Integer (Kind=int64) :: n_GR_64
 
-        !Integer, Dimension(:,:),  allocatable :: nsigma_orig, nsigma_test
-        !Integer :: I1, I2
-
         Integer        :: Isize, Irank, Ierr, irank_g, isize_g, igroup
         Integer        :: STATUS(1)   ! only kept for the argument list of UDV_State%Sendrecv
 
-        Character (Len=64)  :: storage
 
 
+        Associate (nsigma => lane%sigma, rng => lane%rng, report => lane%report)
         ISIZE   = comm_world_size()
         IRANK   = comm_world_rank()
         irank_g = comm_rank(Group_Comm)
@@ -384,9 +368,6 @@ contains
         igroup           = irank/isize_g
         nsigma_irank     = irank
 
-        n1 = size(nsigma%f,1)
-        n2 = size(nsigma%f,2)
-        NSTM = Size(udvst, 1)
         Call nsigma_old%make_like(nsigma)
         if (Tempering_calc_det) then
            Allocate ( Det_vec_old(NDIM,N_FL), Det_vec_new(NDIM,N_FL) )
@@ -398,22 +379,10 @@ contains
         !         nsigma_orig = nsigma
 
         !  Compute for each core the old weights.
-        L_test = .false.
         if (Tempering_calc_det) then
-           ! Set old weight.
-           storage = "Full"
-           Call Compute_Fermion_Det(nsigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
-           Phase_array=1.0d0
-           Do nf_eff = 1,N_Fl_eff
-              nf=Calc_Fl_map(nf_eff)
-              Phase_array(nf) = Phase_det_old(nf_eff)
-              Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-           Phase_old=product(Phase_array)
-           Phase_old=Phase_old**N_SUN
+           Call Stack_det(lane, stack, .false., Phase_det_old, Det_Vec_old)
+           Call Det_phase(nsigma, Phase_det_old, Phase_old)
         endif
-        !> Store old configuration
         nsigma_old%f = nsigma%f
         nsigma_old_irank = nsigma_irank
         ! Setup the list of masters
@@ -424,14 +393,6 @@ contains
               List_masters(nc)  = I + n
            enddo
         Enddo
-        if (L_Test) then
-           if (Irank == 0)  then
-              Write(6,*) 'List  of masters: '
-              Do nc = 1,Isize/2
-                 Write(6,*) nc, list_masters(nc)
-              Enddo
-           endif
-        endif
         ! No exchange step: nothing was accepted, the stored factorisations are rebuilt below.
         TOGGLE = .false.
         DO N_count = 1,N_exchange_steps
@@ -449,16 +410,6 @@ contains
 
            call comm_bcast(List_partner, comm_world())
 
-           If (L_test) then
-              if (Irank == 0 ) then
-                 Write(6,*) 'Testing global : '
-                 do  I = 0,Isize -1
-                    Write(6,*)   I, List_partner(I) !, Phase_old, Phase
-                    Write(11,*)  I, List_partner(I) !, Phase_old, Phase
-                 enddo
-                 Write(11,*)
-              endif
-           Endif
 
 
            !  Exchange configurations
@@ -475,29 +426,16 @@ contains
            if (Tempering_calc_det) then
               !  HERE
               !  Compute ratio on weights one each rank
-              storage = "Empty"
-              Call Compute_Fermion_Det(nsigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-
-              Phase_array = cmplx(1.d0,0.d0,kind=kind(0.d0))
-              Do nf_eff = 1,N_Fl_eff
-                 nf=Calc_FL_map(nf_eff)
-                 Phase_array(nf) = Phase_det_new(nf_eff)
-                 Call Op_phase(Phase_array(nf),OP_V,Nsigma,nf)
-              Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-              Phase_new=product(Phase_array)
-              Phase_new=Phase_new**N_SUN
+              Call Stack_det(lane, stack, .true., Phase_det_new, Det_Vec_new)
+              Call Det_phase(nsigma, Phase_det_new, Phase_new)
 
               log_T0_Proposal_ratio = 0.d0
               Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
                    &            Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio)
 
-              If (L_Test) Write(6,*) 'Ratio_global: Irank, Partner',Irank,List_partner(Irank), &
-                   &                  Ratiotot, Ratio(1)*exp(Ratio(2))
            else
-              delta_S0_log = ham%Get_Delta_S0_global(nsigma, Nsigma_old)
               Ratio(1) = 1.0d0 !!! @FAKHER @JONAS double check please
-              Ratio(2) = delta_S0_log
+              Ratio(2) = ham%Get_Delta_S0_global(nsigma, nsigma_old)
            endif
 
            !  Acceptace/rejection decision taken on master node after receiving information from slave
@@ -507,12 +445,8 @@ contains
                  CALL comm_send(Ratio, List_partner(I), I+1024)
               else if (IRANK == List_Partner(I) ) Then
                  CALL comm_recv(Ratio_p, I, I+1024)
-                 !Weight = abs(Ratiotot_p*Ratiotot)
-                 Weight= abs(Ratio(1) * Ratio_p(1) * exp( Ratio_p(2) + Ratio(2)  ) )
-                 TOGGLE = .false.
                  ranf_val = rng%uniform()
-                 if (replay_mode /= 0) call Replay_decision(report,REPLAY_TEMPER, Weight, ranf_val,rng%position())
-                 if ( Weight > ranf_val )  Toggle =.true.
+                 Call Decide_exchange(report, REPLAY_TEMPER, rng%position(), Ratio, Ratio_p, ranf_val, Weight, TOGGLE)
 #ifdef ALF_TRACE_UPDATES
                  ! The rank that decides writes the row. Without determinants the phase is not known here.
                  if (Tempering_calc_det) then
@@ -523,7 +457,6 @@ contains
                          & Weight, ranf_val, Toggle)
                  endif
 #endif
-                 If (L_Test) Write(6,*) 'Master : ', List_Partner(I), I, Weight, Toggle
               endif
            enddo
 
@@ -535,11 +468,9 @@ contains
                  CALL comm_send(Toggle, I, I+1024)
               else if (IRANK == I ) Then
                  CALL comm_recv(Toggle, List_partner(I), I+1024)
-                 If (L_Test) Write(6,*) 'Slave : ', Irank,  Toggle
               endif
            enddo
 
-           If (L_Test) Write(6,*) 'Final: ',  Irank, List_partner(Irank), toggle
            Call Tempering_obser(Toggle)
            Call Control_upgrade_Temp  (report%stats, Toggle)
            If (toggle)  then
@@ -559,40 +490,9 @@ contains
 
         ! Finalize
         if (Tempering_calc_det) then
-           ! If move has been accepted, no use to recomute storage
-           If (.not.TOGGLE) then
-              DO nf_eff = 1,N_FL_eff
-                 nf=Calc_Fl_map(nf_eff)
-                 if (Projector) then
-                    CALL udvl(nf_eff)%reset('l',WF_L(nf)%P)
-                 else
-                    CALL udvl(nf_eff)%reset('l')
-                 endif
-              ENDDO
-              DO NST = NSTM-1,1,-1
-                 NT1 = Stab_nt(NST+1)
-                 NT  = Stab_nt(NST  )
-                 !Write(6,*) NT1,NT, NST
-                 CALL WRAPUL(nsigma, NT1,NT, udvl)
-                 Do nf_eff = 1,N_FL_eff
-                    udvst(NST, nf_eff) = udvl(nf_eff)
-                 ENDDO
-              ENDDO
-              NT1 = stab_nt(1)
-              CALL WRAPUL(nsigma, NT1,0, udvl)
-           Endif
-           ! Compute the Green functions so as to provide correct starting point for the sequential updates.
-           NVAR  = 1
-           Phase_array = cmplx(1.d0,0.d0,kind(0.d0))
-           do nf_eff = 1,N_Fl_eff
-              nf=Calc_Fl_map(nf_eff)
-              CALL CGR(Z, NVAR, GR(:,:,nf), udvr(nf_eff),  udvl(nf_eff), solver)
-              call Op_phase(Z,OP_V,Nsigma,nf)
-              Phase_array(nf)=Z
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-           Phase=product(Phase_array)
-           Phase=Phase**N_SUN
+           ! If the last move was accepted, the left stack is that of the fields already.
+           Call Stack_rebuild(lane, stack, GR, TOGGLE, Phase_array)
+           Call Assemble_phase(nsigma, Phase_array, Phase)
         else
            !  Send >> Phase, GR, udvr, udvl, udvst << to new node
            !  First step: Each node sends to IRANK=0 its value nsigma_irank,
@@ -616,7 +516,11 @@ contains
               CALL comm_recv(nsigma_old_irank, 0, 0)
            endif
 
-           if ( nsigma_irank /= irank ) then
+           if ( nsigma_irank /= irank .and. Forces_on_device() ) then
+              ! a stack on the device is not sent: it follows from the fields
+              Call Stack_rebuild(lane, stack, GR, .false., Phase_array)
+              Call Assemble_phase(nsigma, Phase_array, Phase)
+           elseif ( nsigma_irank /= irank ) then
               CALL comm_sendrecv_replace(Phase, nsigma_old_irank, 0, nsigma_irank, 0)
 
               ! 8-byte product: the element count of an MPI call is a default integer (KNOWN_ISSUES.md, L3)
@@ -629,14 +533,14 @@ contains
               CALL comm_sendrecv_replace(GR, nsigma_old_irank, 0, nsigma_irank, 0)
 
               do nf_eff = 1,N_Fl_eff
-                 CALL udvr(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL stack%udvr(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
               do nf_eff = 1,N_Fl_eff
-                 CALL udvl(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL stack%udvl(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
-              do NST = 1, NSTM
+              do NST = 1, size(stack%udvst,1)
                  do nf_eff = 1,N_Fl_eff
-                    CALL udvst(NST, nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                    CALL stack%udvst(NST, nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
                  enddo
               enddo
            endif
@@ -650,6 +554,7 @@ contains
            Deallocate ( Phase_Det_new, Phase_Det_old )
         endif
         Deallocate ( List_partner, List_masters )
+        End associate
 
       end Subroutine Exchange_Step
 

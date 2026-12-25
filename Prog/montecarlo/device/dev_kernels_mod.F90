@@ -45,7 +45,7 @@ Module dev_kernels_mod
   Private
   Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_unit, Ker_trial
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_reflectors, Ker_reflector_solve_init, Ker_q_finish, Ker_det_u
-  Public :: Ker_core, Ker_lu_det, Ker_scale_core, Ker_compare, Ker_store_green, Ker_scale_v, Ker_one_minus
+  Public :: Ker_core, Ker_lu_det, Ker_scale_core, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
   Public :: Ker_copy_flavours, Ker_shift_diagonal
   Integer, parameter :: dp = kind(0.d0)
@@ -684,6 +684,22 @@ Contains
        Enddo
     Enddo
   End Subroutine Ker_store_green
+
+  !> G <- G + A for the matrices of one flavour.
+  Subroutine Ker_add_green(n, nw, sg, A, G)
+    Integer, intent(in) :: n, nw, sg
+    Complex (dp), intent(in) :: A(n,n,nw)
+    Complex (dp), intent(inout) :: G(n,n,1+(nw-1)*sg)
+    Integer :: i, j, w
+    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: A,G) OMP_TARGET_TL
+    Do w = 1, nw
+       Do j = 1, n
+          Do i = 1, n
+             G(i,j,1+(w-1)*sg) = G(i,j,1+(w-1)*sg)+A(i,j,w)
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_add_green
 
   !> One vertex, all computed flavours: K = 1 + (1-G_PP) D, D = diag(e^x - 1), x = dphi g E.
   Subroutine Ker_visit_gather(n, nfl, nfe, nw, G, q, fl, np, ps, es, g_, dphi, ns, sites, ne, eval, K, D)

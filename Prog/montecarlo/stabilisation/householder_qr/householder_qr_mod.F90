@@ -45,8 +45,7 @@
 !--------------------------------------------------------------------
 module householder_qr_mod
   Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, STAB_STORE, STAB_GREEN, &
-       &                       Stab_scheme_add, Stab_variant_add, Stab_apply_add, Stab_each_walker, Stab_step_ops, &
-       &                       Stab_begin_ops
+       &                       Stab_scheme_add, Stab_variant_add, Stab_each_walker
   Use qmc_walker_mod, only: qmc_walker_t, Reset_udv
   Use qmc_group_mod, only: walker_group_t
   Use Hamiltonian_main, only: Ndim, N_FL_eff, Calc_Fl_map
@@ -60,16 +59,14 @@ module householder_qr_mod
   Implicit none
   private
 
-  public :: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
-  public :: Householder_qr_apply_host, Householder_qr_walker
+  public :: Householder_qr_declare_settings, Householder_qr_apply_host, Householder_qr_walker
 
 contains
 
   !> @brief Offers the scheme householder_qr and its host variant to the stabilisation dispatcher (Setup_accel).
   subroutine Householder_qr_declare_settings()
     call Stab_scheme_add('householder_qr', ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')
-    call Stab_variant_add('householder_qr', 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
-    call Stab_apply_add('householder_qr', 'host', Householder_qr_apply_host)
+    call Stab_variant_add('householder_qr', 'host', Householder_qr_apply_host, .false.)
   end subroutine Householder_qr_declare_settings
 
   !> @brief Host variant of the slot (stab_apply_if).
@@ -144,25 +141,5 @@ contains
             &                   chk(nf)%n_bad_new, chk(nf)%n_bad_old)
     Enddo
   end subroutine green_walker
-
-  !> @brief Start of a sweep for one walker (stab_begin_if), as the device variant and tests call it (#513).
-  subroutine Householder_qr_begin_host(walker, dir)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: dir
-    Type (stab_op_t) :: ops(1)
-    Type (g_check_t) :: unused(1)
-    ops = Stab_begin_ops(dir)
-    call Householder_qr_walker(walker, ops, unused)
-  end subroutine Householder_qr_begin_host
-
-  !> @brief Stabilisation step of one walker (stab_step_if), as the device variant and tests call it (#513).
-  subroutine Householder_qr_step_host(walker, nst, dir, chk)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t), intent(inout) :: chk(:)
-    Type (stab_op_t), allocatable :: ops(:)
-    ops = Stab_step_ops(walker%Stab_nt, nst, dir)
-    call Householder_qr_walker(walker, ops, chk)
-  end subroutine Householder_qr_step_host
 
 end module householder_qr_mod

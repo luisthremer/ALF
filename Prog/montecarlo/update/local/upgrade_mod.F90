@@ -56,6 +56,7 @@ module upgrade_mod
    private
    public :: Upgrade2, Commit_slice
    public :: Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, Upgrade_flush_host
+   public :: Upgrade_force_host, Upgrade_store_host, Upgrade_recall_host, Ratio_assemble
 
    contains
 
@@ -331,10 +332,10 @@ module upgrade_mod
       Subroutine Std_ratio(work, nsigma, GR, n_op, nt, Hs_new, Prev_Ratiotot, Ratiotot)
         Use field_state_mod, only: local_update_t
         Use Fields_mod, only: Fields
-        Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Op_V, Calc_Fl_map, reconstruction_needed
-        Use Fields_mod, only: Field_Phi, Field_Gama
+        Use Hamiltonian_main, only: Ndim, N_FL, N_FL_eff, Op_V, Calc_Fl_map
+        Use Fields_mod, only: Field_Phi
         Use MyMats, only: Det
-        Use vertex_rules_mod, only: Rule_flavour_factor, Rule_ratio_product, Rule_ratio_power_host, Rule_ratio_field
+        Use vertex_rules_mod, only: Rule_flavour_factor
         Implicit none
         Type(local_update_t), intent(inout) :: work
         Type(Fields), intent(in) :: nsigma
@@ -346,7 +347,7 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)) :: Ratio_fl(N_FL), Z1
         Integer ::  i, m, nf, nf_eff, Op_dim, op_dim_nf, t_new
         Complex (Kind=Kind(0.d0)) :: Z, D_Mat, myexp, s1, s2, g_loc
-        Real    (Kind=Kind(0.d0)) :: fl_re, fl_im, rt_re, rt_im
+        Real    (Kind=Kind(0.d0)) :: fl_re, fl_im
 
 
         op_dim=Op_V(n_op,Calc_FL_map(1))%N_non_zero
@@ -404,9 +405,29 @@ module upgrade_mod
            Ratio_fl(nf) = cmplx(fl_re, fl_im, kind(0.d0))
         Enddo
 
+        call Ratio_assemble(nsigma, n_op, nt, Hs_new, Prev_Ratiotot, Ratio_fl, Ratiotot)
+
+      end Subroutine Std_ratio
+
+      !> @brief The ratio of a visit from the factors of the computed flavours: reconstruction, SU(N), bare action of the
+      !> field, ratio of the moves before. The same rule for every variant of the local update.
+      Subroutine Ratio_assemble(nsigma, n_op, nt, Hs_new, Prev_Ratiotot, Ratio_fl, Ratiotot)
+        Use Fields_mod, only: Fields, Field_Gama
+        Use Hamiltonian_main, only: ham, N_FL, N_SUN, Op_V, reconstruction_needed
+        Use vertex_rules_mod, only: Rule_ratio_product, Rule_ratio_power_host, Rule_ratio_field
+        Implicit none
+        Type(Fields), intent(in) :: nsigma
+        Integer                  , INTENT(IN)  :: N_op, Nt
+        Complex (Kind=Kind(0.d0)), INTENT(IN)  :: Hs_new, Prev_Ratiotot
+        Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Ratio_fl(:)
+        Complex (Kind=Kind(0.d0)), INTENT(OUT) :: Ratiotot
+        Integer :: nf, t_new
+        Real    (Kind=Kind(0.d0)) :: rt_re, rt_im
+
         !call reconstruct weight subroutine to fill the non-calculated blocks
         if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Ratio_fl)
 
+        t_new = Op_V(n_op,1)%Type
         rt_re = 1.d0
         rt_im = 0.d0
         Do nf = 1,N_FL
@@ -416,8 +437,7 @@ module upgrade_mod
         call Rule_ratio_field(Field_Gama(t_new,Hs_new), nsigma%Gama(n_op,nt), &
              & real(Prev_Ratiotot,kind(0.d0)), aimag(Prev_Ratiotot), rt_re, rt_im)
         Ratiotot = cmplx(rt_re, rt_im, kind(0.d0))
-
-      end Subroutine Std_ratio
+      end Subroutine Ratio_assemble
 
 !--------------------------------------------------------------------
 !> @brief
@@ -563,5 +583,57 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
         call Local_gstore_host(lanes, G, n, nfl, nw, point)
       end Subroutine Upgrade_flush_host
+
+!--------------------------------------------------------------------
+!> @brief
+!> Host variant of the operations force, store and recall (see slot_local_update_mod): the copy is updates%gr_st of the lane.
+!--------------------------------------------------------------------
+      Subroutine Upgrade_force_host(lanes, G, n, nfl, nw, n_op, Z)
+        Use field_state_mod, only: field_view_t
+        Use stack_rebuild_mod, only: Vertex_overlap
+        Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
+        Integer, intent(in) :: n, nfl, nw, n_op
+        Complex (Kind=Kind(0.d0)), intent(in) :: G(n, n, nfl, nw)
+        Complex (Kind=Kind(0.d0)), intent(out) :: Z(nfl,nw)
+        Integer :: w
+        do w = 1, nw
+           call Vertex_overlap(G(:,:,:,w), n_op, Z(:,w))
+        enddo
+      end Subroutine Upgrade_force_host
+
+      Subroutine Upgrade_store_host(lanes, G, n, nfl, nw, GS)
+        Use field_state_mod, only: field_view_t
+        Use iso_fortran_env, only: error_unit
+        Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
+        Integer, intent(in) :: n, nfl, nw
+        Complex (Kind=Kind(0.d0)), intent(in) :: G(n, n, nfl, nw)
+        Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GS(:,:,:,:)
+        Integer :: status
+        Character(len=256) :: message
+
+        If (nw /= 1 .or. .not.associated(lanes(1)%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (.not.allocated(lanes(1)%updates%gr_st)) then
+           ! Not through an associate name: amdflang 23.0.0git refuses it (KNOWN_ISSUES AF2).
+           Allocate(lanes(1)%updates%gr_st(n,n,nfl), stat=status, errmsg=message)
+           If (status /= 0) then
+              Write(error_unit,'(A)') trim(message)
+              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+           Endif
+        Endif
+        lanes(1)%updates%gr_st(:,:,:) = G(:,:,:,1)
+        GS(1:n,1:n,1:nfl,1:1) => lanes(1)%updates%gr_st
+      end Subroutine Upgrade_store_host
+
+      Subroutine Upgrade_recall_host(lanes, G, n, nfl, nw)
+        Use field_state_mod, only: field_view_t
+        Implicit none
+        Type(field_view_t), intent(in) :: lanes(:)
+        Integer, intent(in) :: n, nfl, nw
+        Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+        If (nw /= 1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        G(:,:,:,1) = lanes(1)%updates%gr_st
+      end Subroutine Upgrade_recall_host
 
 end module upgrade_mod

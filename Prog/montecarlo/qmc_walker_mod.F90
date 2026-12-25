@@ -65,7 +65,9 @@ Module qmc_walker_mod
   Use iso_fortran_env, only: error_unit
   Use UDV_State_mod, only: UDV_State
   Use Hamiltonian_main, only: observable_owner, Ndim, N_FL, N_FL_eff, Calc_Fl_map, Projector, WF_L, WF_R, Symm
-  Use stack_rebuild_mod, only: Reset_udv, Rebuild_stack, Rebuild_green
+  Use stack_rebuild_mod, only: Reset_udv, Rebuild_left
+  Use weight_phase_mod, only: Assemble_phase
+  Use slot_forces_mod, only: stack_t, Stack_rebuild
   Use cgr1_mod, only: CGR_workspace
   Use QMC_runtime_var, only: get_Ltau, get_N_walkers
   Use lowrank_update_mod, only: Lowrank_assert_flushed
@@ -78,7 +80,6 @@ Module qmc_walker_mod
   Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use time_displaced_mod, only: Tau_workspace
   Use slot_measure_mod, only: Measure_workspace
-  Use device_memory_mod, only: Device_workspace
   Use group_ctx_mod, only: Group_error
 
   Implicit none
@@ -108,12 +109,11 @@ Module qmc_walker_mod
      Type(walker_report_t) :: report
      Type(Tau_workspace) :: tau
      Type(Measure_workspace) :: measure
-     Type(Device_workspace) :: device
      Type(CGR_workspace) :: cgr
      Logical :: in_slot = .false.  ! reserved by a slot call of its group
   end Type qmc_walker_t
 
-  public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR, &
+  public :: Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_GR, Walker_stack, &
        &    Walker_set_nwrap, Reset_udv, Walker_view, Walker_bind_view, Walker_assert_ready, Walker_check_completion
   public :: Walker_declare_settings, Walker_group_check, Walker_group_size, Walker_group_count, Walker_group_first, &
        &    Walker_group_last
@@ -207,7 +207,6 @@ Module qmc_walker_mod
 
       Call Lowrank_assert_flushed("Walker_dealloc", walker%updates%pending)
       If (walker%in_slot) Call Group_error("Group workspace in use")
-      Call walker%device%dealloc()
       Call walker%measure%dealloc()
       Call walker%cgr%dealloc()
       Call walker%tau%dealloc()
@@ -282,25 +281,26 @@ Module qmc_walker_mod
 
     !--------------------------------------------------------------------
     !> @brief
-    !> Builds the initial storage: left propagation from Ltrot down to 0,
-    !> storing the UDV state at every stabilisation slice.
-    !--------------------------------------------------------------------
-    Subroutine Walker_init_stack(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
-
-      Call Rebuild_stack(walker%sigma, walker%Stab_nt, walker%udvl, walker%udvst)
-    end Subroutine Walker_init_stack
-
-    !--------------------------------------------------------------------
-    !> @brief
-    !> Green function and phase on time slice 0 from the initial storage
-    !> (no precision check: there is no previous Green function).
+    !> The stack of a walker from its fields: left storage, right side at its start, G at slice 0, phase.
     !--------------------------------------------------------------------
     Subroutine Walker_init_GR(walker)
-      Type (qmc_walker_t), intent(inout) :: walker
-
-      Call Rebuild_green(walker%sigma, walker%udvr, walker%udvl, walker%cgr, walker%GR, walker%Phase_array, walker%Phase)
+      Type (qmc_walker_t), pointer, intent(in) :: walker
+      Type (stack_t) :: stack
+      stack = Walker_stack(walker)
+      Call Stack_rebuild(Walker_bind_view(walker), stack, walker%GR, .false., walker%Phase_array)
+      Call Assemble_phase(walker%sigma, walker%Phase_array, walker%Phase)
     end Subroutine Walker_init_GR
+
+    !> @brief The stack of a walker for the slot langevin_forces.
+    Function Walker_stack(walker) result(stack)
+      Type(qmc_walker_t), pointer, intent(in) :: walker
+      Type(stack_t) :: stack
+      stack%udvr => walker%udvr
+      stack%udvl => walker%udvl
+      stack%udvst => walker%udvst
+      stack%stab_nt => walker%Stab_nt
+      stack%solver => walker%cgr
+    End Function Walker_stack
 
     !--------------------------------------------------------------------
     !> @brief
@@ -314,18 +314,15 @@ Module qmc_walker_mod
     !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
     !--------------------------------------------------------------------
     Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
-      Type (qmc_walker_t), intent(inout) :: walker
+      Type (qmc_walker_t), pointer, intent(in) :: walker
       Integer,             intent(in)    :: Ltrot, Nwrap
+      Type (stack_t) :: stack
       Type (qmc_walker_t) :: new
       Integer :: nf_eff, n
 
       Call Walker_layout(new, Ltrot, Nwrap)
       If (new%NSTM == walker%NSTM) then
          If (all(new%Stab_nt == walker%Stab_nt)) return
-      endif
-      If (walker%device%stack_on_device) then
-         write(error_unit,*) 'Error: Walker_set_nwrap: the UDV stack lives on the device (device stabilisation), a new Nwrap is not supported there.'
-         CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
       endif
       do nf_eff = 1, N_FL_eff
          do n = 1, walker%NSTM
@@ -343,9 +340,8 @@ Module qmc_walker_mod
             CALL walker%udvst(n,nf_eff)%alloc(ndim)
          enddo
       enddo
-      Call Reset_udv(walker%udvst(walker%NSTM,:), 'l')
-      Call Reset_udv(walker%udvl, 'l')
-      Call Walker_init_stack(walker)
+      stack = Walker_stack(walker)
+      Call Rebuild_left(Walker_bind_view(walker), stack)
     end Subroutine Walker_set_nwrap
 
     !--------------------------------------------------------------------
@@ -354,9 +350,8 @@ Module qmc_walker_mod
     !> together. Default: all walkers of the process on the host; \p single = .true. (device builds, until
     !> luisthremer/ALF#517): each walker its own group.
     !--------------------------------------------------------------------
-    Subroutine Walker_declare_settings(single)
-      Logical, intent(in) :: single
-      Call Accel_declare_number('walker_group_size', merge(1, get_N_walkers(), single), 1, huge(0), ACCEL_STABLE)
+    Subroutine Walker_declare_settings()
+      Call Accel_declare_number('walker_group_size', get_N_walkers(), 1, huge(0), ACCEL_STABLE)
       ! Keep the single-walker settings and info file unchanged.
       If (get_N_walkers() > 1) Call Accel_declare_flag('walker_parallel', .false., ACCEL_EXPERIMENTAL)
     end Subroutine Walker_declare_settings

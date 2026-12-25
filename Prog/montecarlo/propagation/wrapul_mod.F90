@@ -67,7 +67,7 @@ module wrapul_mod
 
         ! Arguments
         Type(Fields), intent(in) :: nsigma
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: UDVL
+        CLASS(UDV_State), intent(inout), dimension(:) :: UDVL
         Integer :: NTAU1, NTAU
 
 
@@ -121,7 +121,7 @@ module wrapul_mod
         Type(Fields), intent(in) :: nsigma
         
         ! Arguments
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: UDVL
+        CLASS(UDV_State), intent(inout), dimension(:) :: UDVL
         Integer, intent(in) :: NTAU1, NTAU
         
         Integer :: NT, n, nf, nf_eff

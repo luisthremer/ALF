@@ -42,8 +42,6 @@ Module slice_stabilise_mod
   Use Hamiltonian_main, only: N_FL
   Use weight_phase_mod, only: g_check_t
   Use stabilisation_mod, only: stab_op_t, Stab_run, Stab_step_ops, Stab_begin_ops, Stabilise_finish, host_workers
-  Use slot_walker_sync_mod, only: SYNC_PHASE, Walker_sync_group
-  Use device_memory_mod, only: residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_BEGIN, ST_STAB
 
   Implicit none
@@ -74,7 +72,7 @@ Module slice_stabilise_mod
       Integer,               intent(in)    :: nst, dir
       Type (stab_op_t), allocatable :: ops(:)
       Type (g_check_t) :: chk(N_FL,size(group%walkers))
-      Integer :: iw, first
+      Integer :: iw
 
       Call Slot_timer_start(ST_STAB)
       Call Group_begin(group)
@@ -86,7 +84,6 @@ Module slice_stabilise_mod
       Do iw = 1, size(group%walkers)
          Call Stabilise_finish(group%walkers(iw), chk(:,iw))
       Enddo
-      If (residence%shape%with_stab) Call Walker_sync_group(group%walkers, SYNC_PHASE, first)
       Call Group_end(group, updated=.false.)
       Call Slot_timer_stop(ST_STAB)
     end Subroutine Stabilise_group

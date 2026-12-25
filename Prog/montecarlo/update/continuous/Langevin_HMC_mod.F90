@@ -38,19 +38,18 @@
         Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
         Use Hamiltonian_main, only: ham, Ndim, N_FL, N_FL_eff, N_SUN, Calc_Fl_map, Ltrot, Op_V, &
              &                      Projector, WF_L, WF_R, Group_Comm, reconstruction_needed
-        Use UDV_State_mod, only: UDV_State
         Use Control, only: Control_Langevin, Control_MALA_Global, Control_PrecisionG, Control_PrecisionP, &
              &             Control_PrecisionP_HMC, Control_PrecisionP_MALA, Control_Upgrade_HMC, &
              &             Control_Upgrade_MALA
-        Use accelerate_mod, only: Propagate_slice, Measure_eq
-        Use Operator_mod, only: Op_phase, Op_Wrapup
-        use wrapur_mod, only: WRAPUR
-        use wrapul_mod, only: WRAPUL
-        Use device_memory_mod, only: Device_workspace
-        Use cgr1_mod, only: CGR, CGR_workspace
+        Use accelerate_mod, only: Measure_eq, Local_force
+        Use field_state_mod, only: field_view_t
+        Use slot_measure_mod, only: Measure_workspace
+        Use weight_phase_mod, only: g_check_t, Assemble_phase, Finish_phase
+        Use stack_rebuild_mod, only: Stack_rebuild_host, Stack_start_host, Stack_refresh_host, Force_slice_host
+        Use Global_mod, only: Stack_det_host
         Use iso_fortran_env, only: output_unit, error_unit
         Use comm_mod, only: comm_world_rank, comm_world_size, comm_send, comm_recv
-        Use slot_forces_mod, only: Forces_pass, Forces_reset, Forces_on_device_now, Forces_add
+        Use slot_forces_mod, only: stack_t, Stack_rebuild, Stack_start, Stack_refresh, Stack_det, Force_slice, Forces_add
         Use accel_config_mod, only: ACCEL_STABLE
         Use accel_coverage_mod, only: Coverage_untraced
 
@@ -65,8 +64,7 @@
 
         Public :: Langevin_history_select, Langevin_cache_layout
         Public :: Langevin_HMC_type, Langevin_HMC_Reset_storage, calculate_Force, &
-             &         Langevin_HMC_cache_pack, Langevin_declare_settings, &
-             &         Forces_pass_host, Forces_reset_host
+             &         Langevin_HMC_cache_pack, Langevin_declare_settings
         
         enum, bind(c)
            enumerator :: Scheme_none = 0       !  No global moves
@@ -151,311 +149,107 @@
       End Subroutine Langevin_history_select
 
 !--------------------------------------------------------------------
-!> @author 
-!> ALF-project
-!
-!> @brief 
-!>   Computes the  forces as well as, on demand,  observables.  
-!>   On input:  a)  GR is on the first time slice and  the storage is full with left propagations.
-!>              b)  Udvl is on time slice 0.
-!>   On output.
-!>              a)  Forces (only for field type 3 (i.e. continuous fieds)  are computed   and stored in Forces(:,:)
-!>              
-!> 
+!> @brief
+!> Forces of every field from a pass from slice 0 up to Ltrot, with the equal-time measurement of the slices
+!> LOBS_ST..LOBS_EN if Calc_Obser_eq.
+!> @details
+!> On entry the left storage is full and G is on slice 0. On exit G is on slice Ltrot; the storage is not changed.
+!> Phase follows G at every stabilisation slice.
 !--------------------------------------------------------------------
-        
-      SUBROUTINE  Langevin_HMC_Forces(this, lanes,  Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN,Calc_Obser_eq)
-        Use field_state_mod, only: field_view_t
-        Use slot_measure_mod, only: Measure_workspace
-        Implicit none
-        Type(Measure_workspace), intent(inout) :: measure
-        Type(Device_workspace), intent(inout) :: device
-        Type(CGR_workspace), intent(inout) :: solver
-        
-        Type(field_view_t), intent(in) :: lanes(:)
+      SUBROUTINE  Langevin_HMC_Forces(this, lanes, Phase, GR, stack, measure, LOBS_ST, LOBS_EN, Calc_Obser_eq)
         class (Langevin_HMC_type) :: this
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
-        CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
-        Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
-        Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
+        Type(field_view_t), intent(in) :: lanes(:)
+        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
+        Type(stack_t), intent(inout) :: stack
+        Type(Measure_workspace), intent(inout) :: measure
         Integer, intent(in) :: LOBS_ST, LOBS_EN
         Logical, intent(in) :: Calc_Obser_eq
 
-        ! slot langevin_forces (slot_forces_mod): host variant Forces_pass_host, device variant in gpu_langevin_mod
-        Call Forces_pass(lanes, this%Forces, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
-             &           Calc_Obser_eq, this%Delta_t_running)
+        Integer :: nst, nt
+        Complex (Kind=Kind(0.d0)) :: Phase_array(N_FL)
+        Type(g_check_t) :: chk(N_FL)
 
+        this%Forces = cmplx(0.d0,0.d0,Kind(0.d0))
+        Call Stack_start(lanes(1), stack)
+        nst = 1
+        DO nt = 1, LTROT
+           Call this%Wrap_Forces(lanes(1), GR, nt)
+           If (nt == stack%stab_nt(nst)) then
+              Call Stack_refresh(lanes(1), stack, nst, GR, Phase_array, chk)
+              Call Finish_phase(lanes(1)%sigma, lanes(1)%report%stats, chk, Phase_array, Phase)
+              nst = nst + 1
+           ENDIF
+           IF (nt >= LOBS_ST .AND. nt <= LOBS_EN .and. Calc_Obser_eq) &
+                & CALL Measure_eq(measure, lanes, GR, Ndim, N_FL, 1, [PHASE], nt, this%Delta_t_running)
+        enddo
       end SUBROUTINE Langevin_HMC_Forces
 
 !--------------------------------------------------------------------
 !> @brief
-!>   Host variant of the slot langevin_forces (Forces_pass): the forces pass of Langevin_HMC_Forces on the host data.
-!>   Forces(:,t) of the continuous fields, Delta_t_running = weight of the equal-time measurements.
+!> G from slice nt-1 to slice nt, and the forces of the fields of slice nt on the way.
 !--------------------------------------------------------------------
-      SUBROUTINE  Forces_pass_host(lanes, Forces, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, &
-           &                       Calc_Obser_eq, Delta_t_running)
-        Use field_state_mod, only: field_view_t
-        Use slot_measure_mod, only: Measure_workspace
-        Implicit none
-        Type(Measure_workspace), intent(inout) :: measure
-        Type(Device_workspace), intent(inout) :: device
-        Type(CGR_workspace), intent(inout) :: solver
-        
-        Type(field_view_t), intent(in) :: lanes(:)
-        Complex (Kind=Kind(0.d0)), intent(inout)                     :: Forces(:,:)
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
-        CLASS(UDV_State), intent(in), allocatable, dimension(:,:)    :: udvst
-        Complex (Kind=Kind(0.d0)), intent(inout)                     :: Phase
-        Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
-        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
-        Integer, intent(in) :: LOBS_ST, LOBS_EN
-        Logical, intent(in) :: Calc_Obser_eq
-        Real (Kind=Kind(0.d0)), intent(in) :: Delta_t_running
-        
-
-        !Local
-        Integer :: NSTM, nf, nf_eff, NST, NTAU, nt1, Ntau1, NVAR
-        Complex (Kind=Kind(0.d0)) :: Z, Z1, Phase_array(N_FL)
-        
-        NSTM = Size(Stab_nt,1) - 1 
-        !Do  n = 0,NSTM
-        !   Write(6,*)  n, Stab_nt(n)
-        !Enddo
-        
-        Forces = cmplx(0.d0,0.d0,Kind(0.d0))
-        do nf_eff = 1,N_FL_eff
-           if (Projector) then
-              CALL udvr(nf_eff)%reset('r',WF_R(nf_eff)%P)
-           else
-              CALL udvr(nf_eff)%reset('r')
-           endif
-        Enddo
-        NST = 1
-        ! Check: how does wrap_forces work for forces that are zero?
-        DO NTAU = 0, LTROT-1
-           NTAU1 = NTAU + 1
-           
-           Call  wrap_forces_slice(lanes(1)%sigma, Forces, Gr, ntau1)
-           
-           If (NTAU1 == Stab_nt(NST) ) then 
-              NT1 = Stab_nt(NST-1)
-              CALL WRAPUR(lanes(1)%sigma, NT1, NTAU1, udvr)
-              Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-              Do nf_eff = 1, N_FL_eff
-                 nf=Calc_FL_map(nf_eff)
-                 ! Read from storage left propagation from LTROT to  NTAU1
-                 udvl(nf_eff) = udvst(NST, nf_eff)
-                 NVAR = 1
-                 IF (NTAU1 .GT. LTROT/2) NVAR = 2
-                 TEST(:,:) = GR(:,:,nf)
-                 CALL CGR(Z1, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff), solver)
-                 Call Control_PrecisionG(lanes(1)%report%stats, GR(:,:,nf),Test,Ndim)
-                 call Op_phase(Z1,OP_V,lanes(1)%sigma,nf)
-                 Phase_array(nf)=Z1
-              ENDDO
-              if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
-              Z=product(Phase_array)
-              Z=Z**N_SUN 
-              Call Control_PrecisionP(lanes(1)%report%stats, Z,Phase)
-              Phase = Z
-              NST = NST + 1
-           ENDIF
-           
-           IF (NTAU1 .GE. LOBS_ST .AND. NTAU1 .LE. LOBS_EN .and. Calc_Obser_eq ) THEN
-              ! slot measure (Symm, reconstruction, ham%Obser), a walker group of one
-              CALL Measure_eq(measure, lanes, GR, Ndim, N_FL, 1, [PHASE], Ntau1, Delta_t_running)
-           endif
-        enddo
-
-      end SUBROUTINE Forces_pass_host
-
-!--------------------------------------------------------------------
-!> @author 
-!> ALF-project
-!
-!> @brief 
-!>   In :  Gr is on time slice NT
-!>   Out:  Gr is on time slice NT1=NT+1  and the forces on time slice NT1 are computed.
-!>         and stored in Forces(:,NT1)
-!>   
-!--------------------------------------------------------------------
-
-      Subroutine  Wrapgrup_Forces(this, nsigma, Gr, NT1)
-        Use Fields_mod, only: Fields
-        Implicit none
-        Type(Fields), intent(in) :: nsigma
+      Subroutine  Wrapgrup_Forces(this, lane, Gr, nt)
         class (Langevin_HMC_type) :: this
-        Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
-        Integer, intent(in)                                        :: nt1
-        Call wrap_forces_slice(nsigma, this%Forces, Gr, NT1)
+        Type(field_view_t), intent(in) :: lane
+        Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: Gr(:,:,:)
+        Integer, intent(in) :: nt
+        Complex (Kind=Kind(0.d0)) :: Z(N_FL,size(Op_V,1))
+        Integer :: n
+
+        Call Force_slice([lane], Gr, Ndim, N_FL, 1, nt, size(Op_V,1), Z)
+        Do n = 1, size(Op_V,1)
+           this%Forces(n,nt) = Force_combine(lane%sigma, n, nt, Z(:,n))
+        Enddo
       end Subroutine Wrapgrup_Forces
-
-!> @brief Wrapgrup_Forces on the forces array \p Forces (host forces pass, Tau_m, Tau_p).
-      Subroutine  wrap_forces_slice(nsigma, Forces, Gr, NT1)
-        Use Fields_mod, only: Fields
-        
-        Implicit none
-        
-        Type(Fields), intent(in) :: nsigma
-        Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:)   :: Forces
-        Complex (Kind=Kind(0.d0)), intent(inout), dimension(:,:,:) :: Gr
-        Integer, intent(in)                                        :: nt1
-
-        
-        !Local
-        Complex (Kind=Kind(0.d0)) :: Z(N_FL), Z1, g_loc
-        Integer ::  nf, I, J, n, N_type, nf_eff
-        Complex  (Kind=Kind(0.d0)) :: spin
-
-        Call Propagate_slice(GR, Ndim, N_FL, 1, nt1, +1)    ! the hopping through the slot (a walker group of one)
-        Do n = 1, size(OP_V,1) 
-           Forces(n,nt1)  = cmplx(0.d0,0.d0,Kind(0.d0))
-           Do nf_eff = 1, N_FL_eff
-              nf=Calc_FL_map(nf_eff)
-              spin = nsigma%f(n,nt1) ! Phi(nsigma(n,ntau1),Op_V(n,nf)%type)
-              N_type = 1
-              Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),spin,Ndim,N_Type,nt1)
-              N_type =  2
-              Call Op_Wrapup(Gr(:,:,nf),Op_V(n,nf),spin,Ndim,N_Type,nt1)
-           enddo
-           !CHECK: Are we sure that only Forces representing continuous fields are finite?
-           !CHECK: Is it good enough if the forces on discrete fields are zero such as they do not get updated during HMC?
-           if (OP_V(n,1)%type == 3 ) then
-              Z = cmplx(0.d0,0.d0,Kind(0.d0))
-              Do nf_eff = 1, N_Fl_eff
-                 nf=Calc_FL_map(nf_eff)
-                 do I = 1,size(OP_V(n,nf)%P,1)
-                    do J = 1,size(OP_V(n,nf)%P,1)
-                       Z1 =  cmplx(0.d0,0.d0,Kind(0.d0))
-                       if ( I == J ) Z1 = cmplx(1.d0,0.d0,Kind(0.d0))
-                       Z(nf)  = Z(nf) +    Op_V(n,nf)%O(I,J) * ( Z1 - Gr(Op_V(n,nf)%P(J),Op_V(n,nf)%P(I), nf) )
-                    Enddo
-                 Enddo
-                 ! We now include alpha here, so far, alpha was not included explicitly and supposed to be part of Forces0
-                 Z(nf)  = Z(nf) + Op_V(n,nf)%alpha
-              Enddo
-              if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
-              Do nf = 1, N_Fl
-                 g_loc = Op_V(n,nf)%g
-                 if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(nt1)
-                 Forces(n,nt1) =  Forces(n,nt1)  - &
-                      &    g_loc * Z(nf) *  cmplx(real(N_SUN,Kind(0.d0)), 0.d0, Kind(0.d0))
-              Enddo
-           endif
-        enddo
-        
-      end Subroutine wrap_forces_slice
-
-!--------------------------------------------------------------------
-!> @author 
-!> ALF-project
-!
-!> @brief 
-!>   This routine is called after a  Langevin or HMC step.  On exit, the storage is full  with 
-!>   ledt propagationsm,  the Green function is on time slice 0, and  both  
-!>   udvl, udvr are on time slice 0. 
-!--------------------------------------------------------------------
-      Subroutine Langevin_HMC_Reset_storage(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
-        Use Fields_mod, only: Fields
-        Implicit none
-        Type(Device_workspace), intent(inout) :: device
-        Type(CGR_workspace), intent(inout) :: solver
-        Type(Fields), intent(in) :: nsigma
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
-        Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
-        ! slot langevin_forces (slot_forces_mod): host variant Forces_reset_host, device variant in gpu_langevin_mod
-        Call Forces_reset(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
-      end Subroutine Langevin_HMC_Reset_storage
 
 !--------------------------------------------------------------------
 !> @brief
-!>   Host variant of the slot langevin_forces (Forces_reset): the storage reset of Langevin_HMC_Reset_storage on the host.
+!> Force of the field n at slice nt from Z(nf) = sum_ij O_ij (delta_ij - G_ji) of the computed flavours: alpha term,
+!> reconstruction of the other flavours, coupling and N_SUN. Zero for a field that is not continuous.
 !--------------------------------------------------------------------
-      Subroutine Forces_reset_host(solver, device, nsigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+      Complex (Kind=Kind(0.d0)) function Force_combine(nsigma, n, nt, Z)
         Use Fields_mod, only: Fields
-
-        Implicit none
-        Type(Device_workspace), intent(inout) :: device
-        Type(CGR_workspace), intent(inout) :: solver
-        
         Type(Fields), intent(in) :: nsigma
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
+        Integer, intent(in) :: n, nt
+        Complex (Kind=Kind(0.d0)), intent(inout) :: Z(:)
+        Complex (Kind=Kind(0.d0)) :: g_loc
+        Integer :: nf, nf_eff
+
+        Force_combine = cmplx(0.d0,0.d0,Kind(0.d0))
+        If (Op_V(n,1)%type /= 3) return
+        Do nf_eff = 1, N_Fl_eff
+           nf = Calc_FL_map(nf_eff)
+           Z(nf) = Z(nf) + Op_V(n,nf)%alpha
+        Enddo
+        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
+        Do nf = 1, N_Fl
+           g_loc = Op_V(n,nf)%g
+           if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(nt)
+           Force_combine = Force_combine - g_loc * Z(nf) * cmplx(real(N_SUN,Kind(0.d0)), 0.d0, Kind(0.d0))
+        Enddo
+      end function Force_combine
+
+!--------------------------------------------------------------------
+!> @brief
+!> Stack, G at slice 0 and phase from the fields.
+!--------------------------------------------------------------------
+      Subroutine Langevin_HMC_Reset_storage(lane, stack, Phase, GR)
+        Type(field_view_t), intent(in) :: lane
+        Type(stack_t), intent(inout) :: stack
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
-                  
-        ! Local
-        Integer :: NSTM, nf,  nt, nt1,  NST, NVAR, nf_eff
-        Complex (Kind=Kind(0.d0)) :: Z, Phase_array(N_FL)
-
-        
-        NSTM = Size(Stab_nt,1) - 1 
-        Do nf_eff = 1,N_FL_eff
-           nf=Calc_FL_map(nf_eff)
-           if (Projector) then
-              CALL udvl(nf_eff)%reset('l',WF_L(nf)%P)
-              CALL udvst(NSTM, nf_eff)%reset('l',WF_L(nf)%P)
-           else
-              CALL udvl(nf_eff)%reset('l')
-              CALL udvst(NSTM, nf_eff)%reset('l')
-           endif
-        ENDDO
-
-
-        DO NST = NSTM-1,1,-1
-           NT1 = Stab_nt(NST+1)
-           NT  = Stab_nt(NST  )
-           !Write(6,*)'Hi', NT1,NT, NST
-           CALL WRAPUL(nsigma, NT1, NT, UDVL)
-           Do nf_eff = 1,N_FL_eff
-              UDVST(NST, nf_eff) = UDVL(nf_eff)
-           ENDDO
-        ENDDO
-        NT1 = stab_nt(1)
-        CALL WRAPUL(nsigma, NT1, 0, UDVL)
-        
-        do nf_eff = 1,N_FL_eff
-           nf=Calc_FL_map(nf_eff)
-           if (Projector) then
-              CALL udvr(nf_eff)%reset('r',WF_R(nf)%P)
-           else
-              CALL udvr(nf_eff)%reset('r')
-           endif
-        ENDDO
-        
-        NVAR = 1
-        Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-        do nf_eff = 1,N_Fl_eff
-           nf=Calc_FL_map(nf_eff)
-           CALL CGR(Z, NVAR, GR(:,:,nf), UDVR(nf_eff), UDVL(nf_eff), solver)
-           call Op_phase(Z,OP_V,Nsigma,nf)
-           Phase_array(nf)=Z
-        Enddo
-        if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Phase_array)
-        Phase=product(Phase_array)
-        Phase=Phase**N_SUN
-
-      end Subroutine Forces_reset_host
-
-!> @brief Host variant of the slot langevin_forces: the walker data are on the host.
-      Logical function Forces_host_on_device(device)
-        Type(Device_workspace), intent(in) :: device
-        Forces_host_on_device = .false.
-      end function Forces_host_on_device
+        Complex (Kind=Kind(0.d0)) :: Phase_array(N_FL)
+        Call Stack_rebuild(lane, stack, GR, .false., Phase_array)
+        Call Assemble_phase(lane%sigma, Phase_array, Phase)
+      end Subroutine Langevin_HMC_Reset_storage
 
 !--------------------------------------------------------------------
 !> @brief
 !>   Offers the host variant of the slot langevin_forces (Setup_accel, before Forces_declare).
 !--------------------------------------------------------------------
       Subroutine Langevin_declare_settings()
-        Call Forces_add('host', Forces_pass_host, Forces_reset_host, Forces_host_on_device, ACCEL_STABLE, .false.)
+        Call Forces_add('host', Stack_rebuild_host, Stack_start_host, Stack_refresh_host, Stack_det_host, Force_slice_host, ACCEL_STABLE, .false.)
       end Subroutine Langevin_declare_settings
 
 !--------------------------------------------------------------------
@@ -526,20 +320,13 @@
       End Function Langevin_restart_candidate
 
       !> @brief Rebuild the HMC determinant for the retained fields, using the same storage as a proposal.
-      Subroutine Langevin_rebuild_determinant(this, nsigma, device, udvl, udvst, Stab_nt)
-        Use Fields_mod, only: Fields
-        Use Global_mod, only: Compute_Fermion_Det
+      Subroutine Langevin_rebuild_determinant(this, lane, stack)
         Class(Langevin_HMC_type), intent(inout) :: this
-        Type(Fields), intent(in) :: nsigma
-        Type(Device_workspace), intent(in) :: device
-        Class(UDV_State), allocatable, intent(inout) :: udvl(:), udvst(:,:)
-        Integer, allocatable, intent(in) :: Stab_nt(:)
-        Character(len=64) :: storage
+        Type(field_view_t), intent(in) :: lane
+        Type(stack_t), intent(inout) :: stack
 
         If (this%scheme /= Scheme_HMC) return
-        storage = "Full"
-        If (Forces_on_device_now(device)) storage = "Empty"
-        Call Compute_Fermion_Det(nsigma, this%Phase_Det_old, this%Det_vec_old, udvl, udvst, Stab_nt, storage)
+        Call Stack_det(lane, stack, .false., this%Phase_Det_old, this%Det_vec_old)
       End Subroutine Langevin_rebuild_determinant
 
       ! Only Langevin/HMC runs have a cache (a MALA-only run, where just Metropolis_Langevin exists, writes none)
@@ -574,30 +361,22 @@
 !> 
 !--------------------------------------------------------------------
 
-      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst, LOBS_ST, LOBS_EN, LTAU)
-        Use field_state_mod, only: field_view_t
-        use Global_mod, only: Compute_Fermion_Det, Compute_Ratio_Global, Predicted_phase
+      SUBROUTINE  Langevin_HMC_update(this, lanes, Phase, GR, stack, measure, LOBS_ST, LOBS_EN, LTAU)
+        use Global_mod, only: Compute_Ratio_Global, Predicted_phase, Det_phase
         use Fields_mod, only: Fields
         use replay_mod, only: REPLAY_HMC
         use move_decision_mod, only: Decide_move
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_HMC, MOVE_MALA_GLOBAL
 #endif
-
-        Use slot_measure_mod, only: Measure_workspace
         Implicit none
-        Type(Measure_workspace), intent(inout) :: measure
-        Type(Device_workspace), intent(inout) :: device
-        Type(CGR_workspace), intent(inout) :: solver
-        
-        Type(field_view_t), intent(in) :: lanes(:)
+
         class (Langevin_HMC_type) :: this
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:  ) :: udvl, udvr
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:,:) :: udvst
+        Type(field_view_t), intent(in) :: lanes(:)
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
-        Complex (Kind=Kind(0.d0)), intent(inout), allocatable, dimension(:,:)   :: Test
         COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-        Integer, intent(in),  dimension(:), allocatable :: Stab_nt
+        Type(stack_t), intent(inout) :: stack
+        Type(Measure_workspace), intent(inout) :: measure
         Integer, intent(in) :: LOBS_ST, LOBS_EN, LTAU
 
         !Local
@@ -609,12 +388,10 @@
         Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
         Real    (Kind=Kind(0.d0)), allocatable :: p_tilde(:,:)
         Type    (Fields)           :: nsigma_old
-        Character (Len=64)         :: storage
         Complex (Kind=Kind(0.d0))  :: Ratio(2), Phase_old, Ratiotot,Phase_new, Z
         Complex (Kind=Kind(0.d0)), allocatable  :: Forces_old  (:,:)
         Real    (Kind=Kind(0.d0)), allocatable  :: Forces_0_old(:,:)
         Integer,      allocatable :: Flip_list(:,:)
-        Complex (Kind=Kind(0.d0))  :: Phase_array(N_FL)
 
         Call Coverage_untraced(trim(this%Update_scheme), 465)
         If (.not. this%matches(lanes(1)%sigma%f)) Call this%invalidate()
@@ -623,8 +400,8 @@
            Calc_Obser_eq = .True.
            If (LTAU == 1)   Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) &
-                &  Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
-                &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+                &  Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
+              &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            
            Call Control_Langevin   (lanes(1)%report%stats,  this%Forces,Group_Comm )
            
@@ -655,20 +432,18 @@
                  enddo
               endif
            enddo
-           Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
            this%L_Forces = .False. 
         case(Scheme_HMC) !("HMC")
            !Calc det[phi] if not stored (used after Leapfrog for acceptance/rejectance step)
-           storage = "Full"
            ! device variant of the slot: the storage lives on the device, the host copies are stale.  "Empty" rebuilds the
            ! host storage from nsigma by the host WRAPUL (Compute_Fermion_Det) and so needs nothing from the device.
-           If (Forces_on_device_now(device)) storage = "Empty"
            Allocate ( Phase_Det_new(N_FL), Det_vec_new(NDIM,N_FL) )
            Allocate ( Phase_Det_old(N_FL), Det_vec_old(NDIM,N_FL) )
            ! Compute_Fermion_Det fills only N_FL_eff columns; the rest goes into the restart cache
            Det_vec_new = 0.d0; Phase_Det_new = (0.d0,0.d0); Det_vec_old = 0.d0; Phase_Det_old = (0.d0,0.d0)
            If ( .not. this%L_Forces) then
-             Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+             Call Stack_det(lanes(1), stack, .false., Phase_det_old, Det_Vec_old)
            else
              Det_vec_old = this%Det_vec_old
              Phase_det_old = this%Phase_det_old
@@ -684,7 +459,7 @@
            !Calc Forces phi (del H / del phi) (Calc_Obser_eq always false everywhere)
            Calc_Obser_eq=.False.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            else
               ! Phase_old remains the pre-pass value for the acceptance ratio and rollback.
@@ -723,19 +498,19 @@
 #endif
 
                ! reset storage
-               Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
                   ! calc det[phi']
-                  Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+                  Call Stack_det(lanes(1), stack, .false., Phase_det_new, Det_Vec_new)
                   ! LATER (optimization idea): save Phase, GR, udvr, udvl (move calc det out of the loop)
                   ! reduce delta t by 1/2
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
-                                  &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+               Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
+              &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
@@ -760,19 +535,19 @@
                write(2000+this%Leapfrog_Steps-t_leap,*) lanes(1)%sigma%f
 
                ! reset storage
-               Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+               Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
                ! if last step
                X=1.0d0
                if (t_leap == this%Leapfrog_Steps) then
                   ! calc det[phi']
-                  Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
+                  Call Stack_det(lanes(1), stack, .false., Phase_det_new, Det_Vec_new)
                   ! LATER (optimization idea): save Phase, GR, udvr, udvl (move calc det out of the loop)
                   ! reduce delta t by 1/2
                   X=0.5d0
                endif
                ! calc forces (Calc_Obser_eq false)
-               Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
-                                  &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+               Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
+              &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
                !Apply B to Forces from phi
                Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
                this%Forces_0 = this%Forces_0 + real( Phase*this%Forces,kind(0.d0)) / Real(Phase,kind(0.d0))
@@ -793,15 +568,7 @@
            log_T0_Proposal_ratio= - E_kin_new + E_kin_old 
            Ratiotot = Compute_Ratio_Global(lanes(1)%sigma, Phase_Det_old, Phase_Det_new, &
                 &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
-           Phase_array=1.0d0
-           Do nf_eff = 1,N_Fl_eff
-              nf=Calc_Fl_map(nf_eff)
-              Phase_array(nf) = Phase_det_new(nf_eff)
-              Call Op_phase(Phase_array(nf),OP_V,lanes(1)%sigma,nf)
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(lanes(1)%sigma, Phase_array)
-           Phase_new=product(Phase_array)
-           Phase_new=Phase_new**N_SUN
+           Call Det_phase(lanes(1)%sigma, Phase_det_new, Phase_new)
 
            ranf_val = lanes(1)%rng%uniform()
            call Decide_move(lanes(1)%report, REPLAY_HMC, lanes(1)%rng%position(), Phase_old, Ratiotot, 1.d0, 1.d0, &
@@ -833,7 +600,7 @@
 
 
            ! reset storage
-           Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
            !if accepted 
            ! LATER (optimization idea) restore Phase, GR, udvr, udvl and don't reset storage
 
@@ -853,11 +620,9 @@
            Allocate ( Forces_old(n1,n2)  , Forces_0_old(n1,n2) )
            Allocate ( Flip_list(Size(lanes(1)%sigma%f,1),size(lanes(1)%sigma%f,2)) )
 
-           storage = "Full"
            ! device variant of the slot: host udvl/udvst are stale, rebuild them on the host (see the HMC branch)
-           If (Forces_on_device_now(device)) storage = "Empty"
            If ( .not. this%L_Forces) then
-             Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_old,Det_Vec_old, udvl, udvst, Stab_nt, storage)
+             Call Stack_det(lanes(1), stack, .false., Phase_det_old, Det_Vec_old)
            else
              Det_vec_old = this%Det_vec_old
              Phase_det_old = this%Phase_det_old
@@ -865,7 +630,7 @@
 
            Calc_Obser_eq = .false.
            If ( .not. this%L_Forces) then
-              Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
+              Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
               &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            endif
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
@@ -902,10 +667,10 @@
               endif
            enddo
 
-           Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
-           Call Compute_Fermion_Det(lanes(1)%sigma, Phase_det_new,Det_Vec_new, udvl, udvst, Stab_nt, storage)
-           Call this%calc_Forces(lanes, Phase, GR, solver, device, measure, Test, udvr, udvl, Stab_nt, udvst,&
-                   &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
+           Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
+           Call Stack_det(lanes(1), stack, .false., Phase_det_new, Det_Vec_new)
+           Call this%calc_Forces(lanes, Phase, GR, stack, measure, &
+              &  LOBS_ST, LOBS_EN, Calc_Obser_eq )
            Call ham%Ham_Langevin_HMC_S0(lanes(1)%sigma,  this%Forces_0)
            call Control_MALA_Global(lanes(1)%report%stats, this%forces, this%forces_0, flip_list)
 
@@ -967,7 +732,7 @@
            if (Predicted_phase(Phase_old, Ratiotot, Ratio, Z)) Call Control_PrecisionP_MALA(lanes(1)%report%stats, Z,Phase)
            Call Control_upgrade_MALA(lanes(1)%report%stats, TOGGLE)
 
-           Call Langevin_HMC_Reset_storage(solver, device, lanes(1)%sigma, Phase, GR, udvr, udvl, Stab_nt, udvst)
+           Call Langevin_HMC_Reset_storage(lanes(1), stack, Phase, GR)
 
            deallocate ( Phase_Det_new, Det_vec_new )
            deallocate ( Phase_Det_old, Det_vec_old )
@@ -1240,48 +1005,19 @@
       end function Langevin_HMC_get_Delta_t_running
 
 !--------------------------------------------------------------------
-!> @author
-!> ALF Collaboration
-!>
 !> @brief
-!>       Returns Force for a given operator n and time slice ntau
+!> Force of the field n at slice ntau from G behind the vertex n.
 !--------------------------------------------------------------------
-      function calculate_Force(nsigma, n,ntau,gr)
-        Use Fields_mod, only: Fields
-        Implicit none
-        
-        Type(Fields), intent(in) :: nsigma
-        complex(Kind=Kind(0.d0)) :: calculate_Force
+      Complex (Kind=Kind(0.d0)) function calculate_Force(lanes, n, ntau, gr)
+        Type(field_view_t), intent(in) :: lanes(:)
         integer, intent(in) :: n, ntau
-        Complex (Kind=Kind(0.d0)), intent(in), dimension(:,:,:) :: Gr
+        Complex (Kind=Kind(0.d0)), contiguous, intent(in) :: Gr(:,:,:)
+        Complex (Kind=Kind(0.d0)) :: Z(N_FL,1)
 
-        integer :: nf_eff, nf, i, j
-        Complex (Kind=Kind(0.d0)) :: Z(N_FL), Z1, g_loc, force
-
-        force = cmplx(0.d0, 0.d0, kind(0.d0))
-        If (Op_V(n,1)%type == 3) then
-           Z = cmplx(0.d0,0.d0,Kind(0.d0))
-           Do nf_eff = 1, N_Fl_eff
-              nf=Calc_FL_map(nf_eff)
-              do I = 1,size(OP_V(n,nf)%P,1)
-                 do J = 1,size(OP_V(n,nf)%P,1)
-                    Z1 =  cmplx(0.d0,0.d0,Kind(0.d0))
-                    if ( I == J ) Z1 = cmplx(1.d0,0.d0,Kind(0.d0))
-                    Z(nf)  = Z(nf) +  Op_V(n,nf)%O(I,J) * ( Z1 - Gr(Op_V(n,nf)%P(J),Op_V(n,nf)%P(I), nf) )
-                 Enddo
-              Enddo
-              Z(nf)  = Z(nf) + Op_V(n,nf)%alpha
-           Enddo
-           if (reconstruction_needed) call ham%weight_reconstruction(nsigma, Z)
-           Do nf = 1, N_Fl
-              g_loc = Op_V(n,nf)%g
-              if (Op_V(n,nf)%get_g_t_alloc() ) g_loc = Op_V(n,nf)%g_t(ntau)
-              force =  force - g_loc * Z(nf) * cmplx(real(N_SUN,Kind(0.d0)), 0.d0, Kind(0.d0))
-           Enddo
-        endif
-      
-        calculate_Force = force
-
+        calculate_Force = cmplx(0.d0, 0.d0, kind(0.d0))
+        If (Op_V(n,1)%type /= 3) return
+        Call Local_force(lanes, Gr, Ndim, N_FL, 1, n, Z)
+        calculate_Force = Force_combine(lanes(1)%sigma, n, ntau, Z(:,1))
       end function calculate_Force
 
     end Module Langevin_HMC_mod

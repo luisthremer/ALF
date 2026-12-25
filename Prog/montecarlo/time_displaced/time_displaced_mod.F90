@@ -34,17 +34,19 @@
 !> The slot sits in Prog (not Libraries/accelerate/slots): its arguments are UDV_State objects.
 !--------------------------------------------------------------------
 module time_displaced_mod
-  Use device_memory_mod, only: Device_workspace
   Use UDV_State_mod, only: UDV_State
+  Use field_state_mod, only: field_view_t
+  Use slot_measure_mod, only: Measure_workspace
+  Use slot_forces_mod, only: stack_t
+  Use Langevin_HMC_mod, only: Langevin_HMC_type
   Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   Use accel_config_mod, only: Accel_declare_slot, Accel_get_str
   Implicit none
   private
 
-  public :: tau_check_t, tau_begin_if, tau_slice_if, tau_stab_if, tau_end_if
+  public :: tau_check_t, tau_begin_if, tau_slice_if, tau_stab_if
   public :: Tau_step_add, Tau_step_declare, Tau_step_pick, Tau_step_on_device
-  public :: Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
-  public :: Tau_resident_slice, Tau_resident_stab
+  public :: Tau_step_begin, Tau_step_open, Tau_step_slice, Tau_step_stab, Tau_step_end
   public :: Tau_spec
 
   !> Kinds of the recomputation at a stabilisation slice (tau_spec_t%refresh).
@@ -71,13 +73,6 @@ module time_displaced_mod
      procedure :: dealloc => tau_dealloc
   End type Tau_workspace
 
-  !> @brief Non-owning access to a member of one locked pass.
-  !> @details Bind once for all slices. Passing a whole section of the
-  !> walkers' device workspaces can cause a temporary on each slot call.
-  Type, public :: tau_member_t
-     Type(Device_workspace), pointer :: device=>null()
-  End Type
-
   !> @brief What one time-displaced walk does; the order of its steps is written once, in Tau_walk (tau_m_mod).
   !> @details The walk starts with G on slice Stab_nt(start) and visits every slice up to last. On origin all four
   !> functions are set to their equal-time values (displacement 0). On origin+1..last_tau they are propagated and
@@ -98,70 +93,55 @@ module time_displaced_mod
      Real (Kind=Kind(0.d0)) :: xmax = 0.d0, xmean = 0.d0
   end type tau_check_t
 
+  !> One pass: the lanes that walk together. The host variant takes one walker per pass, a device variant a whole group.
+  !> The variant sets GT0, G0T, G00, GTT in Tau_step_begin; the shell reads them in the measurement.
+  Type, public :: tau_pass_t
+     Type(field_view_t), allocatable :: lanes(:)
+     Complex (Kind=Kind(0.d0)), allocatable :: phase(:)
+     Real (Kind=Kind(0.d0)) :: weight = 1.d0     !< Langevin: the running time step
+     Complex (Kind=Kind(0.d0)), pointer, contiguous :: GT0(:,:,:,:)=>null(), G0T(:,:,:,:)=>null(), &
+          &                                            G00(:,:,:,:)=>null(), GTT(:,:,:,:)=>null()
+     Complex (Kind=Kind(0.d0)), pointer, contiguous :: GR(:,:,:,:)=>null()     !< G at the start slice of the walk
+     Type(Measure_workspace), pointer :: measure=>null()
+     Type(Langevin_HMC_type), pointer :: Langevin_HMC=>null()
+     ! the state of the walker on the host (one lane)
+     Type(Tau_workspace), pointer :: work=>null()
+     Type(stack_t) :: stack
+  End Type tau_pass_t
+
   abstract interface
-     subroutine tau_begin_if(work, device, GR, GT0, G0T, G00, GTT)
-       Use device_memory_mod, only: Device_workspace
-       import :: Tau_workspace
-       Type(Device_workspace), intent(inout) :: device
-       Type(Tau_workspace), target, intent(inout) :: work
-       Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-       Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+     subroutine tau_begin_if(pass, spec)
+       import :: tau_pass_t, tau_spec_t
+       Type(tau_pass_t), intent(inout) :: pass
+       Type(tau_spec_t), intent(in) :: spec
      end subroutine tau_begin_if
-     subroutine tau_slice_if(work, device, nsigma, nt1, gtt)
-       Use device_memory_mod, only: Device_workspace
-       Use Fields_mod, only: Fields
-       import :: Tau_workspace
-       Type(Device_workspace), intent(inout) :: device
-       Type(Tau_workspace), target, intent(inout) :: work
-       Type(Fields), intent(in) :: nsigma
-       Integer, intent(in) :: nt1
-       Logical, intent(in) :: gtt
+     subroutine tau_slice_if(pass, t, displaced, gtt)
+       import :: tau_pass_t
+       Type(tau_pass_t), intent(inout) :: pass
+       Integer, intent(in) :: t
+       Logical, intent(in) :: displaced, gtt       !< GT0 and G0T move, GTT moves
      end subroutine tau_slice_if
-     subroutine tau_stab_if(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
-       Use device_memory_mod, only: Device_workspace
-       Use Fields_mod, only: Fields
-       import :: Tau_workspace, UDV_State, tau_check_t
-       Type(Device_workspace), intent(inout) :: device
-       Type(Tau_workspace), target, intent(inout) :: work
-       Type(Fields), intent(in) :: nsigma
-       Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-       Class (UDV_State), intent(in) :: udvst(:,:)
-       Integer, intent(in) :: nst, ntst, nt1
-       Type (tau_check_t), intent(out) :: chk(:,:)
+     subroutine tau_stab_if(pass, spec, stab_nt, nst, chk)
+       import :: tau_pass_t, tau_spec_t, tau_check_t
+       Type(tau_pass_t), intent(inout) :: pass
+       Type(tau_spec_t), intent(in) :: spec
+       Integer, intent(in) :: stab_nt(0:), nst
+       Type (tau_check_t), intent(inout) :: chk(:,:,:)      !< (check, flavour, lane), checks in the order of Tau_checks
      end subroutine tau_stab_if
-     subroutine tau_end_if(work, device)
-       Use device_memory_mod, only: Device_workspace
-       import :: Tau_workspace
-       Type(Device_workspace), intent(inout) :: device
-       Type(Tau_workspace), target, intent(inout) :: work
-     end subroutine tau_end_if
-     subroutine tau_resident_slice_if(members,first,t,interval)
-       import :: tau_member_t
-       Type(tau_member_t), intent(in) :: members(:)
-       Integer, intent(in) :: first,t,interval
-     end subroutine
-     subroutine tau_resident_stab_if(members,first,nst,chk)
-       import :: tau_check_t, tau_member_t
-       Type(tau_member_t), intent(in) :: members(:)
-       Integer, intent(in) :: first,nst
-       Type(tau_check_t), intent(out) :: chk(:,:,:)
-     end subroutine
   end interface
 
   procedure(tau_begin_if), pointer, protected :: Tau_step_begin => null()
+  procedure(tau_begin_if), pointer, protected :: Tau_step_open  => null()   !< TAU_GREEN: GT0, G0T, G00 from GTT at the origin
   procedure(tau_slice_if), pointer, protected :: Tau_step_slice => null()
   procedure(tau_stab_if),  pointer, protected :: Tau_step_stab  => null()
-  procedure(tau_end_if),   pointer, protected :: Tau_step_end   => null()
-  procedure(tau_resident_slice_if), pointer, protected :: Tau_resident_slice => null()
-  procedure(tau_resident_stab_if), pointer, protected :: Tau_resident_stab => null()
+  procedure(tau_begin_if), pointer, protected :: Tau_step_end   => null()
 
   type :: proc_t
      procedure(tau_begin_if), pointer, nopass :: begin => null()
+     procedure(tau_begin_if), pointer, nopass :: open  => null()
      procedure(tau_slice_if), pointer, nopass :: slice => null()
      procedure(tau_stab_if),  pointer, nopass :: stab  => null()
-     procedure(tau_end_if),   pointer, nopass :: end   => null()
-     procedure(tau_resident_slice_if), pointer, nopass :: group_slice => null()
-     procedure(tau_resident_stab_if), pointer, nopass :: group_stab => null()
+     procedure(tau_begin_if), pointer, nopass :: end   => null()
   end type proc_t
   type(accel_variants_t), save :: variants
   type(proc_t), allocatable, save :: procs(:)
@@ -298,27 +278,20 @@ contains
 
   !> @brief Offers variant \p name (its four operations) to the slot.
   !> @details A variant may also advance and stabilise a locked group.
-  subroutine Tau_step_add(name, begin, slice, stab, end, status, on_device, group_slice, group_stab, kind)
+  subroutine Tau_step_add(name, begin, open, slice, stab, end, status, on_device, kind)
     Character (len=*), intent(in) :: name
-    procedure(tau_begin_if) :: begin
+    procedure(tau_begin_if) :: begin, open, end
     procedure(tau_slice_if) :: slice
     procedure(tau_stab_if)  :: stab
-    procedure(tau_end_if)   :: end
-    procedure(tau_resident_slice_if), optional :: group_slice
-    procedure(tau_resident_stab_if), optional :: group_stab
     Integer, intent(in) :: status
     Logical, intent(in) :: on_device
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     Integer :: i
-    if (present(group_slice) .neqv. present(group_stab)) call tau_error('incomplete grouped variant')
     i = variants%add('time_displaced', name, status, on_device, grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
-    if (present(group_slice)) then
-       procs(i)%group_slice => group_slice
-       procs(i)%group_stab => group_stab
-    endif
     procs(i)%begin => begin
+    procs(i)%open  => open
     procs(i)%slice => slice
     procs(i)%stab  => stab
     procs(i)%end   => end
@@ -343,8 +316,7 @@ contains
     Tau_step_slice => procs(i)%slice
     Tau_step_stab  => procs(i)%stab
     Tau_step_end   => procs(i)%end
-    Tau_resident_slice => procs(i)%group_slice
-    Tau_resident_stab  => procs(i)%group_stab
+    Tau_step_open  => procs(i)%open
   end subroutine Tau_step_pick
 
   !> @brief .true. if the chosen variant works on the device.

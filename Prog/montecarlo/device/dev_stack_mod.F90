@@ -53,7 +53,7 @@ Module dev_stack_mod
   Implicit none
   Private
   Public :: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green, Dev_rebuild_left, Dev_fetch_green
-  Public :: Dev_tau_solve, Dev_gemm
+  Public :: Dev_tau_solve, Dev_gemm, Dev_copy_side
 
   Integer, parameter :: dp = kind(0.d0)
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
@@ -211,6 +211,19 @@ Contains
     Enddo
   End Subroutine copy_scales
 
+  !> The working state of one side on another one.
+  Subroutine Dev_copy_side(d, w0, nw, from, to)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0, nw, from, to
+    Integer :: fe
+    Do fe = 1, d%nfe
+       Call Ker_copy(d%n*d%m*nw, d%U(1,1,w0,fe,from), d%U(1,1,w0,fe,to))
+       Call copy_scales(d%m*nw, d%L(1,w0,fe,from), d%L(1,w0,fe,to))
+       Call Ker_copy(nw, d%det(w0,fe,from), d%det(w0,fe,to))
+       If (.not. model%projector) Call Ker_copy(d%n*d%n*nw, d%V(1,1,w0,fe,from), d%V(1,1,w0,fe,to))
+    Enddo
+  End Subroutine Dev_copy_side
+
   !> At the stored slice nst: the other side takes what is stored there, then side is stored.
   Subroutine Dev_exchange(d, w0, nw, side, nst)
     Type (dev_group_t), intent(inout) :: d
@@ -354,48 +367,47 @@ Contains
 
   !> The four time-displaced functions of all lanes at the stored slice nst (finite temperature), right state side ST.
   !> check(1:2,k,fe,w): largest and summed deviation of G00, GTT, GT0, G0T from the propagated ones.
-  Subroutine Dev_tau_solve(d, nst, check)
+  Subroutine Dev_tau_solve(d, w0, nw, nst, check)
     Type (dev_group_t), intent(inout) :: d
-    Integer, intent(in) :: nst
-    Real (dp), intent(out) :: check(2,4,d%nfe,d%nw)
-    Integer :: fe, n, nw, k, ka, kb
+    Integer, intent(in) :: w0, nw, nst
+    Real (dp), intent(out) :: check(2,4,d%nfe,nw)
+    Integer :: fe, n, k, ka, kb
     Integer (int64) :: nn
     n = d%n
-    nw = d%nw
     nn = int(n,int64)*n
     Do fe = 1, d%nfe
-       Call core(d, nw, fe, d%SU(1,1,1,fe,nst), d%SV(1,1,1,fe,nst), d%SL(1,1,fe,nst), d%Sdet(1,fe,nst), d%U(1,1,1,fe,ST), &
-            & d%V(1,1,1,fe,ST), d%L(1,1,fe,ST), d%det(1,fe,ST), d%a, d%b, d%c, d%d, d%ipiv, d%phase, d%logdet)
+       Call core(d, nw, fe, d%SU(1,1,w0,fe,nst), d%SV(1,1,w0,fe,nst), d%SL(1,w0,fe,nst), d%Sdet(w0,fe,nst), d%U(1,1,w0,fe,ST), &
+            & d%V(1,1,w0,fe,ST), d%L(1,w0,fe,ST), d%det(w0,fe,ST), d%a, d%b, d%c, d%d, d%ipiv, d%phase, d%logdet)
        Do k = 1, 4
           ka = merge(1, 2, k == 2 .or. k == 3)               ! GTT, GT0 start with U_L/D_L>, G00, G0T with V_L D_L<
           kb = merge(1, 2, k == 2 .or. k == 4)               ! GTT, G0T end with /D_R> U_R^H, G00, GT0 with D_R< V_R
-          Call Ker_scale_core(n, nw, d%b, ka, d%SL(1,1,fe,nst), kb, d%L(1,1,fe,ST), d%d)
+          Call Ker_scale_core(n, nw, d%b, ka, d%SL(1,w0,fe,nst), kb, d%L(1,w0,fe,ST), d%d)
           If (ka == 1) then
-             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%SU(1,1,1,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
+             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%SU(1,1,w0,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
           else
-             Call Dev_gemm(d, 'N', 'N', n, n, n, merge(-one, one, k == 4), d%SV(1,1,1,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
+             Call Dev_gemm(d, 'N', 'N', n, n, n, merge(-one, one, k == 4), d%SV(1,1,w0,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
           Endif
           If (kb == 1) then
-             Call Dev_gemm(d, 'N', 'C', n, n, n, one, d%c, n, nn, d%U(1,1,1,fe,ST), n, nn, zero, d%a, n, nn, nw)
+             Call Dev_gemm(d, 'N', 'C', n, n, n, one, d%c, n, nn, d%U(1,1,w0,fe,ST), n, nn, zero, d%a, n, nn, nw)
           else
-             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%c, n, nn, d%V(1,1,1,fe,ST), n, nn, zero, d%a, n, nn, nw)
+             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%c, n, nn, d%V(1,1,w0,fe,ST), n, nn, zero, d%a, n, nn, nw)
           Endif
           Select case (k)
           case (1)
              Call Ker_one_minus(n, nw, d%a)
-             Call finish(d%G00)
+             Call finish(d%G00(1,1,1,w0))
           case (2)
-             Call finish(d%GTT)
+             Call finish(d%GTT(1,1,1,w0))
           case (3)
-             Call finish(d%GT0)
+             Call finish(d%GT0(1,1,1,w0))
           case (4)
-             Call finish(d%G0T)
+             Call finish(d%G0T(1,1,1,w0))
           End select
        Enddo
     Enddo
   Contains
     Subroutine finish(G)
-      Complex (dp), intent(inout) :: G(d%n,d%n,d%nfl,d%nw)
+      Complex (dp), intent(inout) :: G(d%n,d%n,d%nfl,nw)
       Call Ker_compare(n, nw, d%nfl, d%a, G(1,1,model%fl(fe),1), d%col, d%check)
       Call Ker_store_green(n, nw, d%nfl, d%a, G(1,1,model%fl(fe),1))
       Call Dev_get_d(4*nw, d%check)

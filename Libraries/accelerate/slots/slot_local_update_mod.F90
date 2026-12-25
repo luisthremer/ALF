@@ -74,7 +74,7 @@ module slot_local_update_mod
   implicit none
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
-  public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_gstore_host, Local_block, Local_block_ready
+  public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_force, Local_store, Local_recall, Local_gstore_host, Local_block, Local_block_ready
   public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device
 
   !> points of Local_flush
@@ -121,15 +121,26 @@ module slot_local_update_mod
      end subroutine local_flush_if
      !> Optional coarser operation (device vertex blocks): the whole vertex loop n1..n2 (step dir) of slice nt, with the
      !> proposal, the decision and the accounting. done = .false. (nothing was done): the caller runs the per-vertex loop.
-     subroutine local_pass_if(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
+     subroutine local_force_if(lanes, G, n, nfl, nw, n_op, Z)
        Use field_state_mod, only: field_view_t
        Type(field_view_t), intent(in) :: lanes(:)
-       integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
+       integer, intent(in) :: n, nfl, nw, n_op
+       complex(kind=kind(0.d0)), intent(in) :: G(n, n, nfl, nw)
+       complex(kind=kind(0.d0)), intent(out) :: Z(nfl,nw)
+     end subroutine local_force_if
+     subroutine local_store_if(lanes, G, n, nfl, nw, GS)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
+       integer, intent(in) :: n, nfl, nw
+       complex(kind=kind(0.d0)), intent(in) :: G(n, n, nfl, nw)
+       complex(kind=kind(0.d0)), pointer, contiguous, intent(out) :: GS(:,:,:,:)
+     end subroutine local_store_if
+     subroutine local_recall_if(lanes, G, n, nfl, nw)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
+       integer, intent(in) :: n, nfl, nw
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-       complex(kind=kind(0.d0)), intent(inout) :: phase(nw)
-       logical, intent(in) :: propose_s0
-       logical, intent(out) :: done
-     end subroutine local_pass_if
+     end subroutine local_recall_if
      !> Optional: the visits 1..nv (vertices vert, in this order) of slice nt with proposals made by the caller: field, bare
      !> ratios s0, t0 and the number of the decision; a walker that is not active in a visit only wraps. Out: G with all
      !> wraps and accepted updates, and for every visit ratio, weight, phase behind the visit and decision. The caller books
@@ -157,7 +168,9 @@ module slot_local_update_mod
   procedure(local_ratio_if),  pointer, protected :: Local_ratio  => null()
   procedure(local_accept_if), pointer, protected :: Local_accept => null()
   procedure(local_flush_if),  pointer, protected :: Local_flush  => null()
-  procedure(local_pass_if),   pointer, protected :: Local_pass   => null()
+  procedure(local_force_if),  pointer, protected :: Local_force  => null()      !< sum O_ij (delta_ij - G_ji) of one vertex, every flavour
+  procedure(local_store_if),  pointer, protected :: Local_store  => null()      !< a second copy of G; GS points to it and may be wrapped
+  procedure(local_recall_if), pointer, protected :: Local_recall => null()      !< G back from that copy
   procedure(local_block_if),  pointer, protected :: Local_block  => null()      ! only if Local_block_ready()
   procedure(local_ready_if),  pointer, protected :: Local_block_ready => null()
   type :: proc_t
@@ -165,7 +178,9 @@ module slot_local_update_mod
      procedure(local_ratio_if),  pointer, nopass :: ratio  => null()
      procedure(local_accept_if), pointer, nopass :: accept => null()
      procedure(local_flush_if),  pointer, nopass :: flush  => null()
-     procedure(local_pass_if),   pointer, nopass :: pass   => null()
+     procedure(local_force_if),  pointer, nopass :: force  => null()
+     procedure(local_store_if),  pointer, nopass :: store  => null()
+     procedure(local_recall_if), pointer, nopass :: recall => null()
      procedure(local_block_if),  pointer, nopass :: block  => null()
      procedure(local_ready_if),  pointer, nopass :: ready  => null()
   end type proc_t
@@ -177,7 +192,7 @@ contains
 
   !> @brief Offers variant \p name with its four operations, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device =
   !> .true. if it works on device-resident G.
-  subroutine Local_update_add(name, wrap, ratio, accept, flush, status, on_device, pass, kind, block, ready)
+  subroutine Local_update_add(name, wrap, ratio, accept, flush, force, store, recall, status, on_device, kind, block, ready)
     character(len=*), intent(in) :: name
     procedure(local_wrap_if) :: wrap
     procedure(local_ratio_if) :: ratio
@@ -185,7 +200,9 @@ contains
     procedure(local_flush_if) :: flush
     integer, intent(in) :: status
     logical, intent(in) :: on_device
-    procedure(local_pass_if), optional :: pass
+    procedure(local_force_if) :: force
+    procedure(local_store_if) :: store
+    procedure(local_recall_if) :: recall
     procedure(local_block_if), optional :: block     ! with ready
     procedure(local_ready_if), optional :: ready
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
@@ -197,11 +214,9 @@ contains
     procs(i)%ratio  => ratio
     procs(i)%accept => accept
     procs(i)%flush  => flush
-    if (present(pass)) then
-       procs(i)%pass => pass
-    else
-       procs(i)%pass => pass_none
-    endif
+    procs(i)%force  => force
+    procs(i)%store  => store
+    procs(i)%recall => recall
     procs(i)%block => null()
     procs(i)%ready => never_ready
     if (present(block) .and. present(ready)) then
@@ -216,16 +231,6 @@ contains
   end function never_ready
 
   !> @brief The pass of a variant without one: nothing done.
-  subroutine pass_none(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
-    Use field_state_mod, only: field_view_t
-    Type(field_view_t), intent(in) :: lanes(:)
-    integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
-    complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-    complex(kind=kind(0.d0)), intent(inout) :: phase(nw)
-    logical, intent(in) :: propose_s0
-    logical, intent(out) :: done
-    done = .false.
-  end subroutine pass_none
 
   !> @brief Save or restore the explicit Green function of one walker.
   !> @details The caller restores the fields and phase. A restore consumes the snapshot.
@@ -279,7 +284,9 @@ contains
     Local_ratio  => procs(i)%ratio
     Local_accept => procs(i)%accept
     Local_flush  => procs(i)%flush
-    Local_pass   => procs(i)%pass
+    Local_force  => procs(i)%force
+    Local_store  => procs(i)%store
+    Local_recall => procs(i)%recall
     Local_block  => procs(i)%block
     Local_block_ready => procs(i)%ready
   end subroutine Local_update_pick

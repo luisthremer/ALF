@@ -99,7 +99,6 @@ Module qmc_setup_mod
   Use Tau_m_mod, only: Tau_m_declare_settings
   Use time_displaced_mod, only: Tau_step_declare, Tau_step_pick
   Use slot_forces_mod, only: Forces_declare, Forces_pick
-  Use slot_walker_sync_mod, only: Walker_sync_declare, Walker_sync_pick, Walker_sync_declare_settings
   Use accelerate_mod, only: Accel_init, Accel_declare_slots, Accel_dispatch, Local_update_on_device
   Use debug_config_mod, only: Debug_banner, Debug_check_env, Debug_write_info
   Use set_random, only: Set_Random_number_Generator, Read_scratch_seed
@@ -115,7 +114,7 @@ Module qmc_setup_mod
   Use program_variant_mod, only: Tempering_folder, parallel_params_enabled, tempering_enabled
   Use UDV_State_mod, only: UDV_LAYOUT
   Use Random_wrap, only: RNG_PHILOX
-  Use device_path_mod, only: Device_gpu_build, Device_resident_requested, Device_walkers_refused, Device_declare_local_update, Device_declare_stab, Device_declare_tau, Device_declare_other
+  Use device_path_mod, only: Device_gpu_build, Device_declare
   Use io_adapter_mod, only: hdf5_enabled, io_hdf5_create_data_file, io_hdf5_check_bins
 
   Implicit none
@@ -136,29 +135,26 @@ Module qmc_setup_mod
     !> Accel_init first installs the variants of the build's backend (the device la_* of a GPU build).
     !--------------------------------------------------------------------
     Subroutine Setup_accel()
-      Character (len=16) :: host_suffix
       Call Coverage_reset()
       Call Accel_init()
       If (is_root(comm_world())) Call Debug_banner(output_unit)   ! red banner of a debug build (nothing in production)
       Call Debug_check_env()     ! environment switches that moved to the debug namelist stop the run in every build
-      Call Hop_declare_settings()
-      Call Measure_declare_settings()
-      Call Device_declare_local_update(host_suffix)   ! device variants of local_update first (plain names, the default); host ones as <name>_host
-      Call Lowrank_declare_settings(trim(host_suffix))
+      If (Device_gpu_build()) then
+         Call Device_declare()                 ! the device variant of every slot; no host variants in a GPU build
+      Else
+         Call Hop_declare_settings()
+         Call Measure_declare_settings()
+         Call Lowrank_declare_settings()
+         Call Householder_qr_declare_settings()   ! the stabilisation schemes
+         Call Tau_m_declare_settings()
+         Call Langevin_declare_settings()
+      Endif
       Call Cgr_declare_settings()
-      Call Householder_qr_declare_settings()   ! stabilisation schemes, then the dispatcher's stab_scheme
-      Call Device_declare_stab()               ! device variant (default variant of the scheme in a GPU build)
       Call Stab_declare()
-      Call Tau_m_declare_settings()            ! slot time_displaced: host variant
-      Call Device_declare_tau()                ! device variant (default in a GPU build)
       Call Tau_step_declare()
-      Call Langevin_declare_settings()         ! slot langevin_forces (host variant)
-      Call Walker_sync_declare_settings()      ! slot walker_sync (host variant)
-      Call Walker_declare_settings(single=Device_gpu_build())   ! walker_group_size
+      Call Walker_declare_settings()           ! walker_group_size
       If (mpi_enabled) Call Accel_declare_real('shm_chunk_gb', 0.d0, 0.d0, 1.d6, ACCEL_STABLE)   ! 0: plain Fortran allocation
-      Call Device_declare_other()              ! device path settings, device variants of langevin_forces and walker_sync
       Call Forces_declare()
-      Call Walker_sync_declare()
       Call Accel_declare_slots()
       Call Rng_declare_settings()
       Call Accel_check()
@@ -166,7 +162,6 @@ Module qmc_setup_mod
       Call Stab_pick()           ! stops if stab_scheme does not support this build's STAB storage layout
       Call Tau_step_pick()
       Call Forces_pick()
-      Call Walker_sync_pick()
       Call Cgr_apply_settings()
       Call Walker_group_check()  ! stops unless walker_group_size divides N_walkers
     end Subroutine Setup_accel
@@ -341,18 +336,6 @@ Module qmc_setup_mod
       Endif
       parameter_group = comm_world_rank()/comm_size(Group_Comm)
       first_id = comm_rank(Group_Comm)*N_w
-      ! The walker limits of the backend (several walkers in this build, with these updates) stop the start for
-      ! every generator before anything is seeded, renamed or written. The settings are the same on every rank.
-      refusal = ''
-      If (Device_walkers_refused(refusal)) then
-         If (comm_world_rank()==0) Write(error_unit,'(a)') 'ERROR: '//trim(refusal)
-         Flush(error_unit)
-         ! As the refusals of the restart inventory and of the generator: nothing was run, so the corrected run
-         ! must not find RUNNING. Every rank takes this branch.
-         If (comm_world_rank()==0) ok = Remove_path('RUNNING')
-         Call comm_barrier(comm_world())
-         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-      Endif
       ! Preflight: every check of this rank is collected, then all ranks decide together,
       ! before anything is seeded, drawn or written.
       from_set = present(inputs)
@@ -578,15 +561,9 @@ Module qmc_setup_mod
       Logical, intent(in) :: described
       Character(*), intent(out) :: refusal
       Integer :: i
-      Logical :: continuous, dynamics, individual, type_four
 
-      type_four = .false.
       refusal = ''
-      dynamics = get_Langevin() .or. get_HMC() .or. get_Global_MALA_moves()
-      continuous = dynamics
       Do i = 1, N_op
-         If (Op_V(i,1)%type==3) continuous = .true.
-         If (Op_V(i,1)%type==4) type_four = .true.
          If (Op_V(i,1)%type<1 .or. Op_V(i,1)%type>4) refusal = 'Philox requires field types 1 to 4'
       Enddo
       If (refusal=='' .and. Device_gpu_build()) then
@@ -596,37 +573,6 @@ Module qmc_setup_mod
          ! A backend checked with Philox in the plain builds only declares philox_builds: its reason stops every other build.
          If (tempering_enabled .or. parallel_params_enabled .or. hdf5_enabled .or. UDV_LAYOUT/='default') then
             If (Accel_limit('philox_builds', refusal)) return
-         Endif
-         ! Several walkers: the backend's walker limits stop a Philox run here, before its start is accepted.
-         If (Device_walkers_refused(refusal)) return
-         ! Individual walkers draw from their host streams, including Gaussian pairs.
-         ! Only resident groups request Philox windows on target. Keep real backend limits:
-         ! a backend whose individual walkers are tested with plain sweeps only declares philox_individual.
-         individual = .not.Accel_limit('philox_individual') .and. .not.Device_resident_requested()
-         If (type_four .and. .not.individual) then
-            refusal = 'Philox is not tested with fields of type 4 on this GPU path'// &
-                 & ' (issue #421)'
-         Else If ((get_Sequential_MALA() .or. get_Global_tau_MALA_moves()) .and. .not.individual) then
-            refusal = 'Philox is not tested with sequential or global-tau MALA moves on this GPU path'// &
-                 & ' (issue #421)'
-         Else If (continuous .and. .not.individual) then
-            refusal = 'Philox is not tested with continuous fields or updates in GPU builds on this path'// &
-                 & ' (issue #421)'
-         Else If (.not.Accel_get_log('gpu_disable')) then
-            If (mpi_enabled .and. Device_resident_requested()) then
-               refusal = 'Philox resident execution requires a serial build'// &
-                    & ' (issue #421)'
-            Else If (mpi_enabled .and. .not.individual) then
-               refusal = 'Philox on the device path is tested in serial builds only'// &
-                    & ' (issue #421)'
-            Else If (individual) then
-               If (.not.get_Sequential() .and. .not.dynamics) &
-                    & refusal = 'Philox needs sequential sweeps or Langevin, HMC or global MALA to measure a bin'
-            Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
-                 & .or. .not.get_Sequential()) then
-               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'// &
-                    & ' (issue #421)'
-            Endif
          Endif
       Endif
       If (refusal=='' .and. .not.described) &
@@ -761,7 +707,7 @@ Module qmc_setup_mod
          endif
       endif
       ! Delayed/submatrix state for the sequential update; allocates nothing for "standard"
-      Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), &
+      If (.not. Device_gpu_build()) Call Lowrank_init(Accel_get_str('Sequential_scheme'), Accel_get_int('N_delay'), &
            &            get_Nt_sequential_start(), get_Nt_sequential_end(), file_info=file_info)
 
       if ( get_Sequential_MALA() .or. get_Global_tau_MALA_moves() ) then
@@ -825,7 +771,7 @@ Module qmc_setup_mod
          If (get_N_walkers() > 1) &
               &  Write(50,*) 'Walkers (chains) per process        : ', get_N_walkers()
          ! groups of several walkers: one slot call per group or the loop over the walkers, with the reason (#327)
-         If (Walker_group_size() > 1 .and. .not.Device_resident_requested()) Call Sweep_group_write_info(50)
+         If (Walker_group_size() > 1) Call Sweep_group_write_info(50)
          Write(50,*) 'Ltau                                : ', get_Ltau()
          Write(50,*) '# of interacting Ops per time slice : ', Size(OP_V,1)
          If ( get_Propose_S0() ) &
@@ -930,7 +876,7 @@ Module qmc_setup_mod
          Call Debug_write_info(50)
          Call Accel_write_info(50)
          Call Rng_write_info(50,selection,hdf5_enabled)
-         Call Coverage_write_host_build(50)     ! a GPU build writes its coverage at the end of Device_setup
+         Call Coverage_write_host_build(50)     ! a GPU build writes its coverage in Device_start
          close(50)
       endif
     end Subroutine Write_info_parameters

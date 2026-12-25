@@ -38,7 +38,7 @@ Module move_decision_mod
   Use vertex_rules_mod, only: Rule_weight, Rule_decide
   Implicit none
   Private
-  Public :: Decide_move, Move_weight
+  Public :: Decide_move, Move_weight, Decide_exchange
 
   Integer, parameter :: dp = kind(0.d0)
 
@@ -68,5 +68,20 @@ Contains
     If (replay_mode /= 0) Call Replay_decision(report, kind, weight, draw, position)
     Call Rule_decide(weight, draw, accept)
   End Subroutine Decide_move
+
+  !> @brief Whether two parameter sets exchange their fields.
+  !> @param[in] ratio, ratio_p   weight ratio of both sets, each as prefactor (1) and logarithm (2)
+  Subroutine Decide_exchange(report, kind, position, ratio, ratio_p, draw, weight, accept)
+    Type (walker_report_t), intent(inout) :: report
+    Integer, intent(in) :: kind
+    Integer (int64), intent(in) :: position
+    Complex (dp), intent(in) :: ratio(2), ratio_p(2)
+    Real (dp), intent(inout) :: draw
+    Real (dp), intent(out) :: weight
+    Logical, intent(out) :: accept
+    weight = abs(ratio(1)*ratio_p(1)*exp(ratio_p(2)+ratio(2)))
+    If (replay_mode /= 0) Call Replay_decision(report, kind, weight, draw, position)
+    Call Rule_decide(weight, draw, accept)
+  End Subroutine Decide_exchange
 
 End Module move_decision_mod

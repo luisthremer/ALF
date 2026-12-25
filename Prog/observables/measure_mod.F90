@@ -61,7 +61,7 @@ module measure_mod
   Use field_state_mod, only: field_view_t, Fields_views_valid
   Implicit none
   private
-  public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host
+  public :: Measure_declare_settings, Measure_eq_host, Measure_tau_host, Observe_eq, Observe_tau
 
 contains
 

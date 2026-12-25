@@ -84,7 +84,6 @@ Module visit_mod
   End Type slice_proposal_t
 
   Type, public :: update_plan_t
-     Integer :: batch = 1             !< walkers that one slot call serves: the group, or 1 for a variant without groups
      Integer :: lo = 1, hi = 0        !< sequential range of vertices, empty for hi < lo
      Logical :: propose_s0 = .false.
      Integer :: n_global_tau = 0, n_global_tau_mala = 0
@@ -107,7 +106,6 @@ Module visit_mod
       Integer, intent(in) :: nw, lo, hi
       Logical, intent(in) :: propose_s0, sequential_mala
 
-      plan%batch = nw
       plan%lo = lo
       plan%hi = hi
       plan%propose_s0 = propose_s0

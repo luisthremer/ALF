@@ -41,10 +41,7 @@ Module tau_walk_mod
   Use measure_schedule_mod, only: measure_walk_t, Measure_walk, LOCAL_TAU
   Use Tau_m_mod, only: tau_pass_t, Tau_bind, Tau_run
   Use time_displaced_mod, only: Tau_step_on_device
-  Use accelerate_mod, only: Measure_on_device
-  Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_TAU_M, Walker_sync_group
-  Use device_memory_mod, only: residence
-  Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_TAUM, ST_TAUP, Device_group_tau
+  Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_TAUM, ST_TAUP
   Use group_ctx_mod, only: Group_error
 
   Implicit none
@@ -54,62 +51,56 @@ Module tau_walk_mod
 
   contains
 
-    !> @brief Projector: the walk around Thtrot, with G on slice Stab_nt(nst), after the synchronisation point sync
-    !> (SYNC_G_TAU_P_STAB: the host walk reads udvr and GR, udvst came over at the exchange; SYNC_G_TAU_P_END: it reads
-    !> GR, udvr was reset on the host).
-    Subroutine Tau_p_group(group, nst, sync)
+    !> @brief A time-displaced walk of the group from stabilisation slice nst (projector).
+    Subroutine Tau_p_group(group, nst)
       Type (walker_group_t), intent(inout) :: group
-      Integer,             intent(in)    :: nst, sync
-      Call Walk_host(group%walkers, nst, sync, ST_TAUP)
+      Integer,             intent(in)    :: nst
+      Call Walk(group, nst, ST_TAUP)
     end Subroutine Tau_p_group
 
-    !> @brief Finite temperature: the walk over all slices, with G on slice 0 (the host variant of time_displaced reads
-    !> GR and udvst, exported at the exchange).
+    !> @brief A time-displaced walk of the group from time slice 0 (finite temperature).
     Subroutine Tau_m_group(group)
       Type (walker_group_t), intent(inout) :: group
-      Integer :: first
-      If (residence%shape%with_local) then
-         Call Walker_sync_group(group%walkers,SYNC_G_TAU_M,first)
-         Call Device_group_tau(group%walkers,first)
-         Return
-      Endif
-      Call Walk_host(group%walkers, 0, SYNC_G_TAU_M, ST_TAUM)
+      Call Walk(group, 0, ST_TAUM)
     end Subroutine Tau_m_group
 
-    !> @brief The host walk of a group whose G is on slice Stab_nt(start).
-    !> @details The walkers advance together. A device variant of time_displaced or measure without a resident group keeps
-    !> one set of device work arrays for all walkers, so there they walk one after the other.
-    Subroutine Walk_host(walkers, start, sync, timer)
-      Type (qmc_walker_t), pointer, intent(in) :: walkers(:)
-      Integer, intent(in) :: start, sync, timer
+    !> @brief The walk of all walkers of a group, step by step.
+    !> @details The host variant keeps its matrices in the walkers, so it gets one pass per walker. A device variant keeps
+    !> them in the group and serves all lanes in one pass. The order of the steps is that of Tau_run in both cases.
+    Subroutine Walk(group, start, timer)
+      Type (walker_group_t), intent(inout) :: group
+      Integer, intent(in) :: start, timer
       Type (tau_pass_t), allocatable :: passes(:)
-      Type (qmc_walker_t), pointer :: walker
-      Type (measure_walk_t) :: walk
-      Integer :: iw, lo, hi, width
-      Logical :: on_dev
+      Type (qmc_walker_t), pointer :: walkers(:), walker
+      Type (measure_walk_t) :: range
+      Integer :: iw
 
-      walk = Measure_walk(LOCAL_TAU)
-      width = size(walkers)
-      If (Tau_step_on_device() .or. Measure_on_device()) width = 1
-      Do lo = 1, size(walkers), width
-         hi = min(lo+width-1, size(walkers))
-         Call Slot_timer_start(timer)
-         Allocate (passes(lo:hi))
-         Do iw = lo, hi
+      walkers => group%walkers
+      range = Measure_walk(LOCAL_TAU)
+      Call Slot_timer_start(timer)
+      Do iw = 1, size(walkers)
+         If (walkers(iw)%NSTM /= walkers(1)%NSTM) Call Group_error("Walkers of a group with different stabilisation slices")
+         If (any(walkers(iw)%Stab_nt /= walkers(1)%Stab_nt)) &
+              & Call Group_error("Walkers of a group with different stabilisation slices")
+      Enddo
+      If (Tau_step_on_device()) then
+         Allocate (passes(1))
+         walker => walkers(1)
+         Call Tau_bind(passes(1), walker)
+         passes(1)%lanes = group%ctx%lanes
+         passes(1)%phase = walkers(:)%Phase
+         passes(1)%GR => group%ctx%G
+      Else
+         Allocate (passes(size(walkers)))
+         Do iw = 1, size(walkers)
             walker => walkers(iw)
-            If (walker%NSTM /= walkers(lo)%NSTM) Call Group_error("Walkers of a group with different stabilisation slices")
-            If (any(walker%Stab_nt /= walkers(lo)%Stab_nt)) &
-                 & Call Group_error("Walkers of a group with different stabilisation slices")
-            Call Walker_sync_g(walker, sync, on_dev)
             Call Tau_bind(passes(iw), walker)
          Enddo
-         Call Tau_run(passes, walkers(lo)%Stab_nt, start, walk%first, walk%last)
-         Deallocate (passes)
-         Call Slot_timer_stop(timer)
-         Do iw = lo, hi
-            Call Walker_assert_ready(walkers(iw))
-         Enddo
+      Endif
+      Call Tau_run(passes, walkers(1)%Stab_nt, start, range%first, range%last)
+      Call Slot_timer_stop(timer)
+      Do iw = 1, size(walkers)
+         Call Walker_assert_ready(walkers(iw))
       Enddo
-    end Subroutine Walk_host
-
+    end Subroutine Walk
 end Module tau_walk_mod

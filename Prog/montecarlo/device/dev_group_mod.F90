@@ -52,7 +52,8 @@ Module dev_group_mod
   Implicit none
   Private
   Public :: dev_group_t, dev_model_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
-  Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields
+  Public :: Dev_error, Dev_vertices, Dev_hop_left, Dev_hop_right, Dev_vertex_left, Dev_vertex_right, Dev_slice_fields, Dev_one_vertex
+  Public :: Dev_need
   Public :: Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_map_z, Dev_map_d, Dev_map_i, groups, n_groups
 
   Integer, parameter :: dp = kind(0.d0)
@@ -89,8 +90,10 @@ Module dev_group_mod
      Integer, allocatable :: perm(:,:), ipiv(:,:)
      ! one vertex visit, order q = largest vertex
      Complex (dp), allocatable :: K(:,:,:,:), W(:,:,:,:), C2(:,:,:,:), D2(:,:,:), X(:,:,:,:), Y(:,:,:,:), vdet(:,:), force(:,:)
+        ! a second copy of G (global tau moves, MALA), G with the symmetric hopping for the measurement: allocated at first use
+     Complex (dp), allocatable :: Gst(:,:,:,:), Gsym(:,:,:,:,:)
      ! time-displaced walk
-     Complex (dp), pointer, contiguous :: GT0(:,:,:,:) => null(), G0T(:,:,:,:) => null(), G00(:,:,:,:) => null(), GTT(:,:,:,:) => null()
+     Complex (dp), allocatable :: GT0(:,:,:,:), G0T(:,:,:,:), G00(:,:,:,:), GTT(:,:,:,:)
      Integer(int64) :: slices = 0, stabs = 0, launches = 0, taus = 0, measures = 0, rebuilds = 0, visits = 0, blocks = 0
   End Type dev_group_t
   Integer, parameter :: MAXG = 1024
@@ -380,7 +383,7 @@ Contains
     Call Dev_map_z(enter, size(d%Y), d%Y)
     Call Dev_map_z(enter, size(d%vdet), d%vdet)
     Call Dev_map_z(enter, size(d%force), d%force)
-    If (associated(d%GT0)) then
+    If (allocated(d%GT0)) then
        Call Dev_map_z(enter, size(d%GT0), d%GT0)
        Call Dev_map_z(enter, size(d%G0T), d%G0T)
        Call Dev_map_z(enter, size(d%G00), d%G00)
@@ -394,7 +397,15 @@ Contains
     If (d%nw == 0) Return
     Call map_group(d, .false.)
     Call Dev_map_z(.false., size(G), G)
-    If (associated(d%GT0)) Deallocate (d%GT0, d%G0T, d%G00, d%GTT)
+    If (allocated(d%GT0)) Deallocate (d%GT0, d%G0T, d%G00, d%GTT)
+    If (allocated(d%Gst)) then
+       Call Dev_map_z(.false., size(d%Gst), d%Gst)
+       Deallocate (d%Gst)
+    Endif
+    If (allocated(d%Gsym)) then
+       Call Dev_map_z(.false., size(d%Gsym), d%Gsym)
+       Deallocate (d%Gsym)
+    Endif
     d%nw = 0
     Deallocate (d%ids, d%stab_nt, d%U, d%V, d%L, d%det, d%SU, d%SV, d%SL, d%Sdet, d%phi, d%vm, d%a, d%b, d%c, d%d, d%tau, d%phase, &
          & d%norm, d%logdet, d%bad, d%col, d%check, d%perm, d%ipiv, d%K, d%W, d%C2, d%D2, d%X, d%Y, d%vdet, d%force)
@@ -503,6 +514,51 @@ Contains
   End Subroutine Dev_vertex_right
 
   ! Neighbouring small factors share one kernel, a large one gets its own.
+  !> @brief One vertex on one side of A (m = n), for nw walkers. phi: the field of every walker.
+  Subroutine Dev_one_vertex(d, left, nw, fe, n_op, t, kind_, phi, sa, A)
+    Type (dev_group_t), intent(inout) :: d
+    Logical, intent(in) :: left
+    Integer, intent(in) :: nw, fe, n_op, t, kind_, sa
+    Complex (dp), intent(in) :: phi(nw)
+    Complex (dp), intent(inout) :: A(*)
+    Integer :: np
+    np = model%vnp(n_op,fe)
+    If (np == 0) Return
+    Call one_field(nw, phi, d%phi)
+    Call Ker_vertex_matrices(1, nw, 1, [1], kind_, [np], model%vus(n_op,fe), model%ves(n_op,fe), [0], &
+         & model%vg(n_op,fe,t), d%phi, size(model%umat), model%umat, size(model%eval), model%eval, size(d%vm), d%vm)
+    d%launches = d%launches+1
+    Call run_chain(d, left, nw, 1, 1, model%n, sa, A, 1, [np], model%vps(n_op,fe), [0], [np**2], size(d%vm), d%vm, d%X)
+  End Subroutine Dev_one_vertex
+
+  Subroutine one_field(nw, phi, buffer)
+    Integer, intent(in) :: nw
+    Complex (dp), intent(in) :: phi(nw)
+    Complex (dp), intent(inout) :: buffer(nw)
+    buffer = phi
+    Call Dev_put_z(nw, buffer)
+  End Subroutine one_field
+
+  !> @brief A mapped array of the group that only some runs need.
+  Subroutine Dev_need(d, what)
+    Type (dev_group_t), intent(inout) :: d
+    Character (len=*), intent(in) :: what
+    Select case (what)
+    case ('store')
+       If (allocated(d%Gst)) Return
+       Allocate (d%Gst(d%n,d%n,d%nfl,d%nw))
+       d%Gst = 0.d0
+       Call Dev_map_z(.true., size(d%Gst), d%Gst)
+    case ('symm')
+       If (allocated(d%Gsym)) Return
+       Allocate (d%Gsym(d%n,d%n,d%nfl,d%nw,merge(4,1,allocated(d%GT0))))
+       d%Gsym = 0.d0
+       Call Dev_map_z(.true., size(d%Gsym), d%Gsym)
+    case default
+       Call Dev_error('unknown array '//what)
+    End select
+  End Subroutine Dev_need
+
   Subroutine run_chain(d, left, nw, first, last, m, sa, A, nk, np, ps, ms, mw, nm, mats, Y)
     Type (dev_group_t), intent(inout) :: d
     Logical, intent(in) :: left

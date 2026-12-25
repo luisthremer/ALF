@@ -257,8 +257,10 @@
 !> through the hopping of slice t: B_T(t) G B_T(t)^-1 (dir = +1, Hop_mod_mmthr, Hop_mod_mmthl_m1) or B_T(t)^-1 G B_T(t)
 !> (dir = -1, Hop_mod_mmthl, Hop_mod_mmthr_m1). The reference of every other variant.
 !--------------------------------------------------------------------
-        Subroutine Propagate_slice_host(G, n, nfl, nw, t, dir)
+        Subroutine Propagate_slice_host(lanes, G, n, nfl, nw, t, dir)
+          Use field_state_mod, only: field_view_t
           Implicit none
+          Type (field_view_t), intent(in) :: lanes(:)
           Integer, intent(in) :: n, nfl, nw, t, dir
           Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
           Integer :: iw, nf_eff, nf
@@ -279,11 +281,13 @@
 
 !> @brief Example variant of the experiment protocol (docs/ai/EXPERIMENT_PROTOCOL.md): does what the host variant does
 !> (it calls it), so it is bitwise equal to it. Experimental, host data only.
-        Subroutine Propagate_slice_noop(G, n, nfl, nw, t, dir)
+        Subroutine Propagate_slice_noop(lanes, G, n, nfl, nw, t, dir)
+          Use field_state_mod, only: field_view_t
           Implicit none
+          Type (field_view_t), intent(in) :: lanes(:)
           Integer, intent(in) :: n, nfl, nw, t, dir
           Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-          Call Propagate_slice_host(G, n, nfl, nw, t, dir)
+          Call Propagate_slice_host(lanes, G, n, nfl, nw, t, dir)
         end Subroutine Propagate_slice_noop
 
 !> @brief Offers the host variant of propagate_slice and the experimental example variant noop (called by Setup_accel;

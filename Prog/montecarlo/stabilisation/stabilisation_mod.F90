@@ -52,8 +52,6 @@
 !> Unstable_threshold; Control_Print warns above 1e-3) and the phase come after the list (Finish_phase of
 !> weight_phase_mod), so that no scheme can skip or reorder them. How a variant spreads the walkers over threads is its
 !> own affair; host variants use Stab_each_walker, which runs the whole list of a walker on one thread.
-!> The device variants still offer whole steps instead: Stab_begin and Stab_step for one walker (Stab_variant_add), and
-!> one call for a resident group (Stab_group_add). They move to Stab_apply with luisthremer/ALF#513.
 !> The arguments are Prog types (walker_group_t, qmc_walker_t), so the slot lives here and not in
 !> Libraries/accelerate/slots.
 !--------------------------------------------------------------------
@@ -70,12 +68,11 @@ module stabilisation_mod
   Implicit none
   private
 
-  public :: g_check_t, stab_begin_if, stab_step_if
-  public :: Stab_group_add, Stabilise_finish, Stab_run, Stab_whole_steps
-  public :: Stab_resident_tau_reset, Stab_resident_tau_wrap
-  public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, Stab_step, Stabilise
+  public :: g_check_t
+  public :: Stabilise_finish, Stab_run
+  public :: Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick
   public :: STAB_RESET, STAB_RESET_STORED, STAB_ADVANCE, STAB_STORE, STAB_GREEN, stab_op_t, stab_apply_if, walker_ops_if
-  public :: Stab_apply_add, Stab_apply, Stab_step_ops, Stab_begin_ops, Stab_each_walker, host_workers
+  public :: Stab_apply, Stab_step_ops, Stab_begin_ops, Stab_each_walker, host_workers
 
   !> Threads of Stab_each_walker (walker_parallel). Set by Sweep_parallel_setup of qmc_sweep_mod (hence not protected),
   !> immutable after the set-up; zero when walker_parallel is off.
@@ -114,44 +111,10 @@ module stabilisation_mod
        Type (stab_op_t), intent(in) :: ops(:)
        Type (g_check_t), intent(inout) :: chk(:)
      end subroutine walker_ops_if
-     !> Start of a sweep: resets the propagation that the sweep builds (dir = +1: udvr, upward; dir = -1: udvl, downward).
-     subroutine stab_begin_if(walker, dir)
-       import :: qmc_walker_t
-       Type (qmc_walker_t), intent(inout) :: walker
-       Integer, intent(in) :: dir
-     end subroutine stab_begin_if
-     !> Stabilisation slice Stab_nt(nst): propagates the sweep's UDV state over the last interval (dir = +1: udvr from
-     !> Stab_nt(nst-1); dir = -1: udvl from Stab_nt(nst+1)), swaps it with the storage udvst(nst,:) and recomputes G of
-     !> every computed flavour from udvr, udvl. nst = 0 with dir = -1 ends the downward sweep (udvl down to slice 0,
-     !> udvr and udvst(NSTM,:) reset). Writes the determinant phase of each computed flavour nf to
-     !> walker%Phase_array(nf) and the comparison of the new G with the incoming (wrapped) one to chk(nf); G stays where
-     !> the variant keeps it.
-     subroutine stab_step_if(walker, nst, dir, chk)
-       import :: qmc_walker_t, g_check_t
-       Type (qmc_walker_t), intent(inout) :: walker
-       Integer, intent(in) :: nst, dir
-       Type (g_check_t), intent(inout) :: chk(:)
-     end subroutine stab_step_if
-     subroutine group_tau_reset_if(group, first)
-       import :: qmc_walker_t
-       Type(qmc_walker_t), intent(inout) :: group(:)
-       Integer, intent(in) :: first
-     end subroutine
-     subroutine group_tau_wrap_if(group, first, ntau, ntau1)
-       import :: qmc_walker_t
-       Type(qmc_walker_t), intent(inout) :: group(:)
-       Integer, intent(in) :: first, ntau, ntau1
-     end subroutine
   end interface
 
-  !> The slot: the chosen variant of the chosen scheme (null until Stab_pick, and for a variant that offers whole steps
-  !> only).
+  !> The slot: the chosen variant of the chosen scheme (null until Stab_pick).
   procedure(stab_apply_if), pointer, protected :: Stab_apply => null()
-  !> Whole steps of the chosen variant, for one walker (Stab_whole_steps).
-  procedure(stab_begin_if), pointer, protected :: Stab_begin => null()
-  procedure(stab_step_if),  pointer, protected :: Stab_step  => null()
-  procedure(group_tau_reset_if), pointer, protected :: Stab_resident_tau_reset => null()
-  procedure(group_tau_wrap_if), pointer, protected :: Stab_resident_tau_wrap => null()
 
   Integer, parameter :: NLEN = 32, LLEN = 128
   ! schemes: name, status, supported storage layouts (blank-separated UDV_LAYOUT values)
@@ -164,11 +127,7 @@ module stabilisation_mod
      Character (len=NLEN) :: scheme = '', name = ''
      Logical :: on_device = .false.
      Integer :: kind = 0          ! VK_* of accel_config_mod as offered, 0: derived from on_device
-     procedure(stab_begin_if), pointer, nopass :: begin => null()
-     procedure(stab_step_if),  pointer, nopass :: step  => null()
      procedure(stab_apply_if), pointer, nopass :: apply => null()
-     procedure(group_tau_reset_if), pointer, nopass :: tau_reset => null()
-     procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
   Integer :: n_var = 0
   Type (variant_t), allocatable :: var(:)
@@ -196,10 +155,9 @@ contains
   !> @brief Offers variant \p name of \p scheme with its procedures \p begin and \p step; \p on_device = .true. if it
   !> works on device-resident walker data. The variant's status is that of its scheme until a slot key for the variant
   !> exists (ticket #25). \p kind: VK_VENDOR for a variant that needs a vendor library (accel_config_mod).
-  subroutine Stab_variant_add(scheme, name, begin, step, on_device, kind)
+  subroutine Stab_variant_add(scheme, name, apply, on_device, kind)
     Character (len=*), intent(in) :: scheme, name
-    procedure(stab_begin_if) :: begin
-    procedure(stab_step_if) :: step
+    procedure(stab_apply_if) :: apply
     Logical, intent(in) :: on_device
     Integer, intent(in), optional :: kind
     If (find_scheme(scheme) == 0) call fail('variant '//name//' of the unknown stabilisation scheme '//scheme)
@@ -212,8 +170,7 @@ contains
     var(n_var)%on_device = on_device
     var(n_var)%kind = 0
     If (present(kind)) var(n_var)%kind = kind
-    var(n_var)%begin => begin
-    var(n_var)%step => step
+    var(n_var)%apply => apply
   end subroutine Stab_variant_add
 
   !> @brief The operations \p ops for the group with the chosen variant: its slot procedure, or its whole steps.
@@ -221,51 +178,8 @@ contains
     Type (walker_group_t), intent(inout) :: group
     Type (stab_op_t), intent(in) :: ops(:)
     Type (g_check_t), intent(inout) :: chk(:,:)
-    If (associated(Stab_apply)) then
-       call Stab_apply(group, ops, chk)
-    else
-       call Stab_whole_steps(group, ops, chk)
-    endif
+    call Stab_apply(group, ops, chk)
   end subroutine Stab_run
-
-  !> @brief The lists of Stab_begin_ops and Stab_step_ops with Stab_begin and Stab_step, one walker after the other: for a
-  !> variant whose steps are not taken apart.
-  subroutine Stab_whole_steps(group, ops, chk)
-    Type (walker_group_t), intent(inout) :: group
-    Type (stab_op_t), intent(in) :: ops(:)
-    Type (g_check_t), intent(inout) :: chk(:,:)
-    Integer :: iw
-    Do iw = 1, size(group%walkers)
-       If (ops(1)%what == STAB_RESET) then
-          call Stab_begin(group%walkers(iw), merge(1, -1, ops(1)%side == 'r'))
-       else
-          call Stab_step(group%walkers(iw), ops(1)%to, ops(1)%to-ops(1)%from, chk(:,iw))
-       endif
-    Enddo
-  end subroutine Stab_whole_steps
-
-  !> @brief Offers the slot procedure of an existing variant. The sweep then uses it and not the whole steps.
-  subroutine Stab_apply_add(scheme, name, apply)
-    Character (len=*), intent(in) :: scheme, name
-    procedure(stab_apply_if) :: apply
-    Integer :: k
-    k = find_variant(scheme, name)
-    If (k == 0) call fail('slot procedure of the unknown stabilisation variant '//name)
-    var(k)%apply => apply
-  end subroutine Stab_apply_add
-
-  !> @brief Offer the right factor of a resident group for the tau pass on an existing variant.
-  !> @details Picking a variant without these operations clears the pointers.
-  subroutine Stab_group_add(scheme, name, tau_reset, tau_wrap)
-    Character (len=*), intent(in) :: scheme, name
-    procedure(group_tau_reset_if) :: tau_reset
-    procedure(group_tau_wrap_if) :: tau_wrap
-    Integer :: k
-    k = find_variant(scheme, name)
-    If (k == 0) call fail('unknown grouped stabilisation variant '//name)
-    var(k)%tau_reset => tau_reset
-    var(k)%tau_wrap => tau_wrap
-  end subroutine Stab_group_add
 
   !> @brief Declares stab_scheme with every offered scheme to the acceleration settings (before Accel_check). Default:
   !> the first scheme that supports the storage layout of this build.
@@ -350,10 +264,6 @@ contains
     endif
     If (k == 0) call fail('stab_scheme = '//trim(s)//' has no such variant in this build')
     Stab_apply => var(k)%apply
-    Stab_begin => var(k)%begin
-    Stab_step => var(k)%step
-    Stab_resident_tau_reset => var(k)%tau_reset
-    Stab_resident_tau_wrap => var(k)%tau_wrap
     call Coverage_picked('stab_scheme', trim(s)//'/'//trim(var(k)%name), var(k)%on_device, var(k)%kind, present(variant))
   end subroutine Stab_pick
 
@@ -419,18 +329,6 @@ contains
     Enddo
     !$omp end parallel do
   end subroutine Stab_each_walker
-
-  !> @brief The stabilisation step of one walker for a variant that offers whole steps (stab_step_if), with the precision
-  !> guard and the phase. The sweep of a variant with Stab_apply does not come here (Stabilise_group).
-  subroutine Stabilise(walker, nst, dir)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t) :: chk(N_FL)
-
-    walker%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-    call Stab_step(walker, nst, dir, chk)
-    call Stabilise_finish(walker, chk)
-  end subroutine Stabilise
 
   !> @brief Finish_phase for one walker: precision guard, phase of the recomputed G, precision of the phase.
   subroutine Stabilise_finish(walker, chk)

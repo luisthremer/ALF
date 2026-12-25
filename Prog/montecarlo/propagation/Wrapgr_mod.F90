@@ -51,16 +51,13 @@ Module Wrapgr_mod
 #ifdef ALF_TRACE_UPDATES
   Use Trace_updates_mod, only: Trace_update_write, MOVE_MALA_SEQ, MOVE_MALA_GTAU
 #endif
-  Use accelerate_mod, only: Local_wrap, Local_flush, LOCAL_FLUSH_NOW, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
+  Use accelerate_mod, only: Local_wrap, Local_flush, Local_store, Local_recall, LOCAL_FLUSH_NOW, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   Use visit_mod, only: proposal_t
   use upgrade_mod, only: Upgrade2
   use accel_coverage_mod, only: Coverage_untraced
   use Langevin_HMC_mod, only: Calculate_Force
-  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 
   Implicit none
-
-  private :: Save_mala_green
 
   INTERFACE wrapgr_sort
     MODULE PROCEDURE  wrapgr_sort_value, wrapgr_sort_langevin
@@ -71,31 +68,6 @@ Module Wrapgr_mod
   Real (Kind=Kind(0.d0)), parameter, private :: TAU_MOVE_T0_MIN = 1.d-7
   
 Contains
-
-  !> @brief Save the supplied walker's G for a sequential or global-tau MALA proposal.
-  !> @details Allocate once on first use. Do not rely on assignment to allocate
-  !> a component reached through the field view (KNOWN_ISSUES T346-1).
-  Subroutine Save_mala_green(lane, G)
-    Use field_state_mod, only: field_view_t
-    Use iso_fortran_env, only: error_unit
-    Type(field_view_t), intent(in) :: lane
-    Complex(Kind=Kind(0.d0)), intent(in) :: G(Ndim,Ndim,N_FL)
-    Integer :: status
-    Character(len=256) :: message
-
-    If (.not.associated(lane%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-    Associate (work => lane%updates)
-       If (.not.allocated(work%gr_st)) then
-          ! Not through work: amdflang 23.0.0git refuses it (KNOWN_ISSUES AF2).
-          Allocate(lane%updates%gr_st(Ndim,Ndim,N_FL), stat=status, errmsg=message)
-          If (status /= 0) then
-             Write(error_unit,'(A)') trim(message)
-             Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-          Endif
-       Endif
-       work%gr_st(:,:,:) = G
-    End associate
-  End Subroutine Save_mala_green
 
   !> Whether Wrapgr_Random_update attempts a global tau proposal with this T0_Proposal_ratio.
   Logical function Wrapgr_tau_move_attempted(T0_Proposal_ratio)
@@ -121,6 +93,7 @@ Contains
     COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
     Real    (Kind=Kind(0.d0)), intent(in) :: Delta_t_MALA, Max_Force
 
+    Complex (Kind=Kind(0.d0)), pointer, contiguous :: GS(:,:,:,:)
     Complex (Kind=Kind(0.d0)) :: HS_Field(1), HS_New, Phase1(1)
     Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st, Prev_Ratiotot
     Real    (Kind=Kind(0.d0)) :: T0_Proposal_ratio, S0_ratio, T0_draw
@@ -135,14 +108,14 @@ Contains
     HS_Field(1) = nsigma_st
     if (dir == 1) then
        Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 1, +1, .true.)
-       Call Save_mala_green(lanes(1), GR)
-       Call Local_wrap(lanes, lanes(1)%updates%Gr_st, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
-       force_old = calculate_force(lanes(1)%sigma, n,nt,lanes(1)%updates%Gr_st)
+       Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
+       Call Local_wrap(lanes, GS, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
+       force_old = calculate_force(lanes, n,nt,GS(:,:,:,1))
     else
        call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_FLUSH_NOW)
-       force_old = calculate_force(lanes(1)%sigma, n,nt,GR)
+       force_old = calculate_force(lanes, n,nt,GR)
        Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
-       Call Save_mala_green(lanes(1), GR)
+       Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
     endif
     Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, nt)
     Call Coverage_untraced('sequential_MALA', 521)
@@ -168,7 +141,7 @@ Contains
 
     phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
     Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,nt)
-    force_new = calculate_force(lanes(1)%sigma, n,nt,GR)
+    force_new = calculate_force(lanes, n,nt,GR)
     call Control_MALA_sequential(lanes(1)%report%stats, force_new, force_0_new)
     Xmax = abs(dble(force_new))
     if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
@@ -186,7 +159,7 @@ Contains
        if (dir == -1) Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
     else
        lanes(1)%sigma%f(n,nt) = nsigma_st
-       Gr = lanes(1)%updates%Gr_st
+       Call Local_recall(lanes, GR, Ndim, N_FL, 1)
        phase = phase_st
     endif
 #ifdef ALF_TRACE_UPDATES
@@ -421,6 +394,7 @@ Contains
     Real    (Kind=Kind(0.d0)) :: weight, ranf_val
     real    (kind=kind(0.d0)), allocatable :: Forces_0_old(:), Forces_0_new(:)
     Real    (Kind=Kind(0.d0)) :: X, Xmax, delta_t_running_old, Delta_t_running_new
+    Complex (Kind=Kind(0.d0)), pointer, contiguous :: GS(:,:,:,:)
 
     Call prop%alloc(1)
     Allocate ( Flip_list(Size(Op_V,1)), Flip_value(Size(Op_V,1)), Flip_value_st(Size(Op_V,1)) )
@@ -445,8 +419,8 @@ Contains
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          If ( Flip_count == 1 ) Call Save_mala_green(lanes(1), GR)
-          forces_old(Flip_count)   = calculate_force(lanes(1)%sigma, n,ntau,GR)
+          If ( Flip_count == 1 ) Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
+          forces_old(Flip_count)   = calculate_force(lanes, n,ntau,GR)
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           forces_0_old(Flip_count) = force_0
           X = abs(dble(forces_old(Flip_count)))
@@ -497,7 +471,7 @@ Contains
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          forces_new(Flip_count)   = calculate_force(lanes(1)%sigma, n,ntau,GR)
+          forces_new(Flip_count)   = calculate_force(lanes, n,ntau,GR)
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           forces_0_new(Flip_count) = force_0
           X = abs(dble(forces_new(Flip_count)))
@@ -525,7 +499,7 @@ Contains
        call Decide_move(lanes(1)%report, REPLAY_MALA_GTAU, lanes(1)%rng%position(), Phase_st, Prev_Ratiotot, S0_ratio, &
             & T0_proposal_ratio, ranf_val, weight, acc)
        if (.not. acc) then
-          Gr = lanes(1)%updates%Gr_st
+          Call Local_recall(lanes, GR, Ndim, N_FL, 1)
           phase = phase_st
           m = Flip_list(1)
           Do Flip_count = 1, Flip_length

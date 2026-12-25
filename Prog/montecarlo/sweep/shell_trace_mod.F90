@@ -93,18 +93,12 @@ module shell_trace_mod
   Use accel_coverage_mod, only: Coverage_running, Coverage_watch, WATCH_VARIANT
   Use accel_config_mod, only: NLEN, VLEN, ACCEL_STABLE, Accel_get_str
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, &
-       & Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_block, &
+       & Local_wrap, Local_ratio, Local_accept, Local_flush, Local_force, Local_store, Local_recall, Local_block, &
        & Local_block_ready, Local_update_add, &
        & Local_update_pick, Local_update_on_device
-  Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
-       & Walker_sync_add, Walker_sync_pick, Walker_sync_on_device
-  Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN, Stab_begin, Stab_step, Stab_apply, Stab_apply_add, &
-       & Stab_resident_tau_reset, Stab_resident_tau_wrap, Stab_variant_add, Stab_group_add, Stab_pick
-  Use time_displaced_mod, only: Tau_workspace, tau_check_t, tau_member_t, Tau_step_begin, Tau_step_slice, Tau_step_stab, &
-       & Tau_step_end, Tau_resident_slice, Tau_resident_stab, Tau_step_add, Tau_step_pick, Tau_step_on_device
-  Use device_memory_mod, only: Device_workspace
-  Use UDV_State_mod, only: UDV_State
-  Use Fields_mod, only: Fields
+  Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN, Stab_apply, Stab_variant_add, Stab_pick
+  Use time_displaced_mod, only: tau_pass_t, tau_spec_t, tau_check_t, Tau_step_begin, Tau_step_open, Tau_step_slice, &
+       & Tau_step_stab, Tau_step_end, Tau_step_add, Tau_step_pick, Tau_step_on_device
   Use field_state_mod, only: field_view_t
   Use qmc_walker_mod, only: qmc_walker_t
   Use qmc_group_mod, only: walker_group_t
@@ -116,15 +110,15 @@ module shell_trace_mod
   Logical, protected, public :: shell_trace_on = .false.
 
   !> Steps of the shell. TRACE_PASS encloses the others and gives no row of its own.
-  Integer, parameter, public :: TRACE_PASS = 0, TRACE_BEGIN = 1, TRACE_WRAP = 2, TRACE_STAB = 3, TRACE_SYNC = 4, &
-       &                        TRACE_MEASURE = 5, TRACE_TAU_M = 6, TRACE_TAU_P = 7, TRACE_UNKNOWN = 8
-  Integer, parameter :: NO_STEP = 9, NSTEP = 9
-  Character (len=10), parameter :: step_name(NSTEP) = [ Character(len=10) :: 'stab_begin', 'wrap', 'stabilise', 'sync', &
+  Integer, parameter, public :: TRACE_PASS = 0, TRACE_BEGIN = 1, TRACE_WRAP = 2, TRACE_STAB = 3, &
+       &                        TRACE_MEASURE = 4, TRACE_TAU_M = 5, TRACE_TAU_P = 6, TRACE_UNKNOWN = 7
+  Integer, parameter :: NO_STEP = 8, NSTEP = 8
+  Character (len=10), parameter :: step_name(NSTEP) = [ Character(len=10) :: 'stab_begin', 'wrap', 'stabilise', &
        & 'measure', 'tau_m', 'tau_p', 'unknown', '-' ]
   Integer, parameter :: SLEN = 20
   ! the slots a step cannot do without: a step in which one of them is not called is WRONG
   Character (len=SLEN), parameter :: needs(2,NSTEP) = reshape([ Character(len=SLEN) :: 'stab_scheme', '', &
-       & 'propagate_slice', 'Sequential_scheme', 'stab_scheme', '', 'walker_sync', '', 'measure', '', &
+       & 'propagate_slice', 'Sequential_scheme', 'stab_scheme', '', 'measure', '', &
        & 'time_displaced', 'measure', 'measure', '', '', '', '', '' ], [2,NSTEP])
   Integer, parameter :: NO_SLICE = -huge(1)      ! the call names no slice
 
@@ -156,18 +150,11 @@ module shell_trace_mod
   ! what the pointers of the slots pointed at when the wrappers were put in
   procedure(watch_propagate), pointer :: next_propagate => null()
   procedure(watch_ratio), pointer :: next_ratio => null()
-  procedure(watch_pass), pointer :: next_pass => null()
   procedure(watch_block), pointer :: next_block => null()
-  procedure(watch_sync_g), pointer :: next_sync_g => null()
-  procedure(watch_sync_group), pointer :: next_sync_group => null()
-  procedure(watch_stab_begin), pointer :: next_stab_begin => null()
-  procedure(watch_stab_step), pointer :: next_stab_step => null()
   procedure(watch_stab_apply), pointer :: next_stab_apply => null()
   procedure(watch_tau_begin), pointer :: next_tau_begin => null()
   procedure(watch_tau_slice), pointer :: next_tau_slice => null()
   procedure(watch_tau_stab), pointer :: next_tau_stab => null()
-  procedure(watch_group_tau_slice), pointer :: next_group_tau_slice => null()
-  procedure(watch_group_tau_stab), pointer :: next_group_tau_stab => null()
 
 contains
 
@@ -394,56 +381,28 @@ contains
     Endif
     If (.not. associated(Local_ratio, watch_ratio)) then
        next_ratio => Local_ratio
-       next_pass => Local_pass
        If (associated(Local_block)) then
           next_block => Local_block
-          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
-               & Local_update_on_device(), pass=watch_pass, &
-               & block=watch_block, ready=Local_block_ready)
+          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, Local_force, Local_store, &
+               & Local_recall, ACCEL_STABLE, Local_update_on_device(), block=watch_block, ready=Local_block_ready)
        Else
-          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
-               & Local_update_on_device(), pass=watch_pass)
+          Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, Local_force, Local_store, &
+               & Local_recall, ACCEL_STABLE, Local_update_on_device())
        Endif
        Call Local_update_pick(trim(name))
     Endif
-    If (.not. associated(Walker_sync_g, watch_sync_g)) then
-       next_sync_g => Walker_sync_g
-       If (associated(Walker_sync_group)) then
-          next_sync_group => Walker_sync_group
-          Call Walker_sync_add(trim(name), Walker_to_host, Walker_to_device, Walker_host_sweep, watch_sync_g, ACCEL_STABLE, &
-               & Walker_sync_on_device(), watch_sync_group)
-       Else
-          Call Walker_sync_add(trim(name), Walker_to_host, Walker_to_device, Walker_host_sweep, watch_sync_g, ACCEL_STABLE, &
-               & Walker_sync_on_device())
-       Endif
-       Call Walker_sync_pick(trim(name))
-    Endif
-    If (.not. associated(Stab_step, watch_stab_step)) then
+    If (.not. associated(Stab_apply, watch_stab_apply)) then
        scheme = Accel_get_str('stab_scheme')
-       next_stab_begin => Stab_begin
-       next_stab_step => Stab_step
-       Call Stab_variant_add(trim(scheme), trim(name), watch_stab_begin, watch_stab_step, .false.)
-       If (associated(Stab_apply)) then
-          next_stab_apply => Stab_apply
-          Call Stab_apply_add(trim(scheme), trim(name), watch_stab_apply)
-       Endif
-       If (associated(Stab_resident_tau_reset)) &
-            & Call Stab_group_add(trim(scheme), trim(name), Stab_resident_tau_reset, Stab_resident_tau_wrap)
+       next_stab_apply => Stab_apply
+       Call Stab_variant_add(trim(scheme), trim(name), watch_stab_apply, .false.)
        Call Stab_pick(trim(scheme), trim(name))
     Endif
     If (.not. associated(Tau_step_slice, watch_tau_slice)) then
        next_tau_begin => Tau_step_begin
        next_tau_slice => Tau_step_slice
        next_tau_stab => Tau_step_stab
-       If (associated(Tau_resident_slice)) then
-          next_group_tau_slice => Tau_resident_slice
-          next_group_tau_stab => Tau_resident_stab
-          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, Tau_step_end, ACCEL_STABLE, &
-               & Tau_step_on_device(), watch_group_tau_slice, watch_group_tau_stab)
-       Else
-          Call Tau_step_add(trim(name), watch_tau_begin, watch_tau_slice, watch_tau_stab, Tau_step_end, ACCEL_STABLE, &
-               & Tau_step_on_device())
-       Endif
+       Call Tau_step_add(trim(name), watch_tau_begin, Tau_step_open, watch_tau_slice, watch_tau_stab, Tau_step_end, &
+            & ACCEL_STABLE, Tau_step_on_device())
        Call Tau_step_pick(trim(name))
     Endif
   end Subroutine attach
@@ -460,14 +419,6 @@ contains
     Call note_call(slot, slice, nw, ids)
   end Subroutine note_group
 
-  !> A call that does not name its walkers.
-  Subroutine note_nameless(slot, slice, nw)
-    Character (len=*), intent(in) :: slot
-    Integer, intent(in) :: slice, nw
-    Integer :: none(0)
-    Call note_call(slot, slice, nw, none)
-  end Subroutine note_nameless
-
   Subroutine note_lanes(slot, slice, nw, lanes)
     Character (len=*), intent(in) :: slot
     Integer, intent(in) :: slice, nw
@@ -479,11 +430,12 @@ contains
     Call note_call(slot, slice, nw, ids)
   end Subroutine note_lanes
 
-  Subroutine watch_propagate(G, n, nfl, nw, t, dir)
+  Subroutine watch_propagate(lanes, G, n, nfl, nw, t, dir)
+    Type (field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-    Call note_nameless('propagate_slice', t, nw)
-    Call next_propagate(G, n, nfl, nw, t, dir)
+    Call note_lanes('propagate_slice', t, nw, lanes)
+    Call next_propagate(lanes, G, n, nfl, nw, t, dir)
   end Subroutine watch_propagate
 
   Subroutine watch_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
@@ -497,17 +449,6 @@ contains
     If (.not. explicit_g) Call note_lanes('Sequential_scheme', nt, nw, lanes)
     Call next_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
   end Subroutine watch_ratio
-
-  Subroutine watch_pass(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
-    Type (field_view_t), intent(in) :: lanes(:)
-    Integer, intent(in) :: n, nfl, nw, nt, n1, n2, dir
-    Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-    Complex (Kind=Kind(0.d0)), intent(inout) :: phase(nw)
-    Logical, intent(in) :: propose_s0
-    Logical, intent(out) :: done
-    Call next_pass(lanes, G, n, nfl, nw, nt, n1, n2, dir, phase, propose_s0, done)
-    If (done) Call note_lanes('Sequential_scheme', nt, nw, lanes)    ! else the variant did nothing
-  end Subroutine watch_pass
 
   Subroutine watch_block(lanes, G, n, nfl, nw, nt, dir, nv, vert, hs_new, s0, t0, draw, active, phase, &
        & ratio, weight, phase_after, accept)
@@ -525,43 +466,6 @@ contains
          & ratio, weight, phase_after, accept)
   end Subroutine watch_block
 
-  Subroutine watch_sync_g(walker, point, on_dev)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: point
-    Logical, intent(out) :: on_dev
-    Integer :: id(1)
-    id(1) = walker%logical_id
-    Call note_call('walker_sync', NO_SLICE, 1, id)
-    Call next_sync_g(walker, point, on_dev)
-  end Subroutine watch_sync_g
-
-  Subroutine watch_sync_group(group, point, first)
-    Type (qmc_walker_t), intent(in) :: group(:)
-    Integer, intent(in) :: point
-    Integer, intent(out) :: first
-    Call note_group('walker_sync', NO_SLICE, size(group), group)
-    Call next_sync_group(group, point, first)
-  end Subroutine watch_sync_group
-
-  Subroutine watch_stab_begin(walker, dir)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: dir
-    Integer :: id(1)
-    id(1) = walker%logical_id
-    Call note_call('stab_scheme', NO_SLICE, 1, id)
-    Call next_stab_begin(walker, dir)
-  end Subroutine watch_stab_begin
-
-  Subroutine watch_stab_step(walker, nst, dir, chk)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t), intent(inout) :: chk(:)
-    Integer :: id(1)
-    id(1) = walker%logical_id
-    Call note_call('stab_scheme', walker%Stab_nt(nst), 1, id)
-    Call next_stab_step(walker, nst, dir, chk)
-  end Subroutine watch_stab_step
-
   Subroutine watch_stab_apply(group, ops, chk)
     Type (walker_group_t), intent(inout) :: group
     Type (stab_op_t), intent(in) :: ops(:)
@@ -574,50 +478,28 @@ contains
     Call next_stab_apply(group, ops, chk)
   end Subroutine watch_stab_apply
 
-  Subroutine watch_tau_begin(work, device, GR, GT0, G0T, G00, GTT)
-    Type (Device_workspace), intent(inout) :: device
-    Type (Tau_workspace), target, intent(inout) :: work
-    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-    Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(out) :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
-    Call note_nameless('time_displaced', NO_SLICE, 1)
-    Call next_tau_begin(work, device, GR, GT0, G0T, G00, GTT)
+  Subroutine watch_tau_begin(pass, spec)
+    Type (tau_pass_t), intent(inout) :: pass
+    Type (tau_spec_t), intent(in) :: spec
+    Call note_lanes('time_displaced', NO_SLICE, size(pass%lanes), pass%lanes)
+    Call next_tau_begin(pass, spec)
   end Subroutine watch_tau_begin
 
-  Subroutine watch_tau_slice(work, device, nsigma, nt1, gtt)
-    Type (Device_workspace), intent(inout) :: device
-    Type (Tau_workspace), target, intent(inout) :: work
-    Type (Fields), intent(in) :: nsigma
-    Integer, intent(in) :: nt1
-    Logical, intent(in) :: gtt
-    Call note_nameless('time_displaced', nt1, 1)
-    Call next_tau_slice(work, device, nsigma, nt1, gtt)
+  Subroutine watch_tau_slice(pass, t, displaced, gtt)
+    Type (tau_pass_t), intent(inout) :: pass
+    Integer, intent(in) :: t
+    Logical, intent(in) :: displaced, gtt
+    Call note_lanes('time_displaced', t, size(pass%lanes), pass%lanes)
+    Call next_tau_slice(pass, t, displaced, gtt)
   end Subroutine watch_tau_slice
 
-  Subroutine watch_tau_stab(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
-    Type (Device_workspace), intent(inout) :: device
-    Type (Tau_workspace), target, intent(inout) :: work
-    Type (Fields), intent(in) :: nsigma
-    Complex (Kind=Kind(0.d0)), intent(in) :: GR(:,:,:)
-    Class (UDV_State), intent(in) :: udvst(:,:)
-    Integer, intent(in) :: nst, ntst, nt1
-    Type (tau_check_t), intent(out) :: chk(:,:)
-    Call note_nameless('time_displaced', nt1, 1)
-    Call next_tau_stab(work, device, nsigma, GR, udvst, nst, ntst, nt1, chk)
+  Subroutine watch_tau_stab(pass, spec, stab_nt, nst, chk)
+    Type (tau_pass_t), intent(inout) :: pass
+    Type (tau_spec_t), intent(in) :: spec
+    Integer, intent(in) :: stab_nt(0:), nst
+    Type (tau_check_t), intent(inout) :: chk(:,:,:)
+    Call note_lanes('time_displaced', stab_nt(nst), size(pass%lanes), pass%lanes)
+    Call next_tau_stab(pass, spec, stab_nt, nst, chk)
   end Subroutine watch_tau_stab
-
-  Subroutine watch_group_tau_slice(members, first, t, interval)
-    Type (tau_member_t), intent(in) :: members(:)
-    Integer, intent(in) :: first, t, interval
-    Call note_nameless('time_displaced', t, size(members))
-    Call next_group_tau_slice(members, first, t, interval)
-  end Subroutine watch_group_tau_slice
-
-  Subroutine watch_group_tau_stab(members, first, nst, chk)
-    Type (tau_member_t), intent(in) :: members(:)
-    Integer, intent(in) :: first, nst
-    Type (tau_check_t), intent(out) :: chk(:,:,:)
-    Call note_nameless('time_displaced', NO_SLICE, size(members))
-    Call next_group_tau_stab(members, first, nst, chk)
-  end Subroutine watch_group_tau_stab
 
 end module shell_trace_mod

@@ -57,7 +57,9 @@ module slot_propagate_mod
 
   abstract interface
      !> G of nw walkers (n x n, nfl flavours each) through the hopping of slice t, direction dir = +1 or -1.
-     subroutine propagate_slice_if(G, n, nfl, nw, t, dir)
+     subroutine propagate_slice_if(lanes, G, n, nfl, nw, t, dir)
+       use field_state_mod, only: field_view_t
+       type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw, t, dir
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
      end subroutine propagate_slice_if

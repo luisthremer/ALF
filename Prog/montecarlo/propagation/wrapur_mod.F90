@@ -63,7 +63,7 @@ module wrapur_mod
 
         ! Arguments
        Type(Fields), intent(in) :: nsigma
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: udvr
+        CLASS(UDV_State), intent(inout), dimension(:) :: udvr
         Integer,          Intent(IN) :: NTAU1, NTAU
 
 
@@ -111,7 +111,7 @@ module wrapur_mod
         Type(Fields), intent(in) :: nsigma
 
         ! Arguments
-        CLASS(UDV_State), intent(inout), allocatable, dimension(:) :: udvr
+        CLASS(UDV_State), intent(inout), dimension(:) :: udvr
         Integer,          Intent(IN) :: NTAU1, NTAU
 
 

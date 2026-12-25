@@ -70,7 +70,6 @@ module qmc_init_mod
   Use rng_selection_mod, only: rng_selection_t
   Use qmc_setup_mod, only: Init_hdf5_file, Setup_model, Setup_walker_fields, Setup_update_schemes, Setup_continuous, Write_info_parameters, &
        &                   Write_info_start, Write_info_end, Setup_accel
-  Use device_path_mod, only: Device_finalize_walkers
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
        &              comm_abort, mpi_enabled, comm_rank, comm_barrier, comm_allreduce_sum_i4
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
@@ -79,7 +78,7 @@ module qmc_init_mod
   private
   public :: QMC_init, QMC_finalize, Check_bin_written, file_info
 
-  Character (len=64), protected :: file_info    ! info file of this parameter set (also read by Device_setup)
+  Character (len=64), protected :: file_info    ! info file of this parameter set (also read by qmc_hooks_mod)
   Character (len=64) :: file_git_info
   Real (Kind=Kind(0.d0)) :: chunk_size_gb   ! MPI shared memory chunk (GB); stays 0 without MPI
   Integer :: igroup                          ! index of this process's parameter set (MPI only)
@@ -160,7 +159,6 @@ contains
     If (present(bin_lost)) lost = bin_lost
     If (.not.lost) then
        scheme = walkers(1)%Langevin_HMC%get_Update_scheme()
-       Call Device_finalize_walkers(walkers)
        Call Replay_finish(walkers%report)
        Call Trace_finish(walkers%report)
        Call Control_summary(walkers%report,totals)
