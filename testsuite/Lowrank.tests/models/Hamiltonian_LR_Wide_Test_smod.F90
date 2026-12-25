@@ -405,10 +405,7 @@
           Complex (Kind=Kind(0.d0)) :: Zrho, Zkin, ZPot, ZP,ZS, ZZ, ZXY, ZDen
           Integer :: I,J, imj, nf,  Ix, Iy
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           allocate(GRC(Ndim,Ndim,N_FL))
 
@@ -423,10 +420,7 @@
           ! GRC(i,j,nf) = < c^{dagger}_{i,nf } c_{j,nf } >
 
           ! Compute scalar observables.
-          Do I = 1,Size(dest_scal,1)
-             dest_scal(I)%N         =  dest_scal(I)%N + 1
-             dest_scal(I)%Ave_sign  =  dest_scal(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_scal, ZS)
 
 
           Zkin = cmplx(0.d0, 0.d0, kind(0.D0))
@@ -472,10 +466,7 @@
           dest_scal(3)%Obs_vec(1)  =    dest_scal(3)%Obs_vec(1) + Zrho * ZP*ZS
           dest_scal(4)%Obs_vec(1)  =    dest_scal(4)%Obs_vec(1) + (Zkin + Zpot)*ZP*ZS
 
-          Do I = 1,Size(dest_eq,1)
-             dest_eq(I)%N         =  dest_eq(I)%N + 1
-             dest_eq(I)%Ave_sign  =  dest_eq(I)%Ave_sign + Real(ZS,kind(0.d0))
-          Enddo
+          Call Obs_count_sign(dest_eq, ZS)
 
           Do I = 1,Latt%N
              Do J = 1,Latt%N
@@ -541,16 +532,9 @@
           Complex (Kind=Kind(0.d0)) :: ZP, ZS, ZZ, ZXY, ZDEN
           Integer :: IMJ, I, J
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
-          If (NT == 0 ) then
-             Do I = 1,Size(dest_tau,1)
-                dest_tau(I)%N         =  dest_tau(I)%N + 1
-                dest_tau(I)%Ave_sign  =  dest_tau(I)%Ave_sign + Real(ZS,kind(0.d0))
-             Enddo
-          Endif
+          Call Obs_count_sign(dest_tau, ZS, NT)
           Do I = 1,Latt%N
              Do J = 1,Latt%N
                 imj  = latt%imj(I,J)

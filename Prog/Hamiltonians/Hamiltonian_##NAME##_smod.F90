@@ -382,10 +382,7 @@
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
           ! Add local variables as needed
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-
-          ZS = ZS*Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
           allocate(GRC(Ndim,Ndim,N_FL))
           
@@ -395,6 +392,8 @@
           ! Compute scalar observables (the Predefined_Obs helpers: Predefined_Obs_density, Predefined_Obs_onsite_pair,
           ! Predefined_Hoppings_Compute_Kin, ...). If Obser and ObserT read GR only through the helpers, call
           ! Predefined_Obs_set_helpers_only() in Alloc_obs: a device build may then measure the model on the device.
+          ! A sample enters as value*ZP*ZS (Obs_weights, above). The helpers count their own observables; what the model
+          ! adds itself is counted with Call Obs_count_sign(dest_scal, ZS).
 
 
           ! Compute equal-time correlations
@@ -444,11 +443,9 @@
           Complex (Kind=Kind(0.d0)) :: ZP, ZS
           ! Add local variables as needed
 
-          ZP = PHASE/Real(Phase, kind(0.D0))
-          ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
-          ZS = ZS * Mc_step_weight
+          Call Obs_weights(Phase, Mc_step_weight, ZP, ZS)
 
-          ! Compute observables
+          ! Compute observables. Count what the model adds itself with Call Obs_count_sign(<observables>, ZS, NT).
 
         end Subroutine OBSERT
         
