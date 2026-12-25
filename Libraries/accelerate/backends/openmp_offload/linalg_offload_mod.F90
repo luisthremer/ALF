@@ -68,6 +68,22 @@ module linalg_offload_mod
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
+
+  !> A product of a vendor library, C_i = alpha op(A_i) op(B_i) + beta C_i for mapped operands. It returns when C is there.
+  abstract interface
+    subroutine product_if(ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc, count)
+      import :: int64
+      character(len=1), intent(in) :: ta, tb
+      integer, intent(in) :: m, n, k, lda, ldb, ldc, count
+      integer(int64), intent(in) :: sa, sb, sc
+      complex(kind=kind(0.d0)), intent(in) :: alpha, beta
+      complex(kind=kind(0.d0)), intent(in), target :: a(*), b(*)
+      complex(kind=kind(0.d0)), intent(inout), target :: c(*)
+    end subroutine product_if
+  end interface
+  procedure(product_if), pointer, save :: vendor_product => null()
+  real(kind=kind(0.d0)), parameter :: VENDOR_MIN = 32.d0**3     ! products m n k of one member from which the library is asked
+  public :: Offload_use_product
   public :: Offload_table, Offload_on_host, Offload_norm_order
 
   integer, parameter :: dp = kind(0.d0), i8 = int64
@@ -334,7 +350,25 @@ contains
     integer(i8) :: ia(mb), ib(nb), ic
     real(dp) :: alr, ali, ber, bei, sr(mb,nb), si(mb,nb), ar(mb), ai(mb), br, bi, cr, ci
     logical :: keep
+    character(len=1) :: ta, tb
     if (min(count, m, n) <= 0) return
+    if (associated(vendor_product) .and. dble(m)*n*k >= VENDOR_MIN .and. rc == 1 .and. cc >= m) then
+      ta = op_name(ra, ca, sga, m, k)
+      tb = op_name(cb, rb, sgb, n, k)
+      if (tb == 'N') then            ! op(B) is k x n: rows and columns change their part
+        tb = 'T'
+      elseif (tb == 'T') then
+        tb = 'N'
+      elseif (tb == 'c') then
+        tb = 'C'
+      else
+        tb = ' '
+      endif
+      if (index('NTC', ta) > 0 .and. tb /= ' ') then
+        call vendor_product(ta, tb, m, n, k, alpha, a(oa), int(max(ra,ca)), sa, b(ob), int(max(rb,cb)), sb, beta, c(oc), int(cc), sc, count)
+        return
+      endif
+    endif
     alr = dble(alpha); ali = aimag(alpha)
     ber = dble(beta); bei = aimag(beta)
     keep = ber /= 0.d0 .or. bei /= 0.d0
@@ -388,6 +422,26 @@ contains
   end subroutine gemm_core
 
   !> op(A) op(B) with the arguments of the BLAS and a distance per operand
+  !> The library name of op(X) with x rows and k columns from its two strides: 'N' plain, 'T' transposed, 'C' adjoint,
+  !> 'c' conjugated only, ' ' none of them.
+  pure character(len=1) function op_name(row, col, sg, x, k)
+    integer(i8), intent(in) :: row, col
+    real(dp), intent(in) :: sg
+    integer, intent(in) :: x, k
+    op_name = ' '
+    if (row == 1 .and. col >= x) then
+      op_name = merge('N', 'c', sg > 0.d0)
+    elseif (col == 1 .and. row >= k) then
+      op_name = merge('T', 'C', sg > 0.d0)
+    endif
+  end function op_name
+
+  !> @brief Large products go to this routine of a vendor library.
+  subroutine Offload_use_product(p)
+    procedure(product_if) :: p
+    vendor_product => p
+  end subroutine Offload_use_product
+
   subroutine gemm_op(count, ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc)
     integer, intent(in) :: count, m, n, k, lda, ldb, ldc
     character(len=1), intent(in) :: ta, tb

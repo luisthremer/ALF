@@ -1,0 +1,129 @@
+!  Copyright (C) 2026 The ALF project
+!
+!     The ALF project is free software: you can redistribute it and/or modify
+!     it under the terms of the GNU General Public License as published by
+!     the Free Software Foundation, either version 3 of the License, or
+!     (at your option) any later version.
+!
+!     The ALF project is distributed in the hope that it will be useful,
+!     but WITHOUT ANY WARRANTY; without even the implied warranty of
+!     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+!     GNU General Public License for more details.
+!
+!     You should have received a copy of the GNU General Public License
+!     along with ALF.  If not, see http://www.gnu.org/licenses/.
+!
+!     Under Section 7 of GPL version 3 we require you to fulfill the following additional terms:
+!
+!     - It is our hope that this program makes a contribution to the scientific community. Being
+!       part of that community we feel that it is reasonable to require you to give an attribution
+!       back to the original authors if you have benefitted from this program.
+!       Guidelines for a proper citation can be found on the project's homepage
+!       http://alf.physik.uni-wuerzburg.de .
+!
+!     - We require the preservation of the above copyright notice and this license in all original files.
+!
+!     - We prohibit the misrepresentation of the origin of the original source files. To obtain
+!       the original source files please visit the homepage http://alf.physik.uni-wuerzburg.de .
+!
+!     - If you make substantial changes to the program we require you to either consider contributing
+!       to the ALF project or to mark your material in a reasonable way as different from the original version.
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF-project
+!
+!> @brief
+!> Backend cuda: the vendor-free table of linalg_offload_mod with the matrix product of cuBLAS for large products.
+!> @details
+!> The product waits until the result is there. Every host thread has its own queue, so several groups may use it at a time.
+!--------------------------------------------------------------------
+module accel_backend_mod
+  use iso_c_binding, only: c_ptr, c_int, c_long_long, c_null_ptr, c_loc, c_associated
+  use iso_fortran_env, only: int64, error_unit
+  use linalg_mod, only: la_set_device, la_device_t
+  use linalg_offload_mod, only: Offload_table, Offload_use_product
+  use accel_config_mod, only: Accel_set_backend_label
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  implicit none
+  private
+  public :: Backend_install, BACKEND_NAME
+
+  character(len=*), parameter :: BACKEND_NAME = 'cuda'
+  integer, parameter :: dp = kind(0.d0)
+  type(c_ptr), save :: handle = c_null_ptr, stream = c_null_ptr
+  !$omp threadprivate(handle, stream)
+
+  interface
+    integer(c_int) function cublasCreate(h) bind(C, name='cublasCreate_v2')
+      import :: c_ptr, c_int
+      type(c_ptr) :: h
+    end function cublasCreate
+    integer(c_int) function cudaStreamCreate(s) bind(C, name='cudaStreamCreate')
+      import :: c_ptr, c_int
+      type(c_ptr) :: s
+    end function cudaStreamCreate
+    integer(c_int) function cublasSetStream(h, s) bind(C, name='cublasSetStream_v2')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: h, s
+    end function cublasSetStream
+    integer(c_int) function cudaStreamSynchronize(s) bind(C, name='cudaStreamSynchronize')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: s
+    end function cudaStreamSynchronize
+    integer(c_int) function cublasZgemmStridedBatched(h, ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc, count) &
+         & bind(C, name='cublasZgemmStridedBatched')
+      import :: c_ptr, c_int, c_long_long
+      type(c_ptr), value :: h, alpha, a, b, beta, c
+      integer(c_int), value :: ta, tb, m, n, k, lda, ldb, ldc, count
+      integer(c_long_long), value :: sa, sb, sc
+    end function cublasZgemmStridedBatched
+  end interface
+contains
+
+  !> @brief Installs the la_* variants.
+  subroutine Backend_install()
+    type(la_device_t) :: t
+    t = Offload_table()
+    t%concurrent = .true.
+    call Offload_use_product(product)
+    call la_set_device(t)
+    call Accel_set_backend_label('OpenMP offload, matrix product of cuBLAS', 'CUBLAS')
+  end subroutine Backend_install
+
+  subroutine product(ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc, count)
+    character(len=1), intent(in) :: ta, tb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc, count
+    integer(int64), intent(in) :: sa, sb, sc
+    complex(dp), intent(in) :: alpha, beta
+    complex(dp), intent(in), target :: a(*), b(*)
+    complex(dp), intent(inout), target :: c(*)
+    real(dp), target :: al(2), be(2)              ! cuBLAS reads the two scalars from host memory
+    if (.not. c_associated(handle)) then
+      call check(cublasCreate(handle), 'cublasCreate')
+      call check(cudaStreamCreate(stream), 'cudaStreamCreate')
+      call check(cublasSetStream(handle, stream), 'cublasSetStream')
+    endif
+    al = [real(alpha,dp), aimag(alpha)]
+    be = [real(beta,dp), aimag(beta)]
+    !$omp target data use_device_addr(a, b, c)
+    call check(cublasZgemmStridedBatched(handle, op(ta), op(tb), m, n, k, c_loc(al), c_loc(a), lda, sa, c_loc(b), ldb, sb, &
+         & c_loc(be), c_loc(c), ldc, sc, count), 'cublasZgemmStridedBatched')
+    !$omp end target data
+    call check(cudaStreamSynchronize(stream), 'cudaStreamSynchronize')
+  end subroutine product
+
+  integer(c_int) function op(t)
+    character(len=1), intent(in) :: t
+    op = index('NTC', t)-1
+  end function op
+
+  subroutine check(rc, what)
+    integer(c_int), intent(in) :: rc
+    character(len=*), intent(in) :: what
+    if (rc == 0) return
+    write (error_unit,*) 'Error: ', what, ' returned ', rc
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end subroutine check
+
+end module accel_backend_mod

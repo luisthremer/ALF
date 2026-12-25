@@ -16,8 +16,8 @@ Please choose one of the following MACHINEs:
  * FRITZ-ifx
  * HELMA
  * HELMAGPU (NHR@FAU Helma H100 nodes, nvfortran; use with GPU=nvidia)
- * AMDFLANG (amdflang of ROCm, LLVM flang; noMPI; use with GPU=offload)
- * AMDGPU (the amd test machine, MI210: GNU with the gcc 14 offload toolchain and ROCm; for GPU=amd)
+ * AMDFLANG (amdflang of ROCm, LLVM flang; noMPI; use with GPU=amd or GPU=offload)
+ * AMDGPU (the amd test machine, MI210: GNU with the gcc 14 offload toolchain and ROCm; use with GPU=offload)
 Possible MODEs are:
  * MPI (default)
  * noMPI
@@ -40,15 +40,13 @@ Further optional arguments:
   NO-INTERACTIVE: Do not ask for user confirmation during excution of this script
   GPU=none|host|intel|nvidia|amd|offload: GPU target (default none = unchanged CPU build). GPU=host builds the GPU code path with
                -DALF_GPU and the host backend (no offload target; for tests on machines without a GPU).
-               GPU=intel: MACHINE IntelLLVM/IntelX/SuperMUCNG2 only (ifx, OpenMP offload to spir64 (JIT), oneMKL + SYCL shim;
-               needs icpx and MKLROOT). ALF_INTEL_AOT=pvc compiles ahead of time for the Max 1550 (start-up 65 s -> 14 s).
-               GPU=nvidia: MACHINE PGI or HELMAGPU only (nvfortran, OpenMP offload, cuBLAS/cuSOLVER); compute capability
-               from env ALF_GPU_CC (default cc80; HELMAGPU: cc90,cuda12.9).
-               GPU=amd: MACHINE AMDGPU (amd test machine) or GNU (gfortran >= 14 with amdgcn offload, hipBLAS/hipSOLVER, HIP kernels);
-                        env ALF_AMD_ARCH (default gfx90a), ROCM_PATH (default /opt/rocm).
                GPU=offload: a device without a vendor library: OpenMP offload directives only, flags chosen by the compiler of MACHINE
                         (IntelLLVM, IntelX, SuperMUCNG2: ifx; PGI, HELMAGPU: nvfortran; AMDFLANG: amdflang; GNU, AMDGPU: gfortran with
-                        amdgcn offload, KNOWN_ISSUES R2). The slow default for any card; env ALF_INTEL_AOT, ALF_GPU_CC, ALF_AMD_ARCH as above.
+                        amdgcn offload, KNOWN_ISSUES R2).
+               GPU=intel|nvidia|amd: the same code with the large matrix products of oneMKL (ifx, MKLROOT), cuBLAS (nvfortran) or
+                        rocBLAS (MACHINE AMDFLANG).
+               Environment: ALF_INTEL_AOT=pvc compiles ahead of time for the Max 1550 (start-up 65 s -> 14 s); ALF_GPU_CC, the compute
+                        capability (default cc80); ALF_AMD_ARCH (default gfx90a); ROCM_PATH (default /opt/rocm).
   NO-FALLBACK: Do not use a fallback option in case of an unknown/no machine,
                but instead return with value 1
 To hand an additional flag to the compiler, export it in the varible ALF_FLAGS_EXT prior to sourcing this script.
@@ -440,12 +438,6 @@ case $MACHINE in
     export GCN_NUM_THREADS="${GCN_NUM_THREADS:-4}"
     _alf_missing=""
     gfortran -v 2>&1 | grep -q "OFFLOAD_TARGET_NAMES=.*amdgcn" || _alf_missing="${_alf_missing} gfortran-with-amdgcn-offload(gcc>=14)"
-    if [ "$GPU_TARGET" != "offload" ]; then       # GPU=offload uses no HIP compiler or header
-      [ -x "$ROCM_PATH/bin/hipcc" ] || _alf_missing="${_alf_missing} $ROCM_PATH/bin/hipcc"
-      for _alf_h in hipblas/hipblas.h hipsolver/hipsolver.h rocsolver/rocsolver.h; do
-        [ -f "$ROCM_INC/$_alf_h" ] || _alf_missing="${_alf_missing} $ROCM_INC/$_alf_h"
-      done
-    fi
     if [ -n "$_alf_missing" ]; then
       printf "${RED}AMDGPU: missing:%s${NC}\n" "$_alf_missing" 1>&2
       unset _alf_missing _alf_h
@@ -737,6 +729,12 @@ if [ "$GPU_TARGET" = "nvidia" ] && [ "$MACHINE" != "PGI" ] && [ "$MACHINE" != "H
   return 1
 fi
 
+if [ "$GPU_TARGET" = "amd" ] && [ "$MACHINE" != "AMDFLANG" ]; then
+  printf "${RED}Error: GPU=amd requires MACHINE AMDFLANG (amdflang of ROCm); got '%s'.${NC}\n" "$MACHINE" 1>&2
+  rm -r "$tmpdir"
+  return 1
+fi
+
 if [ "$GPU_TARGET" = "offload" ]; then
   case "$MACHINE" in
     INTELLLVM|INTELX|SUPERMUCNG2|PVC|PGI|HELMAGPU|AMDFLANG|GNU|AMDGPU) ;;
@@ -816,64 +814,9 @@ case "$GPU_TARGET" in
     export ALF_GPU="host"
     printf "\nGPU target: ${GREEN}host${NC} (-DALF_GPU, host backend, no offload)\n"
   ;;
-  intel)
-    # offload needs dynamic libraries: drop -static
-    if [ "${ALF_INTEL_AOT:-}" = "pvc" ]; then
-      _alf_omp="-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc"
-      export ALF_SYCL_FLAGS="-fsycl-targets=spir64_gen -Xs -device -Xs pvc"
-    else
-      _alf_omp="-fiopenmp -fopenmp-targets=spir64"
-      export ALF_SYCL_FLAGS=""
-    fi
-    ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -I${MKLROOT}/include -DALF_GPU -DALF_LA_ONEMKL"
-    # ALF_OMP_PRESENT_MAP: OpenMP capability of ifx (Libraries/accelerate/omp_capabilities.inc; ticket #35)
-    ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL -DALF_OMP_PRESENT_MAP"
-    ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ $//') ${_alf_omp} -DALF_GPU -DALF_LA_ONEMKL"
-    # -qmkl next to the offload flags links every oneMKL SYCL library: the analysis takes the CPU MKL explicitly
-    ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g") ${_alf_omp}"
-    ALF_LIB="${ALF_LIB} ${_alf_omp} -qmkl -lmkl_sycl_blas -lmkl_sycl_lapack -lsycl -lstdc++ -ldl"
-    export ALF_LIB
-    export ALF_GPU="intel"
-    printf "\nGPU target: ${GREEN}intel${NC} (ifx, OpenMP offload %s, oneMKL)\n" "${ALF_INTEL_AOT:-spir64 JIT}"
-    unset _alf_omp
-  ;;
-  nvidia)
-    # OpenMP offload (-mp=gpu replaces -mp), CUDA backend of linalg_mod (linalg_cuda_mod), cuBLAS/cuSOLVER at link time
-    _alf_gpu="-mp=gpu -gpu=${ALF_GPU_CC:-cc80} -DALF_GPU -DALF_LA_CUDA"
-    ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
-    ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
-    ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -mp / /g' -e 's/ $//') ${_alf_gpu}"
-    ALF_LIB_ANA="${ALF_LIB_ANA} -mp=gpu -gpu=${ALF_GPU_CC:-cc80}"
-    ALF_LIB="${ALF_LIB} -mp=gpu -gpu=${ALF_GPU_CC:-cc80} -cudalib=cublas,cusolver -cuda -lstdc++"   # -cuda -lstdc++: CUDA runtime and C++ ABI of the native vertex-block kernel (P2.13)
-    export ALF_LIB
-    export ALF_GPU="nvidia"
-    # KNOWN_ISSUES G12: nvfortran -fast contracts (FMA) the host scalar arithmetic of the program (ratio, accept, wrap control flow);
-    # that moved the A30 e2e precision ratio of sp12-precision to 4.17 (limit 2.0); without contraction it is ~1.05. Only the
-    # program sources (Prog/) are built with -Mnofma, only under GPU=nvidia; libraries and other compilers are unchanged
-    ALF_FLAGS_PROG="${ALF_FLAGS_PROG} -Mnofma"
-    printf "\nGPU target: ${GREEN}nvidia${NC} (nvfortran, OpenMP offload %s, cuBLAS/cuSOLVER)\n" "${ALF_GPU_CC:-cc80}"
-  ;;
-  amd)
-    # gfortran (GCC >= 14) OpenMP offload to amdgcn (ALF_AMD_ARCH, default gfx90a = MI200), hipBLAS/hipSOLVER through a C++ shim.
-    # Offload needs dynamic libraries: drop -static; drop -ffast-math (GPU=amd runs were unstable with it on gpu-port, 2026-11-10).
-    if [ "$MACHINE" != "GNU" ] && [ "$MACHINE" != "AMDGPU" ]; then
-      printf "${RED}Error: GPU=amd requires MACHINE AMDGPU or GNU (gfortran with GCC amdgcn offload); got '%s'.${NC}\n" "$MACHINE" 1>&2
-      rm -r "$tmpdir"
-      return 1
-    fi
-    _alf_amd="-foffload=amdgcn-amdhsa -foffload-options=amdgcn-amdhsa=-march=${ALF_AMD_ARCH:-gfx90a} -DALF_GPU -DALF_LA_HIP"
-    ALF_FLAGS_MODULES="$(echo "${ALF_FLAGS_MODULES} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
-    ALF_FLAGS_ANA="$(echo "${ALF_FLAGS_ANA} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
-    ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e 's/ -static / /g' -e 's/ -ffast-math / /g' -e 's/ $//') ${_alf_amd}"
-    ALF_LIB_ANA="${ALF_LIB_ANA} -foffload=amdgcn-amdhsa -foffload-options=amdgcn-amdhsa=-march=${ALF_AMD_ARCH:-gfx90a}"
-    ALF_LIB="${ALF_LIB} -foffload=amdgcn-amdhsa -foffload-options=amdgcn-amdhsa=-march=${ALF_AMD_ARCH:-gfx90a} -L${ROCM_PATH:-/opt/rocm}/lib -Wl,-rpath,${ROCM_PATH:-/opt/rocm}/lib -lhipsolver -lhipblas -lrocsolver -lrocblas -lamdhip64 -lstdc++"
-    export ALF_LIB
-    unset _alf_amd
-    export ALF_GPU="amd"
-    printf "\nGPU target: ${GREEN}amd${NC} (gfortran, OpenMP offload amdgcn %s, hipBLAS/hipSOLVER)\n" "${ALF_AMD_ARCH:-gfx90a}"
-  ;;
-  offload)
-    # OpenMP offload without a vendor library (backend openmp_offload). _alf_drop: host flags that go, _alf_omp: offload flags of
+  offload|intel|nvidia|amd)
+    # OpenMP offload. offload: no vendor library (backend openmp_offload); intel, nvidia, amd: the same code with the matrix
+    # products of oneMKL, cuBLAS or rocBLAS. _alf_drop: host flags that go, _alf_omp: offload flags of
     # compile and link, _alf_def: compiler capabilities (omp_capabilities.inc); the C++ runtime serves the host vertex-block chain
     _alf_def="-DALF_GPU"
     _alf_prog=""
@@ -881,14 +824,15 @@ case "$GPU_TARGET" in
       SUPERMUCNG2|PVC|INTELLLVM|INTELX)
         _alf_drop='s/ -static / /g'
         if [ "${ALF_INTEL_AOT:-}" = "pvc" ]; then
-          _alf_omp="-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc"
+          _alf_omp="-fiopenmp -fopenmp-targets=spir64_gen -Xopenmp-target-backend -device -Xopenmp-target-backend pvc -Xopenmp-target-backend -options"
         else
           _alf_omp="-fiopenmp -fopenmp-targets=spir64"
         fi
+        _alf_omp="${_alf_omp} -Xopenmp-target-backend -ze-opt-large-register-file"      # the decision chain: 1.4 ms -> 0.94 ms a panel
         _alf_def="$_alf_def -DALF_OMP_PRESENT_MAP"
-        # -qmkl next to the offload flags links the SYCL libraries of oneMKL: name the CPU library instead
+        # -qmkl next to the offload flags links the SYCL libraries of oneMKL: without GPU=intel, and in the analysis, name the CPU library
         _alf_mkl="s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g"
-        ALF_LIB="$(echo " ${ALF_LIB} " | sed -e "$_alf_mkl")"
+        [ "$GPU_TARGET" = "intel" ] || ALF_LIB="$(echo " ${ALF_LIB} " | sed -e "$_alf_mkl")"
         ALF_LIB_ANA="$(echo " ${ALF_LIB_ANA} " | sed -e "$_alf_mkl")"
         unset _alf_mkl
       ;;
@@ -912,10 +856,26 @@ case "$GPU_TARGET" in
     ALF_FLAGS_PROG="$(echo "${ALF_FLAGS_PROG} " | sed -e "$_alf_drop" -e 's/ $//') ${_alf_omp} ${_alf_def}${_alf_prog:+ $_alf_prog}"
     ALF_LIB_ANA="${ALF_LIB_ANA} ${_alf_omp}"
     ALF_LIB="${ALF_LIB} ${_alf_omp} -lstdc++"
+    _alf_ven="no vendor library"
+    case "$GPU_TARGET" in
+      intel)
+        _alf_ven="matrix product of oneMKL"
+        ALF_FLAGS_MODULES="${ALF_FLAGS_MODULES} -I${MKLROOT}/include"
+        ALF_LIB="${ALF_LIB} -qmkl -lmkl_sycl_blas -lsycl -ldl"
+      ;;
+      nvidia)
+        _alf_ven="matrix product of cuBLAS"
+        ALF_LIB="${ALF_LIB} -cuda -cudalib=cublas"
+      ;;
+      amd)
+        _alf_ven="matrix product of rocBLAS"
+        ALF_LIB="${ALF_LIB} -L${ROCM_PATH:-/opt/rocm}/lib -Wl,-rpath,${ROCM_PATH:-/opt/rocm}/lib -lrocblas -lamdhip64"
+      ;;
+    esac
     export ALF_LIB
-    export ALF_GPU="offload"
-    printf "\nGPU target: ${GREEN}offload${NC} (%s, OpenMP offload %s, no vendor library)\n" "$ALF_FC" "$_alf_omp"
-    unset _alf_def _alf_prog _alf_drop _alf_omp
+    export ALF_GPU="$GPU_TARGET"
+    printf "\nGPU target: ${GREEN}%s${NC} (%s, OpenMP offload %s, %s)\n" "$GPU_TARGET" "$ALF_FC" "$_alf_omp" "$_alf_ven"
+    unset _alf_ven _alf_def _alf_prog _alf_drop _alf_omp
   ;;
   *)
     unset ALF_GPU

@@ -52,7 +52,8 @@ module accelerate_mod
 #if defined(ALF_OMP_OFFLOAD)
   use iso_c_binding, only: c_ptr
   use linalg_mod, only: la_set_mapped_probe
-  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices, omp_is_initial_device
+  use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
+  use device_memory_mod, only: Target_on_device
   use iso_fortran_env, only: error_unit
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
 #endif
@@ -104,24 +105,17 @@ contains
   !> @details The OpenMP runtime does that without a message when the driver of the card is missing. A probe region says where
   !> it runs. A build without offload flags has nothing to check.
   subroutine Accel_start()
-#if defined(ALF_OMP_OFFLOAD)
-    integer :: host
-#endif
     if (started) return
     started = .true.
 #if defined(ALF_OMP_OFFLOAD)
-    host = 1
-    !$omp target map(tofrom: host)
-    host = merge(1, 0, omp_is_initial_device())
-    !$omp end target
-    if (host == 0) return
+    if (Target_on_device()) return
     write(error_unit,'(A)') ' Error: this GPU build found no offload device: its target regions run on the host '// &
          & '(issue #495). Check the driver of the card and OMP_TARGET_OFFLOAD.'
     call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
 #endif
   end subroutine Accel_start
 
-  !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.
+  !> @brief Technology of the build's backend: host, openmp_offload, cuda, sycl_onemkl or hip.
   function Accel_backend() result(name)
     character(len=len(BACKEND_NAME)) :: name
     name = BACKEND_NAME

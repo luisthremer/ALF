@@ -43,40 +43,28 @@ SRCS = accel_config_mod.F90 \
 # (Backend_install, BACKEND_NAME), whose variants Accel_init of accelerate_mod installs; GPU=none and GPU=host: the host backend.
 ACCEL_BACKEND = accel_backend_host_mod.F90
 
-# GPU=intel (configure.sh): oneMKL device backend of linalg_mod
-ifeq ($(strip $(ALF_GPU)),intel)
-SRCS += linalg_onemkl_mod.F90
-ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
-SHIMOBJ = linalg_sycl_shim.o
-endif
-
 # GPU=host: the vendor-free la_* (linalg_offload_mod) are compiled, not installed: their unit tests run the device code on the host, with one thread per target region (QCF1)
 ifeq ($(strip $(ALF_GPU)),host)
 SRCS += linalg_offload_mod.F90
 linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_SERIAL_TARGET
 endif
 
-# GPU=offload: no vendor library and no vendor compiler
-ifeq ($(strip $(ALF_GPU)),offload)
+# On a device: the vendor-free la_*. GPU=offload uses them alone; intel, nvidia and amd take the large matrix products from the
+# library of the vendor (backends/<technology>/)
+ifneq ($(filter intel nvidia amd offload,$(strip $(ALF_GPU))),)
 SRCS += linalg_offload_mod.F90
+endif
+ifeq ($(strip $(ALF_GPU)),offload)
 ACCEL_BACKEND = accel_backend_openmp_offload_mod.F90
 endif
-
-# CUDA backend of linalg_mod (GPU=nvidia only)
+ifeq ($(strip $(ALF_GPU)),intel)
+ACCEL_BACKEND = accel_backend_sycl_onemkl_mod.F90
+endif
 ifeq ($(strip $(ALF_GPU)),nvidia)
-SRCS += linalg_cuda_mod.F90
 ACCEL_BACKEND = accel_backend_cuda_mod.F90
 endif
-
-# GPU=amd (configure.sh exports ALF_GPU=amd): the HIP device path of linalg_mod (Fortran layer, C++ hipBLAS/hipSOLVER shim,
-# HIP kernels and QR); ROCM_PATH and ALF_AMD_ARCH come from configure.sh
-ifeq ($(ALF_GPU),amd)
-SRCS += linalg_hip_mod.F90 alf_hipk_mod.F90
+ifeq ($(strip $(ALF_GPU)),amd)
 ACCEL_BACKEND = accel_backend_hip_mod.F90
-ALF_AMD_ARCH ?= gfx90a
-ROCM_INC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/include
-HIPCC ?= $(if $(ROCM_PATH),$(ROCM_PATH),/opt/rocm)/bin/hipcc
-HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o
 endif
 
 SRCS += $(ACCEL_BACKEND)
@@ -84,7 +72,7 @@ SRCS += $(ACCEL_BACKEND)
 # Builds that compile and link with offload flags: only these may name omp_target_is_present. The other builds, GPU=host included,
 # need not have it: ifx without offload flags does not link the library that provides it (omp_capabilities.inc)
 ifneq ($(filter intel nvidia amd offload,$(strip $(ALF_GPU))),)
-accelerate_mod.o linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_OFFLOAD
+accelerate_mod.o device_memory_mod.o linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_OFFLOAD
 endif
 
 # Sources sit in the role folders of Libraries/ (common, parallel, io, lattice, linalg, accelerate/backends/<technology>;
@@ -104,18 +92,12 @@ lib: $(LIB) libfakeintel.so
 # OBJS and MODS are auto-generated into $(DEPSFILE) by gen_deps.py
 -include $(DEPSFILE)
 
-$(LIB): $(DEPSFILE) $(OBJS) $(SHIMOBJ) $(HIPOBJS) alf_fs.o
-	ar -r $(LIB) $(OBJS) $(SHIMOBJ) $(HIPOBJS) alf_fs.o
+$(LIB): $(DEPSFILE) $(OBJS) alf_fs.o
+	ar -r $(LIB) $(OBJS) alf_fs.o
 # POSIX directory listing, fsync and digest of the restart preflight (fs_mod)
 alf_fs.o: alf_fs.c
 	$(CC) -O2 -c $< -o $@
 
-alf_la_hip_shim.o: alf_la_hip_shim.cpp
-	g++ -O2 -std=c++17 -D__HIP_PLATFORM_AMD__ -I$(ROCM_INC) -c $< -o $@
-alf_hip_kernels.o: alf_hip_kernels.hip.cpp
-	$(HIPCC) -O2 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) -c $< -o $@
-alf_hip_qr.o: alf_hip_qr.hip.cpp
-	$(HIPCC) -O2 --offload-arch=$(ALF_AMD_ARCH) -I$(ROCM_INC) -c $< -o $@
 lattices_x86-64.so: ../common/runtime_error_mod.F90 ../lattice/lattices_interface_mod.F90 ../linalg/matrix_mod.F90 ../lattice/lattices_v3_mod.F90
 	(make clean)
 	gfortran -O3 -march=x86-64 -c ../common/runtime_error_mod.F90
@@ -152,14 +134,12 @@ libfakeintel.so: fakeintel.c
 		echo "No C compiler found, libfakeintel.so not created." 1>&2; \
 	fi
 
-linalg_sycl_shim.o: linalg_sycl_shim.cpp
-	icpx -fsycl -O2 -std=c++17 $(ALF_SYCL_FLAGS) -I$(MKLROOT)/include -c $<
 
 $(DEPSFILE): $(SRCS) $(DEPSGEN)
 	python3 $(DEPSGEN) --search .. $(SRCS) > $@.tmp && mv $@.tmp $@
 
 clean: $(DEPSFILE)
-	rm -f $(OBJS) $(MODS) *.smod $(LIB) $(DEPSFILE) libfakeintel.so linalg_sycl_shim.o alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_fs.o
+	rm -f $(OBJS) $(MODS) *.smod $(LIB) $(DEPSFILE) libfakeintel.so alf_fs.o
 
 #unused modules: natural_constants
 #unused, except for in Prog/FFA_Orginals/: precdef

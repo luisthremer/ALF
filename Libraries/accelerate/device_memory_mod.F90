@@ -45,8 +45,24 @@ Module device_memory_mod
   Implicit none
   Private
   Public :: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i, Sync_to_device_addr
+#if defined(ALF_OMP_OFFLOAD)
+  Public :: Target_on_device
+#endif
 
 contains
+
+#if defined(ALF_OMP_OFFLOAD)
+  !> @brief Does a target region run on the device? Without a driver the OpenMP runtime runs it on the host, without a message.
+  Logical Function Target_on_device()
+    Use omp_lib, only: omp_is_initial_device
+    Integer :: host
+    host = 1
+    !$omp target map(tofrom: host)
+    host = merge(1, 0, omp_is_initial_device())
+    !$omp end target
+    Target_on_device = host == 0
+  end Function Target_on_device
+#endif
 
   !> @brief Device to host, n reals.
   Subroutine Sync_to_host_r(n, x)
