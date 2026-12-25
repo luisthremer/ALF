@@ -637,10 +637,16 @@
 !> ALF Collaboration
 !>
 !> @brief
-!> Computes the ratio exp(S0(new))/exp(S0(old))
+!> Computes the difference -S0(new) + S0(old), the logarithm of the ratio of the bare weights
 !>
 !> @details
-!> This function computes the ratio \verbatim  e^{-S0(nsigma)}/e^{-S0(nsigma_old)} \endverbatim
+!> \verbatim
+!>  e^{-S0} = prod_{b,t} <s_b(t+1)|e^{dtau g tau^x}|s_b(t)>  prod_{i,t} <tau_i(t+1)|e^{dtau h tau^x}|tau_i(t)>
+!>            * exp( -dtau sum_t [ K sum_plaquettes prod s + J sum_b mu_b s_b ] )
+!>  with <s'|e^{a tau^x}|s> = cosh(a) for s' = s and sinh(a) for s' /= s. s: gauge links (Ham_TZ2 /= 0), tau: matter sites
+!>  (Ham_T /= 0), mu_ij = tau_i tau_j. Time is periodic at finite temperature and open for the projector, as in S0 and
+!>  Global_move_tau.
+!> \endverbatim
 !> @param [IN] nsigma_old,  Type(Fields)
 !> \verbatim
 !>  Old configuration. The new configuration is stored in nsigma.
@@ -648,76 +654,25 @@
 !-------------------------------------------------------------------
         Real (Kind=kind(0.d0)) Function Get_Delta_S0_global(nsigma, Nsigma_old)
 
-          !>  This function computes the ratio:  e^{-S0(nsigma)}/e^{-S0(nsigma_old)}
           Implicit none
 
           !> Arguments
           Type(Fields), intent(in) :: nsigma
           type (Fields),  Intent(IN)  :: nsigma_old
           !> Local
-          Integer :: I,n1,n2,n3,n4,nt,nt1, nc_F, nc_J, nc_h_p, nc_h_m, n1_m, n4_m
-          Real (Kind=kind(0.d0)) :: exp_delta_S0
+          Integer :: n_wall_g, n_wall_h, n_flux, n_J
+          Integer :: n_wall_g_old, n_wall_h_old, n_flux_old, n_J_old
 
+          Call Count_action(nsigma    , n_wall_g    , n_wall_h    , n_flux    , n_J    )
+          Call Count_action(nsigma_old, n_wall_g_old, n_wall_h_old, n_flux_old, n_J_old)
 
-          exp_delta_S0 = 1.d0
-          If ( Model == "Z2_Matter" ) then
-             nc_F = 0
-             nc_J = 0
-             nc_h_p = 0
-             nc_h_m = 0
-             Do I = 1,Latt%N
-                n1   = Field_list(I,1,1)
-                n2   = Field_list(Latt%nnlist(I,1,0),2,1)
-                n3   = Field_list(Latt%nnlist(I,0,1),1,1)
-                n4   = Field_list(I,2,1)
-                n1_m = 0
-                n4_m = 0
-                If (Abs(Ham_T) > Zero) then   ! matter fields exist only for Ham_T /= 0
-                   n1_m = Field_list(I,1,2)
-                   n4_m = Field_list(I,2,2)
-                endif
-                do nt = 1,Ltrot
-                   nt1 = nt +1
-                   if (nt == Ltrot) nt1 = 1
-                   if (nsigma%i(n1,nt) == nsigma%i(n1,nt1) ) then
-                      nc_h_p = nc_h_p + 1
-                   else
-                      nc_h_m = nc_h_m + 1
-                   endif
-                   if (nsigma_old%i(n1,nt) == nsigma_old%i(n1,nt1) ) then
-                      nc_h_p = nc_h_p - 1
-                   else
-                      nc_h_m = nc_h_m - 1
-                   endif
+          Get_Delta_S0_global = 0.d0
+          If (Abs(Ham_TZ2) > Zero) Get_Delta_S0_global = Get_Delta_S0_global &
+               & + log(tanh(Dtau*Ham_g))*real(n_wall_g - n_wall_g_old,kind(0.d0)) &
+               & - Dtau*( Ham_K*real(n_flux - n_flux_old,kind(0.d0)) + Ham_J*real(n_J - n_J_old,kind(0.d0)) )
+          If (Abs(Ham_T) > Zero) Get_Delta_S0_global = Get_Delta_S0_global &
+               & + log(tanh(Dtau*Ham_h))*real(n_wall_h - n_wall_h_old,kind(0.d0))
 
-                   if (nsigma%i(n4,nt) == nsigma%i(n4,nt1) ) then
-                      nc_h_p = nc_h_p + 1
-                   else
-                      nc_h_m = nc_h_m + 1
-                   endif
-                   if (nsigma_old%i(n4,nt) == nsigma_old%i(n4,nt1) ) then
-                      nc_h_p = nc_h_p - 1
-                   else
-                      nc_h_m = nc_h_m - 1
-                   endif
-
-                   nc_F = nc_F + nsigma%i    (n1,nt)*nsigma%i    (n2,nt)*nsigma%i    (n3,nt)*nsigma%i    (n4,nt)  &
-                        &      - nsigma_old%i(n1,nt)*nsigma_old%i(n2,nt)*nsigma_old%i(n3,nt)*nsigma_old%i(n4,nt)
-
-                   If (Abs(Ham_T) > Zero) then
-                      nc_J = nc_J + nsigma%i(n1,nt)*nsigma%i(n1_m,nt) + &
-                           &        nsigma%i(n4,nt)*nsigma%i(n4_m,nt) - &
-                           &        nsigma_old%i(n1,nt)*nsigma_old%i(n1_m,nt) - &
-                           &        nsigma_old%i(n4,nt)*nsigma_old%i(n4_m,nt)
-                   endif
-
-                enddo
-             enddo
-             ! tau^x weights of the gauge links use Ham_g (Ham_h is the matter sigma^x term; matter fields are not changed by global moves)
-             exp_delta_S0 = ( sinh(Dtau*Ham_g)**nc_h_m ) * (cosh(Dtau*Ham_g)**nc_h_p) * &
-                  &            exp( -Dtau*(Ham_K*real(nc_F,kind(0.d0)) + Ham_J*real(nc_J,kind(0.d0))))
-             Get_Delta_S0_global = log(exp_delta_S0) ! This can be done better
-          endif
         end Function Get_Delta_S0_global
 
 !--------------------------------------------------------------------
@@ -731,6 +686,46 @@
 !>  Field_list_inv(nc,1) = I              ! Postion on lattice
 !>  Field_list_inv(nc,2) = n_orientation  ! Orientation 1=a_x, 2 = a_y , 3 = no-orientation for on-site interaction.
 !>  Field_list_inv(nc,3) = Field_type     ! 1 = gauge Field, 2 = Bond matter field, 3 =  HS for Hubbard, 4 = Matter field at a given site.
+
+!--------------------------------------------------------------------
+!> @brief
+!> The counts the bare weight of a configuration depends on: domain walls in time of the gauge links (n_wall_g) and of the
+!> matter sites (n_wall_h), the sum of the plaquette fluxes (n_flux) and of mu_b s_b (n_J).
+!--------------------------------------------------------------------
+        Subroutine Count_action(sigma, n_wall_g, n_wall_h, n_flux, n_J)
+
+          Implicit none
+
+          Type(Fields), intent(in) :: sigma
+          Integer, intent(out)     :: n_wall_g, n_wall_h, n_flux, n_J
+
+          Integer              :: I, no, n, nt, nt1
+          Integer, allocatable :: tau(:), tau1(:)
+
+          n_wall_g = 0; n_wall_h = 0; n_flux = 0; n_J = 0
+          Allocate ( tau(Latt%N), tau1(Latt%N) )
+          Do nt = 1,Ltrot
+             nt1 = nt + 1
+             If (nt == Ltrot) nt1 = 1
+             If (Abs(Ham_TZ2) > Zero) then
+                Do I = 1,Latt%N
+                   n_flux = n_flux + iFlux(sigma, I, nt, 1)
+                   Do no = 1,2
+                      n = Field_list(I,no,1)
+                      If (Abs(Ham_T) > Zero) n_J = n_J + sigma%i(n,nt)*sigma%i(Field_list(I,no,2),nt)
+                      If (Projector .and. nt == Ltrot) cycle
+                      If (sigma%i(n,nt) /= sigma%i(n,nt1)) n_wall_g = n_wall_g + 1
+                   Enddo
+                Enddo
+             Endif
+             If (Abs(Ham_T) > Zero .and. .not. (Projector .and. nt == Ltrot)) then
+                Call Hamiltonian_set_Z2_matter(sigma, tau , nt )
+                Call Hamiltonian_set_Z2_matter(sigma, tau1, nt1)
+                n_wall_h = n_wall_h + count(tau /= tau1)
+             Endif
+          Enddo
+
+        end Subroutine Count_action
 
 !--------------------------------------------------------------------
         Subroutine Setup_Ising_action_and_field_list
