@@ -73,20 +73,23 @@ def owners(rows):
     return result
 
 
-def close(a, b):
-    """Equal within round-off. A number one side does not have cannot be compared."""
-    return math.isnan(a) or math.isnan(b) or abs(a - b) <= TOL * max(1.0, abs(a), abs(b))
+def close(a, b, block):
+    """Equal within round-off. A number that only one side has is a difference, except against a vertex block."""
+    if math.isnan(a) or math.isnan(b):
+        return block or (math.isnan(a) and math.isnan(b))
+    return abs(a - b) <= TOL * max(1.0, abs(a), abs(b))
 
 
 def reasons(a, b):
     """The columns in which two decisions of one walker differ, the cause before its consequences."""
+    block = "vertex_block" in (a.move, b.move)
     kind = [("local" if row.move == "vertex_block" else row.move) for row in (a, b)]
     checks = (("vertex", kind[0] == kind[1] and a[4:6] == b[4:6]),
-              ("ratio", close(a.re, b.re) and close(a.im, b.im)),
+              ("ratio", close(a.re, b.re, block) and close(a.im, b.im, block)),
               ("draw", a.draw == b.draw),
-              ("weight", close(a.weight, b.weight)),
+              ("weight", close(a.weight, b.weight, block)),
               ("decision", a.decision == b.decision),
-              ("phase", close(a.phase_re, b.phase_re) and close(a.phase_im, b.phase_im)))
+              ("phase", close(a.phase_re, b.phase_re, block) and close(a.phase_im, b.phase_im, block)))
     return [name for name, same in checks if not same]
 
 
@@ -162,7 +165,17 @@ def selftest():
     require(first_difference(rows, block) is None, "vertex block against local decisions")
     block[2] = block[2]._replace(decision=1)
     require(first_difference(rows, block)[0] == "decision", "wrong decision in a vertex block")
-    print("PASS decision trace: 8 damaged traces refused, 10 planted differences found")
+    # Only a vertex block may lack a number the other side has.
+    exchange = parse(["0 0 1 tempering 0 0 0.5 0.0 0.5 0.25 1 1.0 0.0", "0 0 2 tempering 0 0 2.0 0.0 2.0 0.75 1 -1.0 0.0"])
+    lost = [r._replace(phase_re=nan, phase_im=nan) for r in exchange]
+    for a, b in ((exchange, lost), (lost, exchange)):
+        found = first_difference(a, b)
+        require(found and found[0] == "phase" and "decision 1" in found[1], f"tempering phase lost on one side: {found}")
+    require(first_difference(lost, lost) is None, "tempering without determinants has no phase on either side")
+    lost = list(rows)
+    lost[2] = lost[2]._replace(re=nan)
+    require(first_difference(rows, lost)[0] == "ratio", "a ratio lost outside a vertex block")
+    print("PASS decision trace: 8 damaged traces refused, 13 planted differences found")
 
 
 def main():

@@ -6,17 +6,25 @@ CPU and GPU share one acceptance rule and one update order, so breaking either b
 other. A forced replay takes the decision from its file, and exact results cannot see another update order. The judge is
 therefore the record of the unbroken CPU code in decision_records/<case>.<generator>.txt.
 
-A record holds four walkers advanced as one group (walker_group_size = 4). The same record judges four groups of one walker,
-and walker 0 alone (N_walkers = 1). Every kind of move in it has accepted and rejected proposals, and at least one decision
-that a 25 % larger weight would turn, so that a wrong acceptance cannot pass because the record is too short. Where ALF refuses four walkers the record holds one walker and the text of the refusal: lifting the refusal
-fails this test until the case is recorded for four walkers.
+A record holds four walkers with walker_group_size = 4. The same record judges four groups of one walker, and walker 0 alone
+(N_walkers = 1). Today only the cases of GROUP_ROUTE update the four walkers as a real group, with one slot call per group.
+The others loop over the walkers inside the group, so for them width 4 says nothing about a grouped decision. The info file
+must name the expected route; a case that changes its route fails until GROUP_ROUTE is changed.
+
+Every kind of move in a record has accepted and rejected proposals, and at least one decision that a 25 % larger weight would
+turn, so that a wrong acceptance cannot pass because the record is too short. Where ALF refuses four walkers the record holds
+one walker and the text of the refusal: lifting the refusal fails this test until the case is recorded for four walkers.
 
 For each case and generator: the trace has every kind of move the case names and agrees with the record
 (decision_trace.first_difference: visits, draws and decisions exactly, numbers within 1e-10); the checkpoints equal those
 of --production byte for byte (tracing changes no field and no draw).
 
+decision_records/PROVENANCE.json names the commit, compiler and libraries of each record. The comparison ignores it; the test
+only requires that it names every record file and no other.
+
 usage: decision_records.py <traced ALF> [--production ALF.out] [--build serial|mpi|tempering] [--launcher "mpirun ..."]
-                           [--gpu-build] [--rng fortran|philox] [--cases a,b] [--record]
+                           [--gpu-build] [--rng fortran|philox] [--cases a,b]
+                           [--record --toolchain <name in PROVENANCE.json>]
 
 --record writes the records of the chosen cases after two identical runs. Use it only with the unbroken CPU code (GPU=none,
 gfortran for the Fortran generator), and say in the commit why the old record is wrong.
@@ -30,11 +38,12 @@ import tempfile
 
 import decision_trace
 from decision_trace import TraceError, require
-from walker_gate import execute, make_text, prepare, with_group
+from walker_gate import execute, group_report, make_text, prepare, with_group
 
 HERE = Path(__file__).resolve().parent
 START = HERE.parents[1] / "Scripts_and_Parameters_files" / "Start"
 RECORDS = HERE / "decision_records"
+PROVENANCE = RECORDS / "PROVENANCE.json"
 SEEDS = (814342, 7253, 919131, 55511)      # one line per walker
 COMMON = dict(NSweep=1, NBin=1, Ltau=0, Nwrap=2, Dtau=0.1, Beta=0.4, L1=2, L2=2)
 REFUSED_CONTINUOUS = "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
@@ -76,6 +85,9 @@ TEMPERING = {
     "tempering": ([dict(CHAIN, Mz=True, ham_U=8.0, Beta=0.8), dict(CHAIN, Mz=True, ham_U=1.0, Beta=0.8)],
                   dict(Tempering_calc_det=True), ["local", "tempering"]),
 }
+# Cases whose sequential vertices take all walkers of a group in one slot call (Wrapgr_group_supported: diagonal vertices with
+# a discrete field, the plain vertex loop). Every other case with four walkers loops over them.
+GROUP_ROUTE = ("hubbard_mz", "hubbard_su2", "plain_vanilla")
 # Models whose vertices a device block decides (one flavour, vertices that are not diagonal): checked with the CPU record
 VERTEX_BLOCKS = ("kondo", "tv", "spin_peierls")
 
@@ -144,15 +156,35 @@ class Runner:
         require(text in log, f"another refusal than recorded: {log[-800:]}")
 
 
+def check_route(info, grouped):
+    """The info file says whether the group was updated in one slot call, and counts these slices."""
+    how, count = group_report(info)
+    expected = "one slot call per group" if grouped else "loop over the walkers"
+    require(how is not None and how.startswith(expected) and count is not None and (count > 0) == grouped,
+            f"width 4 took another route (see GROUP_ROUTE): expected '{expected}', found '{how}', {count} grouped slices")
+
+
+def check_provenance():
+    manifest = json.loads(PROVENANCE.read_text())
+    files = {path.name for path in RECORDS.glob("*.txt")}
+    require(files == manifest["records"].keys(), f"{PROVENANCE.name} and the records differ: "
+            f"{sorted(files ^ manifest['records'].keys())}")
+    unknown = set(manifest["records"].values()) - manifest["toolchains"].keys()
+    require(not unknown, f"{PROVENANCE.name}: unknown toolchains {sorted(unknown)}")
+
+
 def record_path(name, rng):
     return RECORDS / f"{name}.{rng}.txt"
 
 
-def write_record(path, header, files):
+def write_record(path, header, files, toolchain):
     RECORDS.mkdir(exist_ok=True)
     # repr is the shortest text that returns the same double.
     text = "".join(" ".join(map(str, row)) + "\n" for f in files for row in decision_trace.read(f))
     path.write_text("# " + json.dumps(header, sort_keys=True) + "\n" + text)
+    manifest = json.loads(PROVENANCE.read_text())
+    manifest["records"][path.name] = toolchain
+    PROVENANCE.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
 
 
 def read_record(path, moves):
@@ -183,7 +215,7 @@ def check(runner, name, rng, record_mode):
         first, files = runner.trace(rng, sets, *layouts[0], moves, **options)
         _, again = runner.trace(rng, sets, *layouts[0], moves, **options)
         require([f.read_bytes() for f in files] == [f.read_bytes() for f in again], "two runs wrote different traces")
-        write_record(path, header, files)
+        write_record(path, header, files, runner.args.toolchain)
     require(path.exists(), f"no record {path.name}")
     stored, record = read_record(path, moves)
     require(stored == header, f"{path.name} holds {stored}, expected {header}")
@@ -193,7 +225,9 @@ def check(runner, name, rng, record_mode):
         require(any(row.weight <= row.draw < 1.25 * row.weight for row in chosen), f"no {move} move near its threshold")
     problems = []      # every layout is judged, also after a failure of another one
     for walkers, width in layouts:
-        rows, _ = runner.trace(rng, sets, walkers, width, moves, **options)
+        rows, files = runner.trace(rng, sets, walkers, width, moves, **options)
+        if width > 1:
+            check_route(files[0].parent / "info", name in GROUP_ROUTE)
         judge = [row for row in record if row.walker < walkers]
         found = decision_trace.first_difference(judge, rows)
         if found:
@@ -207,8 +241,9 @@ def check(runner, name, rng, record_mode):
         require({row.move for row in rows} == {"vertex_block"}, "a vertex left the block")
         agree(record, rows, "vertex blocks, 4 walkers, width 1")
         blocks = ", vertex blocks"
+    route = "" if refused or name in TEMPERING else ", width 4 as a group" if name in GROUP_ROUTE else ", width 4 in a loop"
     print(f"PASS {name} {rng}: {len(record)} decisions, {sum(row.decision for row in record)} accepted, walkers and widths "
-          f"{layouts}{blocks}" + (", four walkers refused" if refused else ""), flush=True)
+          f"{layouts}{route}{blocks}" + (", four walkers refused" if refused else ""), flush=True)
 
 
 def main():
@@ -221,9 +256,12 @@ def main():
     parser.add_argument("--rng", choices=("fortran", "philox"))
     parser.add_argument("--cases")
     parser.add_argument("--record", action="store_true")
+    parser.add_argument("--toolchain", help="with --record: the entry of PROVENANCE.json that describes this build")
     args = parser.parse_args()
     if args.record and args.gpu_build:
         parser.error("records come from the CPU code (GPU=none)")
+    if args.record and args.toolchain not in json.loads(PROVENANCE.read_text())["toolchains"]:
+        parser.error("--record needs --toolchain with an entry of PROVENANCE.json: describe the build there first")
     names = list(TEMPERING if args.build == "tempering" else CASES)
     if args.cases:
         names = args.cases.split(",")
@@ -237,6 +275,11 @@ def main():
                 except TraceError as exc:
                     failed.append(f"{name} {rng}")
                     print(f"FAIL {name} {rng}: {exc}", flush=True)
+    try:
+        check_provenance()
+    except TraceError as exc:
+        failed.append("provenance")
+        print(f"FAIL provenance: {exc}")
     print(f"{'FAIL ' + ', '.join(failed) if failed else 'PASS all'} ({len(names)} cases)")
     return 1 if failed else 0
 
