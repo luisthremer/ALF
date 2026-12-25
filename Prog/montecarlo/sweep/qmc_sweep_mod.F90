@@ -84,6 +84,7 @@ Module qmc_sweep_mod
 
   public :: Sweep_up, Sweep_down, Sweep_group_plan, Sweep_group_measure_plan, Sweep_group_write_info, Sweep_parallel_setup
 
+  Logical, save :: probe_told = .false.   ! PROBE #450
   Integer :: host_workers = 0  ! immutable after setup, zero when walker_parallel is off
 
   contains
@@ -197,6 +198,19 @@ Module qmc_sweep_mod
       endif
     end Subroutine Sweep_group_write_info
 
+    !> PROBE #450: .true. if the environment has ALF_PROBE_W1=1; read once.
+    Logical Function Probe_width_one()
+      Integer, save :: state = -1
+      Character(len=8) :: value
+      Integer :: status
+      If (state < 0) then
+         Call get_environment_variable('ALF_PROBE_W1', value, status=status)
+         state = 0
+         If (status == 0 .and. value == '1') state = 1
+      Endif
+      Probe_width_one = state == 1
+    End Function Probe_width_one
+
     !> @brief Decide once per sweep and size scratch before the slice loop.
     Subroutine Prepare_group(group, wrap_batch, measure_batch)
       Type(qmc_walker_t), intent(inout) :: group(:)
@@ -204,7 +218,15 @@ Module qmc_sweep_mod
       Character(len=128) :: reason
       wrap_batch = .false.
       measure_batch = .false.
-      If (size(group)==1) return
+      If (size(group)==1) then
+         ! PROBE #450 (never merged): width one takes the group route of the wrap step where the plan allows it.
+         If (.not. Probe_width_one()) return
+         Call Sweep_group_plan(wrap_batch,reason)
+         If (.not. probe_told) Write(*,'(A,L1,2A)') 'PROBE450 group route at width one: ', wrap_batch, ' ', trim(reason)
+         probe_told = .true.
+         If (wrap_batch) Call group(1)%batch%prepare(Ndim,N_FL,1)
+         return
+      Endif
       Call Sweep_group_plan(wrap_batch,reason)
       Call Sweep_group_measure_plan(measure_batch,reason)
       If (wrap_batch .or. measure_batch) Call group(1)%batch%prepare(Ndim,N_FL,size(group))

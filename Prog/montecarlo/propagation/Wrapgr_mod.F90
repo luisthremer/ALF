@@ -336,7 +336,7 @@ Contains
        call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_ENTER)
     endif
     call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_BEGIN)
-    call Wrapgr_pass(lanes, GR, nw, nt, 1, Size(Op_V,1), dir, PHASE, .false., .false., pass_done)
+    call Wrapgr_pass(lanes, GR, nw, nt, 1, Size(Op_V,1), dir, PHASE, .false., .false., pass_done, as_group=.true.)
     If (dir == +1) then
        call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_SLICE_END)
     else
@@ -354,7 +354,7 @@ Contains
   !> @brief Run the slot pass or the plain sequential vertex loop, for one walker or a group.
   !> @details The scalar callers position G around partial ranges and global moves. Only they
   !> handle proposals according to S0 and sequential MALA when the slot leaves the pass to ALF.
-  Subroutine Wrapgr_pass(lanes, GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done)
+  Subroutine Wrapgr_pass(lanes, GR, nw, nt, lo, hi, dir, PHASE, Propose_S0, Sequential_MALA, pass_done, as_group)
     Use Random_Wrap, only: legacy_draw_t
     Use field_state_mod, only: field_view_t
     Type(field_view_t), intent(in) :: lanes(:)
@@ -362,6 +362,8 @@ Contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,nw), PHASE(nw)
     Logical, intent(in) :: Propose_S0, Sequential_MALA
     Logical, intent(out) :: pass_done
+    Logical, intent(in), optional :: as_group   ! PROBE #450: called by Wrapgr_group
+    Logical :: grouped
     Integer :: n, n_first, n_last, w
     Complex (Kind=Kind(0.d0)) :: HS_Field(nw), HS_New(nw), prev
     Real (Kind=Kind(0.d0)) :: S0_ratio(nw), T0_Proposal_ratio(nw), T0_draw
@@ -374,6 +376,8 @@ Contains
     n_first = merge(lo, hi, dir == +1)
     n_last = merge(hi, lo, dir == +1)
     T0_Proposal_ratio = 1.D0
+    grouped = nw > 1
+    If (present(as_group)) grouped = as_group
     Do n = n_first, n_last, dir
        Do w = 1, nw
           HS_Field(w) = lanes(w)%sigma%f(n, nt)
@@ -389,9 +393,9 @@ Contains
           HS_New(w)   = lanes(w)%sigma%flip(n, nt, lanes(w)%rng)
           S0_ratio(w) = ham%S0(lanes(w)%sigma, n, nt, HS_New(w))
           T0_draw     = lanes(w)%rng%uniform()
-          If (nw > 1) Call lanes(w)%rng%prepare(decision(w))
+          If (grouped) Call lanes(w)%rng%prepare(decision(w))
        Enddo
-       If (nw == 1) then
+       If (.not. grouped) then
           prev = cmplx(1.d0, 0.d0, kind(0.d0))
           Call Upgrade2(lanes, GR(:,:,:,1), n, nt, PHASE(1), HS_New(1), prev, S0_ratio(1), T0_Proposal_ratio(1), Acc(1), mode, .false.)
        else
