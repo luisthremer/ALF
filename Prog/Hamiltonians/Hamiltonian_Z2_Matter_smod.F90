@@ -165,6 +165,16 @@
               Ham_K = 0.d0 ! Flux
               Ham_g = 0.d0
           endif
+          ! A domain wall in time of a gauge link (matter site) has the weight tanh(dtau g) (tanh(dtau h)) relative to none. At zero
+          ! the spins are constant in time, which the single-slice moves cannot sample; a negative value gives negative weights.
+          If (Abs(Ham_TZ2) >= Zero .and. Ham_g <= Zero) then
+             Write(error_unit,*) 'Ham_set: Z2_Matter with Ham_TZ2 /= 0 needs Ham_g > 0, got ', Ham_g
+             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          endif
+          If (Abs(Ham_T) >= Zero .and. Ham_h <= Zero) then
+             Write(error_unit,*) 'Ham_set: Z2_Matter with Ham_T /= 0 needs Ham_h > 0, got ', Ham_h
+             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+          endif
 
           Call Ham_hop
           Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")
@@ -676,18 +686,6 @@
         end Function Get_Delta_S0_global
 
 !--------------------------------------------------------------------
-!> @author
-!> ALF Collaboration
-!>
-!> @brief
-!> This routine sets storage to estimate Ising action as well as the list and types of fields (HS or Ising)
-!> so as to know if the field nsimg%i(nc,nt) corresponds to a HS field for the U term, an Ising gauge field,
-!> or a Z_2 matter field.
-!>  Field_list_inv(nc,1) = I              ! Postion on lattice
-!>  Field_list_inv(nc,2) = n_orientation  ! Orientation 1=a_x, 2 = a_y , 3 = no-orientation for on-site interaction.
-!>  Field_list_inv(nc,3) = Field_type     ! 1 = gauge Field, 2 = Bond matter field, 3 =  HS for Hubbard, 4 = Matter field at a given site.
-
-!--------------------------------------------------------------------
 !> @brief
 !> The counts the bare weight of a configuration depends on: domain walls in time of the gauge links (n_wall_g) and of the
 !> matter sites (n_wall_h), the sum of the plaquette fluxes (n_flux) and of mu_b s_b (n_J).
@@ -726,6 +724,18 @@
           Enddo
 
         end Subroutine Count_action
+
+!--------------------------------------------------------------------
+!> @author
+!> ALF Collaboration
+!>
+!> @brief
+!> This routine sets storage to estimate Ising action as well as the list and types of fields (HS or Ising)
+!> so as to know if the field nsimg%i(nc,nt) corresponds to a HS field for the U term, an Ising gauge field,
+!> or a Z_2 matter field.
+!>  Field_list_inv(nc,1) = I              ! Postion on lattice
+!>  Field_list_inv(nc,2) = n_orientation  ! Orientation 1=a_x, 2 = a_y , 3 = no-orientation for on-site interaction.
+!>  Field_list_inv(nc,3) = Field_type     ! 1 = gauge Field, 2 = Bond matter field, 3 =  HS for Hubbard, 4 = Matter field at a given site.
 
 !--------------------------------------------------------------------
         Subroutine Setup_Ising_action_and_field_list
