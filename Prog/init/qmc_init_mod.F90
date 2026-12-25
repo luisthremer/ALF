@@ -253,16 +253,16 @@ contains
 
   !> @brief Claim the run folder after checking the lock and any published set.
   Subroutine Claim_run_directory()
-    Integer :: ios
+    Integer :: ios, run_unit
 
     If (.not.is_root(comm_world())) return
-    open (unit=5, file='RUNNING', status='new', action='write', iostat=ios)
+    open (newunit=run_unit, file='RUNNING', status='new', action='write', iostat=ios)
     If (ios/=0) then
        Write(error_unit,*) 'ERROR: cannot create RUNNING. Check for another run in this directory.'
        Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Endif
-    write (5,*) "ALF is running"
-    close (5)
+    write (run_unit,*) "ALF is running"
+    close (run_unit)
   End Subroutine Claim_run_directory
 
   !> @brief Print the licence and stop if RUNNING exists (another or a crashed run).
@@ -298,9 +298,11 @@ contains
 
   !> @brief Deletes RUNNING: the run finished normally.
   Subroutine Release_run_directory()
+    Integer :: run_unit
+
     If (is_root(comm_world())) then
-       open(unit=5, file='RUNNING', status='old')
-       close(5, status='delete')
+       open(newunit=run_unit, file='RUNNING', status='old')
+       close(run_unit, status='delete')
     endif
   end Subroutine Release_run_directory
 
