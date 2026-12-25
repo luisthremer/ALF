@@ -35,7 +35,7 @@
 module accel_coverage_mod
 
   Use accel_config_mod, only: Accel_slot_rows, Accel_backend_tag, NLEN, VLEN, MAXS, Accel_slot_kinds, VK_CPU, VK_OFFLOAD, &
-       &                      VK_VENDOR
+       &                      VK_VENDOR, Accel_get_str, Accel_variant_kind
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
 
@@ -45,9 +45,13 @@ module accel_coverage_mod
   public :: Coverage_add, Coverage_declare_assisted, Coverage_reset, Coverage_write, Coverage_n_host, Coverage_enforce, &
        &    Coverage_report, Coverage_write_host_build, Coverage_set_path, Coverage_assisted, Coverage_use_routine
 
+  public :: Coverage_variant, Coverage_check_variant
+
   Integer, parameter, public :: COV_DEVICE = 1, COV_HOST = 2, COV_ASSISTED = 3
 
   Integer, parameter :: MAXC = 256, MAXA = 16, SLEN = 40, ILEN = 96, RLEN = 256
+
+  Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
 
   Logical :: path_active = .true.     ! the device path of this run is active (else every slot works on host data)
   Integer :: n_ent = 0
@@ -253,6 +257,46 @@ contains
     Close(u)
   end Subroutine Coverage_report
 
+  !> @brief The chosen variant of \p slot (acceleration file, else the default); after Accel_check.
+  Function Coverage_variant(slot) result(variant)
+    Character (len=*), intent(in) :: slot
+    Character (len=NLEN) :: variant
+    variant = Accel_get_str(slot)
+  end Function Coverage_variant
+
+  !> @brief Whether \p variant may serve \p slot in this build and run (trace of the shell, shell_trace_mod).
+  !> \p kind: cpu, offload or vendor, with (inactive) if it is a device variant and the device path of the run is off;
+  !> ? if the slot has no such variant. \p problem: empty, or what is wrong, with the names of the slot and the variant.
+  Subroutine Coverage_check_variant(slot, variant, kind, problem)
+    Character (len=*), intent(in) :: slot, variant
+    Character (len=*), intent(out) :: kind, problem
+    Integer :: k, n, i
+    Character (len=NLEN) :: s(MAXS)
+    Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
+    problem = ''
+    k = Accel_variant_kind(slot, variant)
+    If (k == 0) then
+       kind = '?'
+       problem = 'variant '//variant//' is not registered for slot '//slot
+       Call Accel_slot_kinds(n, s, has, placed)
+       Do i = 1, n
+          If (Accel_variant_kind(trim(s(i)), variant) == 0) cycle
+          problem = trim(problem)//', it belongs to slot '//trim(s(i))
+          Exit
+       Enddo
+       Return
+    Endif
+    kind = KNAME(k)
+#ifdef ALF_GPU
+    If (k == VK_VENDOR .and. (Accel_backend_tag() == 'HOST' .or. Accel_backend_tag() == 'OMP')) &
+         & problem = 'variant '//variant//' of slot '//slot//' has kind vendor, but this build has no vendor library'
+    If (k /= VK_CPU .and. .not. path_active) kind = trim(kind)//'(inactive)'
+#else
+    If (k /= VK_CPU) problem = 'variant '//variant//' of slot '//slot//' has kind '//trim(kind)// &
+         & ', but a build without a device path has cpu variants only'
+#endif
+  end Subroutine Coverage_check_variant
+
   ! ---------------------------------------------------------------- helpers
 
   !> @brief The second box: per slot the kinds it has variants of and the default it misses (ADR 0018): a CPU default in
@@ -260,7 +304,6 @@ contains
   Subroutine write_kinds(unit, device_build)
     Integer, intent(in) :: unit
     Logical, intent(in) :: device_build
-    Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
     Integer :: n, i, k
     Character (len=NLEN) :: s(MAXS)
     Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)

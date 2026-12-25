@@ -47,6 +47,9 @@
 module device_path_mod
 
   Use qmc_walker_mod, only: qmc_walker_t
+  Use shell_trace_mod, only: shell_trace_on, Shell_trace_enter, Shell_trace_leave, TRACE_PASS, TRACE_BEGIN, TRACE_WRAP, &
+       &                     TRACE_STAB, TRACE_SYNC, TRACE_MEASURE, TRACE_TAU_M, TRACE_TAU_P, TRACE_UNKNOWN
+  Use iso_fortran_env, only: int64
 #ifdef ALF_GPU
   Use qmc_walker_mod, only: Walker_group_size
 
@@ -93,9 +96,11 @@ module device_path_mod
 
 contains
 
-  !> @brief Starts the slot timer i of the sweep (ticket #42; off unless gpu_uprof = "1" in the debug namelist of a GPU build).
+  !> @brief Starts the slot timer i of the sweep (ticket #42; off unless gpu_uprof = "1" in the debug namelist of a GPU build)
+  !> and tells the trace of the shell, if it is on (shell_trace_mod).
   Subroutine Slot_timer_start(i)
     Integer, intent(in) :: i
+    If (shell_trace_on) Call trace_timer(i, .true.)
 #ifdef ALF_GPU
     Call st_tic(i)
 #endif
@@ -107,7 +112,44 @@ contains
 #ifdef ALF_GPU
     Call st_toc(i)
 #endif
+    If (shell_trace_on) Call trace_timer(i, .false.)
   end Subroutine Slot_timer_stop
+
+  !> Hands a timer call to the trace of the shell, with the counters of device work that this build has.
+  Subroutine trace_timer(i, start)
+#ifdef ALF_GPU
+    Use gpu_wrap_mod, only: gpu_n_launch
+    Use device_memory_mod, only: Sync_bytes, SYNC_SETUP, SYNC_RUN
+#endif
+    Integer, intent(in) :: i
+    Logical, intent(in) :: start
+    Integer :: step
+    Integer(int64) :: launches, bytes
+    Select case (i)
+    Case (ST_SWEEP); step = TRACE_PASS
+    Case (ST_BEGIN); step = TRACE_BEGIN
+    Case (ST_WRAP);  step = TRACE_WRAP
+    Case (ST_STAB);  step = TRACE_STAB
+    Case (ST_SYNCG); step = TRACE_SYNC
+    Case (ST_MEAS);  step = TRACE_MEASURE
+    Case (ST_TAUM);  step = TRACE_TAU_M
+    Case (ST_TAUP);  step = TRACE_TAU_P
+    Case default;    step = TRACE_UNKNOWN
+    End select
+    launches = 0
+    bytes = 0
+#ifdef ALF_GPU
+    If (step == TRACE_PASS) then
+       launches = gpu_n_launch
+       bytes = Sync_bytes(SYNC_SETUP, '') + Sync_bytes(SYNC_RUN, '')
+    Endif
+#endif
+    If (start) then
+       Call Shell_trace_enter(step, launches, bytes)
+    Else
+       Call Shell_trace_leave(step, launches, bytes, Device_gpu_build())
+    Endif
+  end Subroutine trace_timer
 
   !--------------------------------------------------------------------
   !> @brief

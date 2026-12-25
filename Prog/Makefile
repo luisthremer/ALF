@@ -44,7 +44,7 @@ SRCS += tau_walk_mod.F90
 SRCS += qmc_group_mod.F90
 #
 #
-# reserved for shell_trace_mod.F90
+SRCS += shell_trace_mod.F90
 #
 #
 # reserved for the offload tile modules
