@@ -232,12 +232,15 @@ Contains
     Integer, intent(in) :: n, nn
     Complex (dp), intent(in) :: alpha, A(n,n,nn)
     Complex (dp), intent(inout) :: B(n,n,nn)
+    Real (dp) :: re, im                            ! nvfortran: a complex scalar does not reach the device (KNOWN_ISSUES G5)
     Integer :: i, j, k
+    re = real(alpha,dp)
+    im = aimag(alpha)
     !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: A,B) OMP_TARGET_TL
     Do k = 1, nn
        Do j = 1, n
           Do i = 1, n
-             B(i,j,k) = alpha*A(i,j,k)
+             B(i,j,k) = cmplx(re,im,dp)*A(i,j,k)
           Enddo
        Enddo
     Enddo
@@ -247,11 +250,14 @@ Contains
     Integer, intent(in) :: n, nn
     Complex (dp), intent(in) :: x
     Complex (dp), intent(inout) :: A(n,n,nn)
+    Real (dp) :: re, im                            ! as in Ker_copy_flavours
     Integer :: i, k
+    re = real(x,dp)
+    im = aimag(x)
     !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: A) OMP_TARGET_TL
     Do k = 1, nn
        Do i = 1, n
-          A(i,i,k) = A(i,i,k)+x
+          A(i,i,k) = A(i,i,k)+cmplx(re,im,dp)
        Enddo
     Enddo
   End Subroutine Ker_shift_diagonal
