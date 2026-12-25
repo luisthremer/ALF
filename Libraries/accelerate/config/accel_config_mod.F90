@@ -81,6 +81,7 @@ module accel_config_mod
   Character (len=NLEN) :: var_slot(MAXS), var_name(MAXS)
   Integer :: var_status(MAXS)
   Integer :: var_kind(MAXS)               ! VK_* of the declaration, 0: derived (kind_of)
+  Logical :: var_host(MAXS)               ! a device variant with a host implementation as well
   Integer :: var_dev(MAXS)                ! -1: the slot has no host/device meaning, 0: host variant, 1: device variant
 
   ! the acceleration file
@@ -118,22 +119,38 @@ contains
   end Subroutine Accel_declare_slot
 
   !> @brief Declares variant \p variant of \p slot with status ACCEL_STABLE or ACCEL_EXPERIMENTAL.
-  Subroutine Accel_declare_variant(slot, variant, status, on_device, kind)
+  Subroutine Accel_declare_variant(slot, variant, status, on_device, kind, host_also)
     Character (len=*), intent(in) :: slot, variant
     Integer,           intent(in) :: status
-    Logical, intent(in), optional :: on_device   !< works on device-resident data (device coverage); absent: not a host/device slot
-    Integer, intent(in), optional :: kind        !< VK_*; absent: derived from on_device and the build's backend
+    !> works on device-resident data (device coverage). Absent in every declaration of a slot: the slot selects a method,
+    !> not a place to run, and has no host/device meaning (no missing default).
+    Logical, intent(in), optional :: on_device
+    Logical, intent(in), optional :: host_also   !< a device variant that has a host implementation too (stab_scheme)
+    Integer, intent(in), optional :: kind        !< VK_*; absent: derived from on_device
+    Integer :: k, dev, given
+    Logical :: host
     If (find_set(slot) == 0) Call fail_decl('variant '//variant//' of the undeclared slot '//slot)
-    If (find_var(slot, variant) > 0) Return
-    If (n_var == MAXS) Call fail_decl('too many variants')
+    dev = -1
+    If (present(on_device)) dev = merge(1, 0, on_device)
+    given = 0
+    If (present(kind)) given = kind
+    host = .false.
+    If (present(host_also)) host = host_also
+    k = find_var(slot, variant)
+    If (k > 0) then
+       ! the slot modules declare their variants twice (Lowrank_declare_settings, Accel_declare_slots): the same again
+       If (var_status(k) /= status .or. var_dev(k) /= dev .or. var_kind(k) /= given .or. (var_host(k) .neqv. host)) &
+            & Call fail_decl('variant '//trim(variant)//' of slot '//trim(slot)//' is registered twice, differently')
+       Return
+    Endif
+    If (n_var == MAXS) Call fail_decl('too many variants: the table holds 64 over all slots (issue #507)')
     n_var = n_var + 1
     var_slot(n_var) = slot
     var_name(n_var) = lower(variant)
     var_status(n_var) = status
-    var_kind(n_var) = 0
-    If (present(kind)) var_kind(n_var) = kind
-    var_dev(n_var) = -1
-    If (present(on_device)) var_dev(n_var) = merge(1, 0, on_device)
+    var_kind(n_var) = given
+    var_dev(n_var) = dev
+    var_host(n_var) = host
   end Subroutine Accel_declare_variant
 
   !> @brief Declares the integer setting \p name, used by \p variant of \p slot, with its default and range lo..hi.
@@ -255,7 +272,7 @@ contains
           Endif
           eq = index(line, '=')
           If (eq < 2) Call fail_file(ln, 'expected name = value')
-          If (n_ent == MAXS) Call fail_file(ln, 'too many settings')
+          If (n_ent == MAXS) Call fail_file(ln, 'too many settings: the table holds 64 (issue #507)')
           n_ent = n_ent + 1
           ent_name(n_ent) = adjustl(line(1:eq-1))
           ent_value(n_ent) = cfg_entry_value(line, eq)
@@ -498,19 +515,15 @@ contains
     Enddo
   end Subroutine Accel_slot_rows
 
-  !> @brief Kind of variant number \p k: the declared one, else VK_CPU for a variant that does not work on the device,
-  !> VK_OFFLOAD for a device variant of the host or openmp_offload backend and VK_VENDOR for one of any other backend. The
-  !> backend (tag of Accel_set_backend_label) is read here, not at the declaration.
+  !> @brief Kind of variant number \p k: the one its registration gave, else VK_CPU for a variant that does not work on
+  !> the device and VK_OFFLOAD (generic OpenMP offload) for one that does. The build's backend does not change it: a
+  !> backend that registers a vendor kernel passes VK_VENDOR.
   Integer Function kind_of(k)
     Integer, intent(in) :: k
     kind_of = var_kind(k)
     If (kind_of > 0) return
     kind_of = VK_CPU
-    If (var_dev(k) /= 1) return
-    Select case (trim(Accel_backend_tag()))
-    Case ('HOST', 'OMP'); kind_of = VK_OFFLOAD
-    Case default;         kind_of = VK_VENDOR
-    End Select
+    If (var_dev(k) == 1) kind_of = VK_OFFLOAD
   end Function kind_of
 
   !> @brief Kind (VK_*) of variant \p variant of \p slot; 0 if it is not declared.
@@ -522,20 +535,26 @@ contains
     If (k > 0) Accel_variant_kind = kind_of(k)
   end Function Accel_variant_kind
 
-  !> @brief Every declared slot (with or without a host/device meaning) and the kinds it has variants of: has(VK_*, i).
-  Subroutine Accel_slot_kinds(n, slot, has)
+  !> @brief Every declared slot (with or without a host/device meaning), the kinds it has variants of: has(VK_*, i), and
+  !> whether it has a host/device meaning: placed(i) is .false. for a slot that selects a method (no variant of it was
+  !> declared with on_device).
+  Subroutine Accel_slot_kinds(n, slot, has, placed)
     Integer, intent(out) :: n
     Character (len=NLEN), intent(out) :: slot(MAXS)
-    Logical, intent(out) :: has(VK_CPU:VK_VENDOR, MAXS)
+    Logical, intent(out) :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
     Integer :: i, k
     n = 0
     has = .false.
+    placed = .false.
     Do i = 1, n_set
        If (set_kind(i) /= KIND_SLOT) cycle
        n = n + 1
        slot(n) = set_name(i)
        Do k = 1, n_var
-          If (trim(var_slot(k)) == trim(set_name(i))) has(kind_of(k), n) = .true.
+          If (trim(var_slot(k)) /= trim(set_name(i))) cycle
+          has(kind_of(k), n) = .true.
+          If (var_dev(k) >= 0) placed(n) = .true.
+          If (var_host(k)) has(VK_CPU, n) = .true.
        Enddo
     Enddo
   end Subroutine Accel_slot_kinds
@@ -630,7 +649,7 @@ contains
 
   Integer Function new_set(name)
     Character (len=*), intent(in) :: name
-    If (n_set == MAXS) Call fail_decl('too many settings')
+    If (n_set == MAXS) Call fail_decl('too many settings: the table holds 64 (issue #507)')
     n_set = n_set + 1
     new_set = n_set
     set_name(n_set) = name

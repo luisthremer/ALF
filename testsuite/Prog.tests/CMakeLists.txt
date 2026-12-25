@@ -883,7 +883,9 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(69-stab-dispatch ${prog_objects} ${LIB_LIST})
   foreach(case_msg "nwrap|PASS: stab-dispatch nwrap" "layout|does not support the stabilisation storage of this build"
-      "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean")
+      "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean"
+      "dup-scheme|stabilisation scheme householder_qr is registered twice"
+      "dup-variant|variant host of slot stab_scheme is registered twice" "many|PASS: stab-dispatch many")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
     list(GET case_msg_list 0 case_name)
     list(GET case_msg_list 1 case_regex)

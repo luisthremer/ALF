@@ -55,14 +55,14 @@ Module rng_selection_mod
 
   Type rng_support_t
      Logical :: fortran=.true., philox=.false., versioned=.false.
-     Character(128) :: philox_reason=''   ! why this configuration does not run with Philox
+     Character(256) :: philox_reason=''   ! why this configuration does not run with Philox
   End Type rng_support_t
 
   Type rng_selection_t
      Logical :: allowed=.false., input_hdf5=.false.
      Integer :: algorithm=0, stream_version=0, state_version=0, mode=0, format_version=0
      Character(7) :: requested=''
-     Character(128) :: reason=''
+     Character(256) :: reason=''
      Integer :: imported_format=0   ! 0, or the format of the files of a configuration-only import
   End Type rng_selection_t
 

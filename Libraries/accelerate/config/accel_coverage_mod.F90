@@ -263,9 +263,9 @@ contains
     Character (len=7), parameter :: KNAME(VK_CPU:VK_VENDOR) = [character(len=7) :: 'cpu', 'offload', 'vendor']
     Integer :: n, i, k
     Character (len=NLEN) :: s(MAXS)
-    Logical :: has(VK_CPU:VK_VENDOR, MAXS)
+    Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
     Character (len=64) :: kinds, missing
-    Call Accel_slot_kinds(n, s, has)
+    Call Accel_slot_kinds(n, s, has, placed)
     Write(unit,'(A)') ' ----------------------------- SLOT KINDS -----------------------------'
     If (device_build) then
        Write(unit,'(A)') ' GPU build, backend '//trim(Accel_backend_tag())
@@ -273,6 +273,10 @@ contains
        Write(unit,'(A)') ' Host build'
     Endif
     Do i = 1, n
+       If (.not. placed(i)) then                        ! its variants are methods, not places: nothing can be missing
+          Write(unit,'(A)') ' '//pad(s(i), 18)//' selects a method'
+          Cycle
+       Endif
        kinds = ''
        Do k = VK_CPU, VK_VENDOR
           If (has(k, i)) kinds = trim(kinds)//' '//KNAME(k)

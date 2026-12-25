@@ -69,6 +69,7 @@ Program Test_stab_dispatch
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Character (len=32) :: mode
   Character (len=64) :: scheme_name
+  Character (len=32) :: many_name
   Integer :: n, t, i, j, n_fail, group_comm
 #ifdef MPI
   Integer :: ierr
@@ -141,6 +142,21 @@ Program Test_stab_dispatch
      Call Accel_check()
      Call Stab_pick()
      Call fail('the dispatcher accepted a scheme without the storage layout of this build')
+  Case ('dup-scheme')
+     Call Stab_scheme_add('householder_qr', ACCEL_STABLE, 'default')
+     Call fail('a stabilisation scheme registered twice was accepted')
+  Case ('dup-variant')
+     Call Stab_variant_add('householder_qr', 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+     Call fail('a stabilisation variant registered twice was accepted')
+  Case ('many')                                 ! the tables grow past their first size of 8
+     Do n = 1, 12
+        Write(many_name, '(A,I0)') 'test_many_', n
+        Call Stab_scheme_add(trim(many_name), ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')
+        Call Stab_variant_add(trim(many_name), 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+     Enddo
+     Call Stab_declare()
+     Call Stab_pick('test_many_12')
+     Call Stab_pick('householder_qr', 'host')
   Case ('abort', 'warn', 'clean')
      If (trim(mode) == 'abort') perturb = 50.d0
      If (trim(mode) == 'warn') perturb = 1.d-2

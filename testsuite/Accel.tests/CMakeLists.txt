@@ -233,7 +233,7 @@ add_executable(slot-kinds slot_kinds.F90)
 target_compile_options(slot-kinds PRIVATE ${FLAG_LIST})
 target_include_directories(slot-kinds PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(slot-kinds ${LIB_LIST})
-foreach(mode all missing duplicate fixed)
+foreach(mode all missing duplicate fixed redeclare)
   set(mode_arg ${mode})
   if(mode STREQUAL "all" OR mode STREQUAL "missing")
     set(mode_arg "")
@@ -248,20 +248,23 @@ foreach(mode all missing duplicate fixed)
 endforeach()
 set_tests_properties(slot-kinds-all PROPERTIES PASS_REGULAR_EXPRESSION "slot-kinds: OK")
 set_tests_properties(slot-kinds-missing PROPERTIES PASS_REGULAR_EXPRESSION
-  "slot_direct +kinds: offload +missing default: cpu.*slot_plain +kinds: cpu +missing default: offload")
+  "slot_direct +kinds: offload +missing default: cpu.*slot_plain +selects a method.*slot_given +kinds: vendor +missing default: cpu offload")
+set_tests_properties(slot-kinds-redeclare PROPERTIES PASS_REGULAR_EXPRESSION
+  "variant a of slot slot_twice is registered twice, differently")
 set_tests_properties(slot-kinds-duplicate PROPERTIES PASS_REGULAR_EXPRESSION "variant host of slot dup_slot is registered twice")
 set_tests_properties(slot-kinds-fixed PROPERTIES PASS_REGULAR_EXPRESSION
   "too many variants of slot fixed_slot: its procedure table holds 8 \\(issue #507\\)")
 
-# The gaps of the registry of the real program (#507): every slot has a CPU default; a slot without a generic offload
-# default in a GPU build, and a refusal of a backend without an issue number, must be listed with one in slot_gaps.txt.
+# The gaps of the registry of the real program in this build (#507): every slot has a CPU default and, in a GPU build, a
+# generic offload default, or slot_gaps.txt lists the gap with its issue; every refusal of a backend names its issue.
 if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set(SLOT_GAPS_MPIEXEC "")
   if("${FLAG_LIST}" MATCHES "-DMPI")
     string(JOIN " " SLOT_GAPS_MPIEXEC ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS})
   endif()
+  string(JOIN " " SLOT_GAPS_FLAGS ${FLAG_LIST})
   add_test(NAME slot-gaps
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/slot_gaps.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
-      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/slot-gaps --mpiexec "${SLOT_GAPS_MPIEXEC}")
+      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out ${CMAKE_CURRENT_BINARY_DIR}/slot-gaps "--flags=${SLOT_GAPS_FLAGS}" --mpiexec "${SLOT_GAPS_MPIEXEC}")
   set_tests_properties(slot-gaps PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 300)
 endif()

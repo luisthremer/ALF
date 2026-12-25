@@ -1,20 +1,23 @@
 ! The variant registry (luisthremer/ALF#507, ADR 0018): the kind of a variant, the growing list of a slot, a name
 ! registered twice and the report of a missing default. Expected kinds are written here: a host variant is CPU; a
-! device variant is offload with the host or openmp_offload backend and vendor with a vendor backend.
+! device variant is offload whatever backend the build has, and vendor only if its registration says so.
 !   slot-kinds            the passing cases (prints "slot-kinds: OK")
 !   slot-kinds duplicate  a name registered twice must stop
 !   slot-kinds fixed      a ninth variant of a slot with a fixed table must stop
+!   slot-kinds redeclare  a second declaration of a variant that does not agree with the first must stop
 Program slot_kinds
   Use accel_slot_mod, only: accel_variants_t
   Use accel_config_mod, only: Accel_declare_slot, Accel_declare_variant, Accel_variant_kind, Accel_set_backend_label, &
-       &                      ACCEL_STABLE, VK_CPU, VK_OFFLOAD, VK_VENDOR
+       &                      ACCEL_STABLE, VK_CPU, VK_OFFLOAD, VK_VENDOR, &
+       &                      Accel_slot_kinds, NLEN, MAXS
   Use accel_coverage_mod, only: Coverage_write
   Implicit none
   Type(accel_variants_t) :: many, twice, both
   Character (len=16) :: mode, name
   Character (len=16), parameter :: TAGS(5) = [character(len=16) :: 'OMP', 'CUDA', 'HIP', 'ONEMKL', '']
-  Integer, parameter :: DEVICE_KIND(5) = [VK_OFFLOAD, VK_VENDOR, VK_VENDOR, VK_VENDOR, VK_OFFLOAD]
-  Integer :: i, k, n_bad
+  Integer :: i, k, n_bad, n
+  Character (len=NLEN) :: slots(MAXS)
+  Logical :: has(VK_CPU:VK_VENDOR, MAXS), placed(MAXS)
 
   mode = ''
   If (command_argument_count() > 0) Call get_command_argument(1, mode)
@@ -22,6 +25,14 @@ Program slot_kinds
   If (mode == 'duplicate') then
      i = twice%add('dup_slot', 'host', ACCEL_STABLE, .false.)
      i = twice%add('dup_slot', 'host', ACCEL_STABLE, .false.)
+     Write(*,*) 'NOT STOPPED'
+     Stop
+  Endif
+  If (mode == 'redeclare') then
+     Call Accel_declare_slot('slot_twice', 'a')
+     Call Accel_declare_variant('slot_twice', 'a', ACCEL_STABLE, .true.)
+     Call Accel_declare_variant('slot_twice', 'a', ACCEL_STABLE, .true.)       ! the same again: accepted
+     Call Accel_declare_variant('slot_twice', 'a', ACCEL_STABLE, .false.)
      Write(*,*) 'NOT STOPPED'
      Stop
   Endif
@@ -61,15 +72,24 @@ Program slot_kinds
   Call Accel_declare_slot('slot_given', 'g')
   Call Accel_declare_variant('slot_given', 'g', ACCEL_STABLE, .true., VK_VENDOR)
 
+  Call Accel_declare_slot('slot_both_places', 'a')           ! a device variant with a host implementation (stab_scheme)
+  Call Accel_declare_variant('slot_both_places', 'a', ACCEL_STABLE, .true., host_also = .true.)
+
   Do k = 1, size(TAGS)
      Call Accel_set_backend_label('test', TAGS(k))
      Call check(Accel_variant_kind('slot_both', 'host') == VK_CPU, 'host variant, backend '//TAGS(k))
-     Call check(Accel_variant_kind('slot_both', 'dev') == DEVICE_KIND(k), 'device variant, backend '//TAGS(k))
-     Call check(Accel_variant_kind('slot_direct', 'a') == DEVICE_KIND(k), 'declared directly, backend '//TAGS(k))
+     Call check(Accel_variant_kind('slot_both', 'dev') == VK_OFFLOAD, 'device variant, backend '//TAGS(k))
+     Call check(Accel_variant_kind('slot_direct', 'a') == VK_OFFLOAD, 'declared directly, backend '//TAGS(k))
      Call check(Accel_variant_kind('slot_plain', 'tracked') == VK_CPU, 'no host/device meaning, backend '//TAGS(k))
      Call check(Accel_variant_kind('slot_given', 'g') == VK_VENDOR, 'kind given, backend '//TAGS(k))
   Enddo
   Call check(Accel_variant_kind('slot_both', 'nosuch') == 0, 'unknown variant')
+
+  Call Accel_slot_kinds(n, slots, has, placed)
+  Do i = 1, n
+     If (slots(i) == 'slot_both_places') Call check(has(VK_CPU,i) .and. has(VK_OFFLOAD,i), 'host implementation seen')
+     If (slots(i) == 'slot_plain') Call check(.not. placed(i), 'a selection slot has no place')
+  Enddo
 
   Call Coverage_write(6, .true.)                            ! host backend: the SLOT KINDS box, read by ctest
   If (n_bad == 0) Write(*,'(A)') 'slot-kinds: OK'

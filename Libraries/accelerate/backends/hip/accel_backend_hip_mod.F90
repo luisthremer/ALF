@@ -81,18 +81,21 @@ contains
     t%qrpp => d_zqrpp
     call la_set_device(t)
     call Accel_set_backend_label('HIP (OpenMP offload)', 'HIP')
-    call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #536)')
     call Coverage_declare_assisted('stab_scheme', 'la_zqrpp', 'pre-pivot: column norms on the device, norm test and ordering on the host (norms D->H, ipvt H->D), QR on the device')
     ! T12 B1: device state per walker (gpu_walker_store/load) is checked on GPU=host and nvidia only
     ! public runs with rng = "philox" (#373): tested on GPU=host; the device code on nvidia (#374)
-    call Accel_declare_limit('philox', 'Philox is not tested with this GPU backend: only GPU=host and GPU=nvidia')
+    call Accel_declare_limit('philox', 'Philox is not tested with this GPU backend: only GPU=host and GPU=nvidia'// &
+         & ' (issue #421)')
     call Accel_declare_limit('walkers', &
-         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.')
-    call Accel_declare_limit('stab3', 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)')
+         & 'Error: N_walkers > 1 is not supported (yet) in GPU=amd/intel builds: only GPU=host and nvidia are checked.'// &
+         & ' (issue #451)')
+    call Accel_declare_limit('stab3', 'STAB3 is not supported on GPU=amd (KNOWN_ISSUES R2, R5: NaN in the tau observables)'// &
+         & ' (issue #536)')
     ! global tau moves on GPU=amd: Mz Hubbard runs abort with "Unstable matrix" (KNOWN_ISSUES R6); Propose_S0 is fine
-    call Accel_declare_limit('global_tau', 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6)')
+    call Accel_declare_limit('global_tau', 'global tau moves are not supported on GPU=amd (KNOWN_ISSUES R6) (issue #536)')
     ! gfortran amdgcn: the device dimer step aborts (HSA memory aperture violation) and hangs; host variant
-    call Accel_declare_limit('dimer_corr', 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1)')
+    call Accel_declare_limit('dimer_corr', 'dimer correlation on GPU=amd (KNOWN_ISSUES T28-1) (issue #536)')
     ! environment variables of this backend that moved (stop the run, debug_config_mod)
     call Debug_declare_env('ALF_HIP_KERNELS', 'd', 'generic_kernels', '0')
     call Debug_declare_env('ALF_HIP_QR', 'a', 'hip_qr', ' ')

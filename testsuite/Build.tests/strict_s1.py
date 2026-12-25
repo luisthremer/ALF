@@ -100,12 +100,12 @@ def setup(src, d, model, scheme, n_delay):
         open(os.path.join(d, "accel"), "w").write(f'&ACCEL\nSequential_scheme = "{scheme}"\nN_delay = {n_delay}\n/\n')
 
 
-BOX_START = re.compile(r"^\s*-+ DEVICE COVERAGE -+\s*$")
+BOX_START = re.compile(r"^\s*-+ (?:DEVICE COVERAGE|SLOT KINDS) -+\s*$")
 BOX_END = re.compile(r"^\s*-+\s*$")
 
 
 def info_lines(p):
-    """The lines of an info file that must be identical: no VARY lines, no DEVICE COVERAGE box (start line to closing line).
+    """The lines of an info file that must be identical: no VARY lines, no DEVICE COVERAGE or SLOT KINDS box (start line to closing line).
     A box start without a closing line is not a box: the lines from it to the end of the file are kept, so the compare shows DIFF."""
     out, box, in_box = [], [], False
     for l in open(p, errors="replace"):

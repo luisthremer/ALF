@@ -126,12 +126,12 @@ module stabilisation_mod
   procedure(group_tau_reset_if), pointer, protected :: Stab_resident_tau_reset => null()
   procedure(group_tau_wrap_if), pointer, protected :: Stab_resident_tau_wrap => null()
 
-  Integer, parameter :: MAXS = 8, NLEN = 32, LLEN = 128
+  Integer, parameter :: NLEN = 32, LLEN = 128
   ! schemes: name, status, supported storage layouts (blank-separated UDV_LAYOUT values)
   Integer :: n_sch = 0
-  Character (len=NLEN) :: sch_name(MAXS)
-  Character (len=LLEN) :: sch_layouts(MAXS)
-  Integer :: sch_status(MAXS)
+  Character (len=NLEN), allocatable :: sch_name(:)
+  Character (len=LLEN), allocatable :: sch_layouts(:)
+  Integer, allocatable :: sch_status(:)
   ! variants of the schemes
   type :: variant_t
      Character (len=NLEN) :: scheme = '', name = ''
@@ -144,7 +144,7 @@ module stabilisation_mod
      procedure(group_tau_wrap_if), pointer, nopass :: tau_wrap => null()
   end type variant_t
   Integer :: n_var = 0
-  Type (variant_t) :: var(MAXS)
+  Type (variant_t), allocatable :: var(:)
 
 contains
 
@@ -153,8 +153,13 @@ contains
   subroutine Stab_scheme_add(name, status, layouts)
     Character (len=*), intent(in) :: name, layouts
     Integer, intent(in) :: status
-    If (find_scheme(name) > 0) return
-    If (n_sch == MAXS) call fail('too many stabilisation schemes')
+    If (find_scheme(name) > 0) call fail('stabilisation scheme '//name//' is registered twice')
+    If (.not. allocated(sch_name)) allocate(sch_name(8), sch_layouts(8), sch_status(8))
+    If (n_sch == size(sch_name)) then
+       sch_name = [sch_name, sch_name]
+       sch_layouts = [sch_layouts, sch_layouts]
+       sch_status = [sch_status, sch_status]
+    Endif
     n_sch = n_sch + 1
     sch_name(n_sch) = name
     sch_status(n_sch) = status
@@ -170,8 +175,9 @@ contains
     procedure(stab_step_if) :: step
     Logical, intent(in) :: on_device
     If (find_scheme(scheme) == 0) call fail('variant '//name//' of the unknown stabilisation scheme '//scheme)
-    If (find_variant(scheme, name) > 0) return
-    If (n_var == MAXS) call fail('too many stabilisation variants')
+    If (find_variant(scheme, name) > 0) call fail('variant '//name//' of slot stab_scheme is registered twice')
+    If (.not. allocated(var)) allocate(var(8))
+    If (n_var == size(var)) var = [var, var]
     n_var = n_var + 1
     var(n_var)%scheme = scheme
     var(n_var)%name = name
@@ -212,7 +218,8 @@ contains
     Enddo
     call Accel_declare_slot('stab_scheme', trim(sch_name(d)))
     Do i = 1, n_sch
-       call Accel_declare_variant('stab_scheme', trim(sch_name(i)), sch_status(i), scheme_on_device(i))
+       call Accel_declare_variant('stab_scheme', trim(sch_name(i)), sch_status(i), scheme_on_device(i), &
+            & host_also=scheme_on_device(i) .and. scheme_on_host(i))
     Enddo
   end subroutine Stab_declare
 
@@ -225,6 +232,16 @@ contains
        If (trim(var(k)%scheme) == trim(sch_name(i)) .and. var(k)%on_device) scheme_on_device = .true.
     Enddo
   end function scheme_on_device
+
+  !> .true. if scheme i has a variant that works on host data.
+  logical function scheme_on_host(i)
+    Integer, intent(in) :: i
+    Integer :: k
+    scheme_on_host = .false.
+    Do k = 1, n_var
+       If (trim(var(k)%scheme) == trim(sch_name(i)) .and. .not. var(k)%on_device) scheme_on_host = .true.
+    Enddo
+  end function scheme_on_host
 
   !> @brief Fills the slot with \p variant of \p scheme if given (tests), else with stab_scheme of the acceleration file
   !> and its default variant: the first one offered that works on the device, else the first one. Stops if the scheme
