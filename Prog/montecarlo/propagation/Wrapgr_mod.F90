@@ -85,7 +85,8 @@ Contains
     If (.not.associated(lane%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
     Associate (work => lane%updates)
        If (.not.allocated(work%gr_st)) then
-          Allocate(work%gr_st(Ndim,Ndim,N_FL), stat=status, errmsg=message)
+          ! Not through work: amdflang 23.0.0git refuses it (KNOWN_ISSUES AF2).
+          Allocate(lane%updates%gr_st(Ndim,Ndim,N_FL), stat=status, errmsg=message)
           If (status /= 0) then
              Write(error_unit,'(A)') trim(message)
              Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)

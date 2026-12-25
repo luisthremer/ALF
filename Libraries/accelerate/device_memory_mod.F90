@@ -1038,7 +1038,8 @@ contains
     Endif
     Deallocate(G_d,nsigma_d,phase_d,prepared_d,mapped)
     r=resident_range_t()
-    residence=resident_plan_t()
+    ! A component without a default initializer of its own must be given (amdflang 23.0.0git, KNOWN_ISSUES AF1).
+    residence=resident_plan_t(shape=resident_shape_t())
   End Subroutine
 
   !> @brief Require the last host sweep and device tau pass to have completed.

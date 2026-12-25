@@ -38,7 +38,7 @@
 !> belongs to the scalar draw that supplied the decision, even in a device queue.
 Module replay_mod
   Use iso_fortran_env, only: int64, error_unit
-  Use walker_report_mod, only: walker_report_t, decision_event_t, Event_follows, Writes_complete
+  Use walker_report_mod, only: walker_report_t, control_stats_t, decision_event_t, trace_event_t, Event_follows, Writes_complete
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC, Is_finite
   Implicit none
   Private
@@ -83,7 +83,9 @@ Contains
     If (any(groups/=groups(1)) .or. groups(1)<0 .or. minval(ids)<0) Call Replay_error('invalid identity')
     ! Fresh cursors; the progress of a continued run (#373) stays.
     Do i = 1, size(reports)
-       reports(i) = walker_report_t(bins=reports(i)%bins, sweeps=reports(i)%sweeps, &
+       ! stats, last and trace are named for amdflang 23.0.0git (KNOWN_ISSUES AF1).
+       reports(i) = walker_report_t(stats=control_stats_t(), last=decision_event_t(), trace=trace_event_t(), &
+            & bins=reports(i)%bins, sweeps=reports(i)%sweeps, &
             & equal_count=reports(i)%equal_count, tau_count=reports(i)%tau_count)
     Enddo
     reports%parameter_group = groups
