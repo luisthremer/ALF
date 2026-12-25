@@ -388,7 +388,8 @@ program driver
   integer :: i, j, k, l, m, nf
   integer :: n_acc = 0, rows = 0, bad_ratio(2) = 0, bad_weight(2) = 0, bad_decide(2) = 0, bad_phase(2) = 0
   integer :: class(0:4,2,2) = 0, bad_class(2) = 0, n_right(4) = 0, fault = 0
-  real(dp) :: most_lost = 0.d0, smallest_step
+  integer :: old_better(2) = 0, no_bound = 0
+  real(dp) :: most_lost = 0.d0, most_of_bound = 0.d0, most_turned = 0.d0, smallest_step
   real(dp), volatile :: below_normal
   real(dp) :: largest(3) = 0.d0, v(NV), p(NP), d(ND), nan, inf
   complex(dp) :: G(Ndim,Ndim,MAX_FL), hs, prev, ro, rh
@@ -510,8 +511,10 @@ program driver
   enddo
   write(*,'(4(A,I0))') 'stopped by the guard: |R| huge ', n_stop(1), ', |R| tiny ', n_stop(2), ', ordinary ', n_stop(3), &
        & ', R zero, Inf or NaN or no usable given phase ', n_stop(4)
-  write(*,'(3(A,I0),A,ES9.2)') 'old lost, new right: |R| huge ', n_right(1), ', |R| tiny ', n_right(2), ', ordinary ', n_right(3), &
-       & '; digits lost, largest deviation of the modulus ', most_lost
+  write(*,'(3(A,I0))') 'old lost, new right: |R| huge ', n_right(1), ', |R| tiny ', n_right(2), ', ordinary ', n_right(3)
+  write(*,'(A,2(I0,A),I0,3(A,ES9.2),A,ES9.2)') 'digits lost: rows where the old code kept them: head ', old_better(2), ', rule ', &
+       & old_better(1), '; rows without a bound (head and rule) ', no_bound, '; largest: deviation of the modulus ', most_lost, &
+       & ', part of the bound ', most_of_bound, ', turn of the direction ', most_turned, '; smallest step ', smallest_step
   write(*,'(A,I0)') 'ratio rows beyond 1e-10 ... 1e10 ', power_rows
   if (strict) write(*,'(A)') 'limits: none, every row bit for bit'
   if (.not. strict) write(*,'(A)') 'limits: 1e-14; ratio only for 1e-10 < |R| < 1e10; huge means |R| > 0.9e154, tiny |R| < 1e-145'
@@ -572,7 +575,8 @@ contains
   !   2 the new result has lost the phase and the guard stops: only for R huge, tiny, zero, Inf or NaN, or no usable given phase;
   !   3 the old result has lost the phase, the new one agrees with ref to 1e-14;
   !   4 |R| < 1e-145, digits lost because |R|**2 is subnormal: the direction agrees with ref to 1e-14, and the modulus within
-  !     the error of a sum with two or three rounded or flushed terms.
+  !     the bound of digits_lost_only. This holds also if the old result kept the digits (classic Intel does for some rows).
+  ! For |R| < 1e-145 a finite old result stays finite: a stop because of NaN or Inf is wrong there.
   ! So for an ordinary |R| the new result must be right, whatever the old one did. In every accepted row the guard must stop
   ! exactly if the modulus of the new phase is outside its limits, also if the given phase had not modulus 1.
   subroutine check_phase(which, phase_new, stopped)
@@ -613,13 +617,21 @@ contains
     gone = .not. modulus_kept(phase_new)
     wrong = .false.
     if (which == 2) wrong = (stopped .neqv. gone) .and. .not. at_the_limit(phase_new)
+    ! a finite old phase stays finite, also where a stop would do otherwise
+    if (size_of_r == 2 .and. finite(ph_old) .and. .not. finite(phase_new)) wrong = .true.
     if (old_is_phase) then
        k = 1
        wrong = wrong .or. .not. finite(phase_new) .or. (unit_given == 1 .and. gone)
        if (.not. wrong) then
           off = abs(ph_old - phase_new)/m0
-          wrong = .not. off <= 1.d-14
-          largest(3) = max(largest(3), off)
+          if (size_of_r == 2 .and. .not. off <= 1.d-14) then
+             k = 4                                     ! the old code kept digits that the new one loses
+             old_better(which) = old_better(which) + 1
+             wrong = .not. digits_lost_only(phase_new, ref, m0, r)
+          else
+             wrong = .not. off <= 1.d-14
+             largest(3) = max(largest(3), off)
+          endif
        endif
     else if (gone .and. size_of_r /= 3) then
        k = 2
@@ -637,10 +649,7 @@ contains
           if (which == 2) n_right(size_of_r) = n_right(size_of_r) + 1
        else if (size_of_r == 2) then
           k = 4
-          off = abs(abs(phase_new)/m0 - 1.d0)
-          most_lost = max(most_lost, off)
-          wrong = wrong .or. .not. abs(phase_new/abs(phase_new) - ref/m0) <= 1.d-14 .or. &
-               & .not. off <= 1.d-14 + 2.d0*(sqrt(smallest_step)/r)**2
+          wrong = wrong .or. .not. digits_lost_only(phase_new, ref, m0, r)
        else
           wrong = .true.
        endif
@@ -648,6 +657,29 @@ contains
     class(k,unit_given,which) = class(k,unit_given,which) + 1
     if (wrong) call report_phase(which, phase_new, stopped)
   end subroutine check_phase
+
+  ! The demand of class 4. s = smallest_step is the distance of two numbers near zero: 4.9e-324, or 2.2e-308 if the program flushes
+  ! subnormal numbers. The rule divides by the root of re**2 + im**2. Each square is wrong by at most s/2 (s if flushed), so
+  ! |R|**2 is wrong by s/|R|**2 of itself (2 s), and the modulus of the phase by half of that. The bound is 2 s/|R|**2: four
+  ! times this first-order error with subnormal numbers, twice it with flushing. The direction does not depend on the modulus.
+  ! Where the bound stops saying anything: from 1 on, that is for |R| below about 3e-162 (2e-154 if flushed), it allows any
+  ! modulus. There only the direction and the limits of the guard hold.
+  logical function digits_lost_only(z, ref, m0, r)
+    complex(dp), intent(in) :: z, ref
+    real(dp), intent(in) :: m0, r
+    real(dp) :: off, bound, turn
+    digits_lost_only = .false.
+    if (.not. finite(z)) return
+    if (.not. abs(z) > 0.d0) return
+    off = abs(abs(z)/m0 - 1.d0)
+    bound = 1.d-14 + 2.d0*(sqrt(smallest_step)/r)**2
+    turn = abs(z/abs(z) - ref/m0)
+    most_lost = max(most_lost, off)
+    most_of_bound = max(most_of_bound, off/bound)
+    most_turned = max(most_turned, turn)
+    if (bound >= 1.d0) no_bound = no_bound + 1
+    digits_lost_only = off <= bound .and. turn <= 1.d-14
+  end function digits_lost_only
 
   subroutine report_phase(which, phase_new, stopped)
     integer, intent(in) :: which
@@ -744,6 +776,10 @@ contains
     endif
     if (fault == 3 .and. a_new .and. size2 < 1.d-145) ph_new = conjg(ph_new)                     ! another direction
     if (fault == 4 .and. a_new .and. size2 > 0.9d154) ph_new = ph                                ! phase not updated
+    if (fault == 5 .and. a_new .and. size2 > 1.d-162 .and. size2 < 1.d-160) then                 ! NaN where the old is finite
+       ph_new = cmplx(nan, nan, dp)
+       stopped = .true.
+    endif
     call verdict(2, ph_new, stopped)
   end subroutine decisions
 
@@ -871,7 +907,7 @@ class DecisionCode(unittest.TestCase):
         with open(os.path.join(ROOT, CALLER)) as f:
             cls.head = f.read()
 
-    def build(self, d, code_flags, control, *drivers):
+    def build(self, d, code_flags, control, *drivers, old=OLD_CODE):
         """in folder d: the stand-ins, `control`, the rule module, the old and the present routines, and the driver programs;
         the code under test with code_flags, the rest with strict flags; linked with code_flags, as ALF is"""
         def wrap(name, body):
@@ -881,7 +917,7 @@ class DecisionCode(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, chk.RULE_FILE), d)
         common = [("stand_ins", STAND_INS, self.strict),
                   ("control", control, self.strict if control is CONTROL_COUNT else code_flags),
-                  ("vertex_rules_mod", rules, code_flags), ("old_code", wrap("old_code", OLD_CODE), code_flags),
+                  ("vertex_rules_mod", rules, code_flags), ("old_code", wrap("old_code", old), code_flags),
                   ("head_code", wrap("head_code", "\n".join(routine(self.head, r) for r in ROUTINES)), code_flags)]
         for name, text, opt in common + [(n, t, self.strict) for n, t in drivers]:
             with open(os.path.join(d, name + ".F90"), "w") as f:
@@ -894,10 +930,10 @@ class DecisionCode(unittest.TestCase):
         done = subprocess.run(self.fc + args, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         self.assertEqual(done.returncode, 0, "%s: %s" % (" ".join(args), done.stdout[-3000:]))
 
-    def build_and_run(self, code_flags, mode, faults=()):
+    def build_and_run(self, code_flags, mode, faults=(), old=OLD_CODE):
         """exit code and output; for each planted fault a further run, whose exit code and output are appended"""
         with tempfile.TemporaryDirectory() as d:
-            self.build(d, code_flags, CONTROL_COUNT, ("driver", DRIVER))
+            self.build(d, code_flags, CONTROL_COUNT, ("driver", DRIVER), old=old)
             runs = [subprocess.run(["./driver.out", mode, *fault], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, check=False) for fault in ([], *([str(n)] for n in faults))]
         print("%s\n%s" % (" ".join(self.fc + code_flags), runs[0].stdout))
@@ -923,16 +959,35 @@ class DecisionCode(unittest.TestCase):
 
     def test_planted_faults_are_seen(self):
         """the demands on the new phase can fail: 1 a guard that is blind if the given phase has not modulus 1, 2 old and new
-        code that both lose the phase at an ordinary ratio, 3 a wrong direction at a tiny ratio, 4 no update at a huge one"""
+        code that both lose the phase at an ordinary ratio, 3 a wrong direction at a tiny ratio, 4 no update at a huge one,
+        5 NaN with a stop at a tiny ratio whose old phase is finite. With production flags the old phase of these rows may be
+        Inf or NaN itself (gfortran), so fault 5 must be seen with strict flags only"""
         for opt in (self.strict, self.production):
-            result = self.build_and_run(opt, "other", faults=(1, 2, 3, 4))
+            result = self.build_and_run(opt, "other", faults=(1, 2, 3, 4, 5))
             self.assertEqual(result[0], 0, result[1])
-            for n in (1, 2, 3, 4):
+            for n in (1, 2, 3, 4, 5):
                 rc, text = result[2*n], result[2*n + 1]
                 found = re.search(r"phase of head: WRONG (\d+)", text)
-                self.assertTrue(rc == 1 and found and int(found.group(1)) > 0, "fault %d: %s" % (n, text))
+                self.assertTrue(found, text)
+                if n < 5 or opt is self.strict:
+                    self.assertTrue(rc == 1 and int(found.group(1)) > 0, "fault %d: %s" % (n, text))
                 self.assertIn("phase of rule: WRONG 0\n", text)
                 print("planted fault %d: %s rows wrong" % (n, found.group(1)))
+
+    def test_old_code_of_classic_intel(self):
+        """In CI, ifort with -fp-model=fast=2 had 9980 rows with a tiny ratio whose old phase was right while the rule loses
+        digits (largest difference 0.125). The textbook division with subnormal numbers, written out here, gives the same two
+        numbers, so the rows can be looked at with any compiler."""
+        line = "           Phase = Phase * Ratiotot/sqrt(Ratiotot*conjg(Ratiotot))\n"
+        declared = "        Real    (Kind=Kind(0.d0)) :: comparison\n"
+        self.assertEqual((OLD_CODE.count(line), OLD_CODE.count(declared)), (1, 1))
+        old = OLD_CODE.replace(declared, declared + "        Real    (Kind=Kind(0.d0)) :: m\n"
+                               "        Complex (Kind=Kind(0.d0)) :: z\n")
+        old = old.replace(line, "           m = sqrt(real(Ratiotot)**2 + aimag(Ratiotot)**2)\n           z = Phase*Ratiotot\n"
+                          "           Phase = cmplx(real(z)*m/(m*m), aimag(z)*m/(m*m), kind(0.d0))\n")
+        rc, text = self.build_and_run(self.strict, "other", old=old)
+        self.assertEqual(rc, 0, text)
+        self.assertRegex(text, r"rows where the old code kept them: head [1-9]")
 
     def test_huge_ratio_stops_the_run(self):
         """|R|**2 overflows: the phase has no modulus, ALF must stop with a message and not go on (issue #526)"""
