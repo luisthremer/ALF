@@ -1,25 +1,9 @@
-# Gaps of the variant registry, each with its issue number (luisthremer/ALF#507). Read by slot_gaps.py (test slot-gaps).
-# slot    | <slot>    | <missing kind>  | #<issue>   a slot without a CPU default, or without a generic offload default in a GPU
-#                                                       build
-# refusal | <backend> | <feature>       | #<issue>   an Accel_declare_limit whose reason text names no "issue #n"
+# Gaps of the variant registry, each with its open issue (luisthremer/ALF#507). Read by slot_gaps.py (test slot-gaps).
+# slot | <slot> | <missing kind: cpu or offload> | #<issue> | <builds>
+# <builds>: the build flags under which the gap exists, e.g. STAB1,STAB2 (either) or STAB3+ALF_LA_HIP (both); * = every
+# build (offload: every GPU build). A line whose builds match and whose gap has closed fails the test.
 
-# stabilisation: the LU check of the CGR phases has host selection only (cgr_phase = tracked | lu)
-slot    | cgr_phase | offload | #455
-# stabilisation: a GPU build declares a scheme once (stabilisation_mod, Stab_declare), as a device variant; its host
-# variant is in the scheme's own list and the registry does not see it
-slot    | stab_scheme | cpu   | #455
-
-refusal | cuda        | device_required   | #35
-refusal | cuda        | philox_individual | #421
-refusal | hip         | device_required   | #35
-refusal | hip         | philox            | #421
-refusal | hip         | walkers           | #451
-# KNOWN_ISSUES R5, R6 and T28-1 have no issue of their own: the features are due with #468
-refusal | hip         | stab3             | #468
-refusal | hip         | global_tau        | #468
-refusal | hip         | dimer_corr        | #28
-refusal | sycl_onemkl | device_required   | #35
-refusal | sycl_onemkl | philox_builds     | #421
-refusal | sycl_onemkl | walkers_builds    | #402
-refusal | sycl_onemkl | walkers_plain     | #402
-refusal | openmp_offload | device_required | #495
+# Householder QR offers no device variant with the STAB1 / STAB2 storage layouts
+slot | stab_scheme | offload | #455 | STAB1,STAB2
+# the HIP backend refuses the STAB3 layout on the device
+slot | stab_scheme | offload | #536 | STAB3+ALF_LA_HIP
