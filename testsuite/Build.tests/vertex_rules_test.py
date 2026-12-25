@@ -11,13 +11,14 @@ DecisionCode   Final_decide and Std_ratio, compiled three ways and compared on o
                Compared: total ratio, weight, decision, new phase. Table: random rows (1 to 4 flavours, N_SUN 1 to 4, rank 0
                to 2), and a grid of special values (Re(phase) = 0, zero, vanishing, huge, infinite and NaN ratio and phase).
                GNU, strict flags: every bit of every row (ADR 0009, amendment). Other compilers with strict flags and GNU
-               with production flags: every decision; the numbers to 1e-14, except in classes that are counted and printed:
+               with production flags: every decision; the numbers to 1e-14, with these exceptions:
                  total ratio outside 1e-10 ... 1e10: R**dble(N_SUN) = exp(N_SUN log R) has itself an error of eps |log|, and two
                                 evaluations differ by twice that: 1e-14 at |log| = 23. Accepted local moves of the strict
                                 cases and of the seven models lie between 1e-6 and 4e2.
-                 new phase: see check_phase in the driver. Where the old result is a phase (modulus 1) the new one agrees with it.
-                                Where it is not ((0,0), NaN or Inf, for |R|**2 out of range; which one depends on the
-                                compiler), the new one is right or the guard of Final_decide stops the run (issue #526).
+                 new phase: see check_phase in the driver; no row is only counted. Where the old code kept the phase the new one
+                                agrees with it. Where it lost it ((0,0), NaN or Inf, for |R|**2 out of range; which one
+                                depends on the compiler), the new one is right or the guard of Final_decide stops the run
+                                (issue #526). For an ordinary |R| it must be right. Planted faults show that this can fail.
 The compiler is $ALF_FC, else gfortran; without one the second class is skipped.
 """
 import contextlib
@@ -382,22 +383,31 @@ program driver
   type(Fields) :: nsigma
   type(walker_report_t) :: report
   integer(int64) :: seed = 20261225_int64
-  character(len=16) :: mode
+  character(len=16) :: mode, mode2
   logical :: strict
   integer :: i, j, k, l, m, nf
   integer :: n_acc = 0, rows = 0, bad_ratio(2) = 0, bad_weight(2) = 0, bad_decide(2) = 0, bad_phase(2) = 0
-  integer :: class(0:3,2) = 0, other(2) = 0, digits(2) = 0, bad_class(2) = 0, n_right(3) = 0
-  real(dp) :: most_lost = 0.d0
+  integer :: class(0:4,2,2) = 0, bad_class(2) = 0, n_right(4) = 0, fault = 0
+  real(dp) :: most_lost = 0.d0, smallest_step
+  real(dp), volatile :: below_normal
   real(dp) :: largest(3) = 0.d0, v(NV), p(NP), d(ND), nan, inf
   complex(dp) :: G(Ndim,Ndim,MAX_FL), hs, prev, ro, rh
   ! the row under test: set by decisions, judged by verdict
   complex(dp) :: ph_old, ph_row, rt_row
   real(dp) :: w_old, w_new
   logical :: a_old, a_new, reg
-  integer :: n_stop(3) = 0, power_rows = 0, before
+  integer :: n_stop(4) = 0, power_rows = 0, before
 
   call get_command_argument(1, mode)
   strict = mode == 'all'
+  ! argument 2: a planted fault, which the check must see (test_planted_faults_are_seen)
+  call get_command_argument(2, mode2)
+  if (mode2 /= ' ') read(mode2,*) fault
+  ! the step between numbers near zero: the smallest normal number if smaller ones are flushed to zero
+  below_normal = tiny(1.d0)
+  below_normal = below_normal*0.5d0
+  smallest_step = tiny(1.d0)
+  if (below_normal > 0.d0) smallest_step = tiny(1.d0)*epsilon(1.d0)
   nan = ieee_value(nan, ieee_quiet_nan)
   inf = ieee_value(inf, ieee_positive_inf)
 
@@ -489,15 +499,19 @@ program driver
   write(*,'(4(A,I0))') 'old against head: ratio ', bad_ratio(2), ' weight ', bad_weight(2), ' decision ', bad_decide(2), &
        & ' phase ', bad_phase(2)
   write(*,'(3(A,ES9.2))') 'largest deviation: ratio ', largest(1), ' weight ', largest(2), ' phase ', largest(3)
-  write(*,'(7(A,I0))') 'phase of head: rejected ', class(0,2), ', compared with the old phase ', class(1,2), ', old no phase and stopped ', &
-       & class(2,2), ', old no phase and new right ', class(3,2), ', digits lost ', digits(2), ', no unit phase given ', other(2), &
-       & ', WRONG ', bad_class(2)
-  write(*,'(7(A,I0))') 'phase of rule: rejected ', class(0,1), ', compared with the old phase ', class(1,1), ', old and new no phase ', &
-       & class(2,1), ', old no phase and new right ', class(3,1), ', digits lost ', digits(1), ', no unit phase given ', other(1), &
-       & ', WRONG ', bad_class(1)
-  write(*,'(3(A,I0))') 'stopped by the guard: |R| huge ', n_stop(1), ', |R| tiny ', n_stop(2), ', |R| zero, Inf or NaN ', n_stop(3)
-  write(*,'(3(A,I0),A,ES9.2)') 'old no phase, new right: |R| huge ', n_right(1), ', |R| tiny ', n_right(2), ', else ', n_right(3), &
-       & '; most digits lost, deviation ', most_lost
+  do i = 2, 1, -1
+     do j = 1, 2
+        write(*,'(4A,6(A,I0))') 'phase of ', merge('head', 'rule', i == 2), ', given phase ', &
+             & merge('of modulus 1:', 'other:       ', j == 1), ' rejected ', class(0,j,i), ', compared with old ', class(1,j,i), &
+             & ', stopped ', class(2,j,i), ', old lost, new right ', class(3,j,i), ', digits lost ', class(4,j,i)
+     enddo
+     write(*,'(3A,I0)') 'phase of ', merge('head', 'rule', i == 2), ': rows in all ', sum(class(:,:,i))
+     write(*,'(3A,I0)') 'phase of ', merge('head', 'rule', i == 2), ': WRONG ', bad_class(i)
+  enddo
+  write(*,'(4(A,I0))') 'stopped by the guard: |R| huge ', n_stop(1), ', |R| tiny ', n_stop(2), ', ordinary ', n_stop(3), &
+       & ', R zero, Inf or NaN or no usable given phase ', n_stop(4)
+  write(*,'(3(A,I0),A,ES9.2)') 'old lost, new right: |R| huge ', n_right(1), ', |R| tiny ', n_right(2), ', ordinary ', n_right(3), &
+       & '; digits lost, largest deviation of the modulus ', most_lost
   write(*,'(A,I0)') 'ratio rows beyond 1e-10 ... 1e10 ', power_rows
   if (strict) write(*,'(A)') 'limits: none, every row bit for bit'
   if (.not. strict) write(*,'(A)') 'limits: 1e-14; ratio only for 1e-10 < |R| < 1e10; huge means |R| > 0.9e154, tiny |R| < 1e-145'
@@ -550,72 +564,88 @@ contains
     endif
   end subroutine check
 
-  ! The new phase. Strict GNU flags: every bit. In addition, with every compiler and set of flags, for the rows with a phase of
-  ! modulus 1 given, each row must be in one of the classes 0 to 3 (issue 526):
-  !   0 rejected: the phase is unchanged;
-  !   1 the old result is a phase (modulus 1; for |R| < 1e-145 also right to 1e-13): the new one agrees with it to 1e-14, and
-  !     the guard is silent;
-  !   2 the old result is no phase (zero, NaN, Inf, modulus lost), nor is the new one: the guard of Final_decide stops the run;
-  !   3 the old result is no phase and the guard is silent: the new one is right, to 1e-14 of a reference that scales R first;
-  !     for |R| < 1e-145 |R|**2 is subnormal and digits are lost: such rows are counted by themselves (digits).
-  ! Class 1 is asked for in rows with another given phase too; what is left of these is counted (other).
+  ! The new phase. Strict GNU flags: every bit. In addition, with every compiler and set of flags, every row is in one of the
+  ! classes 0 to 4, each with a demand that can fail (issue 526). ref = the given phase times R/|R|, with R scaled first; all
+  ! limits are relative to the modulus of the given phase.
+  !   0 rejected: the phase is unchanged in every bit, the guard is silent;
+  !   1 the old result kept the modulus of the given phase (for |R| < 1e-145: is right to 1e-13): the new one agrees to 1e-14;
+  !   2 the new result has lost the phase and the guard stops: only for R huge, tiny, zero, Inf or NaN, or no usable given phase;
+  !   3 the old result has lost the phase, the new one agrees with ref to 1e-14;
+  !   4 |R| < 1e-145, digits lost because |R|**2 is subnormal: the direction agrees with ref to 1e-14, and the modulus within
+  !     the error of a sum with two or three rounded or flushed terms.
+  ! So for an ordinary |R| the new result must be right, whatever the old one did. In every accepted row the guard must stop
+  ! exactly if the modulus of the new phase is outside its limits, also if the given phase had not modulus 1.
   subroutine check_phase(which, phase_new, stopped)
     integer, intent(in) :: which
     complex(dp), intent(in) :: phase_new
     logical, intent(in) :: stopped
     real(dp) :: m0, r, off
-    logical :: given, normal, old_is_phase, wrong
-    integer :: size_of_r
+    complex(dp) :: ref
+    logical :: normal, old_is_phase, wrong, gone
+    integer :: size_of_r, k, unit_given
     if (strict) call check(ph_old, phase_new, reg, bad_phase(which), largest(3))
+    m0 = 0.d0
+    if (finite(ph_row)) m0 = abs(ph_row)
+    unit_given = 2
+    if (abs(m0 - 1.d0) < 1.d-10) unit_given = 1
     if (.not. a_old) then
        wrong = .not. (same(real(phase_new), real(ph_row)) .and. same(aimag(phase_new), aimag(ph_row))) .or. stopped
-       class(0,which) = class(0,which) + 1
+       class(0,unit_given,which) = class(0,unit_given,which) + 1
        if (wrong) call report_phase(which, phase_new, stopped)
        return
     endif
-    m0 = abs(ph_row)
-    given = .false.
-    if (finite(ph_row)) given = abs(m0 - 1.d0) < 1.d-10
-    old_is_phase = .false.
-    if (finite(ph_old) .and. finite(ph_row)) old_is_phase = m0 > tiny(1.d0) .and. abs(abs(ph_old) - m0) <= 1.d-13*m0
-    normal = finite(rt_row) .and. rt_row /= (0.d0, 0.d0)
+    normal = finite(rt_row) .and. rt_row /= (0.d0, 0.d0) .and. m0 > 1.d-290
     r = 0.d0
-    if (normal) r = abs(rt_row)
-    size_of_r = 3                                      ! zero, Inf, NaN, or an ordinary size
+    ref = 0.d0
+    if (normal) then
+       r = abs(rt_row)
+       ref = scaled_phase(ph_row, rt_row)
+    endif
+    size_of_r = 3                                      ! ordinary
     if (r > 0.9d154) size_of_r = 1
-    if (normal .and. r < 1.d-145) size_of_r = 2
-    ! the modulus can be 1 by accident here: a flushed product gave (-1,0) for the phase (-0.998,0.062)
-    if (size_of_r == 2 .and. old_is_phase) old_is_phase = abs(ph_old - scaled_phase(ph_row, rt_row)) <= 1.d-13*m0
+    if (r < 1.d-145) size_of_r = 2
+    if (.not. normal) size_of_r = 4                    ! zero, Inf, NaN, or no usable given phase
+    old_is_phase = normal .and. finite(ph_old)
+    if (old_is_phase) old_is_phase = abs(abs(ph_old) - m0) <= 1.d-13*m0
+    ! the modulus can be kept by accident here: a flushed product gave (-1,0) for the phase (-0.998,0.062)
+    if (size_of_r == 2 .and. old_is_phase) old_is_phase = abs(ph_old - ref) <= 1.d-13*m0
+
+    gone = .not. modulus_kept(phase_new)
+    wrong = .false.
+    if (which == 2) wrong = (stopped .neqv. gone) .and. .not. at_the_limit(phase_new)
     if (old_is_phase) then
-       class(1,which) = class(1,which) + 1
-       wrong = .not. finite(phase_new) .or. (given .and. stopped)
+       k = 1
+       wrong = wrong .or. .not. finite(phase_new) .or. (unit_given == 1 .and. gone)
        if (.not. wrong) then
           off = abs(ph_old - phase_new)/m0
-          wrong = off > 1.d-14
+          wrong = .not. off <= 1.d-14
           largest(3) = max(largest(3), off)
        endif
-    else if (.not. given) then
-       other(which) = other(which) + 1
-       wrong = .false.
-    else if (stopped .or. (which == 1 .and. .not. modulus_kept(phase_new))) then
-       class(2,which) = class(2,which) + 1
+    else if (gone .and. size_of_r /= 3) then
+       k = 2
+       ! a vanishing given phase (below 1e-290) is no phase, but its product is still compared, if the old code kept it
+       if (finite(ph_row) .and. finite(rt_row) .and. finite(ph_old) .and. m0 <= 1.d-290 .and. abs(rt_row) >= 1.d-145) then
+          if (abs(abs(ph_old) - m0) <= 1.d-13*max(m0, tiny(1.d0))) &
+               & wrong = wrong .or. .not. abs(ph_old - phase_new) <= 1.d-14*max(abs(ph_old), tiny(1.d0))
+       endif
        if (which == 2) n_stop(size_of_r) = n_stop(size_of_r) + 1
-       wrong = modulus_kept(phase_new)
     else
-       wrong = .not. (normal .and. modulus_kept(phase_new))
-       if (.not. wrong) then
-          off = abs(phase_new - scaled_phase(ph_row, rt_row))
-          if (off <= 1.d-14) then
-             class(3,which) = class(3,which) + 1
-             if (which == 2) n_right(size_of_r) = n_right(size_of_r) + 1
-          else if (size_of_r == 2) then
-             digits(which) = digits(which) + 1
-             most_lost = max(most_lost, off)
-          else
-             wrong = .true.
-          endif
+       k = 3
+       if (.not. normal .or. .not. finite(phase_new)) then
+          wrong = .true.
+       else if (abs(phase_new - ref) <= 1.d-14*m0) then
+          if (which == 2) n_right(size_of_r) = n_right(size_of_r) + 1
+       else if (size_of_r == 2) then
+          k = 4
+          off = abs(abs(phase_new)/m0 - 1.d0)
+          most_lost = max(most_lost, off)
+          wrong = wrong .or. .not. abs(phase_new/abs(phase_new) - ref/m0) <= 1.d-14 .or. &
+               & .not. off <= 1.d-14 + 2.d0*(sqrt(smallest_step)/r)**2
+       else
+          wrong = .true.
        endif
     endif
+    class(k,unit_given,which) = class(k,unit_given,which) + 1
     if (wrong) call report_phase(which, phase_new, stopped)
   end subroutine check_phase
 
@@ -624,8 +654,8 @@ contains
     complex(dp), intent(in) :: phase_new
     logical, intent(in) :: stopped
     bad_class(which) = bad_class(which) + 1
-    if (bad_class(which) <= 5) write(*,'(A,I2,4(A,2ES12.3E3),2(A,L2))') ' phase, wrong class: ', which, ' ratio', rt_row, ' given', &
-         & ph_row, ' old', ph_old, ' new', phase_new, ' accepted', a_old, ' stopped', stopped
+    if (bad_class(which) <= 5) write(*,'(A,I2,4(A,2ES12.3E3),2(A,L2))') ' phase, wrong class: ', which, ' ratio', rt_row, &
+         & ' given', ph_row, ' old', ph_old, ' new', phase_new, ' accepted', a_old, ' stopped', stopped
   end subroutine report_phase
 
   ! the limits of the guard
@@ -634,6 +664,13 @@ contains
     modulus_kept = finite(z)
     if (modulus_kept) modulus_kept = abs(z)**2 >= 0.5d0 .and. abs(z)**2 <= 2.d0
   end function modulus_kept
+
+  ! so near to a limit that the last digit of the squared modulus decides
+  logical function at_the_limit(z)
+    complex(dp), intent(in) :: z
+    at_the_limit = .false.
+    if (finite(z)) at_the_limit = min(abs(abs(z)**2 - 0.5d0), abs(abs(z)**2 - 2.d0)) < 1.d-12
+  end function at_the_limit
 
   ! phase * R/|R| without |R|**2 leaving the range
   complex(dp) function scaled_phase(ph, r)
@@ -676,6 +713,7 @@ contains
     real(dp), intent(in) :: s0, t0, draw
     logical, intent(in) :: count_it
     complex(dp) :: ph_new
+    logical :: stopped
     real(dp) :: re, im, size2
     rows = rows + 1
     size2 = abs(rt)
@@ -696,7 +734,17 @@ contains
     ph_new = ph
     before = stops
     call head_decide(report, 1_int64, ph_new, rt, s0, t0, draw, w_new, a_new)
-    call verdict(2, ph_new, stops > before)
+    stopped = stops > before
+    size2 = abs(rt)
+    if (fault == 1 .and. .not. abs(abs(ph) - 1.d0) < 1.d-10) stopped = .false.                   ! guard blind for these
+    if (fault == 2 .and. a_old .and. a_new .and. size2 > 1.d2 .and. size2 < 1.d10) then          ! both codes lose the phase
+       ph_old = 0.d0
+       ph_new = 0.d0
+       stopped = .true.
+    endif
+    if (fault == 3 .and. a_new .and. size2 < 1.d-145) ph_new = conjg(ph_new)                     ! another direction
+    if (fault == 4 .and. a_new .and. size2 > 0.9d154) ph_new = ph                                ! phase not updated
+    call verdict(2, ph_new, stopped)
   end subroutine decisions
 
   subroutine verdict(which, phase_new, stopped)
@@ -846,13 +894,14 @@ class DecisionCode(unittest.TestCase):
         done = subprocess.run(self.fc + args, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         self.assertEqual(done.returncode, 0, "%s: %s" % (" ".join(args), done.stdout[-3000:]))
 
-    def build_and_run(self, code_flags, mode):
+    def build_and_run(self, code_flags, mode, faults=()):
+        """exit code and output; for each planted fault a further run, whose exit code and output are appended"""
         with tempfile.TemporaryDirectory() as d:
             self.build(d, code_flags, CONTROL_COUNT, ("driver", DRIVER))
-            done = subprocess.run(["./driver.out", mode], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                  check=False)
-        print("%s\n%s" % (" ".join(self.fc + code_flags), done.stdout))
-        return done.returncode, done.stdout
+            runs = [subprocess.run(["./driver.out", mode, *fault], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, check=False) for fault in ([], *([str(n)] for n in faults))]
+        print("%s\n%s" % (" ".join(self.fc + code_flags), runs[0].stdout))
+        return tuple(x for r in runs for x in (r.returncode, r.stdout))
 
     def test_old_code_is_that_of_the_commit(self):
         done = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (OLD_COMMIT, CALLER)], stdout=subprocess.PIPE,
@@ -871,6 +920,19 @@ class DecisionCode(unittest.TestCase):
         rc, text = self.build_and_run(PRODUCTION, "regular")
         self.assertEqual(rc, 0, text)
         self.assertRegex(text, r"stopped by the guard: \|R\| huge [1-9]\d*, \|R\| tiny [1-9]")
+
+    def test_planted_faults_are_seen(self):
+        """the demands on the new phase can fail: 1 a guard that is blind if the given phase has not modulus 1, 2 old and new
+        code that both lose the phase at an ordinary ratio, 3 a wrong direction at a tiny ratio, 4 no update at a huge one"""
+        for opt in (self.strict, self.production):
+            result = self.build_and_run(opt, "other", faults=(1, 2, 3, 4))
+            self.assertEqual(result[0], 0, result[1])
+            for n in (1, 2, 3, 4):
+                rc, text = result[2*n], result[2*n + 1]
+                found = re.search(r"phase of head: WRONG (\d+)", text)
+                self.assertTrue(rc == 1 and found and int(found.group(1)) > 0, "fault %d: %s" % (n, text))
+                self.assertIn("phase of rule: WRONG 0\n", text)
+                print("planted fault %d: %s rows wrong" % (n, found.group(1)))
 
     def test_huge_ratio_stops_the_run(self):
         """|R|**2 overflows: the phase has no modulus, ALF must stop with a message and not go on (issue #526)"""
@@ -903,7 +965,8 @@ class DecisionCode(unittest.TestCase):
 
     def test_the_caller_uses_the_rule_file(self):
         """a rule broken on purpose must reach the decisions of upgrade_mod"""
-        rc, text = self.build_and_run(self.strict + ["-DALF_MUTATE_ACCEPT", "-DALF_RULE_TEST_BUILD"], "regular" if self.bitwise else "other")
+        rc, text = self.build_and_run(self.strict + ["-DALF_MUTATE_ACCEPT", "-DALF_RULE_TEST_BUILD"],
+                                      "regular" if self.bitwise else "other")
         self.assertEqual(rc, 1, text)
         self.assertRegex(text, r"old against head: ratio 0 weight 0 decision [1-9]")
 
