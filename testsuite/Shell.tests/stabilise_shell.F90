@@ -31,7 +31,8 @@
 
 !> @brief The stabilisation step of the sweep shell against the step as it was before the shell (luisthremer/ALF#504).
 !> @details Usage: stabilise_shell <case>, one ctest per case. Four walkers with different fields go through all
-!> stabilisation steps of a sweep up and down. The reference stabilises them one at a time with the code of commit
+!> stabilisation steps of a sweep up, a sweep down and a second sweep up (it reads the top of the storage that the end of
+!> the sweep down resets). The reference stabilises them one at a time with the code of commit
 !> d0b5d9f5 (old_* below: per-walker loops with the order, the CGR variant and the phase rule written out).
 !>   compare  Groups of 1, 2 and 4 walkers through Stab_begin_group and Stabilise_group, and the stack built by
 !>            Walker_init_stack and Walker_init_GR. After every step the Green functions and the G deviations must be
@@ -58,12 +59,14 @@ contains
     Type (walker_group_t), intent(inout) :: group
     Type (stab_op_t), intent(in) :: ops(:)
     Type (g_check_t), intent(inout) :: chk(:,:)
+    Type (stab_op_t) :: other(size(ops))
+    other = ops
     If (size(ops) == 3) then
        If (ops(2)%what /= STAB_STORE) Error stop 'the list has another form'
-       Call Householder_qr_apply_host(group, ops([2,1,3]), chk)
-    Else
-       Call Householder_qr_apply_host(group, ops, chk)
+       other(1) = ops(2)
+       other(2) = ops(1)
     Endif
+    Call Householder_qr_apply_host(group, other, chk)
   End Subroutine Order_apply
 
   !> The CGR variant of the other half.
@@ -108,11 +111,11 @@ Program stabilise_shell
   Use stabilise_shell_faults, only: Order_apply, Half_apply, Swap_apply
   Implicit none
 
-  Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 10, NFL = 2, NW = 4, NWRAP = 3, NSTEP = 9
+  Integer, parameter :: dp = Kind(0.d0), NS = 4, NOP = 6, L = 10, NFL = 2, NW = 4, NWRAP = 3, NSTEP = 13
   Integer, parameter :: bond(2,NS) = Reshape([1,2, 2,3, 3,4, 4,1], [2,NS])
   Character (len=16) :: arg
 
-  Type :: result_t                       ! step 0: after the stack is built; 1 to 4 upwards, 5 to 8 downwards
+  Type :: result_t                       ! step 0: after the stack is built; 1 to 4 upwards, 5 to 8 downwards, 9 to 12 upwards
      Complex (dp) :: G(NS,NS,NFL,NW,0:NSTEP-1), phase(NW,0:NSTEP-1)
      Real (dp) :: dev(2,NW,0:NSTEP-1), devp(NW,0:NSTEP-1)
   End Type result_t
@@ -272,17 +275,17 @@ Contains
        Call record(walkers(w), w, 0, out)
     Enddo
     If (walkers(1)%NSTM /= 4) Call fail('layout')
-    Do step = 1, 8
-       dir = merge(1, -1, step <= 4)
-       nst = merge(step, 8-step, dir == 1)
+    Do step = 1, NSTEP-1
+       dir = merge(-1, 1, step >= 5 .and. step <= 8)
+       nst = merge(mod(step-1,8)+1, 8-step, dir == 1)
        If (width > 0) then
           Do ig = 1, size(groups)
-             If (step == 1 .or. step == 5) Call Stab_begin_group(groups(ig), dir)
+             If (mod(step,4) == 1) Call Stab_begin_group(groups(ig), dir)
              Call Stabilise_group(groups(ig), nst, dir)
           Enddo
        Else
           Do w = 1, NW
-             If (step == 1 .or. step == 5) Call old_begin(walkers(w), dir)
+             If (mod(step,4) == 1) Call old_begin(walkers(w), dir)
              Call old_stabilise(walkers(w), nst, dir)
           Enddo
        Endif

@@ -149,8 +149,10 @@ contains
   subroutine Householder_qr_begin_host(walker, dir)
     Type (qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: dir
+    Type (stab_op_t) :: ops(1)
     Type (g_check_t) :: unused(1)
-    call Householder_qr_walker(walker, Stab_begin_ops(dir), unused)
+    ops = Stab_begin_ops(dir)
+    call Householder_qr_walker(walker, ops, unused)
   end subroutine Householder_qr_begin_host
 
   !> @brief Stabilisation step of one walker (stab_step_if), as the device variant and tests call it (#513).
@@ -158,7 +160,9 @@ contains
     Type (qmc_walker_t), intent(inout) :: walker
     Integer, intent(in) :: nst, dir
     Type (g_check_t), intent(inout) :: chk(:)
-    call Householder_qr_walker(walker, Stab_step_ops(walker%Stab_nt, nst, dir), chk)
+    Type (stab_op_t), allocatable :: ops(:)
+    ops = Stab_step_ops(walker%Stab_nt, nst, dir)
+    call Householder_qr_walker(walker, ops, chk)
   end subroutine Householder_qr_step_host
 
 end module householder_qr_mod

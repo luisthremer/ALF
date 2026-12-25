@@ -43,7 +43,7 @@ Module slice_stabilise_mod
   Use qmc_walker_mod, only: Walker_assert_ready
   Use Hamiltonian_main, only: N_FL
   Use weight_phase_mod, only: g_check_t
-  Use stabilisation_mod, only: Stab_apply, Stab_step_ops, Stab_begin_ops, Stabilise_finish, host_workers, &
+  Use stabilisation_mod, only: stab_op_t, Stab_apply, Stab_step_ops, Stab_begin_ops, Stabilise_finish, host_workers, &
        &                       Stab_begin, Stabilise, Stab_resident_begin, Stabilise_resident
   Use slot_walker_sync_mod, only: SYNC_G_WRAP, Walker_sync_group
   Use device_memory_mod, only: residence
@@ -60,6 +60,7 @@ Module slice_stabilise_mod
     Subroutine Stab_begin_group(group, dir)
       Type (walker_group_t), intent(inout) :: group
       Integer,               intent(in)    :: dir
+      Type (stab_op_t) :: ops(1)                      ! named: nvfortran 24.9 passes a wrong descriptor for a function result
       Type (g_check_t) :: unused(N_FL,size(group%walkers))
       Integer :: iw, first
 
@@ -76,7 +77,8 @@ Module slice_stabilise_mod
       Else
          Call Slot_timer_start(ST_BEGIN)
          Call Group_begin(group)
-         Call Stab_apply(group, Stab_begin_ops(dir), unused)
+         ops = Stab_begin_ops(dir)
+         Call Stab_apply(group, ops, unused)
          Call Group_end(group, updated=.false.)
          Call Slot_timer_stop(ST_BEGIN)
       Endif
@@ -86,6 +88,7 @@ Module slice_stabilise_mod
     Subroutine Stabilise_group(group, nst, dir)
       Type (walker_group_t), intent(inout) :: group
       Integer,               intent(in)    :: nst, dir
+      Type (stab_op_t), allocatable :: ops(:)
       Type (g_check_t) :: chk(N_FL,size(group%walkers))
       Integer :: iw, first
 
@@ -105,7 +108,8 @@ Module slice_stabilise_mod
          Do iw = 1, size(group%walkers)
             group%walkers(iw)%Phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
          Enddo
-         Call Stab_apply(group, Stab_step_ops(group%walkers(1)%Stab_nt, nst, dir), chk)
+         ops = Stab_step_ops(group%walkers(1)%Stab_nt, nst, dir)
+         Call Stab_apply(group, ops, chk)
          Do iw = 1, size(group%walkers)
             Call Stabilise_finish(group%walkers(iw), chk(:,iw))
          Enddo

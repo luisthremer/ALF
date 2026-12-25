@@ -47,7 +47,8 @@
 !> this build (configure.sh STAB argument, compile time), so that the two can never disagree (spec #2, story 49).
 !> The slot is one procedure for a walker group of any width (Stab_apply): it carries out a list of operations (stab_op_t:
 !> reset, advance, store, Green function). A variant supplies these numerical operations only. Which ones make up a step,
-!> and in which order, is written once, in Stab_step_ops. The precision guard (Control_PrecisionG_vals: abort above
+!> and in which order, is written once, in Stab_step_ops; a variant must execute the list in the given order, completely.
+!> The precision guard (Control_PrecisionG_vals: abort above
 !> Unstable_threshold; Control_Print warns above 1e-3) and the phase come after the list (Finish_phase of
 !> weight_phase_mod), so that no scheme can skip or reorder them. How a variant spreads the walkers over threads is its
 !> own affair; host variants use Stab_each_walker, which runs the whole list of a walker on one thread.
@@ -398,7 +399,15 @@ contains
 
     walkers => group%walkers
     workers = max(1, min(host_workers, size(walkers)))
-    !$omp parallel do default(shared) private(iw) if(workers > 1) num_threads(workers) schedule(runtime)
+    ! One thread: no OpenMP construct at all. Inside a parallel region, even an inactive one (if clause, one thread),
+    ! libgomp makes a threaded BLAS create its threads anew at every call.
+    If (workers == 1) then
+       Do iw = 1, size(walkers)
+          call kernel(walkers(iw), ops, chk(:,iw))
+       Enddo
+       return
+    Endif
+    !$omp parallel do default(shared) private(iw) num_threads(workers) schedule(runtime)
     Do iw = 1, size(walkers)
        call kernel(walkers(iw), ops, chk(:,iw))
     Enddo
