@@ -95,6 +95,14 @@
 
        CONTAINS
 
+         !> @brief Factor between what ERRCALC returns for the np jackknife averages and the jackknife error.
+         !> @details ERRCALC gives sqrt(sum_i (f_i-f)^2)/np. The error of the delete-1 jackknife is
+         !> sqrt((np-1)/np sum_i (f_i-f)^2) (Documentation, Eq. jack_error); for f = <A> it is the standard error of the mean.
+         PURE REAL (Kind=Kind(0.d0)) FUNCTION JACK_FACTOR(NP)
+           INTEGER, INTENT(IN) :: NP
+           JACK_FACTOR = SQRT(DBLE(NP)*DBLE(NP-1))
+         END FUNCTION JACK_FACTOR
+
          !> @brief Stops if the jackknife is not defined: fewer than two bins, or a sum of signs that vanishes.
          !> @details <O s>/<s> needs a non-zero sum of the signs of all bins, and every jackknife average one of all bins
          !> but its own. "Zero" is what rounding leaves of signs that cancel. A sum that is only smaller than twice its
@@ -215,7 +223,7 @@
               EN1(N) = X / DBLE(NP -1)
            ENDDO
            CALL ERRCALC(EN1,XM,XERR)
-           XERR = XERR*DBLE(NP)
+           XERR = XERR*JACK_FACTOR(NP)
            DEALLOCATE  ( EN1 )
 
            RETURN
@@ -248,7 +256,7 @@
               EN1(N) = Z / DBLE(NP -1)
            ENDDO
            CALL ERRCALC(EN1,ZM,ZERR)
-           ZERR = ZERR*DBLE(NP)
+           ZERR = ZERR*JACK_FACTOR(NP)
            DEALLOCATE  ( EN1 )
 
            RETURN
@@ -354,7 +362,7 @@
               EN1(N) = X / XS
            ENDDO
            CALL ERRCALC(EN1,XM,XERR)
-           XERR = XERR*DBLE(NP)
+           XERR = XERR*JACK_FACTOR(NP)
            DEALLOCATE  ( EN1 )
 
            RETURN
@@ -415,7 +423,7 @@
 
             ! Compute the mean and error on EN1
             CALL ERRCALC(EN1, XM, XERR)
-            XERR = XERR * DBLE(NP)
+            XERR = XERR * JACK_FACTOR(NP)
 
             ! Deallocate memory for temporary arrays
             DEALLOCATE (EN1, X, Xhelp)
@@ -459,7 +467,7 @@
               EN1(N) = X / XS
            ENDDO
            CALL ERRCALC(EN1,XM,XERR)
-           XERR = XERR*DBLE(NP)
+           XERR = XERR*JACK_FACTOR(NP)
            DEALLOCATE  ( EN1 )
 
            RETURN
@@ -507,7 +515,7 @@
               EN1(N) = f(X)
            ENDDO
            CALL ERRCALC(EN1,XM,XERR)
-           XERR = XERR*DBLE(NP)
+           XERR = XERR*JACK_FACTOR(NP)
            DEALLOCATE  ( EN1, X, Xhelp )
 
            RETURN
@@ -720,7 +728,7 @@
            ENDDO
 
            CALL ERRCALC(HLP, RES, ERR)
-           ERR = ERR*DBLE(NDATA)
+           ERR = ERR*JACK_FACTOR(NDATA)
 
            DEALLOCATE( HLP, HLP1 )
 
@@ -873,7 +881,7 @@
                     X = X + (HLP1(NT,NB)-XMEAN(NT))*(HLP1(NT1,NB)-XMEAN(NT1))
                  ENDDO
                  X = X/DBLE(NDATA)
-                 XCOV(NT,NT1)  = X*DBLE(NDATA)
+                 XCOV(NT,NT1)  = X*DBLE(NDATA-1)
               ENDDO
            ENDDO
 
@@ -933,7 +941,7 @@
                     X = X +  (HLP1(NT,NB)-XMEAN(NT))*(HLP1(NT1,NB)-XMEAN(NT1))
                  ENDDO
                  X = X/DBLE(NDATA)
-                 XCOV(NT,NT1)  = X*DBLE(NDATA)
+                 XCOV(NT,NT1)  = X*DBLE(NDATA-1)
               ENDDO
            ENDDO
 
@@ -1010,7 +1018,7 @@
                        X = X +  (HLP1(NT,NB)-XMEAN_R(NT))*(HLP1(NT1,NB)-XMEAN_R(NT1))
                     ENDDO
                     X = X/DBLE(NDATA)
-                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA)
+                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA-1)
                  ENDDO
               ENDDO
            ENDDO
@@ -1148,7 +1156,7 @@
                        X = X +  (HLP1(NT,NB)-XMEAN_R(NT))*(HLP1(NT1,NB)-XMEAN_R(NT1))
                     ENDDO
                     X = X/DBLE(NDATA)
-                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA)
+                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA-1)
                  ENDDO
               ENDDO
            ENDDO
@@ -1300,7 +1308,7 @@
                        X = X +  (HLP1(NT,NB)-XMEAN_R(NT))*(HLP1(NT1,NB)-XMEAN_R(NT1))
                     ENDDO
                     X = X/DBLE(NDATA)
-                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA)
+                    XCOV(NT,NT1)  = XCOV(NT,NT1) + CONJG(Z)* X *DBLE(NDATA-1)
                  ENDDO
               ENDDO
            ENDDO

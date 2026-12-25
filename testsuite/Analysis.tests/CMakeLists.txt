@@ -43,6 +43,7 @@ set_tests_properties(4-tau-suscep-errors PROPERTIES PASS_REGULAR_EXPRESSION "PAS
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
 add_test(NAME 5-eq-ezone-errors COMMAND 5-eq-ezone-errors WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/5-eq-ezone-errors.run)
 set_tests_properties(5-eq-ezone-errors PROPERTIES PASS_REGULAR_EXPRESSION "PASS: 5-eq-ezone-errors" FAIL_REGULAR_EXPRESSION "FAIL" TIMEOUT 60)
+add_test(6-jackknife 6-jackknife)
 # cases without a jackknife result: a non-zero status and the reason, not a number
 foreach(case zero-sign zero-sign-rounded zero-replica zero-replica-cov)
   add_test(NAME 6-jackknife-${case} COMMAND ${CMAKE_COMMAND} "-DCMD=$<TARGET_FILE:6-jackknife>;${case}" -DEXPECTED=nonzero

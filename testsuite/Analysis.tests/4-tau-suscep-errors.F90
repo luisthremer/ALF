@@ -2,7 +2,7 @@
 ! Synthetic bins on a 2x2 lattice (one orbital, no background, sign 1) whose real and imaginary parts have
 ! different spreads. The expected values are computed here, without COV: the trapezoid integral over tau of
 ! each bin, then a plain jackknife of the real part and of the imaginary part separately. The error is
-! sqrt(sum_b (J_b - Jbar)^2)*dtau, the normalisation of COVJS_C (the same as the error column of every g_dat file).
+! sqrt((N-1)/N sum_b (J_b - Jbar)^2)*dtau, the normalisation of COVJS_C (the same as the error column of every g_dat file).
 Program tau_suscep_errors_test
   Use ana_mod,     only: ana_tau
   Use Lattices_v3, only: Unit_cell, Lattice, Make_lattice
@@ -82,7 +82,7 @@ Program tau_suscep_errors_test
         ere = ere + (jre - mre)**2
         eim = eim + (jim - mim)**2
      enddo
-     ref = [mre*dtau, sqrt(ere)*dtau, mim*dtau, sqrt(eim)*dtau]
+     ref = [mre*dtau, sqrt(ere*dble(Nbins-1)/dble(Nbins))*dtau, mim*dtau, sqrt(eim*dble(Nbins-1)/dble(Nbins))*dtau]
      ! a NaN or Inf never passes: x > y is false for a NaN, so the values are checked by their bits first
      if (any(nonfinite(cols(3:6))) .or. any(abs(cols(3:6) - ref) > tol*max(abs(ref), 1.d-12))) then
         nfail = nfail + 1

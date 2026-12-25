@@ -962,7 +962,7 @@ Subroutine read_latt_hdf5(filename, name, sgn, bins, bins0, Latt, Latt_unit, dta
       best =  best + cmplx( 0.d0, xm, kind(0.D0)   )
       err  =  err  + cmplx( 0.d0, xerr, kind(0.D0) )
 
-      err = err * dble(Nbins_r)
+      err = err * Jack_factor(Nbins_r)
 
       deallocate( data_r, X, j, X2, Rhelp )
 

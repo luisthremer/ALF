@@ -1,5 +1,15 @@
 # Log of backward compatibility changes and critical bugs
 
+### 2026-12-25 Error bars of the analysis are smaller by sqrt((N-1)/N) (#274)
+
+`ana.out`, `ana_hdf5.out` and the `cov_*.out` programs left out the factor $(N-1)/N$ of the jackknife variance
+(Eq. `jack_error` in the documentation), with $N$ the number of bins after `N_skip` and `N_rebin`. **All error bars and
+covariances they wrote before were too large**, by $\sqrt{N/(N-1)}$: 41 % for 2 bins, 12 % for 5, 2.6 % for 20, 1 % for 50.
+Mean values are unchanged. To compare with old files multiply their errors by $\sqrt{(N-1)/N}$ or run the analysis again.
+`Max_SAC.out` reads these errors: with new input, chi-squared is larger by $N/(N-1)$ for the same spectrum.
+
+The analysis now also stops with a message if fewer than two bins are left, or if the average sign is zero (#275).
+
 ### 2026-12-22 Changing `Nwrap` on continuation (#340)
 
 When continuing a restart set, you may change `Nwrap`. ALF writes a warning with the

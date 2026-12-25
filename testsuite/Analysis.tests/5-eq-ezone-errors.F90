@@ -2,7 +2,7 @@
 ! Synthetic equal-time bins on a 2x2 lattice (one orbital at the origin, so all weights are 1; no background,
 ! sign 1) whose real and imaginary parts have different spreads. The expected values are computed here, without
 ! COV: a plain jackknife of the real part and of the imaginary part separately. The error is
-! sqrt(sum_b (J_b - Jbar)^2), the normalisation of COVJS_C and ERRCALC_J (KNOWN_ISSUES AN3).
+! sqrt((N-1)/N sum_b (J_b - Jbar)^2), the normalisation of COVJS_C and ERRCALC_J (#274).
 Program eq_ezone_errors_test
   Use ana_mod,     only: ana_eq
   Use Lattices_v3, only: Unit_cell, Lattice, Make_lattice
@@ -70,7 +70,7 @@ Program eq_ezone_errors_test
         ere = ere + (jre - mre)**2
         eim = eim + (jim - mim)**2
      enddo
-     ref = [mre, sqrt(ere), mim, sqrt(eim)]
+     ref = [mre, sqrt(ere*dble(Nbins-1)/dble(Nbins)), mim, sqrt(eim*dble(Nbins-1)/dble(Nbins))]
      ! a NaN or Inf never passes: x > y is false for a NaN, so the values are checked by their bits first
      if (any(nonfinite(cols(3:6))) .or. any(abs(cols(3:6) - ref) > tol*max(abs(ref), 1.d-12))) then
         nfail = nfail + 1
