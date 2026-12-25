@@ -12,6 +12,9 @@
 #define OMP_DEV_ALLOC alloc
 #endif
 !
+! ALF_OMP_OFFLOAD: the build compiles and links with offload flags, so the device routines of the OpenMP runtime
+!   (omp_target_is_present) exist at link time. Set by Libraries/Modules/Makefile for the two modules that call them.
+!
 ! ALF_OMP_SERIAL_TARGET: target regions run on the host (GPU=host) and must use one thread. The macOS libgomp hangs at
 !   random in a team barrier when the host fallback of a target region starts a parallel region with two or more threads
 !   (KNOWN_ISSUES QCF1); one thread also makes the device path independent of OMP_NUM_THREADS. Then OMP_TARGET_TL is

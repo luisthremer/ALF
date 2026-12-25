@@ -52,10 +52,21 @@ SHIMOBJ = linalg_sycl_shim.o
 BLKLIB = libalfsb.so
 endif
 
-# GPU=host: host reference backend of the native vertex-block kernel (P2.13)
+# GPU=host: host reference backend of the native vertex-block kernel (P2.13). The vendor-free la_* (linalg_offload_mod) are
+# compiled, not installed: their unit tests run the device code on the host, with one thread per target region (QCF1)
 ifeq ($(strip $(ALF_GPU)),host)
-SRCS += alf_vxb_mod.F90
+SRCS += alf_vxb_mod.F90 linalg_offload_mod.F90
 NVOBJS = alf_vxb_host.o
+HXOBJ = alf_vxb_hostexec.o
+linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_SERIAL_TARGET
+endif
+
+# GPU=offload: no vendor library and no vendor compiler. The native vertex-block kernel has no OpenMP form yet: the stub
+# alf_vxb_none.c reports it as not built and the run uses the standard device path
+ifeq ($(strip $(ALF_GPU)),offload)
+SRCS += linalg_offload_mod.F90 alf_vxb_mod.F90
+ACCEL_BACKEND = accel_backend_openmp_offload_mod.F90
+NVOBJS = alf_vxb_none.o
 HXOBJ = alf_vxb_hostexec.o
 endif
 
@@ -89,6 +100,12 @@ HIPOBJS = alf_la_hip_shim.o alf_hip_kernels.o alf_hip_qr.o alf_vxb_hip.o
 endif
 
 SRCS += $(ACCEL_BACKEND)
+
+# Builds that compile and link with offload flags: only these may name omp_target_is_present. The other builds, GPU=host included,
+# need not have it: ifx without offload flags does not link the library that provides it (omp_capabilities.inc)
+ifneq ($(filter intel nvidia amd offload,$(strip $(ALF_GPU))),)
+accelerate_mod.o linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_OFFLOAD
+endif
 
 # Sources sit in the role folders of Libraries/ (common, parallel, io, lattice, linalg, accelerate/backends/<technology>;
 # see Libraries/README.md). Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds

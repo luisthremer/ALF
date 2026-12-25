@@ -68,9 +68,16 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/gpu-tolerance-rule.md.
 - Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in the device modules.
 - Backend of the build (ticket #19): `Libraries/Modules/Makefile` compiles one `accel_backend_<technology>_mod.F90` (host for
-  `GPU=none|host`, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
+  `GPU=none|host`, openmp_offload, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
   variants of the `la_*` routines, sync and finalize in `linalg_mod`'s device table. `linalg_mod` has no `#if`. The analysis
   programs link with `ALF_LIB_ANA` (configure.sh: `ALF_LIB` without any GPU SDK library, plus the compiler's offload runtime).
+- `GPU=offload` (M5.07): a device without a vendor library. `configure.sh` takes the offload flags of the MACHINE's compiler: ifx
+  (`IntelLLVM`, `IntelX`, `SuperMUCNG2`), nvfortran (`PGI`, `HELMAGPU`), amdflang (`AMDFLANG`, serial only), gfortran amdgcn (`GNU`,
+  `AMDGPU`, KNOWN_ISSUES R2). Only ifx builds the whole program today; amdflang needs the fixes of KNOWN_ISSUES AF1 to AF3 (#494).
+  Refusals of this target name #495. Without a device a run stops at the start (test `offload-no-device`); `gpu_disable = .true.`
+  runs the host variants. `omp_target_is_present` is called only in builds with offload flags (`ALF_OMP_OFFLOAD`, Makefile). `la_*` come from `backends/openmp_offload/`; no vertex-block kernel. Slower than the vendor
+  targets: `testsuite/GPU.tests/92-linalg-bench.F90` times each operation of any GPU build. Tests: `linalg-offload` (against
+  BLAS/LAPACK), `offload-target` (flags, no vendor library on the link line).
 - `GPU=amd` (P2.4 step 2), **experimental: KNOWN_ISSUES R2 open** (OpenMP target kernels unreliable on gfortran-14 amdgcn;
   the HIP replacements are mandatory). On the amd machine (MI210): `source configure.sh AMDGPU noMPI GPU=amd NO-INTERACTIVE && make`
   (MACHINE `AMDGPU` = GNU plus the toolchain under `ALF_AMD_HOME`, default `~/amd`: `env.sh` with the gcc 14 offload compiler,

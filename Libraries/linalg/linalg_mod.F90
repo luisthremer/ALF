@@ -45,7 +45,8 @@
 !> the device table (la_set_device, called by Accel_init of accelerate_mod). A la_* routine with a device variant
 !> first asks it; the variant runs on the device and returns .true. when the operands are there, else .false. and the
 !> host call below runs. Without an installed table (GPU=none, GPU=host, the analysis programs) every call is the
-!> host call. Expected placement in a device backend:
+!> host call. In a GPU build a routine of the table without an installed variant stops on mapped operands
+!> (la_set_mapped_probe). Expected placement in a device backend:
 !>  - device: the BLAS routines, zgetrf/zgetrs/zgetri;
 !>  - host only (no GPU version in oneMKL): zgeqp3, zungqr, zgesvd, zheev, zgeev;
 !>  - auxiliary (zlaset, zlapmr, zlapmt): simple loops, to be offloaded as kernels.
@@ -53,14 +54,16 @@
 !> here are checked by the compiler (types, ranks, intents).
 !--------------------------------------------------------------------
 module linalg_mod
-  use iso_c_binding, only: c_loc, c_f_pointer
-  use iso_fortran_env, only: int64
+  use iso_c_binding, only: c_loc, c_f_pointer, c_ptr
+  use iso_fortran_env, only: int64, error_unit
+  use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   implicit none
   private
   public :: la_dznrm2, la_zqrpp, la_zgemm, la_zgemm_cr, la_zhemm, la_ztrsm, la_ztrmm, la_zgemv, la_zgeru, la_zscal, la_zcopy, &
        &    la_zlacpy, la_zgetrf, la_zgetrs, la_zpotrf, la_zgetri, la_zgeqrf, la_zgeqp3, la_zungqr, la_zunmqr, &
        &    la_zlaset, la_zlapmr, la_zlapmt, la_zgesvd, la_zheev, la_zgeev, &
        &    la_device_sync, la_device_finalize
+  public :: la_set_mapped_probe, la_mapped_if
   public :: la_device_t, la_set_device, la_not_finite, la_qrpp_order
   public :: la_dev_zgemm_if, la_dev_zgemm_cr_if, la_dev_ztrsm_if, la_dev_zgetrf_if, la_dev_zgetri_if, la_dev_zgeqrf_if, &
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
@@ -183,6 +186,11 @@ module linalg_mod
     end function la_dev_zqrpp_if
     subroutine la_dev_call_if()
     end subroutine la_dev_call_if
+    !> .true. if the address belongs to data mapped on an offload device (never for the host as default device)
+    logical function la_mapped_if(p)
+      import :: c_ptr
+      type(c_ptr), intent(in) :: p
+    end function la_mapped_if
   end interface
 
   !> The device table: one optional variant per la_* routine (component = routine name without la_z: nvfortran 26.11
@@ -229,7 +237,44 @@ module linalg_mod
   procedure(la_dev_zqrpp_if), pointer :: dev_zqrpp => null()
   procedure(la_dev_call_if), pointer :: dev_sync => null()
   procedure(la_dev_call_if), pointer :: dev_finalize => null()
+  procedure(la_mapped_if), pointer :: mapped_probe => null()   ! GPU builds only (Accel_init)
 contains
+  !> @brief Installs the test "is this address mapped on the device" (Accel_init of a GPU build).
+  !> @details With it, a la_* routine that has a slot in the device table but no installed variant stops when an operand
+  !> is mapped: the host call would read the host copy, which may be stale, and leave the device copy unchanged.
+  !> Without a probe (GPU=none, analysis) nothing is tested.
+  subroutine la_set_mapped_probe(probe)
+    procedure(la_mapped_if) :: probe
+    mapped_probe => probe
+  end subroutine la_set_mapped_probe
+
+  !> Stops if the operand x of a routine without a device variant is mapped on the device
+  subroutine refuse_mapped(rname, x)
+    character(len=*), intent(in) :: rname
+    complex(kind=kind(0.d0)), target, intent(in) :: x(*)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
+  end subroutine refuse_mapped
+
+  subroutine refuse_mapped_r(rname, x)
+    character(len=*), intent(in) :: rname
+    real(kind=kind(0.d0)), target, intent(in) :: x(*)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
+  end subroutine refuse_mapped_r
+
+  !> The address only: x may be an output that is not defined yet
+  subroutine refuse_mapped_i(rname, x)
+    character(len=*), intent(in) :: rname
+    integer, target, intent(in) :: x(*)
+    if (mapped_probe(c_loc(x(1)))) call refuse(rname)
+  end subroutine refuse_mapped_i
+
+  subroutine refuse(rname)
+    character(len=*), intent(in) :: rname
+    write(error_unit,'(3A)') 'linalg_mod ', rname, ': an operand is mapped on the device, but the backend of this '// &
+         & 'build has no device variant of the routine and the host copy may be stale (issue #453)'
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
+  end subroutine refuse
+
   !> Installs the device variants of a backend (Accel_init); an empty la_device_t() restores the host calls.
   subroutine la_set_device(table)
     type(la_device_t), intent(in) :: table
@@ -309,6 +354,10 @@ contains
     endif
     if (associated(dev_zqrpp)) then
        if (dev_zqrpp(m, n, a, lda, ipvt, tau, work, lwork, info)) return
+    else if (associated(mapped_probe) .and. min(m, n) > 0) then
+       call refuse_mapped('la_zqrpp', a)
+       call refuse_mapped('la_zqrpp', tau)
+       call refuse_mapped_i('la_zqrpp', ipvt)
     endif
     if (m <= 0 .or. n <= 0) return
     if (m < n) then
@@ -736,6 +785,10 @@ contains
     external :: zgemm
     if (associated(dev_zgemm)) then
        if (dev_zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)) return
+    else if (associated(mapped_probe) .and. min(m, n) > 0) then
+       call refuse_mapped('la_zgemm', a)
+       call refuse_mapped('la_zgemm', b)
+       call refuse_mapped('la_zgemm', c)
     endif
     call zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
   end subroutine la_zgemm
@@ -753,6 +806,10 @@ contains
     if (m <= 0 .or. n <= 0) return
     if (associated(dev_zgemm_cr)) then
        if (dev_zgemm_cr(m, n, k, a, lda, b, ldb, c, ldc)) return
+    else if (associated(mapped_probe) .and. k > 0) then
+       call refuse_mapped('la_zgemm_cr', a)
+       call refuse_mapped('la_zgemm_cr', c)
+       call refuse_mapped_r('la_zgemm_cr', b)
     endif
     ! real views of the complex arrays (contiguous pointers: no copy-in/out when passed on)
     call c_f_pointer(c_loc(a(1,1)), ar, [2*lda, k])
@@ -781,6 +838,9 @@ contains
     external :: ztrsm
     if (associated(dev_ztrsm)) then
        if (dev_ztrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)) return
+    else if (associated(mapped_probe) .and. min(m, n) > 0) then
+       call refuse_mapped('la_ztrsm', a)
+       call refuse_mapped('la_ztrsm', b)
     endif
     call ztrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
   end subroutine la_ztrsm
@@ -853,6 +913,9 @@ contains
     external :: zgetrf
     if (associated(dev_zgetrf)) then
        if (dev_zgetrf(m, n, a, lda, ipiv, info)) return
+    else if (associated(mapped_probe) .and. min(m, n) > 0) then
+       call refuse_mapped('la_zgetrf', a)
+       call refuse_mapped_i('la_zgetrf', ipiv)
     endif
     call zgetrf(m, n, a, lda, ipiv, info)
   end subroutine la_zgetrf
@@ -890,6 +953,9 @@ contains
     external :: zgetri
     if (associated(dev_zgetri)) then
        if (dev_zgetri(n, a, lda, ipiv, work, lwork, info)) return
+    else if (associated(mapped_probe) .and. n > 0 .and. lwork /= -1) then
+       call refuse_mapped('la_zgetri', a)
+       call refuse_mapped_i('la_zgetri', ipiv)
     endif
     call zgetri(n, a, lda, ipiv, work, lwork, info)
   end subroutine la_zgetri
@@ -903,6 +969,9 @@ contains
     external :: zgeqrf
     if (associated(dev_zgeqrf)) then
        if (dev_zgeqrf(m, n, a, lda, tau, work, lwork, info)) return
+    else if (associated(mapped_probe) .and. min(m, n) > 0 .and. lwork /= -1) then
+       call refuse_mapped('la_zgeqrf', a)
+       call refuse_mapped('la_zgeqrf', tau)
     endif
     call zgeqrf(m, n, a, lda, tau, work, lwork, info)
   end subroutine la_zgeqrf
@@ -940,6 +1009,10 @@ contains
     external :: zunmqr
     if (associated(dev_zunmqr)) then
        if (dev_zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork, info)) return
+    else if (associated(mapped_probe) .and. min(m, n, k) > 0 .and. lwork /= -1) then
+       call refuse_mapped('la_zunmqr', a)
+       call refuse_mapped('la_zunmqr', tau)
+       call refuse_mapped('la_zunmqr', c)
     endif
     call zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork, info)
   end subroutine la_zunmqr
