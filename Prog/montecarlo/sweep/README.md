@@ -3,6 +3,7 @@
 One sweep over the imaginary time.
 
 - `qmc_sweep_mod.F90`: Sweep_up and Sweep_down of a walker group, the group plans and the sweep set-up.
+- `qmc_group_mod.F90`: the walker groups (`walker_group_t`: walkers and group context): `Groups_build`, and the brackets `Group_begin` / `Group_end` of a slot call for a whole group.
 - `slice_update_mod.F90`: the update step of a slice (propagation of G and local updates, `Wrap_slice`).
 - `slice_stabilise_mod.F90`: the stabilisation steps (start of a sweep, recomputation at `Stab_nt`, choice of host concurrency).
 - `slice_measure_mod.F90`: the equal-time measurement step of a slice (`Measure_slice`).

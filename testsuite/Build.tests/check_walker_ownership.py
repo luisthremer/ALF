@@ -16,7 +16,7 @@ SELECTOR = re.compile(r"(?:current|active|selected)_?(?:walker|mirror|nsigma|lan
 STATE = set("""
     qmc_walker_t fields field_view_t g_mirror_t legacy_rng_t legacy_draw_t rng_state_t philox_t philox_state_t
     walker_report_t control_stats_t local_update_t lowrank_state_t update_counts_t
-    measure_workspace tau_workspace cgr_workspace group_workspace device_workspace
+    measure_workspace tau_workspace cgr_workspace group_ctx_t walker_group_t device_workspace
     observable_set observable_owner langevin_hmc_type decision_event_t trace_event_t
 """.split())
 DECL = re.compile(r"^(?:(?:type|class)\s*\(\s*(\w+)\s*\)|"

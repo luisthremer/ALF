@@ -62,7 +62,7 @@ Program Test_walker
   Call Walker_dealloc(walker)
   Call check(walker%updates%pending%counts%accepted == 0 .and. walker%updates%gpu_counts%site_proposals == 0 &
        & .and. .not.allocated(walker%updates%decisions), "released update storage and counters")
-  Call check(.not. allocated(walker%GR) .and. .not. allocated(walker%udvst) .and. &
+  Call check(.not. associated(walker%GR) .and. .not. allocated(walker%udvst) .and. &
        &     .not. allocated(walker%Stab_nt) .and. .not. allocated(walker%Phase_array), "deallocated")
 
   ! Both views stay live. Each stream has an uninterrupted intrinsic reference.

@@ -107,10 +107,10 @@ End Module a3_inspector
 !> the idle ID into a pair, with cancelling signs and a second tau-only pass.
 Program a3_probe
   Use iso_fortran_env, only: error_unit
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use a3_inspector, only: inspector, out, dp
   Use qmc_init_mod, only: QMC_init, QMC_finalize
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_gather, Walker_scatter
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_view, Walker_assert_ready
+  Use field_state_mod, only: field_view_t
   Use Hamiltonian_main, only: ham, ham_base, Group_Comm, Ltrot, Ndim, N_FL, N_SUN
   Use accelerate_mod, only: Measure_eq, Measure_tau
   Use comm_mod, only: comm_rank, comm_size
@@ -156,10 +156,6 @@ Program a3_probe
         first = merge(3,2,reverse)
         last = 5-first
         If (only_id < 0) then
-           ! Resize both singleton workspaces before either walker lends
-           ! views to a pair. The inspection below returns both to width one.
-           Call prepare(first,2)
-           Call prepare(last,2)
            Call visit(first,last,1.d0,with_eq)
            Call visit(last,first,0.5d0,tau_only)
         Else if (only_id == 1 .or. only_id == 2) then
@@ -225,93 +221,51 @@ contains
     If (only_id < 0 .or. only_id == index-1) Call visit(index,index,weight,separate)
   End Subroutine sample
 
-  Subroutine prepare(leader,nw)
-    Integer, intent(in) :: leader, nw
-    Write(error_unit,*) "A3 prepare rank/bin/leader/width", rank, ib, leader, nw
-    Call walkers(leader)%batch%prepare(Ndim,N_FL,nw)
-    Call check_workspace(leader,nw)
-  End Subroutine prepare
-
-  Subroutine check_workspace(leader,nw)
-    Integer, intent(in) :: leader, nw
-    Associate (b => walkers(leader)%batch)
-      If (allocated(b%green) .and. allocated(b%phase) .and. allocated(b%views)) then
-         If (all(shape(b%green) == [Ndim,Ndim,N_FL,nw]) .and. size(b%phase) == nw .and. size(b%views) == nw) return
-      Endif
-    End associate
-    Write(error_unit,*) "A3 wrong workspace extent rank/bin/leader/width", rank, ib, leader, nw
-    Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-  End Subroutine check_workspace
-
-  ! Compare with the original owners independently of the section passed to
-  ! gather and scatter. A read-only measurement must preserve each binding.
-  Subroutine check_views(leader,tail,stage)
-    Integer, intent(in) :: leader, tail
-    Character(*), intent(in) :: stage
-    Integer :: lane, owner
-    Logical :: field_ok, rng_ok
-
-    Do lane = 1, abs(tail-leader)+1
-       owner = leader + (lane-1)*sign(1,tail-leader)
-       Associate (v => walkers(leader)%batch%views(lane))
-         field_ok = associated(v%sigma,walkers(owner)%sigma)
-         rng_ok = associated(v%rng,walkers(owner)%rng)
-         If (v%logical_id == walkers(owner)%logical_id .and. field_ok .and. rng_ok) cycle
-         Write(error_unit,'(3A,6(1X,I0),2(1X,L1))') 'A3 mismatch ',stage, &
-              & ' rank/bin/lane/owner/expected_id/actual_id/field_ok/rng_ok', &
-              & rank,ib,lane,owner,walkers(owner)%logical_id,v%logical_id,field_ok,rng_ok
-         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       End associate
-    Enddo
-  End Subroutine check_views
-
-  ! Keep the allocated TARGET live from gather through scatter. Pass each
-  ! section directly, as in 345-walker-work, including the reversed pair.
+  ! One slot call for the lanes leader..tail, also in reversed order. The probe regroups
+  ! the same walkers from call to call, so it hands the slot copies of their Green functions.
   Subroutine visit(leader,tail,weight,mode)
     Integer, intent(in) :: leader, tail
     Real(dp), intent(in) :: weight
     Integer, intent(in) :: mode
+    Complex(dp), allocatable :: green(:,:,:,:), phase(:)
     Complex(dp), allocatable :: gt0(:,:,:,:), g0t(:,:,:,:), g00(:,:,:,:)
-    Integer :: nw, nt, i_site
+    Type(field_view_t), allocatable :: views(:)
+    Integer :: nw, nt, i_site, lane, owner
 
     nw = abs(tail-leader)+1
-    If (nw == 1) then
-       Call prepare(leader,nw)
-    Else
-       Call check_workspace(leader,nw)
-    Endif
-    Write(error_unit,*) "A3 gather rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
-    If (tail < leader) then
-       Call Walker_gather(walkers(leader:tail:-1))
-    Else
-       Call Walker_gather(walkers(leader:tail))
-    Endif
-    Call check_views(leader,tail,'after gather')
-    Associate (b => walkers(leader)%batch, scratch => walkers(leader)%measure)
-      If (nw == 2) Write(out,'(A,2(1X,I0))') 'pair', b%views(1)%logical_id, b%views(2)%logical_id
+    Write(error_unit,*) "A3 lanes rank/bin/leader/tail/mode", rank, ib, leader, tail, mode
+    Allocate(green(Ndim,Ndim,N_FL,nw), phase(nw), views(nw))
+    Do lane = 1, nw
+       owner = leader + (lane-1)*sign(1,tail-leader)
+       green(:,:,:,lane) = walkers(owner)%GR
+       phase(lane) = walkers(owner)%Phase
+       views(lane) = Walker_view(walkers(owner))
+    Enddo
+    Associate (scratch => walkers(leader)%measure)
+      If (nw == 2) Write(out,'(A,2(1X,I0))') 'pair', views(1)%logical_id, views(2)%logical_id
       ! At nt=0 G0T = GTT - I. Later displacements deliberately differ.
       Allocate(gt0(Ndim,Ndim,N_FL,nw), g0t(Ndim,Ndim,N_FL,nw), g00(Ndim,Ndim,N_FL,nw))
-      g00 = b%green
+      g00 = green
       If (mode == separate) &
-           & Call Measure_eq(scratch,b%views,b%green,Ndim,N_FL,nw,b%phase,1,weight)
+           & Call Measure_eq(scratch,views,green,Ndim,N_FL,nw,phase,1,weight)
       Do nt = 0, Ltrot
          ! Leave the enabled tau channels empty on just the last rank.
          If (mode == separate .and. empty_rank) exit
-         gt0 = (nt+1)*b%green
-         g0t = b%green
+         gt0 = (nt+1)*green
+         g0t = green
          Do i_site = 1,Ndim
             g0t(i_site,i_site,:,:) = g0t(i_site,i_site,:,:)-1.d0
          Enddo
-         Call Measure_tau(scratch,b%views,gt0,g0t,g00,b%green,Ndim,N_FL,nw,b%phase,nt,1+mod(nt,Ltrot),1,weight, &
+         Call Measure_tau(scratch,views,gt0,g0t,g00,green,Ndim,N_FL,nw,phase,nt,1+mod(nt,Ltrot),1,weight, &
               & nt == 0 .and. (mode == with_eq .or. mode == inspect))
          If (mode == inspect) exit
       Enddo
     End associate
-    Call check_views(leader,tail,'before scatter')
-    If (tail < leader) then
-       Call Walker_scatter(walkers(leader:tail:-1),.false.)
-    Else
-       Call Walker_scatter(walkers(leader:tail),.false.)
-    Endif
+    ! A measurement may reconstruct flavours in G. The next call reads them.
+    Do lane = 1, nw
+       owner = leader + (lane-1)*sign(1,tail-leader)
+       Call Walker_assert_ready(walkers(owner))
+       walkers(owner)%GR = green(:,:,:,lane)
+    Enddo
   End Subroutine visit
 End Program a3_probe
