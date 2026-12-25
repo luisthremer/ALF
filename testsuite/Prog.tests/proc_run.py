@@ -2,7 +2,7 @@
 SIGKILL to mpiexec or to its process group does not end the ranks: under Open MPI they are in process
 groups of their own, keep running and write into folders that later runs use. So every run carries a mark in
 its environment, which finds its processes also after mpiexec is gone."""
-import os, signal, subprocess as sp, tempfile, time, uuid
+import os, re, signal, subprocess as sp, sys, tempfile, time, uuid
 from pathlib import Path
 
 MARK = 'ALF_TEST_RUN'
@@ -77,8 +77,9 @@ def end(p, timeout=30):
         send(left, signal.SIGKILL)
         time.sleep(0.01)                                    # between two looks at the process table
 
-def run(command, cwd, timeout, env=None, *, launcher=None):
-    """Keep rank output even when MPI_Abort interrupts the launcher's forwarding (T19-2)."""
+def run(command, cwd, timeout, env=None, *, launcher=None, ranks=None):
+    """Keep rank output even when MPI_Abort interrupts the launcher's forwarding (T19-2).
+    ranks: a list that receives what each rank wrote, without anything from the launcher."""
     if not launcher:
         return capture(command, cwd, timeout, env)
     # A new sibling directory for each invocation, outside the refusal snapshot.
@@ -86,7 +87,9 @@ def run(command, cwd, timeout, env=None, *, launcher=None):
         wrapper = ['sh', '-c', 'exec "$@" > "$0/rank.$$" 2>&1', logs]
         code, out = capture(launcher + wrapper + command, cwd, timeout, env)
         for log in sorted(Path(logs).glob('rank.*')):
-            out += '\n' + log.read_text(errors='replace')
+            text = log.read_text(errors='replace')
+            if ranks is not None: ranks.append(text)
+            out += '\n' + text
         return code, out
 
 def capture(command, cwd, timeout, env):
@@ -101,3 +104,22 @@ def capture(command, cwd, timeout, env):
         return None, out.decode(errors='replace')
     end(p)                                                  # a rank may outlive an mpiexec that failed
     return code, out.decode(errors='replace')
+
+def expect_abort(required, forbidden, launcher, command, timeout=50):
+    """#496: the run must stop, say why on some rank and say forbidden on none. Judged from the rank files alone."""
+    ranks = []
+    code, out = run(command, os.getcwd(), timeout, launcher=launcher, ranks=ranks)
+    print(out)
+    if code is None: reason = f'no end after {timeout} s'
+    elif code == 0: reason = 'the program did not stop with an error'
+    elif not any(ranks): reason = 'no rank wrote any output'
+    elif any(forbidden in text for text in ranks): reason = f'a rank printed "{forbidden}"'
+    elif not any(re.search(required, text) for text in ranks): reason = f'no rank printed "{required}"'
+    else: reason = None
+    state = f'exit status {code}, {len(ranks)} rank files'
+    print(f'FAIL: {reason} ({state})' if reason else f'PASS: expected abort ({state})')
+    return 1 if reason else 0
+
+if __name__ == '__main__':   # proc_run.py <regex> <forbidden text> <launcher ...> -- <command ...>
+    split = sys.argv.index('--')
+    sys.exit(expect_abort(sys.argv[1], sys.argv[2], sys.argv[3:split], sys.argv[split + 1:]))
