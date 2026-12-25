@@ -73,7 +73,7 @@ target_compile_options(stabilise_shell PRIVATE ${FLAG_LIST})
 target_include_directories(stabilise_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(stabilise_shell ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
-foreach(case compare threads order half swap)
+foreach(case compare threads rebuild order half swap)
   if("${FLAG_LIST}" MATCHES "-DMPI")
     add_test(NAME shell-stabilise-${case} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
       $<TARGET_FILE:stabilise_shell> ${MPIEXEC_POSTFLAGS} ${case})
