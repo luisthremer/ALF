@@ -19,7 +19,7 @@
 !>            weight is then a small difference of large numbers, also in the host variants, so no draw is put beside it.
 !>     phase     after each visit, against phase R/|R|; phase_ok = 1 everywhere
 !>     large     the same slices with |R| multiplied by 1e2, 1e8, 1e12 and 1e160 through exp(Z1 alpha), S0 divided by it:
-!>               decisions equal, weight and phase within the bound of the ratio, phase_ok = 1
+!>               decisions equal, ratio, weight and phase within 1e-11 (the floor of the weight rule above), phase_ok = 1
 !>     lost      walker 2 gets a given phase of modulus 0.1 or a zero ratio with a forced acceptance: phase_ok = 0 at its
 !>               first accepted visit. A ratio that overflows: the field factor makes it NaN and the visit is rejected, or, if
 !>               a compiler keeps it infinite, phase_ok = 0. The other walkers keep every bit of their results.
@@ -182,11 +182,12 @@ Contains
 
   !> Large ratios and lost phases, at widths 4 and 1
   Subroutine check_large()
+    Use, intrinsic :: ieee_exceptions, only: ieee_get_halting_mode, ieee_set_halting_mode, ieee_set_flag, ieee_usual
     Type (slice_t), allocatable :: c
     Type (result_t), allocatable :: res(:), clean(:)
     Integer :: layout, round, dir, l, iw, w, first
     Real (dp) :: d
-    Logical :: lost_it
+    Logical :: lost_it, halt(size(ieee_usual))
     Character (len=80) :: what
     Allocate (c, res(2), clean(2))
     large_flipped = 0; large_phase = 0.d0; large_weight = 0.d0
@@ -208,6 +209,9 @@ Contains
                    Call compare_large(c, res(iw), l, what)
                 Enddo
              Enddo
+             ! A lost phase is 0/0 or an overflow on purpose: a build with -ffpe-trap must not stop in this loop
+             Call ieee_get_halting_mode(ieee_usual, halt)
+             Call ieee_set_halting_mode(ieee_usual, .false.)
              Do plant = 1, 3
                 first = first_lost(c)
                 Call both_widths(c, res, what)
@@ -225,6 +229,8 @@ Contains
                 Enddo
              Enddo
              plant = 0
+             Call ieee_set_flag(ieee_usual, .false.)
+             Call ieee_set_halting_mode(ieee_usual, halt)
              Call Clear_Ham_state()
           Enddo
        Enddo
@@ -285,7 +291,9 @@ Contains
           large_phase(l) = max(large_phase(l), d)
           Call note(LARGE, d <= TOL, what//' phase')
           Call note(LARGE, dist(res%ratio(w,v)/factor, c%ratio(w,v)) <= TOL, what//' ratio')
-          large_weight(l) = max(large_weight(l), dist(cmplx(res%weight(w,v), 0.d0, dp), cmplx(c%weight(w,v), 0.d0, dp)))
+          d = dist(cmplx(res%weight(w,v), 0.d0, dp), cmplx(c%weight(w,v), 0.d0, dp))
+          large_weight(l) = max(large_weight(l), d)
+          Call note(LARGE, d <= TOL, what//' weight')
        Enddo
     Enddo
   End Subroutine compare_large
