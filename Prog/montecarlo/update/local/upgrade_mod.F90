@@ -49,6 +49,11 @@
 !> vertex_rules_mod, from the one rule file Libraries/common/vertex_rules.inc (ADR 0018, luisthremer/ALF#498).
 !--------------------------------------------------------------------
 module upgrade_mod
+  ! These two lines serve Upgrade_run and stay here. gfortran saves and restores the floating-point state in every
+  ! procedure whose own USE lines make IEEE symbols visible, and these modules do: 3 to 4 % of a run of one walker on a
+  ! small lattice (review of pull request 554).
+  Use field_state_mod, only: field_view_t
+  Use Hamiltonian_main, only: Ndim, N_FL
   Use linalg_mod, only: la_zgemm, la_zgemv, la_zgeru, la_zscal, la_zcopy, la_zlaset
    use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
    use accelerate_mod, only: Local_ratio, Local_accept, Local_gstore_host
@@ -124,8 +129,6 @@ module upgrade_mod
 !> The step of Upgrade2 for nw walkers that all made a proposal: one ratio call, the decisions, one accept call. A
 !> decision draws from the walker's own stream after the ratio, which draws nothing.
       Subroutine Upgrade_run(lanes, G, nw, n_op, nt, Phase, hs_new, prev, s0, t0, ratio, weight, draw, accept, final, explicit_g)
-        Use field_state_mod, only: field_view_t
-        Use Hamiltonian_main, only: Ndim, N_FL
         Use Control, only: Control_upgrade, Control_upgrade_eff
 #ifdef ALF_TRACE_UPDATES
         Use Trace_updates_mod, only: Trace_update_write, MOVE_LOCAL, MOVE_GLOBAL_TAU
