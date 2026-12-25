@@ -48,6 +48,9 @@ Module Wrapgr_mod
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_MALA_sequential, &
        &             Control_MALA_Global_tau
   Use replay_mod, only: replay_mode, Replay_decision, REPLAY_MALA_SEQ, REPLAY_MALA_GTAU
+#ifdef ALF_TRACE_UPDATES
+  Use Trace_updates_mod, only: Trace_update_write, MOVE_MALA_SEQ, MOVE_MALA_GTAU
+#endif
   Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, LOCAL_FLUSH_NOW, LOCAL_SLICE_BEGIN, &
        &                    LOCAL_SLICE_END, LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   use upgrade_mod, only: Upgrade2, Upgrade_group
@@ -223,6 +226,9 @@ Contains
              Gr = lanes(1)%updates%Gr_st
              phase = phase_st
           endif
+#ifdef ALF_TRACE_UPDATES
+          Call Trace_update_write(lanes(1)%report, MOVE_MALA_SEQ, ntau1, n, Prev_Ratiotot, weight, ranf_val, acc, phase)
+#endif
 
           Call Control_upgrade(lanes(1)%report%stats, acc)
           Call Control_upgrade_eff(lanes(1)%report%stats, acc)
@@ -548,6 +554,9 @@ Contains
                 Gr = lanes(1)%updates%Gr_st
                 phase = phase_st
              endif
+#ifdef ALF_TRACE_UPDATES
+             Call Trace_update_write(lanes(1)%report, MOVE_MALA_SEQ, ntau, n, Prev_Ratiotot, weight, ranf_val, acc, phase)
+#endif
 
              Call Control_upgrade(lanes(1)%report%stats, acc)
              Call Control_upgrade_eff(lanes(1)%report%stats, acc)
@@ -909,6 +918,9 @@ Contains
              lanes(1)%sigma%f( Flip_list(Flip_count), ntau  ) = Flip_value_st(Flip_count)
           Enddo
        endif
+#ifdef ALF_TRACE_UPDATES
+       Call Trace_update_write(lanes(1)%report, MOVE_MALA_GTAU, ntau, 0, Prev_Ratiotot, weight, ranf_val, acc, phase)
+#endif
 
        Call Control_upgrade(lanes(1)%report%stats, acc)
        Call Control_upgrade_eff(lanes(1)%report%stats, acc)

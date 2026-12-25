@@ -36,15 +36,15 @@ Program walker_events
   Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
   Use walker_report_mod, only: walker_report_t, control_stats_t, decision_event_t, Event_follows, Writes_complete
   Use replay_mod, only: Replay_init, Replay_decision, Replay_force, Replay_flush, Replay_finish
-  Use Trace_updates_mod, only: Trace_update_write, Trace_finish
+  Use Trace_updates_mod, only: Trace_update_write, Trace_finish, MOVE_LOCAL
   Use debug_config_mod, only: Debug_load
   Use Control, only: Control_upgrade, Control_upgrade_eff, Control_summary
   Implicit none
   Integer, parameter :: dp = Kind(0.d0), steps=16, nw=2
   Integer :: k, j, lane, t, u, s, event(steps,nw), used(steps,nw), n(nw), i, ios, phase(2)
-  Integer :: code, own, nt, vertex, took, order(2), expected(2)
+  Integer :: code, own, nt, vertex, took, order(2), expected(2), id, group, index_, seen(2)
   Integer, allocatable :: words(:), seed(:,:), state(:,:,:)
-  Real(dp) :: gate, actual, raw(steps,nw), weight(steps,nw), w, r, re, im
+  Real(dp) :: gate, actual, raw(steps,nw), weight(steps,nw), w, r, re, im, pre, pim
   Logical :: take(steps,nw), proposed(steps,nw), device, natural
   Type(legacy_rng_t), allocatable :: rng(:)
   Type(legacy_draw_t) :: ticket
@@ -52,6 +52,7 @@ Program walker_events
   Type(control_stats_t) :: summary
   Type(decision_event_t) :: planted
   Character(1) :: identity
+  Character(12) :: move
   Character(*), parameter :: nl = new_line('a')
 
   Call random_seed(size=k)
@@ -120,7 +121,7 @@ Program walker_events
            If (w>r) phase(i) = -phase(i)
            Call Control_upgrade(reports(i)%stats,w>r)
            Call Control_upgrade_eff(reports(i)%stats,w>r)
-           Call Trace_update_write(reports(i),t,i,cmplx(phase(i),0,dp),w,raw(t,i),w>r)
+           Call Trace_update_write(reports(i),MOVE_LOCAL,t,i,cmplx(phase(i),0,dp),w,raw(t,i),w>r,cmplx(0,phase(i),dp))
         Else
            Call Control_upgrade_eff(reports(i)%stats,.false.)
         Endif
@@ -175,6 +176,7 @@ Program walker_events
      Close(u)
   Enddo
   phase=1
+  seen=0
   Open(newunit=u,file='trace_updates.txt',status='old',action='read')
   Do t=1,steps
      order=[1,2]
@@ -183,9 +185,12 @@ Program walker_events
         i=order(lane)
         If (.not.proposed(t,i)) cycle
         If (take(t,i)) phase(i)=-phase(i)
-        Read(u,*,iostat=ios) nt,vertex,re,im,w,r,took
+        seen(i)=seen(i)+1
+        Read(u,*,iostat=ios) id,group,index_,move,nt,vertex,re,im,w,r,took,pre,pim
         If (ios/=0) Call fail('missing trace row')
         If (nt/=t .or. vertex/=i .or. re/=phase(i) .or. im/=0.d0) Call fail('trace order or phase')
+        If (id/=i-1 .or. group/=0 .or. index_/=seen(i) .or. move/='local') Call fail('trace owner or kind')
+        If (pre/=0.d0 .or. pim/=phase(i)) Call fail('trace phase after the decision')
         If (w/=weight(t,i) .or. r/=raw(t,i) .or. took/=merge(1,0,take(t,i))) Call fail('trace payload')
      Enddo
   Enddo

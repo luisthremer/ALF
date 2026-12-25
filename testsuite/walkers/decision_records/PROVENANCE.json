@@ -1,0 +1,60 @@
+{
+ "records": {
+  "hubbard_continuous.fortran.txt": "mac-gfortran16",
+  "hubbard_continuous.philox.txt": "mac-gfortran16",
+  "hubbard_global.fortran.txt": "mac-gfortran16",
+  "hubbard_global.philox.txt": "mac-gfortran16",
+  "hubbard_global_tau.fortran.txt": "mac-gfortran16",
+  "hubbard_global_tau.philox.txt": "mac-gfortran16",
+  "hubbard_hmc.fortran.txt": "mac-gfortran16",
+  "hubbard_hmc.philox.txt": "mac-gfortran16",
+  "hubbard_mala_global.fortran.txt": "mac-gfortran16",
+  "hubbard_mala_global.philox.txt": "mac-gfortran16",
+  "hubbard_mala_gtau.fortran.txt": "mac-gfortran16",
+  "hubbard_mala_gtau.philox.txt": "mac-gfortran16",
+  "hubbard_mala_seq.fortran.txt": "mac-gfortran16",
+  "hubbard_mala_seq.philox.txt": "mac-gfortran16",
+  "hubbard_mz.fortran.txt": "mac-gfortran16",
+  "hubbard_mz.philox.txt": "mac-gfortran16",
+  "hubbard_su2.fortran.txt": "mac-gfortran16",
+  "hubbard_su2.philox.txt": "mac-gfortran16",
+  "kondo.fortran.txt": "mac-gfortran16",
+  "kondo.philox.txt": "mac-gfortran16",
+  "lrc.fortran.txt": "mac-gfortran16",
+  "lrc.philox.txt": "mac-gfortran16",
+  "lrc_global_tau.fortran.txt": "mac-gfortran16",
+  "lrc_global_tau.philox.txt": "mac-gfortran16",
+  "plain_vanilla.fortran.txt": "mac-gfortran16",
+  "plain_vanilla.philox.txt": "mac-gfortran16",
+  "spin_peierls.fortran.txt": "mac-gfortran16",
+  "spin_peierls.philox.txt": "mac-gfortran16",
+  "tempering.fortran.txt": "debian-gfortran14-mpi",
+  "tempering.philox.txt": "debian-gfortran14-mpi",
+  "tv.fortran.txt": "mac-gfortran16",
+  "tv.philox.txt": "mac-gfortran16",
+  "z2_matter.fortran.txt": "mac-gfortran16",
+  "z2_matter.philox.txt": "mac-gfortran16",
+  "z2_matter_s0_tau.fortran.txt": "mac-gfortran16",
+  "z2_matter_s0_tau.philox.txt": "mac-gfortran16"
+ },
+ "toolchains": {
+  "debian-gfortran14-mpi": {
+   "blas_lapack": "Reference BLAS and LAPACK 3.12.1 (Debian)",
+   "commit": "507dbaafb852b3c51f7b1e3041bed8b38bc5fc2d",
+   "compiler": "GNU Fortran (Debian 14.2.0-19) 14.2.0",
+   "configure": "GNU Tempering, 2 ranks, Open MPI 5.0.7",
+   "flags": "-std=f2008 -cpp -O3 -ffree-line-length-none -ffast-math -fopenmp, with -DALF_TRACE_UPDATES in the modules that decide, and the MPI and TEMPERING macros",
+   "how": "A clean checkout of this commit writes these files byte for byte",
+   "machine": "x86_64, Debian GNU/Linux 13 (trixie)"
+  },
+  "mac-gfortran16": {
+   "blas_lapack": "Apple Accelerate (system framework)",
+   "commit": "507dbaafb852b3c51f7b1e3041bed8b38bc5fc2d",
+   "compiler": "GNU Fortran (Homebrew GCC 16.2.0) 16.2.0",
+   "configure": "GNU noMPI",
+   "flags": "-std=f2008 -cpp -O3 -ffree-line-length-none -ffast-math -fopenmp, with -DALF_TRACE_UPDATES in the modules that decide",
+   "how": "A clean checkout of this commit writes these files byte for byte",
+   "machine": "Apple Mac, arm64, macOS 27.2"
+  }
+ }
+}

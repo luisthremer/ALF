@@ -77,6 +77,9 @@ Module gpu_vxb_mod
   Use Random_Wrap, only: legacy_rng_t, legacy_draw_t
   Use field_state_mod, only: local_update_t
   Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
+#ifdef ALF_TRACE_UPDATES
+  Use Trace_updates_mod, only: Trace_block_write
+#endif
   Use linalg_mod, only: la_zgemm
   Use lowrank_update_mod, only: Lowrank_device_auto_std
   Use accel_config_mod, only: Accel_declare_flag, Accel_declare_number, Accel_get_int, Accel_get_log, ACCEL_EXPERIMENTAL, &
@@ -461,6 +464,16 @@ Contains
        else
           Call Control_upgrade_eff(report%stats, tg)
        endif
+#ifdef ALF_TRACE_UPDATES
+       ! The kernel returns the decisions, not the ratios. The phase is known after the last vertex of the pass.
+       if (vact(v) == 1) then
+          if (v == nv) then
+             call Trace_block_write(report, nt, n, work%decisions(v)%value(), tg, PHASE)
+          else
+             call Trace_block_write(report, nt, n, work%decisions(v)%value(), tg)
+          endif
+       endif
+#endif
        if (tg) then
           work%gpu_counts%site_accepted = work%gpu_counts%site_accepted + 1
           nsigma%f(n,nt) = vhs(v)
