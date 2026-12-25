@@ -507,6 +507,7 @@ Contains
     Integer, intent(in) :: w, nwrap_, scheme_, start_
     Integer :: n, t, nf
     Complex (dp) :: z
+    Complex (dp), allocatable :: P(:,:)
 
     walker%logical_id = w-1
     walker%report%logical_id = w-1
@@ -531,9 +532,12 @@ Contains
           Call walker%udvst(n,nf)%alloc(NS)
        Enddo
        If (proj) then
-          Call walker%udvl(nf)%init(NS, 'l', trial(nf))
-          Call walker%udvr(nf)%init(NS, 'r', trial(nf))
-          Call walker%udvst(walker%NSTM,nf)%reset('l', trial(nf))
+          ! A copy, not trial(nf) as the argument: nvfortran 24.9 passes a wrong shape for a function result given
+          ! directly to the assumed-shape dummy P (luisthremer/ALF#543; same class as KNOWN_ISSUES MG8).
+          P = trial(nf)
+          Call walker%udvl(nf)%init(NS, 'l', P)
+          Call walker%udvr(nf)%init(NS, 'r', P)
+          Call walker%udvst(walker%NSTM,nf)%reset('l', P)
        Else
           Call walker%udvl(nf)%init(NS, 'l')
           Call walker%udvr(nf)%init(NS, 'r')
@@ -686,6 +690,7 @@ Contains
   Subroutine compare(a, b)
     Type (result_t), intent(in) :: a, b
     Integer :: w, k
+    Real (dp) :: dev
     Logical :: same
 
     Do w = 1, NW
@@ -701,8 +706,16 @@ Contains
        Enddo
        If (same) cycle
        ndiff = ndiff+1
-       If (fault == '') Write (error_unit,'(3A,4(A,I0))') 'DIFFERENT ', trim(algorithm), ' '//trim(SCHEMES(scheme)), &
+       If (fault /= '') cycle
+       ! What differs and by how much: a compiler that is only reachable through CI is judged from this output.
+       dev = 0.d0
+       Do k = 1, min(a%nev(w), b%nev(w))
+          dev = max(dev, maxval(abs(a%ev(k,w)%G-b%ev(k,w)%G)))
+       Enddo
+       Write (error_unit,'(3A,4(A,I0))') 'DIFFERENT ', trim(algorithm), ' '//trim(SCHEMES(scheme)), &
             & ' Nwrap ', nwrap, ' start ', start, ' group of ', width, ' walker ', w
+       Write (error_unit,'(A,2(1X,I0),A,2(1X,I0),2(A,ES10.2))') '   samples', a%nev(w), b%nev(w), ' checks', a%checks(w), &
+            & b%checks(w), ' largest difference: G', dev, ' forces', maxval(abs(a%forces(:,w)-b%forces(:,w)))
     Enddo
   End Subroutine compare
 
