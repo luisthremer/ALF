@@ -56,6 +56,7 @@ module Control
 
     ! Rank clock, immutable accuracy settings and MPI identity. Run statistics belong to walkers.
     Integer (Kind=Kind(0.d0)), private, save :: count_CPU_start,count_CPU_end,count_rate,count_max
+    Integer (Kind=Kind(0.d0)), private, save :: count_startup = -1   ! < 0: Control_startup was not called
     real    (Kind=Kind(0.d0)), private, save :: G_thresh = 10.d0
     real    (Kind=Kind(0.d0)), private, parameter :: G_warn = 1.d-3
     Integer                  ,  private, save :: Irank_g, igroup
@@ -89,6 +90,12 @@ module Control
           call alf_exit(2)
         endif
       end subroutine Control_set_threshold
+
+      !> @brief The program starts now: the info file reports the time from here to the last Control_init, i.e. to the first sweep.
+      subroutine Control_startup()
+        Implicit none
+        call system_clock(count_startup)
+      end subroutine Control_startup
 
       !> @brief Start the rank clock and optionally reset the current measurement interval.
       subroutine control_init(Group_Comm, reports)
@@ -720,6 +727,7 @@ module Control
                 
 
         Character (len=64) :: file1
+        Real (Kind=Kind(0.d0)) :: time_init
         Real (Kind=Kind(0.d0)) :: Time, Acc, Acc_eff, Acc_Glob, Acc_Temp, size_clust_Glob, size_clust_Glob_ACC, Acc_HMC
         Real (Kind=Kind(0.d0)) :: Acc_MALA
         Integer        :: igroup
@@ -756,6 +764,8 @@ module Control
         call system_clock(count_CPU_end)
         time = (count_CPU_end-count_CPU_start)/dble(count_rate)
         if (count_CPU_end .lt. count_CPU_start) time = (count_max+count_CPU_end-count_CPU_start)/dble(count_rate)
+        time_init = (count_CPU_start-count_startup)/dble(count_rate)
+        if (count_CPU_start .lt. count_startup) time_init = (count_max+count_CPU_start-count_startup)/dble(count_rate)
         If (str_to_upper(Global_update_scheme) == "LANGEVIN") stat%Force_mean =  stat%Force_mean/real(stat%Force_count,kind(0.d0))
         If (stat%Force_Count_MALA_seq > 0) then
            stat%Force_mean_MALA_seq   = stat%Force_mean_MALA_seq/real(stat%Force_Count_MALA_seq,kind(0.d0))
@@ -818,6 +828,7 @@ module Control
         Call comm_reduce_mean(stat%XMEANP_Glob, Group_Comm)
 
         Call comm_reduce_mean(Time, Group_Comm)
+        Call comm_reduce_mean(time_init, Group_Comm)
 
 
         Call comm_reduce_max(stat%XMAXG, Group_Comm)
@@ -895,6 +906,8 @@ module Control
               Write(50,*) ' Global Max  Phase diff MALA        : ', stat%XMAXP_MALA
            Endif
            
+           ! Both are elapsed (wall) seconds; the label of the second is kept for the scripts that read it
+           If (count_startup >= 0) Write(50,*) ' Initialisation Time        : ', time_init
            Write(50,*) ' CPU Time                   : ', Time
            Close(50)
         endif

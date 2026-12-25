@@ -53,7 +53,7 @@ module qmc_init_mod
        &                     apply_CPU_MAX_policy, get_N_walkers, get_Restart_import_configuration, get_Unstable_threshold
   Use Hamiltonian_main, only: ham, Clear_Ham_state, Set_Group_Comm, Ltrot, Group_Comm, &
        & Setup_observable_owners, Clear_observable_owners
-  Use Control, only: Control_init, Control_Print, Control_set_threshold, Control_summary
+  Use Control, only: Control_init, Control_startup, Control_Print, Control_set_threshold, Control_summary
   Use walker_report_mod, only: control_stats_t
   Use replay_mod, only: Replay_init, Replay_finish
   Use Trace_updates_mod, only: Trace_init, Trace_finish
@@ -97,6 +97,7 @@ contains
     Type(set_owner_t), allocatable :: inputs(:)
     Logical :: published, importing_set
 
+    Call Control_startup()
     chunk_size_gb = 0.d0
     Call Start_parallel()
     Call Check_run_directory()

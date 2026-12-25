@@ -65,7 +65,7 @@ import tempfile
 
 STRICT = "-fno-fast-math -ffp-contract=off"
 SKIP = {"stdout.txt", "stderr.txt", "parameters", "accel", "seeds", "RUNNING", "info_git"}
-VARY = re.compile(r"Auto N_delay: candidates|TIME|CPU Time|[Gg]it|[Bb]ranch|[Ss]tatus|commit|ALF.out|[Dd]ir")
+VARY = re.compile(r"Auto N_delay: candidates|TIME|CPU Time|Initialisation Time|[Gg]it|[Bb]ranch|[Ss]tatus|commit|ALF.out|[Dd]ir")
 # The two info lines that say how the wrap step treated a group: an account of the route, like the report boxes. Kondo at
 # width 4 changed its route with #502, not its numbers. The guards GROUP and ROUTE read these lines in both commits.
 ROUTE_LINE = r"Walker groups, (wrap and local update|slices done in one slot call per group):"
