@@ -39,10 +39,10 @@
    The modulus in RULE_PHASE is sqrt(R conj(R)), not abs(R): the bits of every run depend on it. R conj(R) underflows for abs(R)
    below about 1e-162 (the phase is then 0/0, NaN) and loses digits below about 1e-154; above about 1e154 it overflows. No run
    has reached this. A change needs the owner of the project: issue 526, part 2.
-   Outside the two bounds the result is undefined, before Final_decide used this file and after, and it depends on the flags: the
-   native complex division it had before is the method of Smith written out below only with strict flags; -ffast-math of gfortran
-   (-fcx-limited-range) replaces it by the textbook formula. So production builds gave NaN above 1e154 where this file gives (0,0),
-   and (0,0) or NaN just below 1e-154 where this file is still right. Final_decide stops a run whose phase has lost its modulus.
+   Outside the two bounds the result is undefined, before Final_decide used this file and after: (0,0), NaN or Inf, depending on
+   compiler and flags. The native complex division it had before is the method of Smith written out below only with strict flags of
+   gfortran; -ffast-math (-fcx-limited-range) replaces it by the textbook formula, and nvfortran gives (0,0) from 1e154 on even with
+   -Kieee. Final_decide stops a run whose phase has lost its modulus.
 
    Special values, as in Final_decide before it used this file: a NaN weight is a rejection; Re(phase) = 0 gives an infinite
    weight, an acceptance, or NaN, a rejection; a zero ratio is a rejection. A replay that forces the acceptance of a zero ratio, and

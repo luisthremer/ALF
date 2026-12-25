@@ -174,9 +174,8 @@ module upgrade_mod
 
 !> The final decision of Upgrade2 for one walker, by the shared rules: the weight, the comparison with the
 !> random number, the phase of an accepted move.
-!> Guard: |R|**2 of an accepted ratio R overflows for |R| above about 1e154; production flags then give the phase (0,0)
-!> (luisthremer/ALF#526). The run stops here, since nothing after this would notice a finite wrong phase. A phase that is
-!> not finite is left to Control_PrecisionP, which stops the run at the next stabilisation. Every valid phase has modulus 1.
+!> Guard: |R|**2 of an accepted ratio R overflows for |R| above about 1e154, and the new phase is (0,0), NaN or Inf, depending
+!> on compiler and flags (luisthremer/ALF#526). Every valid phase has modulus 1, so the run stops if the modulus is lost.
       Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
         Use iso_fortran_env, only: int64
         Use walker_report_mod, only: walker_report_t
@@ -190,7 +189,8 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(IN)    :: Ratiotot
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
-        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
+        Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im, ph_mod2
+        Logical :: no_phase
         Character (Len=140) :: cause
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
@@ -206,13 +206,14 @@ module upgrade_mod
         if (toggle) then
            call Rule_phase(rt_re, rt_im, ph_re, ph_im)
            Phase = cmplx(ph_re, ph_im, kind=Kind(0.d0))
-           if (ph_re*ph_re + ph_im*ph_im < 0.5d0) then
-              ! -ffast-math may turn the comparison round for a NaN: test the bits
-              if (Control_Is_Finite(ph_re) .and. Control_Is_Finite(ph_im)) then
-                 write(cause,'(A,2ES12.3E3)') &
-                      & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
-                 call Control_Fail_Phase(Phase, trim(cause))
-              endif
+           ph_mod2 = ph_re*ph_re + ph_im*ph_im
+           ! NaN and Inf by the bits: with -ffast-math or -Mfprelaxed a comparison with NaN may go either way
+           no_phase = .not. Control_Is_Finite(ph_mod2)
+           if (.not. no_phase) no_phase = ph_mod2 < 0.5d0 .or. ph_mod2 > 2.d0
+           if (no_phase) then
+              write(cause,'(A,2ES12.3E3)') &
+                   & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
+              call Control_Fail_Phase(Phase, trim(cause))
            endif
         endif
       End Subroutine Final_decide
