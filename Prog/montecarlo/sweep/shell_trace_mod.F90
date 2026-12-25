@@ -93,9 +93,9 @@ module shell_trace_mod
   Use accel_coverage_mod, only: Coverage_running, Coverage_watch, WATCH_VARIANT
   Use accel_config_mod, only: NLEN, VLEN, ACCEL_STABLE, Accel_get_str
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, &
-       & Propagate_slice_takes_group, Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_block, &
+       & Local_wrap, Local_ratio, Local_accept, Local_flush, Local_pass, Local_block, &
        & Local_block_ready, Local_update_add, &
-       & Local_update_pick, Local_update_on_device, Local_update_takes_group
+       & Local_update_pick, Local_update_on_device
   Use slot_walker_sync_mod, only: Walker_to_host, Walker_to_device, Walker_host_sweep, Walker_sync_g, Walker_sync_group, &
        & Walker_sync_add, Walker_sync_pick, Walker_sync_on_device
   Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN, Stab_begin, Stab_step, Stab_apply, Stab_apply_add, &
@@ -381,7 +381,7 @@ contains
   ! ---------------------------------------------------------------- the wrappers
 
   !> Puts a wrapper before the variant of every slot that is a bare procedure pointer, unless it is there already. The
-  !> slot keeps its answers on where it works and whether it takes a group.
+  !> slot keeps its answer on where it works.
   Subroutine attach()
     Character (len=len(WATCH_VARIANT)+12) :: name
     Character (len=NLEN) :: scheme
@@ -389,8 +389,7 @@ contains
     Write(name,'(A,I0)') WATCH_VARIANT, n_attached
     If (.not. associated(Propagate_slice, watch_propagate)) then
        next_propagate => Propagate_slice
-       Call Propagate_slice_add(trim(name), watch_propagate, ACCEL_STABLE, Propagate_slice_on_device(), &
-            & takes_group=Propagate_slice_takes_group())
+       Call Propagate_slice_add(trim(name), watch_propagate, ACCEL_STABLE, Propagate_slice_on_device())
        Call Propagate_slice_pick(trim(name))
     Endif
     If (.not. associated(Local_ratio, watch_ratio)) then
@@ -399,11 +398,11 @@ contains
        If (associated(Local_block)) then
           next_block => Local_block
           Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
-               & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group(), &
+               & Local_update_on_device(), pass=watch_pass, &
                & block=watch_block, ready=Local_block_ready)
        Else
           Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, ACCEL_STABLE, &
-               & Local_update_on_device(), pass=watch_pass, takes_group=Local_update_takes_group())
+               & Local_update_on_device(), pass=watch_pass)
        Endif
        Call Local_update_pick(trim(name))
     Endif

@@ -252,13 +252,13 @@ contains
       if (present(host_suffix)) sfx = host_suffix
       ! every host variant takes a walker group
       call Local_update_add('standard'//trim(sfx), Upgrade_wrap_host, Upgrade_ratio_host, Upgrade_accept_host, &
-           &                Upgrade_flush_host, ACCEL_STABLE, .false., takes_group=.true.)
+           &                Upgrade_flush_host, ACCEL_STABLE, .false.)
       call Local_update_add('delayed'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_add('submatrix'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_add('auto'//trim(sfx), Lowrank_wrap_slot, Lowrank_ratio_slot, Lowrank_accept_slot, &
-           &                Lowrank_flush_slot, ACCEL_STABLE, .false., takes_group=.true.)
+           &                Lowrank_flush_slot, ACCEL_STABLE, .false.)
       call Local_update_declare()
       Do i = 1, 3
          vname = trim(names(i))//trim(sfx)

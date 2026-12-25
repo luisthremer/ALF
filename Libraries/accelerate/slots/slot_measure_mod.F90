@@ -60,7 +60,7 @@ module slot_measure_mod
   implicit none
   private
   public :: measure_eq_if, measure_tau_if, Measure_eq, Measure_tau, Measure_add, Measure_declare, Measure_pick, &
-       &    Measure_on_device, Measure_takes_group
+       &    Measure_on_device
 
   !> @brief Exclusive scratch for one host measurement, including a group.
   !> @details Equal-time and time-displaced calls do not overlap. Each concurrent
@@ -220,16 +220,15 @@ contains
 
   !> @brief Offers variant \p name with its two entries, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device = .true.
   !> if it works on device-resident Green functions.
-  subroutine Measure_add(name, eq, tau, status, on_device, takes_group, kind)
+  subroutine Measure_add(name, eq, tau, status, on_device, kind)
     character(len=*), intent(in) :: name
     procedure(measure_eq_if) :: eq
     procedure(measure_tau_if) :: tau
     integer, intent(in) :: status
     logical, intent(in) :: on_device
-    logical, intent(in), optional :: takes_group   ! .true.: serves a walker group (nw > 1) in one call (default .false.)
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
-    i = variants%add('measure', name, status, on_device, takes_group, grows=.true., kind=kind)
+    i = variants%add('measure', name, status, on_device, grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
     procs(i)%eq => eq
@@ -302,9 +301,5 @@ contains
     if (variants%chosen > 0) Measure_on_device = variants%on_device(variants%chosen)
   end function Measure_on_device
 
-  !> @brief .true. if the chosen variant serves a walker group (nw > 1) in one call.
-  logical function Measure_takes_group()
-    Measure_takes_group = variants%takes_group_chosen()
-  end function Measure_takes_group
 
 end module slot_measure_mod

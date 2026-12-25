@@ -311,7 +311,7 @@ contains
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     Integer :: i
     if (present(group_slice) .neqv. present(group_stab)) call tau_error('incomplete grouped variant')
-    i = variants%add('time_displaced', name, status, on_device, present(group_slice), grows=.true., kind=kind)
+    i = variants%add('time_displaced', name, status, on_device, grows=.true., kind=kind)
     if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
     if (i > size(procs)) procs = [procs, procs]
     if (present(group_slice)) then

@@ -42,9 +42,7 @@
 !> offered variant; find returns the index of a variant by name and records it as the chosen one. The slot's default
 !> (default_name) is the first variant offered that works on the device, else the first one: a GPU build runs its
 !> device variant untuned, a host build the host variant.
-!> Walker groups (luisthremer/ALF#327): a variant that serves a whole walker group in one call (nw > 1) says so when it
-!> offers itself (takes_group = .true.); the algorithm step makes one call per group only if the chosen variant of
-!> every slot it uses takes a group (takes_group_chosen), and keeps its loop over the walkers otherwise.
+!> Every variant serves a walker group of any width in one call.
 !--------------------------------------------------------------------
 module accel_slot_mod
   use accel_config_mod, only: Accel_declare_variant
@@ -64,10 +62,8 @@ module accel_slot_mod
      character(len=VNAME), allocatable :: name(:)
      integer, allocatable :: status(:)
      logical, allocatable :: on_device(:)
-     logical, allocatable :: takes_group(:)
      integer, allocatable :: kind(:)        ! VK_* of accel_config_mod as offered, 0: derived from on_device
    contains
-     procedure :: takes_group_chosen => variants_takes_group
      procedure :: add => variants_add
      procedure :: declare => variants_declare
      procedure :: default_name => variants_default
@@ -77,16 +73,15 @@ module accel_slot_mod
 contains
 
   !> @brief Offers variant \p name of \p slot (status, works on the device or not) and returns its index. A name offered
-  !> twice stops the run. \p takes_group = .true.: the variant serves a walker group (nw > 1) in one call (default
-  !> .false.: one walker per call). \p grows = .true.: the caller's procedure table grows with the returned index; else it
+  !> twice stops the run. \p grows = .true.: the caller's procedure table grows with the returned index; else it
   !> holds ACCEL_MAX_VARIANTS and one more stops the run. \p kind: VK_VENDOR for a variant that needs a vendor library;
   !> absent: derived from on_device (accel_config_mod).
-  integer function variants_add(this, slot, name, status, on_device, takes_group, grows, kind) result(i)
+  integer function variants_add(this, slot, name, status, on_device, grows, kind) result(i)
     class(accel_variants_t), intent(inout) :: this
     character(len=*), intent(in) :: slot, name
     integer, intent(in) :: status
     logical, intent(in) :: on_device
-    logical, intent(in), optional :: takes_group, grows
+    logical, intent(in), optional :: grows
     integer, intent(in), optional :: kind
     logical :: may_grow
     do i = 1, this%n
@@ -112,8 +107,6 @@ contains
     this%name(i) = name
     this%status(i) = status
     this%on_device(i) = on_device
-    this%takes_group(i) = .false.
-    if (present(takes_group)) this%takes_group(i) = takes_group
     this%kind(i) = 0
     if (present(kind)) this%kind(i) = kind
   end function variants_add
@@ -124,28 +117,19 @@ contains
     integer, intent(in) :: m
     character(len=VNAME), allocatable :: name(:)
     integer, allocatable :: status(:), kind(:)
-    logical, allocatable :: on_device(:), takes_group(:)
-    allocate(name(m), status(m), on_device(m), takes_group(m), kind(m))
+    logical, allocatable :: on_device(:)
+    allocate(name(m), status(m), on_device(m), kind(m))
     if (this%n > 0) then
        name(1:this%n) = this%name(1:this%n)
        status(1:this%n) = this%status(1:this%n)
        on_device(1:this%n) = this%on_device(1:this%n)
-       takes_group(1:this%n) = this%takes_group(1:this%n)
        kind(1:this%n) = this%kind(1:this%n)
     endif
     call move_alloc(name, this%name)
     call move_alloc(status, this%status)
     call move_alloc(on_device, this%on_device)
-    call move_alloc(takes_group, this%takes_group)
     call move_alloc(kind, this%kind)
   end subroutine variants_resize
-
-  !> @brief .true. if the chosen variant serves a walker group in one call (.false. before a variant is chosen).
-  logical function variants_takes_group(this)
-    class(accel_variants_t), intent(in) :: this
-    variants_takes_group = .false.
-    if (this%chosen > 0) variants_takes_group = this%takes_group(this%chosen)
-  end function variants_takes_group
 
   !> @brief Declares every offered variant of \p slot to the acceleration settings (after Accel_declare_slot).
   subroutine variants_declare(this, slot)

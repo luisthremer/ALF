@@ -483,7 +483,7 @@ Contains
   Subroutine Gpu_local_declare_settings()
     Implicit none
     call Local_update_add('standard', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
-         & .true., Gpu_local_pass, takes_group=.true., block=Gpu_local_block, ready=gpu_blocks_ready)
+         & .true., Gpu_local_pass, block=Gpu_local_block, ready=gpu_blocks_ready)
     call Local_update_add('delayed', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &
          & .true., Gpu_local_pass)
     call Local_update_add('submatrix', Gpu_local_wrap, Gpu_local_ratio, Gpu_local_accept, Gpu_local_flush, ACCEL_STABLE, &

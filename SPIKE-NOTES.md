@@ -40,3 +40,15 @@ Started 2026-12-25 16:48. Merge conflicts: `qmc_sweep_mod` (Prepare_group: tip's
 ## S17b (time-displaced walk of a resident group)
 - The walk itself was already the shared Tau_walk after the merge; the step moved the scratch gt_* into tau_work_t (group_work_mod), owned by gpu_tau_mod.
 - Guess: the two tau operations of the stabilisation (Stab_resident_tau_reset, _wrap) stay separate; they are not folded into STAB_RESET and STAB_ADVANCE.
+
+## S19 (selection)
+- Guess: one function, Execution_refusal (gpu_execution_mod), holds the list of properties. It names an issue number for each refusal; the numbers were matched by title and are not checked.
+- Guess: the setting gpu_resident stays, with a new meaning: .true. demands the group route and stops with a reason; the default lets the properties choose.
+- Guess: small lattices take the group route too, although the fused one-walker kernels may be faster there. The plan asks for the owner's agreement and a 4x4 measurement first; neither exists.
+- Guess: MPI, projector, other Sequential_scheme values and the debug settings of the one-walker kernels keep the device mirror of one walker.
+- Guess: a measurement helper without a grouped form now means the host measurement of S17a, not a stop.
+- Not covered: a run whose group does not fit into device memory stops; it does not fall back to the mirror.
+- Known broken, not repaired: tests that pass takes_group= or call Update_takes_group (now Update_one_call): measure_shell, shell_trace_hooks_mod, slot_kinds, 83-walker-group, 62-slot-local-update-device; accel_startup.py expects the old text for walker_group_size > 1.
+
+## S20 (milestone run)
+- No source change by the plan, so no commit. Nothing was run: phase 1 is build only, and the device part needs a card.

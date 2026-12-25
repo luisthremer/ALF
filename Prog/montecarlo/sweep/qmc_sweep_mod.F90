@@ -52,7 +52,7 @@ Module qmc_sweep_mod
   !> calls the synchronisation point Walker_sync_g of the slot walker_sync (the host variant does nothing).
   !> One slot call per group (luisthremer/ALF#327): Wrap_slice hands the group to the slots propagate_slice and
   !> local_update in one call each, for every model and every update setting (Update_slice of slice_update_mod); only a
-  !> variant that serves one walker per call gets one call per walker (Update_takes_group names it, the info file
+  !> variant that serves one walker per call gets one call per walker (Update_one_call names it, the info file
   !> prints it for walker_group_size > 1). Measure_slice does the same for the slot
   !> measure (Sweep_group_measure_plan). Every other case, and every group of one walker, runs the loop over the
   !> walkers below, unchanged.
@@ -64,12 +64,12 @@ Module qmc_sweep_mod
   Use measure_schedule_mod, only: measure_walk_t, Measure_schedule_build, Measure_walk, LOCAL_UP, LOCAL_DOWN, LOCAL_TAU, &
        &                         WALK_TAU_M, WALK_TAU_P
   Use Hamiltonian_main, only: Ltrot, Thtrot, Projector
-  Use accelerate_mod, only: Local_update_on_device, Measure_takes_group
+  Use accelerate_mod, only: Local_update_on_device
   Use accel_config_mod, only: Accel_get_str
   Use slot_walker_sync_mod, only: SYNC_G_TAU_P_STAB, SYNC_G_TAU_P_END, Walker_sync_on_device
   Use device_memory_mod, only: residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_SWEEP
-  Use slice_update_mod, only: Wrap_slice, Plan_updates, Update_takes_group
+  Use slice_update_mod, only: Wrap_slice, Plan_updates, Update_one_call
   Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group, host_workers
   Use slice_measure_mod, only: Measure_slice
   Use tau_walk_mod, only: Tau_p_group, Tau_m_group
@@ -110,7 +110,7 @@ Module qmc_sweep_mod
            & Call Refuse('finite temperature with sequential updates only')
       If (.not. host_parallel_safe) Call Refuse('a model with concurrent host measurements')
       If (any(Op_V%N /= 1)) Call Refuse('rank-one operators')
-      If (.not. Update_takes_group(reason)) Call Refuse('a grouped wrap ('//trim(reason)//')')
+      If (.not. Update_one_call(reason)) Call Refuse('a grouped wrap ('//trim(reason)//')')
       Call Sweep_group_measure_plan(one_call,reason)
       If (.not. one_call) Call Refuse('a grouped measurement ('//trim(reason)//')')
       !$ host_workers = min(Walker_group_size(),omp_get_max_threads())
@@ -129,18 +129,15 @@ Module qmc_sweep_mod
     !--------------------------------------------------------------------
     !> @brief
     !> Whether the equal-time measurement of a slice (slot measure) of a group of several walkers is one slot call per
-    !> group (\p one_call) or the loop over the walkers, and then why (\p reason): one call needs a chosen variant of
-    !> measure that takes a group and matching host or resident storage.
+    !> group (\p one_call) or the loop over the walkers, and then why (\p reason): one call needs host
+    !> or resident storage of the group.
     !--------------------------------------------------------------------
     Subroutine Sweep_group_measure_plan(one_call, reason)
       Logical,           intent(out) :: one_call
       Character (len=*), intent(out) :: reason
       reason = ''
-      If (.not. Measure_takes_group()) then
-         reason = 'measure = '//trim(Accel_get_str('measure'))//' serves one walker per call'
-      elseif (Walker_sync_on_device().and..not.residence%shape%with_local) then
-         reason = 'walker_sync = '//trim(Accel_get_str('walker_sync'))//' serves one walker per call'
-      endif
+      If (Walker_sync_on_device().and..not.residence%shape%with_local) &
+           & reason = 'walker_sync = '//trim(Accel_get_str('walker_sync'))//' serves one walker per call'
       one_call = (len_trim(reason) == 0)
     end Subroutine Sweep_group_measure_plan
 
@@ -154,7 +151,7 @@ Module qmc_sweep_mod
          Write(unit,'(A,I0)') ' Walker parallel, worker limit for stabilisation and equal-time measurement: ', host_workers
          Write(unit,'(A)') ' Walker parallel, serial: wrap, updates, RNG, replay, precision, phase, tau, pooling and output'
       Endif
-      If (Update_takes_group(reason)) then
+      If (Update_one_call(reason)) then
          Write(unit,'(A)') ' Walker groups, wrap and local update: one slot call per group'
       else
          Write(unit,'(A)') ' Walker groups, wrap and local update: loop over the walkers ('//trim(reason)//')'

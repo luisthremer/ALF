@@ -217,6 +217,7 @@ Contains
   Subroutine Gpu_declare_settings()
     Implicit none
     Call Accel_declare_flag('gpu_disable', .false., ACCEL_STABLE)
+    ! .true. demands the group route (a run without its properties stops); otherwise the properties choose (device_path_mod)
     Call Accel_declare_flag('gpu_resident', .false., ACCEL_EXPERIMENTAL)
     ! free device memory in GB for the walker groups; 0: ask the backend, or try the allocation
     Call Accel_declare_real('device_memory_gb', 0.d0, 0.d0, 1.d6, ACCEL_EXPERIMENTAL)

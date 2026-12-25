@@ -69,7 +69,7 @@ Module gpu_update_block_mod
   Use group_work_mod, only: Map_z, Map_d, Map_i
   Implicit none
   Private
-  Public :: Block_plan, Block_setup, Block_finalize, Block_slice, block_on
+  Public :: Block_refusal, Block_plan, Block_setup, Block_finalize, Block_slice, block_on
   Public :: block_slices, block_visits, block_launches
 
   Integer, parameter :: dp = Kind(0.d0)
@@ -96,6 +96,21 @@ Module gpu_update_block_mod
 
 Contains
 
+  !> @brief Why the operators and the bare action of the model cannot be updated in blocks, else empty. Plans nothing.
+  Subroutine Block_refusal(sigma, reason)
+    Type (Fields), intent(in) :: sigma
+    Character (len=*), intent(out) :: reason
+    Integer :: f
+    reason = ''
+    If (size(Op_V,1) < 1) reason = 'no vertices (issue #461)'
+    If (.not. S0_slice_local) reason = 'the bare action is not declared slice-local (issue #523)'
+    Do f = 1, N_FL_eff
+       If (any(Op_V(:,Calc_Fl_map(f))%N > TILE_NPMAX)) reason = 'operators on more than 8 sites (issue #511)'
+    Enddo
+    If (any(Calc_Fl_map(2:N_FL_eff) <= Calc_Fl_map(1:N_FL_eff-1))) reason = 'order of the computed flavours (issue #461)'
+    If (reason == '') Call find_partners(sigma, reason)
+  End Subroutine Block_refusal
+
   !> @brief Decides whether the run is updated in blocks, cuts the blocks and adds their memory to the plan of the group.
   !> @param [out] reason  why not, else empty
   Subroutine Block_plan(s, sigma, reason)
@@ -116,11 +131,7 @@ Contains
        mb = max(mb, sites_of(n))
     Enddo
     mb = max(mb, min(BLOCK_SITES, s%n))
-    If (nv < 1) reason = 'no vertices'
-    If (.not. S0_slice_local) reason = 'the bare action is not declared slice-local (issue #523)'
-    If (np > TILE_NPMAX) reason = 'operators on more than 8 sites (issue #511)'
-    If (any(Calc_Fl_map(2:N_FL_eff) <= Calc_Fl_map(1:N_FL_eff-1))) reason = 'order of the computed flavours'
-    If (reason == '') Call find_partners(sigma, reason)
+    Call Block_refusal(sigma, reason)
     If (reason /= '') Return
     Call cut_slice(cuts(1), +1, s%n)
     Call cut_slice(cuts(2), -1, s%n)

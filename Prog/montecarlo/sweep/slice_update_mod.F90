@@ -40,8 +40,8 @@ Module slice_update_mod
   !> Every vertex of the sequential range is one visit of the whole group. The moves on one time slice (global tau) and
   !> both kinds of MALA take one walker after the other (luisthremer/ALF#521); their walkers may leave G behind different
   !> vertices, so the shell keeps a place for each.
-  !> Wrap_slice calls the shell for a group: the synchronisation, the brackets of a slot call, and for a chosen variant
-  !> that serves one walker per call (Update_takes_group) the shell once per walker.
+  !> Wrap_slice calls the shell for a group: the synchronisation, the brackets of a slot call, and for the device mirror
+  !> of one walker (Update_one_call) the shell once per walker.
   !--------------------------------------------------------------------
 
   Use field_state_mod, only: field_view_t, Fields_views_valid
@@ -52,9 +52,7 @@ Module slice_update_mod
   Use Hamiltonian_main, only: Ndim, N_FL, Op_V
   Use Wrapgr_mod, only: Wrapgr_PlaceGR, Wrapgr_Random_update, Wrapgr_Langevin_update, Wrapgr_MALA_visit
   Use accelerate_mod, only: Propagate_slice, Local_wrap, Local_flush, Local_pass, Local_block, Local_block_ready, LOCAL_SLICE_BEGIN, LOCAL_SLICE_END, &
-       &                    LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, Propagate_slice_takes_group, Local_update_takes_group, &
-       &                    Local_update_on_device
-  Use accel_config_mod, only: Accel_get_str
+       &                    LOCAL_SWEEP_END, LOCAL_SLICE_ENTER, Local_update_on_device
   Use slot_walker_sync_mod, only: Walker_sync_g, SYNC_G_WRAP, Walker_sync_group
   Use device_memory_mod, only: G_d, residence
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_WRAP
@@ -67,21 +65,18 @@ Module slice_update_mod
   Implicit none
   private
 
-  public :: Plan_updates, Update_takes_group, Wrap_slice, Update_slice
+  public :: Plan_updates, Update_one_call, Wrap_slice, Update_slice
 
   contains
 
-    !> @brief Whether one slot call serves the whole group; if not, \p reason says which variant takes one walker per call.
-    Logical Function Update_takes_group(reason)
+    !> @brief Whether one slot call serves the whole group; if not, \p reason says why.
+    Logical Function Update_one_call(reason)
       Character (len=*), intent(out) :: reason
       reason = ''
-      If (.not. Propagate_slice_takes_group()) then
-         reason = 'propagate_slice = '//trim(Accel_get_str('propagate_slice'))//' serves one walker per call, issue #511'
-      elseif (.not. Local_update_takes_group() .or. (Local_update_on_device() .and. .not.residence%shape%with_local)) then
-         reason = 'Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' serves one walker per call, issue #511'
-      endif
-      Update_takes_group = (len_trim(reason) == 0)
-    End Function Update_takes_group
+      If (Local_update_on_device() .and. .not.residence%shape%with_local) &
+           & reason = 'the device mirror holds one walker, issue #461'
+      Update_one_call = (len_trim(reason) == 0)
+    End Function Update_one_call
 
     !> @brief The update plan of a group of nw walkers from the settings of the run, once per sweep.
     Subroutine Plan_updates(plan, nw)
@@ -99,7 +94,7 @@ Module slice_update_mod
       plan%block = Local_block_ready() .and. .not. any(plan%up%mala)
       If (plan%block) Call plan%slice%alloc(nw, size(plan%up%vert))
       If (nw == 1) return
-      If (.not. Update_takes_group(reason)) plan%batch = 1
+      If (.not. Update_one_call(reason)) plan%batch = 1
     End Subroutine Plan_updates
 
     !> @brief One time slice of the group, dir = +1 up from slice ntau or -1 down from slice ntau: propagation of G and

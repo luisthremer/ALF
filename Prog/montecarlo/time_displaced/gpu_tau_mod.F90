@@ -632,12 +632,12 @@ Contains
   End Subroutine gpu_tau_group_plan
 
   Subroutine require_tau_slots()
-    Use slot_measure_mod, only: Measure_on_device, Measure_takes_group
+    Use slot_measure_mod, only: Measure_on_device
     If (.not.Tau_step_on_device() .or. .not.associated(Tau_resident_slice) .or. .not.associated(Tau_resident_stab)) &
          & Call Resident_error('no resident time-displaced variant')
     If (.not.associated(Stab_resident_tau_reset) .or. .not.associated(Stab_resident_tau_wrap)) &
          & Call Resident_error('no resident tau stabilisation')
-    If (.not.Measure_on_device() .or. .not.Measure_takes_group()) Call Resident_error('no resident tau measurement')
+    If (.not.Measure_on_device()) Call Resident_error('no resident tau measurement')
   End Subroutine
 
   !> @brief Reserve the arrays of the solve and initialise the execution counters.

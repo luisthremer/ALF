@@ -68,7 +68,7 @@ contains
 !> @brief Offers the host variant of measure (called by Setup_accel; tests without Setup_accel call it and
 !> Measure_pick('host')).
   Subroutine Measure_declare_settings()
-    Call Measure_add('host', Measure_eq_host, Measure_tau_host, ACCEL_STABLE, .false., takes_group=.true.)
+    Call Measure_add('host', Measure_eq_host, Measure_tau_host, ACCEL_STABLE, .false.)
   end Subroutine Measure_declare_settings
 
 !> @brief Equal-time measurements of nw walkers on slice ntau (interface measure_eq_if).

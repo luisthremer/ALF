@@ -290,7 +290,7 @@
 !> tests without Setup_accel call it and Propagate_slice_pick('host')). The host variant takes a walker group (it loops
 !> over nw); noop is offered as a variant for one walker per call, so a run with it keeps the loop over the walkers.
         Subroutine Hop_declare_settings()
-          Call Propagate_slice_add('host', Propagate_slice_host, ACCEL_STABLE, .false., takes_group=.true.)
+          Call Propagate_slice_add('host', Propagate_slice_host, ACCEL_STABLE, .false.)
           Call Propagate_slice_add('noop', Propagate_slice_noop, ACCEL_EXPERIMENTAL, .false.)
         end Subroutine Hop_declare_settings
 

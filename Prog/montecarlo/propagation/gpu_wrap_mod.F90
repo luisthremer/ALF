@@ -2118,7 +2118,7 @@ Contains
 !> time-displaced wraps, so these settings belong to no single variant.
   Subroutine Wrap_declare_settings()
     Implicit none
-    Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true., takes_group=.true.)
+    Call Propagate_slice_add('openmp_offload', gpu_propagate_slice, ACCEL_STABLE, .true.)
     Call Accel_declare_number('gpu_tl', 1, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_tr', 2, 1, huge(0), ACCEL_EXPERIMENTAL)
     Call Accel_declare_number('gpu_vb', 8, 1, huge(0), ACCEL_EXPERIMENTAL)

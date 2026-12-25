@@ -64,9 +64,9 @@ module device_path_mod
   Use Hamiltonian_main, only: Group_Comm
   Use accelerate_mod, only: Local_update_on_device
   Use device_memory_mod, only: nsigma_d, Sync_to_device, residence
-  Use gpu_execution_mod, only: Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, &
+  Use gpu_execution_mod, only: Execution_refusal, Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, &
        & Execution_finish, Execution_observed
-  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings, gpu_walkers_refused
+  Use gpu_state_mod, only: gpu_state_setup, gpu_state_finalize, gpu_active, Gpu_declare_settings, gpu_walkers_refused, info_line
   Use debug_config_mod, only: Debug_is
   Use gpu_wrap_mod, only: gpu_wrap_hook, Wrap_declare_settings
   Use gpu_lowrank_mod, only: gpu_lr_finalize
@@ -193,7 +193,8 @@ contains
   !--------------------------------------------------------------------
   !> @brief
   !> Builds the device mirror for the model and the walker layout, or records in the info file why the device path stays
-  !> inactive (gpu_state_mod). Called between Walker_alloc and Walker_init_stack. If the path is active it also runs the
+  !> inactive (gpu_state_mod). A run with the properties of Execution_refusal takes the group route at every width; every
+  !> other one keeps the mirror of one walker, or stops if it asks for a wider group. Called between Walker_alloc and Walker_init_stack. If the path is active it also runs the
   !> gpu_wrap_mod hook (kernel tuning variables, self-test) and sets up the device stabilisation (gpu_stab_mod; its hook
   !> runs the self-test and arms the fault controls).
   !--------------------------------------------------------------------
@@ -201,15 +202,20 @@ contains
     Type (qmc_walker_t), intent(inout) :: walker
     Character (len=*),   intent(in) :: file_info
 #ifdef ALF_GPU
-    If (Device_resident_requested()) then
+    Character (len=256) :: refusal
+    Call Execution_refusal(refusal, walker%sigma)
+    ! gpu_resident = .true. demands the group route: the slots then stop the run with their own reason
+    If (len_trim(refusal) == 0 .or. Accel_get_log('gpu_resident')) then
        Call Execution_setup(walker,file_info)
        Call report_plan(file_info)
        Return
     Endif
     Call gpu_state_setup(walker, file_info)
-    ! An unrequested group must never enter one walker's device mirror.
+    If (gpu_active) Call info_line('Device mirror of one walker, no groups: '//trim(refusal))
+    ! A group must never enter one walker's device mirror.
     If (gpu_active .and. Walker_group_size() > 1) then
-       Write(error_unit,*) 'walker_group_size > 1 requires experimental gpu_resident or gpu_disable = .true.'
+       Write(error_unit,*) 'walker_group_size > 1 is not possible on the device path: '//trim(refusal)// &
+            & '; set walker_group_size = 1 or gpu_disable = .true.'
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     Endif
     If (gpu_active .and. .not. Local_update_on_device()) then
@@ -244,11 +250,15 @@ contains
 #endif
   End Function Device_gpu_build
 
-  !> @brief Whether setup will check the experimental resident schedule.
+  !> @brief Whether the run takes the group route of the device, as far as the settings and the model say it.
   Logical Function Device_resident_requested()
+#ifdef ALF_GPU
+    Character(256) :: refusal
+#endif
     Device_resident_requested=.false.
 #ifdef ALF_GPU
-    Device_resident_requested=Accel_get_log('gpu_resident')
+    Call Execution_refusal(refusal)
+    Device_resident_requested=len_trim(refusal)==0.or.Accel_get_log('gpu_resident')
 #endif
   End Function
 

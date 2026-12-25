@@ -37,24 +37,32 @@
 Module gpu_execution_mod
   Use iso_fortran_env, only: int64
   Use qmc_walker_mod, only: qmc_walker_t, Walker_group_size, Walker_assert_ready
-  Use QMC_runtime_var, only: get_N_walkers, get_Sequential, get_LOBS_ST, get_LOBS_EN, get_NSweep
+  Use QMC_runtime_var, only: get_N_walkers, get_Sequential, get_LOBS_ST, get_LOBS_EN, get_NSweep, get_Ltau, &
+       & get_Langevin, get_HMC, get_Propose_S0, get_Sequential_MALA, get_Global_moves, get_Global_tau_moves, &
+       & get_Global_MALA_moves, get_Global_tau_MALA_moves
+  Use Hamiltonian_main, only: Op_V, N_FL, N_FL_eff, Calc_Fl_map, Ndim, Projector
+  Use Fields_mod, only: Fields
+  Use Hop_mod, only: Hop_mod_gpu_ncheck, Hop_mod_gpu_element, Hop_mod_gpu_td_element
+  Use UDV_State_mod, only: UDV_LAYOUT
+  Use stabilisation_mod, only: Stab_resident_tau_reset
+  Use time_displaced_mod, only: Tau_step_on_device, Tau_resident_slice
+  Use linalg_mod, only: la_batch_available
   Use comm_mod, only: mpi_enabled
   Use resident_layout_mod, only: resident_shape_t, Resident_error, Resident_product
   Use device_memory_mod, only: residence, Dev_resident_begin, Dev_resident_end, Dev_resident_publish, Dev_initial_target, &
        & G_d, nsigma_d, phase_d, prepared_d, Sync_bytes, Sync_skipped, SYNC_RUN
-  Use accel_config_mod, only: Accel_get_log, Accel_get_text, Accel_backend_tag
+  Use accel_config_mod, only: Accel_get_log, Accel_get_str, Accel_get_text, Accel_backend_tag
   Use accel_coverage_mod, only: Coverage_set_path, Coverage_enforce, Coverage_add, Coverage_assisted, COV_ASSISTED, COV_DEVICE
-  Use accelerate_mod, only: Propagate_slice_takes_group, Propagate_slice_on_device, Local_update_takes_group, &
-       & Local_update_on_device, Measure_takes_group
+  Use accelerate_mod, only: Propagate_slice_on_device, Local_update_on_device, Measure_on_device
   Use slot_walker_sync_mod, only: Walker_sync_group, Walker_sync_on_device
   Use debug_config_mod, only: Debug_get, Debug_is
   Use linalg_mod, only: LA_BATCH_HOST, LA_BATCH_GROUP, LA_BATCH_SINGLE
-  Use gpu_state_mod, only: gpu_active, gpu_resident_prepare, gpu_resident_start, gpu_resident_finish, info_line
+  Use gpu_state_mod, only: gpu_active, gpu_supported, gpu_resident_prepare, gpu_resident_start, gpu_resident_finish, info_line
   Use gpu_wrap_mod, only: gpu_group_hop_init, gpu_group_slices, gpu_group_products, gpu_group_gemms, gpu_individual_slices
   Use gpu_wrap_mod, only: gpu_group_visits, gpu_wrap_hook, gpu_vb
   Use gpu_vxb_mod, only: vertex_passes=>n_pass, vertex_blocks=>n_blk
   Use gpu_update_mod, only: gpu_individual_ratios, gpu_local_group_plan, gpu_upd_enabled
-  Use gpu_update_block_mod, only: Block_plan, Block_setup, Block_finalize, block_slices, block_visits, block_launches
+  Use gpu_update_block_mod, only: Block_refusal, Block_plan, Block_setup, Block_finalize, block_slices, block_visits, block_launches
   Use householder_qr_device_mod, only: gpu_individual_steps
   Use gpu_stab_mod, only: gpu_precision_map_bytes
   Use gpu_stab_group_mod, only: gpu_stab_group_plan, gpu_stab_group_setup, gpu_stab_group_pack, gpu_stab_group_finalize, &
@@ -65,7 +73,7 @@ Module gpu_execution_mod
        & group_tau_stats_t, gpu_tau_group_stats, gpu_individual_passes => n_pass
   Implicit none
   Private
-  Public :: Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, Execution_finish, Execution_observed
+  Public :: Execution_refusal, Execution_setup, Execution_upload, Execution_plan, Execution_begin, Execution_end, Execution_finish, Execution_observed
 
   Integer(int64) :: completed=0
   Character(10) :: schedule='inactive'
@@ -73,6 +81,103 @@ Module gpu_execution_mod
   Integer(int64) :: before(6)=0, scalar_before=0, precision_before=0
 
 Contains
+
+  !> @brief Why this run cannot take the group route of the device, else empty. Allocates and stops nothing.
+  !> @details The one list of properties that chooses between the resident groups, at every width, and the device mirror
+  !> of one walker. The checks of the slots at setup (Resident_error) repeat them. sigma is needed for the test of the
+  !> flavour reconstruction only; a caller before the fields exist leaves it out.
+  Subroutine Execution_refusal(reason,sigma)
+    Character(*), intent(out) :: reason
+    Type(Fields), intent(in), optional :: sigma
+    Character(128) :: value
+    Integer :: fe,nf
+    reason=''
+    If (.not.gpu_supported(reason)) Return
+    reason=''
+    ! the run
+    If (mpi_enabled) reason='MPI build (issue #466)'
+    If (UDV_LAYOUT/='default') reason='storage layout of the stabilisation (issue #455)'
+    If (Projector) reason='projector (issue #525)'
+    If (.not.get_Sequential()) reason='no sequential sweep (issue #465)'
+    If (get_Langevin().or.get_HMC().or.get_Global_moves().or.get_Global_MALA_moves()) &
+         & reason='global moves or a continuous update (issue #465)'
+    If (get_Sequential_MALA().or.get_Global_tau_moves().or.get_Global_tau_MALA_moves()) &
+         & reason='MALA or moves on one time slice (issue #521)'
+    If (get_Propose_S0()) reason='Propose_S0 (issue #523)'
+    ! the variants
+    If (.not.(Propagate_slice_on_device().and.Local_update_on_device().and.Walker_sync_on_device().and. &
+         & Measure_on_device())) reason='a host variant is chosen (issue #451)'
+    If (.not.associated(Walker_sync_group).or..not.associated(Stab_resident_tau_reset)) &
+         & reason='a variant without a group form (issue #451)'
+    If (get_Ltau()==1) Then
+       If (.not.Tau_step_on_device().or..not.associated(Tau_resident_slice)) &
+            & reason='time_displaced without a group form (issue #460)'
+    Endif
+    If (Accel_get_str('Sequential_scheme')/='standard') &
+         & reason='Sequential_scheme = '//trim(Accel_get_str('Sequential_scheme'))//' (issue #457)'
+    If (Accel_get_log('gpu_stab_bgs').or.Accel_get_log('gpu_stab_bgs_cgr')) reason='gpu_stab_bgs (issue #481)'
+    If (Accel_get_log('gpu_hopd').or.len_trim(Accel_get_text('gpu_vxb_host'))/=0) &
+         & reason='tuning of the one-walker kernels (issue #461)'
+    If (.not.la_batch_available().and.Accel_backend_tag()/='HOST') reason='no batched linear algebra (issue #495)'
+    ! debug settings that the one-walker kernels read
+    If (Debug_get('gpu_selftest',value)) Then
+       If (trim(value)/='0') reason='debug setting gpu_selftest (issue #461)'
+    Endif
+    If (Debug_get('gpu_fault',value)) Then
+       If (trim(value)/='obs') reason='debug setting gpu_fault (issue #461)'
+    Endif
+    If (Debug_get('gpu_fault_stab',value).or.Debug_get('gpu_fault_tau',value).or.Debug_get('gpu_vxb_dbg',value).or. &
+         & Debug_is('gpu_uprof','1').or.Debug_is('gpu_noupdate','1')) reason='debug setting of the one-walker kernels (issue #461)'
+    ! the model
+    Do fe=1,N_FL_eff
+       nf=Calc_Fl_map(fe)
+       If (any(Op_V(:,nf)%type<1.or.Op_V(:,nf)%type>2)) reason='fields of type 3 or 4 (issue #454)'
+       If (any(Op_V(:,nf)%N/=1.or.Op_V(:,nf)%N_non_zero/=1)) reason='interaction on more than one site (issue #454)'
+       If (time_dependent_vertex(nf)) reason='time-dependent interaction (issue #454)'
+    Enddo
+    If (len_trim(reason)==0) Call hopping_refusal(reason)
+    If (len_trim(reason)==0.and.present(sigma)) Call Block_refusal(sigma,reason)
+  End Subroutine
+
+  Logical Function time_dependent_vertex(nf)
+    Integer, intent(in) :: nf
+    Integer :: n
+    time_dependent_vertex=.false.
+    Do n=1,size(Op_V,1)
+       If (Op_V(n,nf)%get_g_t_alloc()) time_dependent_vertex=.true.
+    Enddo
+  End Function
+
+  ! The group kernels know small elements, or one dense element per flavour on all sites in their natural order.
+  Subroutine hopping_refusal(reason)
+    Character(*), intent(inout) :: reason
+    Integer :: nf,nc,kind_el,nh,elements(N_FL),i
+    Integer, allocatable :: P(:)
+    Real(Kind=Kind(0.d0)), allocatable :: rm(:,:,:),E(:)
+    Complex(Kind=Kind(0.d0)), allocatable :: cm(:,:,:),U(:,:),gt(:)
+    Real(Kind=Kind(0.d0)) :: zero
+    Logical :: act,is_td,symm_el,dense,natural
+    elements=0
+    dense=.false.
+    natural=.true.
+    Do nf=1,N_FL
+       Do nc=1,Hop_mod_gpu_ncheck()
+          Call Hop_mod_gpu_element(nf,nc,kind_el,nh,act,P,rm,cm)
+          If (kind_el==3) Then
+             Call Hop_mod_gpu_td_element(nf,nc,is_td,nh,symm_el,zero,P,U,E,gt)
+             If (is_td) reason='time-dependent hopping (issue #454)'
+          Endif
+          If (.not.act) Cycle
+          elements(nf)=elements(nf)+1
+          If (nh>8) Then
+             dense=.true.
+             natural=natural.and.nh==Ndim
+             If (natural) natural=all(P==[(i,i=1,Ndim)])
+          Endif
+       Enddo
+    Enddo
+    If (dense.and.(any(elements/=1).or..not.natural)) reason='several dense hopping elements (issue #454)'
+  End Subroutine
 
   !> @brief Check every participating variant and reserve the complete working set.
   !> @details No owner has advanced when a capability or allocation is refused.
@@ -89,7 +194,7 @@ Contains
     If (.not.get_Sequential()) Call Resident_error('sequential sweep required')
     Call Coverage_set_path(.true.)
     Call Coverage_enforce(Accel_get_log('coverage_strict'),.true.,file_info,.true.)
-    If (.not.Propagate_slice_on_device().or..not.Propagate_slice_takes_group()) Call Resident_error('no resident propagation')
+    If (.not.Propagate_slice_on_device()) Call Resident_error('no resident propagation')
     If (.not.Walker_sync_on_device().or..not.associated(Walker_sync_group)) Call Resident_error('no resident walker sync')
     If (Debug_get('gpu_selftest',value)) Then
        If (trim(value)/='0') Call Resident_error('unsupported resident self-test')
@@ -107,10 +212,9 @@ Contains
     Call gpu_local_group_plan(s)
     Call Block_plan(s,walker%sigma,no_blocks)
     If (len_trim(no_blocks)>0) Call Resident_error('no block update: '//trim(no_blocks))
-    If (.not.Local_update_on_device().or..not.Local_update_takes_group()) Call Resident_error('no resident local update')
+    If (.not.Local_update_on_device()) Call Resident_error('no resident local update')
     Call gpu_stab_group_plan(s)
     Call gpu_measure_group_plan(walker%sigma,s)
-    If (.not.Measure_takes_group()) Call Resident_error('no resident measurement')
     If (s%with_tau) Call gpu_tau_group_plan(s)
     Call gpu_resident_start(s)
     If (residence%initial.neqv.(Accel_backend_tag()=='HOST')) Call Resident_error('unexpected OpenMP execution target')

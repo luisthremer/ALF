@@ -152,7 +152,7 @@ Contains
 !--------------------------------------------------------------------
   Subroutine Obs_declare_settings()
     Implicit none
-    Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true., takes_group=.true.)
+    Call Measure_add('openmp_offload', Measure_eq_dev, Measure_tau_dev, ACCEL_STABLE, .true.)
     Call Accel_declare_flag('gpu_hostft', .false., ACCEL_STABLE)
     Call Accel_declare_flag('gpu_meas_symm_fact', .false., ACCEL_STABLE)   ! Symm half step by the group kernels (#57)
   End Subroutine Obs_declare_settings
@@ -260,7 +260,7 @@ Contains
 
   !> @brief Size one immutable helper plan and disjoint raw bins for all IDs.
   !> @details Record against a detached set before asking for device memory.
-  !> A group cannot run a helper that would need a host copy of a matrix.
+  !> A plan with a step that has no grouped form is not used: the host variant then measures on fetched matrices.
   Subroutine gpu_measure_group_plan(nsigma,s)
     Use Hamiltonian_main, only: Ndim,N_FL,N_FL_eff,Ltrot
     Use Fields_mod, only: Fields
@@ -268,7 +268,7 @@ Contains
     Type(resident_shape_t), intent(inout) :: s
     Character(200) :: reason,treason
     Logical :: eq_ok,tau_ok
-    Integer :: last,k
+    Integer :: last
     If (s%measure_steps/=0.or.m_dev) Call Resident_error('repeated measurement setup')
     If (s%n/=Ndim.or.s%nfl/=N_FL.or.s%nfe/=N_FL_eff.or.s%ltrot/=Ltrot.or.s%nop/=size(nsigma%f,1).or. &
          & s%ltrot/=size(nsigma%f,2)) Call Resident_error('wrong measurement dimensions')
@@ -300,6 +300,7 @@ Contains
        If (.not.eq_ok.and.len_trim(reason)==0) reason='no equal-time plan'
        If (eq_ok.and.s%with_tau.and..not.tau_ok) reason='time-displaced plan: '//trim(treason)
        If (eq_ok.and.maxval(obs_plan_hi)<1) reason='empty measurement plan'
+       If (len_trim(reason)==0) Call check_group_steps(maxval(obs_plan_hi),s%nfl,reason)
     Endif
     If (len_trim(reason)>0) Then
        ! The default for any model: both kinds of measurement on the host. The mirror arrays on the host are the staging.
@@ -309,21 +310,6 @@ Contains
     Endif
     m_tau=tau_ok
     s%measure_steps=maxval(obs_plan_hi)
-    Do k=1,s%measure_steps
-       Associate(step=>obs_steps(k))
-         Select case(step%knd)
-         Case(OBS_STEP_SCAL)
-            If (.not.step%has_owner) Call Resident_error('scalar helper without an explicit destination')
-         Case(OBS_STEP_CORR,OBS_STEP_TCORR)
-            If (step%sub==OBS_SPINMZ.and.(s%nfl/=2.or.step%nsun/=1)) Call Resident_error('inactive spin helper')
-            If (step%sub==OBS_SPINSUN.and.s%nfl/=1) Call Resident_error('inactive spin helper')
-         Case(OBS_STEP_GRC,OBS_STEP_VEC,OBS_STEP_RECON,OBS_STEP_TRECON)
-            Cycle
-         Case default
-            Call Resident_error('unavailable grouped helper: '//trim(step%what))
-         End Select
-       End Associate
-    Enddo
     s%sites=m_N
     s%bands=m_nb
     s%times=m_Nt
@@ -331,6 +317,28 @@ Contains
     s%tau_slots=m_ntslot
     s%local_values=obs_ntarget
     Call Resident_add(s%shared_bytes,Dev_obs_table_bytes())
+  End Subroutine
+
+  !> Why a step of the plan has no grouped form, else unchanged.
+  Subroutine check_group_steps(steps,nfl,reason)
+    Integer, intent(in) :: steps,nfl
+    Character(*), intent(inout) :: reason
+    Integer :: k
+    Do k=1,steps
+       Associate(step=>obs_steps(k))
+         Select case(step%knd)
+         Case(OBS_STEP_SCAL)
+            If (.not.step%has_owner) reason='scalar helper without an explicit destination'
+         Case(OBS_STEP_CORR,OBS_STEP_TCORR)
+            If (step%sub==OBS_SPINMZ.and.(nfl/=2.or.step%nsun/=1)) reason='inactive spin helper'
+            If (step%sub==OBS_SPINSUN.and.nfl/=1) reason='inactive spin helper'
+         Case(OBS_STEP_GRC,OBS_STEP_VEC,OBS_STEP_RECON,OBS_STEP_TRECON)
+            Cycle
+         Case default
+            reason='unavailable grouped helper: '//trim(step%what)
+         End Select
+       End Associate
+    Enddo
   End Subroutine
 
   !> @brief Bind the callbacks after reserving the complete measurement pool.
