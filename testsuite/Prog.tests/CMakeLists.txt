@@ -770,15 +770,18 @@ else()
       "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
     target_link_libraries(79-shm-chunk-bounds ${prog_objects} ${LIB_LIST})
     foreach(case fit real1d real2d real3d real4d cmplx1d cmplx2d cmplx3d cmplx4d)
-      add_test(NAME 79-shm-chunk-bounds-${case}
-        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
-          $<TARGET_FILE:79-shm-chunk-bounds> ${MPIEXEC_POSTFLAGS} ${case})
+      set(launch ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS})
+      set(program $<TARGET_FILE:79-shm-chunk-bounds> ${MPIEXEC_POSTFLAGS} ${case})
       if(case STREQUAL "fit")
+        add_test(NAME 79-shm-chunk-bounds-fit COMMAND ${launch} ${program})
         set_tests_properties(79-shm-chunk-bounds-fit PROPERTIES PASS_REGULAR_EXPRESSION "PASS: fit" TIMEOUT 60)
       else()
-        set_tests_properties(79-shm-chunk-bounds-${case} PROPERTIES
-          PASS_REGULAR_EXPRESSION "does not fit into one shared memory chunk of shm_chunk_gb = +1\\.00E-04 GB"
-          FAIL_REGULAR_EXPRESSION "NOT STOPPED" TIMEOUT 60)
+        # #496: an expected abort is judged from each rank's own file, not from what the launcher forwards.
+        add_test(NAME 79-shm-chunk-bounds-${case}
+          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/proc_run.py
+            "does not fit into one shared memory chunk of shm_chunk_gb = +1\\.00E-04 GB" "NOT STOPPED" 2
+            ${launch} -- ${program})
+        set_tests_properties(79-shm-chunk-bounds-${case} PROPERTIES TIMEOUT 60)
       endif()
     endforeach()
   endif()
@@ -898,7 +901,9 @@ else()
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
   target_link_libraries(69-stab-dispatch ${prog_objects} ${LIB_LIST})
   foreach(case_msg "nwrap|PASS: stab-dispatch nwrap" "layout|does not support the stabilisation storage of this build"
-      "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean")
+      "abort|is exceeding the threshold" "warn|Warning: Precision Green Max" "clean|PASS: stab-dispatch clean"
+      "dup-scheme|stabilisation scheme householder_qr is registered twice"
+      "dup-variant|variant host of slot stab_scheme is registered twice" "many|PASS: stab-dispatch many")
     string(REPLACE "|" ";" case_msg_list "${case_msg}")
     list(GET case_msg_list 0 case_name)
     list(GET case_msg_list 1 case_regex)

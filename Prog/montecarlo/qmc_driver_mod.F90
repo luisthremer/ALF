@@ -49,14 +49,12 @@ Module qmc_driver_mod
 
   Use field_state_mod, only: field_view_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_assert_ready
-  Use Hamiltonian_main, only: Projector
-  Use measure_schedule_mod, only: measure_walk_t, Measure_walk, WALK_FORCES, WALK_TAU_P, LANGEVIN_TAU, HMC_BETWEEN, &
+  Use measure_schedule_mod, only: measure_walk_t, Measure_walk, WALK_FORCES, LANGEVIN_TAU, HMC_BETWEEN, &
        &                         HMC_FORCES, HMC_TAU, MALA_BETWEEN, MALA_FORCES, MALA_TAU
   Use Langevin_HMC_mod, only: Langevin_HMC_Reset_storage, Langevin_HMC_cache_pack
   Use slot_forces_mod, only: Forces_on_device_now
-  Use Tau_m_mod, only: Tau_m
-  Use Tau_p_mod, only: Tau_p
-  Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, get_Nwrap, &
+  Use Tau_m_mod, only: tau_pass_t, Tau_bind, Tau_run
+  Use QMC_runtime_var, only: get_LOBS_ST, get_LOBS_EN, get_Ltau, &
        &                     get_N_HMC_sweeps, get_sequential, get_Global_MALA_moves, get_Global_tau_moves, &
        &                     get_N_Global_MALA_sweeps, get_Global_moves, get_HMC, get_Langevin, get_N_Global
   Use tempering_mod, only: Tempering_due, Tempering_exchange
@@ -103,12 +101,8 @@ Module qmc_driver_mod
                 & w%udvr, w%udvl, w%Stab_nt, w%udvst, get_LOBS_ST(), get_LOBS_EN(), .false.)
            phase_after_force = w%Phase
            Call Langevin_HMC_Reset_storage(w%cgr, w%device, w%sigma, w%Phase, w%GR, w%udvr, w%udvl, w%Stab_nt, w%udvst)
-        Else if (Projector) then
-           Call Tau_p(w%tau, w%Langevin_HMC, w%cgr, w%measure, lane, w%udvl, w%udvr, w%udvst, w%GR, w%Phase, &
-                & w%NSTM, w%Stab_nt, 0, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
         Else
-           Call Tau_m(w%tau, w%Langevin_HMC, w%device, w%measure, lane, w%udvst, w%GR, w%Phase, w%NSTM, &
-                & get_Nwrap(), w%Stab_nt, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
+           Call Tau_walker(w, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
         Endif
         Call w%Langevin_HMC%remember(w%sigma%f, w%Phase)
         Call Langevin_HMC_cache_pack(w%Langevin_HMC, w%Metropolis_Langevin, w%sigma%f, rebuilt, .true., get_Ltau())
@@ -221,7 +215,6 @@ Module qmc_driver_mod
     Subroutine Langevin_update_walker(walker, NSW)
       Type (qmc_walker_t), target, intent(inout) :: walker
       Integer,             intent(in)    :: NSW
-      Integer :: NST
       Type (measure_walk_t) :: tau
 
       ! The forces stored by the Ltau = 1 measurement of the previous sweep are only valid if no other update
@@ -235,14 +228,8 @@ Module qmc_driver_mod
 
       tau = Measure_walk(LANGEVIN_TAU)
       IF ( tau%displaced() ) then
-         If (tau%kind == WALK_TAU_P) then 
-            NST = 0 
-            Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [Walker_view(walker)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, tau%first, tau%last)
-            call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
-         else
-            Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [Walker_view(walker)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, tau%first, tau%last )
-            call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
-         endif
+         Call Tau_walker(walker, tau%first, tau%last)
+         call walker%Langevin_HMC%remember(walker%sigma%f, walker%Phase)
       endif
     end Subroutine Langevin_update_walker
 
@@ -255,7 +242,7 @@ Module qmc_driver_mod
     Subroutine HMC_update_walker(walker, NSW)
       Type (qmc_walker_t), target, intent(inout) :: walker
       Integer,             intent(in)    :: NSW
-      Integer :: NST, n
+      Integer :: n
       Type (measure_walk_t) :: between, forces, tau
 
       ! The stored forces and determinants are only valid if no other update (sequential sweep, global MALA,
@@ -281,12 +268,7 @@ Module qmc_driver_mod
       !Do time-displaced measurements if needed, else set Calc_Obser_eq=.True. for the very first leapfrog ONLY
       If ( .not. get_sequential() ) then
          IF ( tau%displaced() ) then
-            If (tau%kind == WALK_TAU_P) then 
-               NST = 0 
-               Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [Walker_view(walker)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, tau%first, tau%last)
-            else
-               Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [Walker_view(walker)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, tau%first, tau%last )
-            endif
+            Call Tau_walker(walker, tau%first, tau%last)
          else
             Call walker%Langevin_HMC%calc_Forces([Walker_view(walker)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
             &  forces%first, forces%last, .True. )
@@ -305,7 +287,7 @@ Module qmc_driver_mod
     Subroutine MALA_update_walker(walker, NSW)
       Type (qmc_walker_t), target, intent(inout) :: walker
       Integer,             intent(in)    :: NSW
-      Integer :: NST, n
+      Integer :: n
       Type (measure_walk_t) :: between, forces, tau
 
       ! The stored forces and determinants are only valid if no other update
@@ -332,7 +314,7 @@ Module qmc_driver_mod
       ! Measure only after the MALA acceptance/rejection decision and storage reset.
       If ( .not. get_sequential() ) then
          IF ( tau%displaced() ) then
-            ! Tau_m/Tau_p measure equal-time observables only for Langevin/HMC.
+            ! The time-displaced walk measures equal-time observables only for Langevin/HMC.
             ! Without HMC, measure the retained MALA configuration here, including
             ! the restored old configuration after a rejected proposal.
             if ( forces%kind == WALK_FORCES ) then
@@ -340,12 +322,7 @@ Module qmc_driver_mod
                     &  forces%first, forces%last, .True. )
                Call Langevin_HMC_Reset_storage(walker%cgr, walker%device, walker%sigma, walker%Phase, walker%GR, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst)
             endif
-            If (tau%kind == WALK_TAU_P) then
-               NST = 0
-               Call Tau_p (walker%tau, walker%Langevin_HMC, walker%cgr, walker%measure, [Walker_view(walker)],  walker%udvl, walker%udvr, walker%udvst, walker%GR, walker%PHASE, walker%NSTM, walker%STAB_NT, NST, tau%first, tau%last)
-            else
-               Call Tau_m(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [Walker_view(walker)],  walker%udvst, walker%GR, walker%PHASE, walker%NSTM, get_Nwrap(), walker%STAB_NT, tau%first, tau%last )
-            endif
+            Call Tau_walker(walker, tau%first, tau%last)
          else
             Call walker%Metropolis_Langevin%calc_Forces([Walker_view(walker)], walker%Phase, walker%GR, walker%cgr, walker%device, walker%measure, walker%Test, walker%udvr, walker%udvl, walker%Stab_nt, walker%udvst,&
             &  forces%first, forces%last, .True. )
@@ -354,5 +331,16 @@ Module qmc_driver_mod
          call walker%Metropolis_Langevin%remember(walker%sigma%f, walker%Phase)
       endif
     end Subroutine MALA_update_walker
+
+    !> @brief The time-displaced walk of one walker with G on slice 0; the forces it computes with Langevin and HMC stay
+    !> in walker%Langevin_HMC.
+    Subroutine Tau_walker(walker, first, last, cache_only)
+      Type (qmc_walker_t), pointer, intent(in) :: walker
+      Integer, intent(in) :: first, last
+      Logical, optional, intent(in) :: cache_only
+      Type (tau_pass_t) :: pass(1)
+      Call Tau_bind(pass(1), walker)
+      Call Tau_run(pass, walker%Stab_nt, 0, first, last, cache_only)
+    end Subroutine Tau_walker
 
 end Module qmc_driver_mod

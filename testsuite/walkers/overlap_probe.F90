@@ -35,8 +35,10 @@
 Module overlap_probe
   Use iso_fortran_env, only: int64
   Use qmc_walker_mod, only: qmc_walker_t
-  Use stabilisation_mod, only: g_check_t, Stab_pick, Stab_variant_add
-  Use householder_qr_mod, only: Householder_qr_begin_host, Householder_qr_step_host
+  Use qmc_group_mod, only: walker_group_t
+  Use weight_phase_mod, only: g_check_t
+  Use stabilisation_mod, only: stab_op_t, STAB_ADVANCE, STAB_GREEN, Stab_pick, Stab_variant_add, Stab_apply_add, Stab_each_walker
+  Use householder_qr_mod, only: Householder_qr_begin_host, Householder_qr_step_host, Householder_qr_walker
   Use Hamiltonian_main, only: Calc_Fl_map, N_FL_eff, Obs_scal, Obs_local, Obs_eq, Obs_tau
   Use Observables, only: Obser_Vec, Obser_Latt_local, Obser_Latt
   Implicit none
@@ -47,7 +49,7 @@ Module overlap_probe
 
 Contains
 
-  !> @brief Wrap the host step in a test-only variant on request.
+  !> @brief Wrap the operations of the host variant in a test-only variant on request.
   Subroutine Observe_start(nwalkers, nstm, nbins)
     Integer, intent(in) :: nwalkers, nstm, nbins
     Logical :: enabled
@@ -56,24 +58,38 @@ Contains
     If (.not.enabled) return
     Allocate(trace(8,2*nstm*nbins,0:nwalkers-1), calls(0:nwalkers-1))
     calls = 0
-    Call Stab_variant_add('householder_qr', 'observed', Householder_qr_begin_host, Observed_step, .false.)
+    Call Stab_variant_add('householder_qr', 'observed', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+    Call Stab_apply_add('householder_qr', 'observed', Observed_apply)
     Call Stab_pick('householder_qr', 'observed')
   End Subroutine Observe_start
 
-  Subroutine Observed_step(walker, nst, dir, chk)
+  !> @brief The slot of the host variant with an observed kernel: the walker loop and its threads are the production ones.
+  Subroutine Observed_apply(group, ops, chk)
+    Type(walker_group_t), intent(inout) :: group
+    Type(stab_op_t), intent(in) :: ops(:)
+    Type(g_check_t), intent(inout) :: chk(:,:)
+    Call Stab_each_walker(group, Observed_step, ops, chk)
+  End Subroutine Observed_apply
+
+  !> @brief All operations of one step for one walker, timed as a whole. The reset at the start of a sweep is no step.
+  Subroutine Observed_step(walker, ops, chk)
     !$ Use omp_lib, only: omp_get_thread_num
     Type(qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
+    Type(stab_op_t), intent(in) :: ops(:)
     Type(g_check_t), intent(inout) :: chk(:)
-    Integer :: wid, thread
+    Integer :: wid, thread, dir, nst, n
     Integer(int64) :: first, last
 
     wid = walker%logical_id
     thread = 0
     !$ thread = omp_get_thread_num()
     Call system_clock(first)
-    Call Householder_qr_step_host(walker, nst, dir, chk)
+    Call Householder_qr_walker(walker, ops, chk)
     Call system_clock(last)
+    n = size(ops)
+    If (ops(n)%what /= STAB_GREEN .or. ops(1)%what /= STAB_ADVANCE) return
+    dir = merge(1, -1, ops(1)%side == 'r')
+    nst = ops(1)%to
     calls(wid) = calls(wid) + 1
     trace(:,calls(wid),wid) = [integer(int64) :: wid, dir, nst, thread, first, last, &
          & transfer(walker%GR(1,1,Calc_Fl_map(1)), [0_int64,0_int64])]

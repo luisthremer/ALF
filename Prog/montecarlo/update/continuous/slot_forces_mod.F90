@@ -117,21 +117,24 @@ module slot_forces_mod
   end type proc_t
 
   type(accel_variants_t), save :: variants
-  type(proc_t), save :: procs(ACCEL_MAX_VARIANTS)
+  type(proc_t), allocatable, save :: procs(:)
 
 contains
 
   !> @brief Offers variant \p name: its \p pass, \p reset and \p now, status ACCEL_STABLE or ACCEL_EXPERIMENTAL,
   !> \p on_device = .true. if it works on device-resident walker data.
-  subroutine Forces_add(name, pass, reset, now, status, on_device)
+  subroutine Forces_add(name, pass, reset, now, status, on_device, kind)
     character(len=*), intent(in) :: name
     procedure(forces_pass_if) :: pass
     procedure(forces_reset_if) :: reset
     procedure(forces_on_device_if) :: now
     integer, intent(in) :: status
     logical, intent(in) :: on_device
+    integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
-    i = variants%add('langevin_forces', name, status, on_device)
+    i = variants%add('langevin_forces', name, status, on_device, grows=.true., kind=kind)
+    if (.not.allocated(procs)) allocate(procs(ACCEL_MAX_VARIANTS))
+    if (i > size(procs)) procs = [procs, procs]
     procs(i)%pass => pass
     procs(i)%reset => reset
     procs(i)%now => now

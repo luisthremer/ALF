@@ -64,7 +64,7 @@ contains
     type(accel_kernels_t) :: k
     call la_set_device(Offload_table())
     call Accel_set_backend_label('OpenMP offload, no vendor library', 'OMP')
-    call Accel_declare_limit('device_required', 'no OpenMP offload device found')
+    call Accel_declare_limit('device_required', 'no OpenMP offload device found (issue #495)')
     call Accel_declare_limit('philox', 'Philox is not tested with this GPU backend: only GPU=host, nvidia, intel (issue #495)')
     call Accel_declare_limit('walkers', 'Error: N_walkers > 1 is not supported (yet) in GPU=offload builds (issue #495).')
     k = Kernels_get()
