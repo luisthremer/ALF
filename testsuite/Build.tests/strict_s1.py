@@ -25,9 +25,9 @@ function ran it. The model guards of tV and Hubbard_Plain_Vanilla rest on the mo
 vertex numbers of the trace).
 
 Every output file must be byte-identical; in the info files lines with
-times, git data and the timed N_delay are ignored, and so is the DEVICE COVERAGE box (accel_coverage_mod, ADR 0011): the
-lines from its own first line (dashes, "DEVICE COVERAGE", dashes) to its own closing line (dashes only); a first line
-without a closing line is no box, nothing after it is dropped. The box is an
+times, git data and the timed N_delay are ignored, and so are the two report boxes DEVICE COVERAGE (accel_coverage_mod,
+ADR 0011) and SLOT KINDS (slot registry): each box is the lines from its own first line (dashes, its name, dashes) to its
+own closing line (dashes only); a first line without a closing line is no box, nothing after it is dropped. A box is an
 account of the build, not a result; a reference commit without it and a head with it must not differ because of it.
 When crossing the introduction of the RNG setting, require its five exact default-report lines in the new info.
 Every old line still compares as before. Two builds with the setting use the ordinary comparison.
@@ -235,9 +235,9 @@ CASES = {
     "walkers4-group": case(W4, accel=G4, guards=(FOUR, WIDE, GROUP)),
     "walkers4-group-ltau": case(W4, dict(Ltau=1), accel=G4, guards=(FOUR, WIDE, GROUP, *TAU)),
     "walkers4-group-projector": case(W4, PROJ, accel=G4, guards=(FOUR, WIDE, GROUP, PROJECTION)),
-    "walkers4-delayed": case(W4, scheme="delayed", n_delay=4, accel=G4, guards=(*LOOP, lowrank())),
+    "walkers4-delayed": case(W4, scheme="delayed", n_delay=4, accel=G4, guards=(FOUR, WIDE, GROUP, lowrank())),
     "walkers4-submatrix": case(W4, scheme="submatrix", n_delay=4, accel=G4,
-                               guards=(*LOOP, lowrank(), differs("trace_updates.txt", "walkers4-delayed"))),
+                               guards=(FOUR, WIDE, GROUP, lowrank(), differs("trace_updates.txt", "walkers4-delayed"))),
     "walkers4-loop": case(W4, model("Kondo", Lattice_type='"Bilayer_square"'), accel=G4,
                           guards=(*LOOP, KONDO_OBS, LOCAL)),
 }
@@ -301,12 +301,12 @@ def setup(src, d, pars, accel):
         open(os.path.join(d, "accel"), "w").write("&ACCEL\n" + "".join(f"{line}\n" for line in accel) + "/\n")
 
 
-BOX_START = re.compile(r"^\s*-+ DEVICE COVERAGE -+\s*$")
+BOX_START = re.compile(r"^\s*-+ (DEVICE COVERAGE|SLOT KINDS) -+\s*$")
 BOX_END = re.compile(r"^\s*-+\s*$")
 
 
 def info_lines(p):
-    """The lines of an info file that must be identical: no VARY lines, no DEVICE COVERAGE box (start line to closing line).
+    """The lines of an info file that must be identical: no VARY lines, no report box (start line to closing line).
     A box start without a closing line is not a box: the lines from it to the end of the file are kept, so the compare shows DIFF."""
     out, box, in_box = [], [], False
     for l in open(p, errors="replace"):
