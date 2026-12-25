@@ -115,24 +115,11 @@ Contains
     Type (dev_group_t), intent(inout) :: d
     Integer, intent(in) :: w0, side, t0, t1
     Type (field_view_t), intent(in) :: lanes(:)
-    Integer :: fe, t, k, nw, m, was
+    Integer :: fe, was, nw
     Call Dev_stage(d, AT_STACK, was)
     nw = size(lanes)
-    Do k = 1, t1-t0
-       t = merge(t1+1-k, t0+k, side == SL)
-       Call Dev_slice_fields(d, w0, lanes, t)
-       Do fe = 1, d%nfe
-          m = model%npart(fe)
-          If (side == SL) then
-             Call Dev_vertices(d, w0, nw, fe, t, 2)
-             Call vertex_block(d, nw, fe, model%nop, 1, d%U(1,1,w0,fe,side))
-             Call hop_block(d, nw, fe, t, 1, model%nhop, d%U(1,1,w0,fe,side))
-          else
-             Call hop_block(d, nw, fe, t, model%nhop, 1, d%U(1,1,w0,fe,side))
-             Call Dev_vertices(d, w0, nw, fe, t, 1)
-             Call vertex_block(d, nw, fe, 1, model%nop, d%U(1,1,w0,fe,side))
-          Endif
-       Enddo
+    Do fe = 1, d%nfe
+       Call columns(d, w0, lanes, side, t0, t1, nw, fe, d%U(1,1,w0,fe,side), d%b)
     Enddo
     Do fe = 1, d%nfe
        Call decompose(d, d%n, model%npart(fe), d%m, nw, side /= SL, d%U(1,1,w0,fe,side), d%V(1,1,w0,fe,side), &
@@ -142,20 +129,67 @@ Contains
     Call Dev_stage(d, was)
   End Subroutine Dev_advance
 
-  ! U(n,mmax,nw): all mmax columns are propagated (flavours with fewer particles carry zeros).
-  Subroutine vertex_block(d, nw, fe, first, last, U)
+  !> All d%m columns of U (flavours with fewer particles carry zeros) through the slices of Dev_advance. The passes go to and fro
+  !> between U and Y; vertices that are one factor per site are multiplied in the last pass of a hopping.
+  Subroutine columns(d, w0, lanes, side, t0, t1, nw, fe, U, Y)
     Type (dev_group_t), intent(inout) :: d
-    Integer, intent(in) :: nw, fe, first, last
-    Complex (dp), intent(inout) :: U(d%n,d%m,nw)
-    Call Dev_vertex_left(d, nw, fe, first, last, d%m, 1, U, d%b)
-  End Subroutine vertex_block
+    Integer, intent(in) :: w0, side, t0, t1, nw, fe
+    Type (field_view_t), intent(in) :: lanes(:)
+    Complex (dp), intent(inout) :: U(d%n,d%m,nw), Y(d%n,d%m,nw)
+    Integer :: k, t
+    Logical :: in_y, fuse
+    in_y = .false.
+    fuse = model%onsite(fe) .and. model%nhop > 0 .and. model%nop > 0
+    If (side == SL) Call vertices(t1)
+    Do k = 1, t1-t0
+       t = merge(t1+1-k, t0+k, side == SL)
+       If (side /= SL) then
+          If (fuse) Call factors(t)
+          Call hopping(HOP, fuse)
+          If (.not. fuse) Call vertices(t)
+       elseif (k == t1-t0) then
+          Call hopping(HOP_ADJ, .false.)
+       else
+          If (fuse) Call factors(t-1)
+          Call hopping(HOP_ADJ, fuse)
+          If (.not. fuse) Call vertices(t-1)
+       Endif
+    Enddo
+    If (in_y) Call Ker_copy(d%n*d%m*nw, Y, U)
+  Contains
+    Subroutine factors(s)
+      Integer, intent(in) :: s
+      Call Dev_slice_fields(d, w0, lanes, s)
+      Call Dev_site_factors(d, w0, nw, fe, s, side == SL)
+    End Subroutine factors
 
-  Subroutine hop_block(d, nw, fe, t, first, last, U)
-    Type (dev_group_t), intent(inout) :: d
-    Integer, intent(in) :: nw, fe, t, first, last
-    Complex (dp), intent(inout) :: U(d%n,d%m,nw)
-    Call Dev_hop_left(d, nw, fe, HOP, t, first, last, d%m, 1, U, d%b)
-  End Subroutine hop_block
+    Subroutine vertices(s)
+      Integer, intent(in) :: s
+      Integer :: v1, v2
+      If (model%nop == 0) Return
+      Call Dev_slice_fields(d, w0, lanes, s)
+      Call Dev_vertices(d, w0, nw, fe, s, merge(2, 1, side == SL))
+      v1 = merge(model%nop, 1, side == SL)
+      v2 = model%nop+1-v1
+      If (in_y) then
+         Call Dev_vertex_left(d, nw, fe, v1, v2, d%m, 1, Y, d%c)
+      else
+         Call Dev_vertex_left(d, nw, fe, v1, v2, d%m, 1, U, d%c)
+      Endif
+    End Subroutine vertices
+
+    Subroutine hopping(kind_, scale)
+      Integer, intent(in) :: kind_
+      Logical, intent(in) :: scale
+      Logical :: moved
+      If (in_y) then
+         Call Dev_hop(d, nw, fe, kind_, t, 0, t, d%m, 1, Y, U, scale, moved)
+      else
+         Call Dev_hop(d, nw, fe, kind_, t, 0, t, d%m, 1, U, Y, scale, moved)
+      Endif
+      in_y = in_y .neqv. moved
+    End Subroutine hopping
+  End Subroutine columns
 
   Subroutine decompose(dd, n, m, mmax, nw, right, U, V, L, det, A, B, C, S, tau, norm, bad, perm)
     Type (dev_group_t), intent(inout) :: dd

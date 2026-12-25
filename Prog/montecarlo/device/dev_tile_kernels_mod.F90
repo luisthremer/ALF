@@ -44,7 +44,7 @@ Module dev_tile_kernels_mod
   Implicit none
   Private
   Public :: Ker_tile_delta, Ker_tile_chain, Ker_tile_gather, Ker_tile_pending, Ker_tile_cols, Ker_tile_put, Ker_tile_zero, Ker_tile_clear
-  Public :: Ker_tile_fields, Ker_wrap_factors, Ker_wrap_diagonal, Tile_ratio_host, Tile_begin_host, Tile_accept_host, Tile_finish_host
+  Public :: Ker_tile_fields, Ker_wrap_diagonal, Tile_ratio_host, Tile_begin_host, Tile_accept_host, Tile_finish_host
   Integer, parameter :: dp = kind(0.d0)
   Integer, parameter, public :: Q_SMALL = 8            !< largest vertex of the chain on the device
   !> rows of the table of proposals: change of Phi, Gama new and old, S0, T0, the number of the decision, 1 if active, new Phi
@@ -407,29 +407,6 @@ Contains
        Enddo
     Enddo
   End Subroutine Ker_tile_fields
-
-  !> d(i,w) = the factor e^(phi g E) of site i from diagonal vertices n1..n2 that share no site; 1 elsewhere.
-  Subroutine Ker_wrap_factors(n, nw, nop, n1, n2, np, ps, es, g, ns, sites, ne, eval, phi, d)
-    Integer, intent(in) :: n, nw, nop, n1, n2, np(nop), ps(nop), es(nop), ns, sites(ns), ne
-    Complex (dp), intent(in) :: g(nop), phi(nop,nw)
-    Real (dp), intent(in) :: eval(ne)
-    Complex (dp), intent(inout) :: d(n,nw)
-    Integer :: w, i, k, a
-    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: d) OMP_TARGET_TL
-    Do w = 1, nw
-       Do i = 1, n
-          d(i,w) = one
-       Enddo
-    Enddo
-    !$omp target teams distribute parallel do collapse(2) private(a) map(OMP_DEV_ALLOC: np,ps,es,g,sites,eval,phi,d) OMP_TARGET_TL
-    Do w = 1, nw
-       Do k = n1, n2
-          Do a = 1, np(k)
-             d(sites(ps(k)+a),w) = exp(phi(k,w)*g(k)*eval(es(k)+a))
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_wrap_factors
 
   !> up: G <- d G d^-1, else G <- d^-1 G d.
   Subroutine Ker_wrap_diagonal(n, sg, nw, up, d, G)

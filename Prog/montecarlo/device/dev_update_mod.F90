@@ -51,7 +51,7 @@ Module dev_update_mod
   Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_SLICE_BEGIN
   Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy
   Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
-       &                   Dev_hop_left, Dev_hop_right, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_NONE
+       &                   Dev_hop, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_NONE
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
   Use dev_tile_mod, only: Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
   Implicit none
@@ -268,18 +268,15 @@ Contains
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (dp), intent(inout) :: G(n, n, nfl, nw)
     Type (dev_group_t), pointer :: d
-    Integer :: w0, fe, nh
+    Integer :: w0, fe
     Call Dev_find(lanes, d, w0)
     Call Dev_begin(d)
     Call Dev_stage(d, AT_HOP)
-    nh = model%nhop
     Do fe = 1, model%nfe
        If (dir > 0) then
-          Call Dev_hop_left(d, nw, fe, HOP, t, nh, 1, n, nfl, G(1,1,model%fl(fe),1), d%a)
-          Call Dev_hop_right(d, nw, fe, HOP_INV, t, nh, 1, n, nfl, G(1,1,model%fl(fe),1), d%a)
+          Call Dev_hop(d, nw, fe, HOP, t, HOP_INV, t, n, nfl, G(1,1,model%fl(fe),1), d%a)
        else
-          Call Dev_hop_right(d, nw, fe, HOP, t, 1, nh, n, nfl, G(1,1,model%fl(fe),1), d%a)
-          Call Dev_hop_left(d, nw, fe, HOP_INV, t, 1, nh, n, nfl, G(1,1,model%fl(fe),1), d%a)
+          Call Dev_hop(d, nw, fe, HOP_INV, t, HOP, t, n, nfl, G(1,1,model%fl(fe),1), d%a)
        Endif
     Enddo
     d%slices = d%slices+1

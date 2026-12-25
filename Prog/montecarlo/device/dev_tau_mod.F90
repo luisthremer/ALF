@@ -43,7 +43,7 @@ Module dev_tau_mod
   Use field_state_mod, only: field_view_t
   Use time_displaced_mod, only: tau_pass_t, tau_spec_t, tau_check_t, TAU_GREEN
   Use dev_kernels_mod, only: Ker_copy_flavours, Ker_shift_diagonal, Ker_store_green, Ker_add_green
-  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_slice_fields, Dev_vertices, Dev_hop_left, Dev_hop_right, &
+  Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_slice_fields, Dev_vertices, Dev_hop, &
        &                   Dev_vertex_left, Dev_vertex_right, SR, ST, HOP, HOP_INV
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_copy_side, Dev_green, Dev_tau_solve, Dev_gemm
   Use, intrinsic :: iso_fortran_env, only: int64
@@ -110,20 +110,18 @@ Contains
     Logical, intent(in) :: displaced, gtt
     Complex (dp), intent(inout) :: GT0(model%n,model%n,model%nfl,nw), G0T(model%n,model%n,model%nfl,nw), &
          &                         GT(model%n,model%n,model%nfl,nw)
-    Integer :: fe, f, nh, n, nop, sa
-    nh = model%nhop
+    Integer :: fe, f, n, nop, sa
     n = model%n
     nop = model%nop
     sa = model%nfl
     Do fe = 1, model%nfe
        f = model%fl(fe)
        If (displaced) then
-          Call Dev_hop_left(d, nw, fe, HOP, t, nh, 1, n, sa, GT0(1,1,f,1), d%a)
-          Call Dev_hop_right(d, nw, fe, HOP_INV, t, nh, 1, n, sa, G0T(1,1,f,1), d%a)
+          Call Dev_hop(d, nw, fe, HOP, t, 0, t, n, sa, GT0(1,1,f,1), d%a)
+          Call Dev_hop(d, nw, fe, 0, t, HOP_INV, t, n, sa, G0T(1,1,f,1), d%a)
        Endif
        If (gtt) then
-          Call Dev_hop_left(d, nw, fe, HOP, t, nh, 1, n, sa, GT(1,1,f,1), d%a)
-          Call Dev_hop_right(d, nw, fe, HOP_INV, t, nh, 1, n, sa, GT(1,1,f,1), d%a)
+          Call Dev_hop(d, nw, fe, HOP, t, HOP_INV, t, n, sa, GT(1,1,f,1), d%a)
        Endif
        If (nop == 0) cycle
        Call Dev_vertices(d, w0, nw, fe, t, 1)

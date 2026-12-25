@@ -55,7 +55,7 @@ Module dev_measure_mod
        &                         Ker_obs_recon, Ker_obs_recon_tau
   Use dev_obs_plan_mod, only: plan, Plan_make, Plan_free
   Use dev_group_mod, only: dev_group_t, model, groups, n_groups, Dev_find, Dev_need, Dev_get_z, Dev_put_z, Dev_put_d, Dev_map_z, &
-       &                   Dev_map_d, Dev_error, Dev_hop_left, Dev_hop_right, HOP_HALF, HOP_HALF_INV
+       &                   Dev_map_d, Dev_error, Dev_hop, HOP_HALF, HOP_HALF_INV
   Implicit none
   Private
   Public :: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
@@ -198,8 +198,7 @@ Contains
     Integer :: fe, f
     Do fe = 1, model%nfe
        f = model%fl(fe)
-       Call Dev_hop_left(d, nw, fe, HOP_HALF, t1, model%nhop, 1, model%n, model%nfl, G(1,1,f,1), d%a)
-       Call Dev_hop_right(d, nw, fe, HOP_HALF_INV, t2, model%nhop, 1, model%n, model%nfl, G(1,1,f,1), d%a)
+       Call Dev_hop(d, nw, fe, HOP_HALF, t1, HOP_HALF_INV, t2, model%n, model%nfl, G(1,1,f,1), d%a)
     Enddo
   End Subroutine half_step
 

@@ -56,7 +56,7 @@ Module dev_tile_mod
   Use vertex_rules_mod, only: Rule_flavour_factor
   Use dev_group_mod, only: dev_group_t, dev_tile_t, model, Dev_begin, Dev_end, Dev_error, Dev_find, Dev_map_z, Dev_map_d, Dev_map_i, &
        &                   Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i, Dev_slice_fields, Dev_vertices, &
-       &                   Dev_vertex_left, Dev_vertex_right, Dev_stage, AT_NONE, AT_PROPOSE, AT_WRAP, AT_TILE, AT_CHAIN, AT_APPEND, AT_FLUSH
+       &                   Dev_vertex_left, Dev_vertex_right, Dev_site_factors, Dev_stage, AT_NONE, AT_PROPOSE, AT_WRAP, AT_TILE, AT_CHAIN, AT_APPEND, AT_FLUSH
   Use dev_stack_mod, only: Dev_gemm
   Use dev_tile_kernels_mod
   Implicit none
@@ -265,10 +265,10 @@ Contains
     Allocate (t%T(smax,smax,nfe,nw), t%T0(smax,smax,nfe,nw), t%DT(smax,smax,nfe,nw), t%X(smax,q,nfe,nw), t%Y(smax,q,nfe,nw), t%TA(smax,smax,nfe,nw), &
          & t%TB(smax,smax,nfe,nw), t%M(smax,smax,nfe,nw), t%kb(smax,nfe,nw), t%km(smax,nfe,nw), t%px(smax,nfe,nw), t%r(nfe,nw), t%off(nfe,nw))
     Allocate (t%U(n,cap,nw,nfe), t%W(cap,n,nw,nfe), t%XC(n,smax,nw), t%XM(n,smax,nw), t%YR(smax,n,nw), t%YM(smax,n,nw), t%Us(smax,cap,nw), t%Ws(cap,smax,nw), &
-         & t%dv(n,nw), t%Ch(q*q,nfe,nw), t%Dh(q*q,nfe,nw))
+         & t%Ch(q*q,nfe,nw), t%Dh(q*q,nfe,nw))
     t%inp = 0.d0; t%out = 0.d0; t%ph = 0.d0; t%dm = zero; t%ex = zero; t%T = zero; t%X = zero; t%Y = zero; t%T0 = zero; t%DT = zero; t%Dh = zero; t%TA = zero
     t%TB = zero; t%M = zero; t%kb = 0; t%km = 0; t%px = 1; t%r = 0; t%off = 0; t%U = zero; t%W = zero; t%XC = zero; t%XM = zero
-    t%YR = zero; t%YM = zero; t%Us = zero; t%Ws = zero; t%dv = zero; t%Ch = zero
+    t%YR = zero; t%YM = zero; t%Us = zero; t%Ws = zero; t%Ch = zero
     End Associate
     Call map(d%tile, .true.)
   End Subroutine need
@@ -302,7 +302,6 @@ Contains
     Call Dev_map_z(enter, size(t%YM), t%YM)
     Call Dev_map_z(enter, size(t%Us), t%Us)
     Call Dev_map_z(enter, size(t%Ws), t%Ws)
-    Call Dev_map_z(enter, size(t%dv), t%dv)
   End Subroutine map
 
   Subroutine Dev_tile_group_free(d)
@@ -326,10 +325,9 @@ Contains
     n2 = max(c%rfirst(ir), c%rlast(ir))
     Do fe = 1, d%nfe
        If (c%onsite(ir)) then
-          Call Ker_wrap_factors(d%n, d%nw, model%nop, n1, n2, model%vnp(1,fe), model%vps(1,fe), model%ves(1,fe), model%vg(1,fe,nt), &
-               & size(model%sites), model%sites, size(model%eval), model%eval, d%phi, d%tile%dv)
-          Call Ker_wrap_diagonal(d%n, d%nfl, d%nw, up, d%tile%dv, G(1,1,model%fl(fe),1))
-          d%launches = d%launches+3
+          Call Dev_site_factors(d, 1, d%nw, fe, nt, .false., n1, n2)
+          Call Ker_wrap_diagonal(d%n, d%nfl, d%nw, up, d%dv, G(1,1,model%fl(fe),1))
+          d%launches = d%launches+1
        else
           Call Dev_vertices(d, 1, d%nw, fe, nt, merge(1, 3, up))
           Call Dev_vertex_left(d, d%nw, fe, n1, n2, d%n, d%nfl, G(1,1,model%fl(fe),1), d%b)
