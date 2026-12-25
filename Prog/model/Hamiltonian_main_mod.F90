@@ -233,8 +233,8 @@
       Logical      , public, protected        :: host_parallel_safe = .false.
 
 
-      ! For one walker the model allocation is its destination. For several it
-      ! gives the layout and separate, writable output set. The directory
+      ! Every walker owns a set. The model allocation Obs_* gives the layout and
+      ! receives the sum of the sets at the end of a bin. The directory
       ! borrows each walker's pointer from setup until device teardown.
       Type, public :: observable_owner
          Type(observable_set), pointer :: data => null()
@@ -640,7 +640,7 @@
 
     !> @brief Estimate the host storage of the enabled model bins on this rank.
     !> @details Includes descriptions, channel descriptors, mutable arrays, and
-    !> a distinct output when pooling. Excludes shared geometry and scratch.
+    !> the output set that receives their sum. Excludes shared geometry and scratch.
     Integer(int64) Function Observable_host_bytes(nw) result(bytes)
       Integer, intent(in) :: nw
       Integer :: i
@@ -669,9 +669,8 @@
       Endif
       If (allocated(Obs_eq)) Call Lattice_bytes(Obs_eq)
       If (allocated(Obs_tau)) Call Lattice_bytes(Obs_tau)
-      sets = int(nw,int64) + merge(1,0,nw > 1)
-      overhead = 2*storage_size(ref)/8
-      If (nw > 1) overhead = overhead + storage_size(layout)/8
+      sets = int(nw,int64) + 1
+      overhead = 2*storage_size(ref)/8 + storage_size(layout)/8
       If (bytes > huge(bytes)/sets) Call Observable_error('bin storage overflow')
       bytes = bytes*sets
       Call Add_bytes(int(nw,int64), int(overhead))
@@ -698,8 +697,7 @@
     End Function Observable_host_bytes
 
     !> @brief Allocate one independent set per local walker in logical ID order.
-    !> @details Keep direct access to the original arrays for the single walker.
-    !> The directory is immutable between setup and teardown, including on
+    !> @details The directory is immutable between setup and teardown, including on
     !> changes of traversal order and group width.
     Subroutine Setup_observable_owners(owners, ids)
       Type(observable_owner), intent(inout) :: owners(:)
@@ -715,7 +713,6 @@
       If (stat /= 0) Call Observable_error(message)
       Do i = 1, nw
          If (ids(i) /= ids(1)+(i-1) .or. associated(owners(i)%data)) Call Observable_error('invalid logical ID')
-         If (nw == 1) return
          Allocate(owners(i)%data, stat=stat, errmsg=message)
          If (stat /= 0) Call Observable_error(message)
          Call owners(i)%data%copy_layout(Obs_scal, Obs_local, Obs_eq, Obs_tau, i)
@@ -735,8 +732,8 @@
     End Subroutine Observable_owner_bounds
 
     !> @brief Resolve a measurement lane's stable ID to its host destination.
-    !> @details A null result denotes direct use of the original model arrays
-    !> for a single walker or an isolated slot fixture.
+    !> @details Null only without Setup_observable_owners: an isolated slot
+    !> fixture, which reads the model arrays. QMC_init sets the owners up in every run.
     Function Observable_destination(logical_id) result(dest)
       Integer, intent(in) :: logical_id
       Type(observable_set), pointer :: dest
@@ -769,20 +766,18 @@
     !> @brief Form a rank's raw model bin in stable logical ID order.
     !> @details All pending device contributions must have been flushed.
     !> The print routines still perform the only division and rank reduction.
-    !> Leave the single-walker values untouched. Collective validation applies
-    !> to model channels only, independently of tempering acceptance.
+    !> Collective validation applies to model channels only, independently of
+    !> tempering acceptance.
     Subroutine Pool_observables()
       Integer :: id, bad_ranks
       Logical :: invalid
 
       invalid = .false.
       If (allocated(owner_directory)) then
-         If (size(owner_directory) > 1) then
-            Call Reset_output()
-            Do id = lbound(owner_directory,1), ubound(owner_directory,1)
-               Call Add_owner(owner_directory(id)%data, invalid)
-            Enddo
-         Endif
+         Call Reset_output()
+         Do id = lbound(owner_directory,1), ubound(owner_directory,1)
+            Call Add_owner(owner_directory(id)%data, invalid)
+         Enddo
       Endif
       ! Each rank normalises locally before averaging. A rank with no
       ! samples is undefined even when a different rank has measured.
@@ -904,12 +899,10 @@
              Integer :: I
     
              If (allocated(owner_directory)) then
-                If (size(owner_directory) > 1) then
-                   Do I = lbound(owner_directory,1), ubound(owner_directory,1)
-                      Call owner_directory(I)%data%reset()
-                   Enddo
-                   Return
-                Endif
+                Do I = lbound(owner_directory,1), ubound(owner_directory,1)
+                   Call owner_directory(I)%data%reset()
+                Enddo
+                Return
              Endif
              Call Reset_output()
           End Subroutine Init_obs_base
