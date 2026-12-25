@@ -73,7 +73,7 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
   programs link with `ALF_LIB_ANA` (configure.sh: `ALF_LIB` without any GPU SDK library, plus the compiler's offload runtime).
 - `GPU=offload` (M5.07): a device without a vendor library. `configure.sh` takes the offload flags of the MACHINE's compiler: ifx
   (`IntelLLVM`, `IntelX`, `SuperMUCNG2`), nvfortran (`PGI`, `HELMAGPU`), amdflang (`AMDFLANG`, serial only), gfortran amdgcn (`GNU`,
-  `AMDGPU`, KNOWN_ISSUES R2). An amdflang run stops at the start until KNOWN_ISSUES AF3 is fixed (#494); nvfortran and gfortran amdgcn builds of the whole program are not shown.
+  `AMDGPU`, KNOWN_ISSUES R2). nvfortran and gfortran amdgcn builds of the whole program are not shown.
   Refusals of this target name #495. Without a device a run stops at the start (test `offload-no-device`); `gpu_disable = .true.`
   runs the host variants. `omp_target_is_present` is called only in builds with offload flags (`ALF_OMP_OFFLOAD`, Makefile). `la_*` come from `backends/openmp_offload/`; no vertex-block kernel. Slower than the vendor
   targets: `testsuite/GPU.tests/92-linalg-bench.F90` times each operation of any GPU build. Tests: `linalg-offload` (against
