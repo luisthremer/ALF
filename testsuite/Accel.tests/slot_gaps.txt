@@ -1,0 +1,9 @@
+# Gaps of the variant registry, each with its open issue (luisthremer/ALF#507). Read by slot_gaps.py (test slot-gaps).
+# slot | <slot> | <missing kind: cpu or offload> | #<issue> | <builds>
+# <builds>: the build flags under which the gap exists, e.g. STAB1,STAB2 (either) or STAB3+ALF_LA_HIP (both); * = every
+# build (offload: every GPU build). A line whose builds match and whose gap has closed fails the test.
+
+# Householder QR offers no device variant with the STAB1 / STAB2 storage layouts
+slot | stab_scheme | offload | #455 | STAB1,STAB2
+# the HIP backend refuses the STAB3 layout on the device
+slot | stab_scheme | offload | #536 | STAB3+ALF_LA_HIP

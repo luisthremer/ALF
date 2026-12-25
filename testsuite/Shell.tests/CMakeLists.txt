@@ -27,3 +27,24 @@ set_tests_properties(shell-walker-groups-detached PROPERTIES
   PASS_REGULAR_EXPRESSION "Walker left the Green function of its group" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
 set_tests_properties(shell-walker-groups-rebound PROPERTIES
   PASS_REGULAR_EXPRESSION "Changed group order" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+
+# Gather and flush of a block of vertex visits for a walker group (#510): GPU builds only. Links the one object it tests.
+if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+  add_executable(tile_flush gpu/tile_flush.F90)
+  target_compile_options(tile_flush PRIVATE ${FLAG_LIST})
+  target_include_directories(tile_flush PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(tile_flush "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/gpu_tile_flush_mod.o" ${LIB_LIST})
+  foreach(mode check idle)
+    if("${FLAG_LIST}" MATCHES "-DMPI")
+      add_test(NAME shell-tile-flush-${mode} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:tile_flush> ${MPIEXEC_POSTFLAGS} ${mode})
+    else()
+      add_test(NAME shell-tile-flush-${mode} COMMAND tile_flush ${mode})
+    endif()
+    set_tests_properties(shell-tile-flush-${mode} PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;FI_PROVIDER=tcp")
+  endforeach()
+  set_tests_properties(shell-tile-flush-check PROPERTIES PASS_REGULAR_EXPRESSION "tile flush test PASSED")
+  set_tests_properties(shell-tile-flush-idle PROPERTIES
+    PASS_REGULAR_EXPRESSION "a walker without sites cannot be active" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+endif()
