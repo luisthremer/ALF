@@ -15,6 +15,7 @@ backend folder per technology (folders are named after technologies, never after
 | `config/` | the acceleration settings: declarations, acceleration file, start-up checks, GPU INFO box (ADR 0004) |
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; native vertex-block kernel on the CPU, the CPU MKL helper |
 | `backends/shared/` | the one fused vertex kernel body and its Fortran interface, used by host, cuda, hip and sycl_onemkl |
+| `backends/openmp_offload/` | vendor-free `la_*` variants in OpenMP offload directives (`GPU=offload`); no kernel of its own |
 | `backends/cuda/` | cuBLAS/cuSOLVER `la_*` variants, CUDA vertex kernel and its stream (`GPU=nvidia`) |
 | `backends/hip/` | hipBLAS/hipSOLVER `la_*` variants, HIP kernels of the kernel table, OpenMP forms `tcorr`/`lu_rhs`, QR (`GPU=amd`) |
 | `backends/sycl_onemkl/` | oneMKL `la_*` variants, SYCL vertex kernel, block path and correlation kernel of the kernel table (`GPU=intel`) |
@@ -29,7 +30,9 @@ backend's device variants of the `la_*` building blocks in the device table of `
 there), else `linalg_mod` makes the host call. A new device variant of a `la_*` routine: an adapter function in the
 backend's `accel_backend_<technology>_mod.F90` with the interface `la_dev_<name>_if` of `linalg_mod`, set in its
 `Backend_install`. A backend's own settings (HIP: `hip_qr`, `hip_async`) are declared in its `Backend_install` too, so
-`Accel_init` comes before `Accel_check` and no `#if` on the technology is needed in `Prog/`.
+`Accel_init` comes before `Accel_check` and no `#if` on the technology is needed in `Prog/`. In a GPU build `Accel_init` also
+installs the test `Accel_mapped` in `linalg_mod`: a routine of the table without an installed variant then stops on mapped
+operands instead of using the host copy.
 
 ## Kernels: how a backend adds one
 

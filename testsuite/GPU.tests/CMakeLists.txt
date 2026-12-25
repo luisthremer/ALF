@@ -911,6 +911,16 @@ else()
   endif()
 
   # GPU=amd only: device path of linalg_mod against the host path (own HIP QR and hipSOLVER), mixed presence must stop
+  # Times of the la_* of any GPU build; ctest only checks that the program still builds and runs
+  add_executable(92-linalg-bench 92-linalg-bench.F90)
+  target_compile_options(92-linalg-bench PRIVATE ${FLAG_LIST})
+  target_include_directories(92-linalg-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
+  target_link_libraries(92-linalg-bench ${LIB_LIST})
+  if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
+    add_test(NAME linalg-bench-runs COMMAND 92-linalg-bench 8 3 1)
+    set_tests_properties(linalg-bench-runs PROPERTIES PASS_REGULAR_EXPRESSION "linalg bench done"
+      FAIL_REGULAR_EXPRESSION "NaN in an output" TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1")
+  endif()
   # Vendor-free la_* (backend openmp_offload) against BLAS/LAPACK: the device code on the host (GPU=host) or on the card
   # (GPU=offload). The other builds do not contain the module.
   if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)")

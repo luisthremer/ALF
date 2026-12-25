@@ -197,6 +197,7 @@ for output. No change to device group width or backend eligibility follows from 
 |---|---|---|---|
 | `host/` | `GPU=none`, `GPU=host` | installs nothing; CPU vertex-block kernel (`alf_vxb_host.cpp`), MKL helper (`fakeintel.c`) | empty |
 | `shared/` | all | vertex kernel body `alf_vxb_body.h` and its Fortran interface `alf_vxb_mod.F90` | - |
+| `openmp_offload/` | `GPU=offload` | `la_*` in OpenMP offload directives (`linalg_offload_mod.F90`: grouped cores, a single call is a group of one; QR behind `qr_factor_core` and `qr_apply_core`); compiled in `GPU=host` too, for its unit test `linalg-offload` | empty |
 | `cuda/` | `GPU=nvidia` | cuBLAS/cuSOLVER `la_*` (`linalg_cuda_mod.F90`), vertex kernel | `vxb_stream` |
 | `hip/` | `GPU=amd` | hipBLAS/hipSOLVER `la_*`, HIP kernels (`alf_hipk_mod.F90`), OpenMP forms (`hip_omp_kernels_mod.F90`), QR (compile and unit tests only in CI) | 34 HIP kernels; `tcorr`, `lu_rhs` |
 | `sycl_onemkl/` | `GPU=intel` | oneMKL `la_*`, SYCL kernels (`sycl_kernels_mod.F90`, `alfsb_mod.F90`), vertex kernel | `corr`, `blk_*` (provisional), `vxb_init` |
