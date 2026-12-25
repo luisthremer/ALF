@@ -637,7 +637,7 @@ contains
 
   !> The operations around a ratio: they have no rows, but the trace says that they ran.
   Subroutine note_update_parts()
-    Call note_untraced('Sequential_scheme:wrap+accept+flush', 502)
+    Call note_untraced('Sequential_scheme:wrap+accept+flush', 560)
   end Subroutine note_update_parts
 
   Subroutine watch_wrap(lanes, G, n, nfl, nw, n_op, nt, field, wkind, dir, explicit_g)

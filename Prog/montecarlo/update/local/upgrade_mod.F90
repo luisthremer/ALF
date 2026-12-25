@@ -179,7 +179,7 @@ module upgrade_mod
 !> random number, the phase of an accepted move.
 !> The sequence is that of Rule_visit (vertex_rules_mod) and written here a second time on purpose: with fused multiply-add
 !> (x86) gfortran rounds the modulus of the ratio in another way inside Rule_visit, which moves the last digit of the phase
-!> and with it the outputs of long runs (luisthremer/ALF#554). The test vertex-rules compares the two.
+!> and with it the outputs of long runs. The switch waits for luisthremer/ALF#559; the test vertex-rules compares the two.
 !> Guard: the phase rule is right for every finite ratio but zero. A forced acceptance of a zero ratio, a ratio that is not
 !> finite, or a given phase without modulus 1 leave no unit phase, and the run stops (luisthremer/ALF#526).
       Subroutine Final_decide(report, position, Phase, Ratiotot, S0_ratio, T0_proposal_ratio, ranf_val, Weight, toggle)
