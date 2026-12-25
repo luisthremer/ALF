@@ -59,7 +59,8 @@ hams = {
     'tV': {},
     'Kondo': {('VAR_lattice', 'Lattice_type'): '"Bilayer_square"'},
     'LRC': {('VAR_lattice', 'Model'): '"LRC"'},
-    'Z2_Matter': {('VAR_lattice', 'Model'): '"Z2_Matter"', ('VAR_Z2_Matter', 'Theta'): '1.d0'},
+    'Z2_Matter': {('VAR_lattice', 'Model'): '"Z2_Matter"', ('VAR_Z2_Matter', 'Theta'): '1.d0',
+                  ('VAR_QMC', 'Global_tau_moves'): '.T.'},
     'Spin_Peierls': {('VAR_Model_Generic', 'N_FL'): '1'},
 }
 # Another valid value of each parameter; None: the model accepts no second value.

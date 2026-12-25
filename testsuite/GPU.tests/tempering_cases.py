@@ -8,7 +8,7 @@ S = {"L1": "4", "L2": "4", "NSweep": "4", "NBin": "2", "N_Tempering_frequency": 
 DLY = {"Sequential_scheme": '"delayed"', "N_delay": "4"}
 SUB = {"Sequential_scheme": '"submatrix"', "N_delay": "4"}
 FAULT = {"ALF_GPU_DEBUG": "1", "ALF_GPU_FAULT": "temper"}
-Z2T = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0", "_temp_key": "ham_K"}
+Z2T = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0", "Global_tau_moves": ".T.", "_temp_key": "ham_K"}
 def c(label, edits=None, expect="works", env=None, note=""):
     e = dict(S); e.update(edits or {})
     return (label, e, expect, env or {}, note)

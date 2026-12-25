@@ -64,7 +64,7 @@ SP = {"ham_name": '"Spin_Peierls"', "Model": '"Spin_Peierls"', "L1": "6", "L2": 
 PV = '"Hubbard_Plain_Vanilla"'
 PROJ = {"Projector": ".T.", "Theta": "2.d0", "Beta": "2.d0"}
 GT_RANGE = {"Global_tau_moves": ".T.", "N_Global_tau": "3", "Nt_sequential_start": "3", "Nt_sequential_end": "12"}
-Z2 = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0"}
+Z2 = {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Beta": "2.d0", "Ltau": "0", "Global_tau_moves": ".T."}
 CASES = [
     ("mz-standard", {}, {"ALF_GPU_SELFTEST": "1"}, "ok"),
     ("mz-delayed-N4", {"Sequential_scheme": '"delayed"', "N_delay": "4"}, {}, "ok"),

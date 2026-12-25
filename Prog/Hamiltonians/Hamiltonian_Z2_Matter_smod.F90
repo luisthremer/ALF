@@ -175,6 +175,8 @@
              Write(error_unit,*) 'Ham_set: Z2_Matter with Ham_T /= 0 needs Ham_h > 0, got ', Ham_h
              CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
+          ! The matter links mu_ij = tau_i tau_j have flux +1 in every plaquette. Only the global tau moves (flips of tau_i) keep it.
+          needs_global_tau_moves = Abs(Ham_T) > Zero
 
           Call Ham_hop
           Ltrot = Ham_Trotter_slices(beta, dtau, "Beta")

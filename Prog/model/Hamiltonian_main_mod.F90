@@ -129,7 +129,8 @@
 !>
 !> @par Write access
 !> Op_V, Op_T, WF_L, WF_R, Calc_Fl, Calc_Fl_map, Ndim, N_FL, N_FL_eff, N_SUN, Ltrot, Thtrot,
-!> Projector, Group_Comm, Symm, reconstruction_needed, S0_slice_local and host_parallel_safe are PUBLIC, PROTECTED: every module can
+!> Projector, Group_Comm, Symm, reconstruction_needed, S0_slice_local, host_parallel_safe and
+!> needs_global_tau_moves are PUBLIC, PROTECTED: every module can
 !> read them, but only this module and its submodules (the Hamiltonians) can change them.
 !> They are fixed once Ham_set and Setup_flavor_map have run. The Monte Carlo core sets
 !> Group_Comm with Set_Group_Comm and releases the model with Clear_Ham_state. Unit tests that
@@ -233,6 +234,8 @@
       ! Explicit promise for concurrent host stabilisation and equal-time measurements:
       ! model state is read-only, writes go to arguments, no random draws, I/O or collectives.
       Logical      , public, protected        :: host_parallel_safe = .false.
+      !> A model sets it in Ham_set if some of its fields are moved by Global_move_tau only: the run needs Global_tau_moves.
+      Logical      , public, protected        :: needs_global_tau_moves = .false.
 
 
       ! Every walker owns a set. The model allocation Obs_* gives the layout and
@@ -502,10 +505,10 @@
                    step%f(field_id,tau) = nsigma%f(field_id,tau)
                 enddo
              enddo
+             Delta_S0_global_base = exp(min(log_ratio, log(huge(1.d0))))
 
              if (first_call) then
                 write(output_unit,*)
-             Delta_S0_global_base = exp(min(log_ratio, log(huge(1.d0))))
                 write(output_unit,*) "ATTENTION:     The base implementation of Delta_S0_global is used!"
                 write(output_unit,*) "This relies on a proper version of S0, but may be inefficient for some models."
                 write(output_unit,*) "Consider overwriting this function to benefit from model specific properties."
@@ -541,6 +544,7 @@
              Type (Fields),  INTENT(IN) :: nsigma_old
 
              Logical, save              :: first_call=.True.
+             Real (kind=kind(0.0d0))    :: ratio
 
              ratio = ham%Delta_S0_global(nsigma, nsigma_old)
              if (ratio > 0.d0) then
@@ -549,7 +553,6 @@
                 Get_Delta_S0_global_base = -0.25d0*huge(1.d0) ! weight zero; finite, so that sums with it stay defined
              endif
 
-             Real (kind=kind(0.0d0))    :: ratio
              if (first_call) then
                 write(output_unit,*)
                 write(output_unit,*) "ATTENTION:     The base implementation of Get_Delta_S0_global is used!"
@@ -1412,6 +1415,7 @@
       Symm      = .false.
       S0_slice_local = .false.
       host_parallel_safe = .false.
+      needs_global_tau_moves = .false.
     end subroutine Init_Ham_Variables
 
 
@@ -1702,6 +1706,7 @@
       call Flavour_symmetry_clear()
       S0_slice_local = .false.
       host_parallel_safe = .false.
+      needs_global_tau_moves = .false.
 
     end subroutine Clear_Ham_state
 

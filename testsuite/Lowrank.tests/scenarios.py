@@ -30,7 +30,7 @@ _KON = dict(_SQ, Model="Kondo", Lattice_type="Bilayer_square", L1=4, L2=2, Ham_T
 _TV = dict(_SQ, Model="tV", Ham_T=1.0, Ham_V=-1.0, N_SUN=1)
 _LRC = dict(_SQ, Model="LRC", Ltau=0, Ham_U=4.0, Ham_alpha=0.1, Percent_change=0.1)
 _Z2 = dict(_SQ, Model="Z2_Matter", Beta=4.0, Dtau=0.1, Ltau=0, Ham_T=1.0, Ham_TZ2=1.0, Ham_K=1.0, Ham_J=1.0,
-           Ham_h=1.0, Ham_g=1.0, Ham_U=0.0, Nwrap=10)
+           Ham_h=1.0, Ham_g=1.0, Ham_U=0.0, Nwrap=10, Global_tau_moves=True)   # required with Ham_T /= 0 (#262)
 
 MODELS = {
     # Hubbard: Ising (Mz, type 1, N_FL = 2), discrete HS (type 2), continuous HS (type 3)

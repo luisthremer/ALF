@@ -45,7 +45,7 @@ Module qmc_setup_mod
 
   Use Hamiltonian_main, only: ham, Alloc_Ham, Validate_Ham_Variables, Setup_flavor_map, &
        &                      N_FL, N_FL_eff, Ltrot, Thtrot, Op_T, Op_V, WF_L, WF_R, &
-       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, Ndim
+       &                      Calc_Fl, Calc_Fl_map, Projector, Group_Comm, Ndim, needs_global_tau_moves
   Use QMC_runtime_var, only: get_Restart_import_configuration
   Use QMC_runtime_var, only: apply_Langevin_overrides, &
        &                     check_compatibility_reconstruct_greens_function, updates_allow_reconstruction, &
@@ -680,6 +680,11 @@ Module qmc_setup_mod
       Integer :: n
       Integer :: tmp_Nt_sequential_start, tmp_Nt_sequential_end, tmp_N_Global_tau, tmp_N_Global_tau_MALA
 
+      If ( needs_global_tau_moves .and. .not. get_Global_tau_moves() ) then
+         Write(error_unit,*) 'Error: the model ', trim(get_ham_name()), ' needs Global_tau_moves = .True. in VAR_QMC: some of its fields'
+         Write(error_unit,*) 'obey a constraint that only the global tau moves keep. A sequential sweep over them samples another model.'
+         CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
+      endif
       ! Global-tau sampling parameters. This comes before the Langevin
       ! overrides below, which switch Global_tau_moves off.
       If ( .not. ( get_Global_tau_moves() .or. get_Global_tau_MALA_moves() ) )  then

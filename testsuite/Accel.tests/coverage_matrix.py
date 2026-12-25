@@ -36,7 +36,7 @@ MODEL_EDITS = {
     # attractive V without the bilayer terms (as gpu_e2e): the Start values (V = 4, N_SUN = 1) are numerically unstable
     "tV": {"ham_name": '"tV"', "Model": '"tV"', "N_SUN": "1", "ham_V": "-1.d0", "ham_T2": "0.d0", "ham_Tperp": "0.d0"},
     "Spin_Peierls": {"ham_name": '"Spin_Peierls"', "Model": '"Spin_Peierls"'},
-    "Z2_Matter": {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"'},
+    "Z2_Matter": {"ham_name": '"Z2_Matter"', "Model": '"Z2_Matter"', "Global_tau_moves": ".T."},
     "LRC": {"ham_name": '"LRC"', "Model": '"LRC"'},
 }
 SHORT = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
