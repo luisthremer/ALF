@@ -51,7 +51,7 @@
 module accelerate_mod
   use accel_backend_mod, only: Backend_install, Backend_start, BACKEND_NAME
   use debug_config_mod, only: Debug_is
-#if defined(ALF_GPU)
+#if defined(ALF_OMP_OFFLOAD)
   use iso_c_binding, only: c_ptr
   use linalg_mod, only: la_set_mapped_probe
   use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
@@ -84,13 +84,13 @@ contains
   subroutine Accel_init()
     if (installed) return
     call Backend_install()
-#if defined(ALF_GPU)
+#if defined(ALF_OMP_OFFLOAD)
     call la_set_mapped_probe(Accel_mapped)      ! a la_* routine without a device variant stops on mapped data
 #endif
     installed = .true.
   end subroutine Accel_init
 
-#if defined(ALF_GPU)
+#if defined(ALF_OMP_OFFLOAD)
   !> @brief .true. if p is mapped on the offload device; .false. when the default device is the host (every address is
   !> "present" there).
   logical function Accel_mapped(p)
@@ -108,7 +108,8 @@ contains
   subroutine Accel_start()
     if (started) return
     started = .true.
-    if (.not. Debug_is('generic_kernels', '.true.')) call Backend_start()
+    ! the offload backend has no kernel of its own to skip; its start is the check that a device runs the target regions
+    if (BACKEND_NAME == 'openmp_offload' .or. .not. Debug_is('generic_kernels', '.true.')) call Backend_start()
   end subroutine Accel_start
 
   !> @brief Technology of the build's backend: host, cuda, sycl_onemkl or hip.

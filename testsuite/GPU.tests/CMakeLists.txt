@@ -940,6 +940,18 @@ else()
       add_test(NAME linalg-offload-mixed COMMAND ${offload_run} mixed)
       set_tests_properties(linalg-offload-mixed PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "some operands are mapped on the device" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+      # without a device: the kernels on the host only when asked for; a grouped call and a whole run stop (#495)
+      add_test(NAME linalg-offload-host COMMAND ${offload_run} host)
+      set_tests_properties(linalg-offload-host PROPERTIES TIMEOUT 600 PASS_REGULAR_EXPRESSION "linalg offload test PASSED"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_TARGET_OFFLOAD=DISABLED")
+      add_test(NAME linalg-offload-grouped COMMAND ${offload_run} grouped)
+      set_tests_properties(linalg-offload-grouped PROPERTIES TIMEOUT 60 ENVIRONMENT "OMP_TARGET_OFFLOAD=DISABLED"
+        PASS_REGULAR_EXPRESSION "no offload device.*issue #495" FAIL_REGULAR_EXPRESSION "NOT STOPPED")
+      if(NOT "${FLAG_LIST}" MATCHES "-DMPI")
+        add_test(NAME offload-no-device COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/offload_no_device.py ${PROG_DIR}/ALF.out
+          ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
+        set_tests_properties(offload-no-device PROPERTIES TIMEOUT 300)
+      endif()
     endif()
   endif()
   if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP")

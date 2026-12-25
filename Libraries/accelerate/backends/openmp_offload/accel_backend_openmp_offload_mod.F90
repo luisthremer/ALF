@@ -46,7 +46,8 @@
 module accel_backend_mod
   use linalg_mod, only: la_set_device
   use linalg_offload_mod, only: Offload_table
-  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit
+  use accel_config_mod, only: Accel_set_backend_label, Accel_declare_limit, Accel_get_log
+  use device_memory_mod, only: Dev_initial_target
   use accel_kernels_mod, only: accel_kernels_t, Kernels_install, Kernels_get
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   use iso_c_binding, only: c_int
@@ -87,8 +88,16 @@ contains
     no_vertex_kernel = 1
   end function no_vertex_kernel
 
-  !> @brief The backend's own kernels (kernel table, accel_kernels_mod), after the settings are read: none.
+  !> @brief Stops a run whose target regions would run on the host, before the first one of the simulation.
+  !> @details The OpenMP runtime does that without a message when the driver of the card is missing. A probe region says where
+  !> it runs. A run with gpu_disable = .true. uses the host variants and needs no device.
   subroutine Backend_start()
+    if (Accel_get_log('gpu_disable')) return
+    if (.not. Dev_initial_target()) return
+    write(error_unit,'(A)') ' Error: this GPU=offload build found no offload device: its target regions run on the host '// &
+         & '(issue #495). Check the driver of the card and OMP_TARGET_OFFLOAD, or set gpu_disable = .true. in the '// &
+         & 'acceleration file for a run on the host.'
+    call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
   end subroutine Backend_start
 
 end module accel_backend_mod

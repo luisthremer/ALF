@@ -9,8 +9,9 @@
 !> the call works on (without padding, stricter than those tests); pivots equal; everything else bit for bit unchanged.
 !> The matrices are built so that this bound is a statement about the code and not about the condition: triangles and LU
 !> input have a dominant diagonal n (LU: rows exchanged, so there is something to pivot).
-!> Mode "compare" (default) or "mixed" (one operand not mapped: must stop; needs a device).
-!> In a GPU=host build the kernels run on the host (Offload_on_host).
+!> Modes: "compare" (default; a GPU=offload build needs a device), "host" (the same checks with the target
+!> regions on the host, asked for with Offload_on_host; what a GPU=host build always does), "mixed" (one operand not mapped: must stop; needs a
+!> device) and "grouped" (a grouped call without a device: must stop).
 program linalg_offload_test
   use iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, ieee_positive_inf
@@ -43,6 +44,8 @@ program linalg_offload_test
   if (trim(Accel_backend()) == 'host') then
      call la_set_device(Offload_table())
      call Offload_on_host(.true.)
+  else if (trim(mode) == 'host') then
+     call Offload_on_host(.true.)
   endif
   !$omp target map(from: initial)
   initial = omp_is_initial_device()
@@ -53,6 +56,10 @@ program linalg_offload_test
   worst = 0.d0; checks = 0; bad = 0
   if (trim(mode) == 'mixed') then
      call mixed()
+  else if (trim(mode) == 'grouped') then
+     call grouped()
+  else if (initial .and. trim(Accel_backend()) /= 'host' .and. trim(mode) /= 'host') then
+     write(*,'(A)') 'linalg offload test FAILED: no offload device, the target regions run on the host'
   else
      if (.not. la_batch_available()) call note(2, 1.d0, 'the batch interface is incomplete')
      do is = 1, size(sizes)
@@ -528,6 +535,14 @@ contains
     call la_batch_reserve(2, n, .true.)
     call note_exact(2, la_batch_workspace(2, n, .true.) > la_batch_workspace(2, n, .false.), 'work space')
   end subroutine special
+
+  subroutine grouped()
+    complex(dp) :: a(4,4,2), tau(4,2)
+    integer :: info(2), method
+    a = one; tau = zero
+    call la_zgeqrf_batch(4, a, 4, 16_i8, tau, 4_i8, 2, info, method)
+    write(*,'(A)') 'linalg offload test: NOT STOPPED'
+  end subroutine grouped
 
   subroutine mixed()
     complex(dp) :: a(4,4), b(4,4), c(4,4)

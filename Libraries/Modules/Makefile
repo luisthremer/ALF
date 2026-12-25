@@ -101,6 +101,12 @@ endif
 
 SRCS += $(ACCEL_BACKEND)
 
+# Builds that compile and link with offload flags: only these may name omp_target_is_present. The other builds, GPU=host included,
+# need not have it: ifx without offload flags does not link the library that provides it (omp_capabilities.inc)
+ifneq ($(filter intel nvidia amd offload,$(strip $(ALF_GPU))),)
+accelerate_mod.o linalg_offload_mod.o: ALF_FLAGS_MODULES += -DALF_OMP_OFFLOAD
+endif
+
 # Sources sit in the role folders of Libraries/ (common, parallel, io, lattice, linalg, accelerate/backends/<technology>;
 # see Libraries/README.md). Sources may sit in any sub-folder of Libraries/: SRCS and the rules name them without the folder, make finds
 # them through VPATH, gen_deps.py --search finds them too (and stops on a name found twice). Objects, .mod files

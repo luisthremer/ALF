@@ -61,7 +61,9 @@
 module linalg_offload_mod
   use iso_c_binding, only: c_ptr, c_loc
   use iso_fortran_env, only: int64, error_unit
+#if defined(ALF_OMP_OFFLOAD)
   use omp_lib, only: omp_target_is_present, omp_get_default_device, omp_get_num_devices
+#endif
   use linalg_mod, only: la_device_t, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
   use device_memory_mod, only: Sync_to_host_i
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -105,7 +107,7 @@ contains
   end function Offload_table
 
   !> @brief Tests only: run the kernels on the host too when there is no offload device.
-  !> @details Without it a call on a machine without a device returns to the host BLAS/LAPACK.
+  !> @details Without it, on a machine without a device, a single call returns to the host BLAS/LAPACK and a grouped call stops.
   subroutine Offload_on_host(on)
     logical, intent(in) :: on
     host_run = on
@@ -121,15 +123,34 @@ contains
 
   logical function present_at(p)
     type(c_ptr), intent(in) :: p
+#if defined(ALF_OMP_OFFLOAD)
     present_at = omp_target_is_present(p, omp_get_default_device()) /= 0
+#else
+    present_at = .false.
+#endif
   end function present_at
+
+  !> .false. if the target regions run on the host: no device, or a build without offload flags
+  logical function has_device()
+#if defined(ALF_OMP_OFFLOAD)
+    has_device = omp_get_default_device() < omp_get_num_devices()
+#else
+    has_device = .false.
+#endif
+  end function has_device
+
+  !> The grouped calls of linalg_mod have no host route once a backend is installed: without a device they stop here
+  subroutine need_device(rname)
+    character(len=*), intent(in) :: rname
+    if (.not. (has_device() .or. host_run)) call of_fail(rname//': grouped call, but there is no offload device (issue #495)')
+  end subroutine need_device
 
   !> .true. if all operands are on the device, .false. if none is; stops on a mix
   logical function on_device(rname, p)
     character(len=*), intent(in) :: rname
     type(c_ptr), intent(in) :: p(:)
     integer :: i, np
-    if (omp_get_default_device() >= omp_get_num_devices()) then     ! the default device is the host
+    if (.not. has_device()) then
       on_device = host_run
       return
     endif
@@ -354,6 +375,7 @@ contains
     integer, intent(out) :: method
     integer(i8) :: la, lb, lc
     method = LA_BATCH_UNAVAILABLE
+    if (count > 1) call need_device('matrix product')
     if (.not. on_device('matrix product', [c_loc(a(1)), c_loc(b(1)), c_loc(c(1))])) return
     if (index('Nn', ta) > 0) then
       la = last(m, max(k,1), lda, sa, count)
@@ -378,7 +400,7 @@ contains
     type(c_ptr), intent(in) :: p(:)
     integer :: i
     span = .true.
-    if (omp_get_default_device() >= omp_get_num_devices()) return
+    if (.not. has_device()) return
     do i = 1, size(p)
       if (.not. present_at(p(i))) span = .false.
     enddo
@@ -624,6 +646,7 @@ contains
     complex(dp), target, intent(inout) :: b(*)
     integer, intent(out) :: method
     logical :: done
+    call need_device('triangular solve')
     call trsm_checked(side, 'U', trans, 'N', n, n, (1.d0,0.d0), a, lda, sa, b, ldb, sb, count, done)
     method = LA_BATCH_UNAVAILABLE
     if (done) method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
@@ -916,6 +939,7 @@ contains
     complex(dp), target, intent(inout) :: a(*), tau(*)
     integer, intent(out) :: info(*), method
     logical :: done
+    call need_device('QR')
     call geqrf_checked(n, n, a, lda, sa, tau, st, count, done)
     method = LA_BATCH_UNAVAILABLE
     if (.not. done) return
@@ -1322,6 +1346,7 @@ contains
     integer, target, intent(out) :: ipiv(*)
     integer, intent(out) :: info(*), method
     logical :: done
+    call need_device('LU')
     call getrf_checked(n, n, a, lda, sa, ipiv, count, info, done)
     method = LA_BATCH_UNAVAILABLE
     if (done) method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
@@ -1337,6 +1362,7 @@ contains
     integer, intent(out) :: info(*), method
     integer(i8) :: la, lc
     method = LA_BATCH_UNAVAILABLE
+    call need_device('inverse')
     if (.not. on_device('inverse', [c_loc(a(1)), c_loc(ipiv(1)), c_loc(c(1))])) return
     la = last(n, n, lda, sa, count)
     lc = last(n, n, ldc, sc, count)
