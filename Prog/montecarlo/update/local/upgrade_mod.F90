@@ -278,7 +278,6 @@ module upgrade_mod
         Use replay_mod, only: replay_mode, Replay_decision, REPLAY_LOCAL
         Use vertex_rules_mod, only: Rule_weight, Rule_decide, Rule_phase
         Use Control, only: Control_Is_Finite, Control_Fail_Phase
-        Use iso_fortran_env, only: error_unit
         Implicit none
         Type(walker_report_t), intent(inout) :: report
         Integer(int64), intent(in) :: position
@@ -287,6 +286,7 @@ module upgrade_mod
         Real    (Kind=Kind(0.d0)), INTENT(IN)    :: S0_ratio, T0_proposal_ratio
         Real    (Kind=Kind(0.d0)), INTENT(IN) :: ranf_val
         Real    (Kind=Kind(0.d0)) :: comparison, ph_re, ph_im, rt_re, rt_im
+        Character (Len=140) :: cause
         Real    (Kind=Kind(0.d0)), INTENT(OUT)   :: Weight
         Logical                  , INTENT(OUT)   :: toggle
         ph_re = real(Phase, kind=Kind(0.d0))
@@ -304,9 +304,9 @@ module upgrade_mod
            if (ph_re*ph_re + ph_im*ph_im < 0.5d0) then
               ! -ffast-math may turn the comparison round for a NaN: test the bits
               if (Control_Is_Finite(ph_re) .and. Control_Is_Finite(ph_im)) then
-                 write(error_unit,'(A,2ES12.3E3)') &
-                      & " The acceptance ratio left the range in which the phase update is defined (issue #526): ", Ratiotot
-                 call Control_Fail_Phase(Phase)
+                 write(cause,'(A,2ES12.3E3)') &
+                      & "The acceptance ratio left the range in which the phase update is defined (issue #526):", Ratiotot
+                 call Control_Fail_Phase(Phase, trim(cause))
               endif
            endif
         endif

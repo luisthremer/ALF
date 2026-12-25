@@ -61,6 +61,15 @@ REVERSED = """\
 POWER = """\
         Ratiotot = (Ratiotot**dble(N_SUN)) * Field_Gama(t_new,Hs_new)/nsigma%Gama(n_op,nt)
         Z = cmplx(dble(N_SUN), 0.d0, kind(0.d0))
+        Ratiotot = Ratiotot**N_SUN * gama
+        Ratiotot = Ratiotot ** real(N_SUN, kind(0.d0))
+"""
+OTHER_FORMS = """\
+        Phase = Phase*Ratiotot/abs(Ratiotot)
+        Z = Phase_old * (Ratio(1)/ABS(Ratio(1))) * w
+        x = S0*abs(dble(Phase*Ratiotot)/dble(Phase))
+        x = abs(real(p*r, kind(0.d0))/real(p, kind(0.d0)))
+        ZS = Real(Phase, kind(0.D0))/Abs(Real(Phase, kind(0.D0)))
 """
 CLEAN = """\
         if (mc_step_weight > 0.d0) x = weighted > y
@@ -295,9 +304,10 @@ contains
     real(kind(0.d0)), intent(in) :: x
     Control_Is_Finite = ieee_is_finite(x)
   end function Control_Is_Finite
-  subroutine Control_Fail_Phase(z)
+  subroutine Control_Fail_Phase(z, cause)
     complex(kind(0.d0)), intent(in) :: z
-    if (abs(z) >= 0.d0) stops = stops + 1
+    character(len=*), intent(in) :: cause
+    if (abs(z) >= 0.d0 .and. index(cause, '#526') > 0) stops = stops + 1
   end subroutine Control_Fail_Phase
 end module Control
 """
@@ -487,6 +497,9 @@ program driver
        & '; old phase not finite for a normal ratio ', nonfinite(3)
   write(*,'(4(A,I0))') 'guard of Final_decide: |R| huge ', n_stop(1), ', |R| tiny ', n_stop(2), ', normal ratio ', n_stop(3), &
        & ', no unit phase given ', n_stop(4)
+  if (strict) write(*,'(A)') 'limits: none, every row bit for bit'
+  if (.not. strict) write(*,'(A)') 'limits: 1e-14; ratio only for 1e-10 < |R| < 1e10; phase only for a finite old phase and not for ' // &
+       & '|R| < 1e-145 (tiny); huge means |R| > 1.3e154'
   if (sum(bad_ratio) + sum(bad_weight) + sum(bad_decide) + sum(bad_phase) + sum(lost) + n_stop(3) + nonfinite(3) > 0) stop 1
 
 contains
@@ -554,7 +567,7 @@ contains
           bad_phase(which) = bad_phase(which) + 1
           if (bad_phase(which) <= 5) write(*,*) 'phase ', ph_row, ph_old, phase_new, ' ratio ', rt_row
        else if (ph_old /= phase_new) then
-          largest(3) = max(largest(3), abs(ph_old - phase_new)/abs(ph_old))
+          largest(3) = max(largest(3), abs(ph_old - phase_new)/max(abs(ph_old), tiny(1.d0)))
        endif
     else if (which == 2) then
        class = 4                                       ! no unit phase given, ratio not finite or zero
@@ -703,7 +716,22 @@ class VertexRules(unittest.TestCase):
         self.write("Prog/a_mod.F90", REVERSED)
         self.write("Prog/b_mod.F90", POWER)
         self.assertEqual(chk.copies(self.root), [("Prog/a_mod.F90", 1, "decision"), ("Prog/a_mod.F90", 2, "decision"),
-                                                 ("Prog/b_mod.F90", 1, "ratio")])
+                                                 ("Prog/b_mod.F90", 1, "power"), ("Prog/b_mod.F90", 3, "power"),
+                                                 ("Prog/b_mod.F90", 4, "power")])
+
+    def test_other_forms_of_phase_and_weight(self):
+        self.write("Prog/a_mod.F90", OTHER_FORMS)
+        self.assertEqual([c[1:] for c in chk.copies(self.root)], [(1, "phase"), (2, "phase"), (3, "weight"), (4, "weight")])
+        self.write(chk.DETERMINANT + "b_mod.F90", "        PHASE = PHASE * Z/ABS(Z)\n        Z = Z**N_SUN\n")
+        self.assertEqual([c[1:] for c in chk.copies(self.root) if c[0].startswith(chk.DETERMINANT)], [(2, "power")])
+
+    def test_order_of_the_terms(self):
+        """the order that fuses the same product as the native complex operation (see the rule file): not to be tidied"""
+        with open(os.path.join(ROOT, chk.RULE_FILE)) as f:
+            text = f.read()
+        for line in ("RULE_LET(fl_im, det_im*ex_re + det_re*ex_im)", "RULE_LET(t_im, rt_im*fl_re + rt_re*fl_im)",
+                     "RULE_LET(t_im, ph_im*rt_re + ph_re*rt_im)", "RULE_LET(rt_im, fl_re*prev_im + fl_im*prev_re)"):
+            self.assertEqual(text.count(line), 1, line)
 
     def test_rule_file_and_callers_are_clean(self):
         self.write(chk.RULE_FILE, "  RULE_LET(accept, weight > draw)\n")
@@ -720,7 +748,7 @@ class VertexRules(unittest.TestCase):
 
     def test_a_copy_in_a_finished_file_fails(self):
         self.assertIn(CALLER, chk.FINISHED)
-        for text in FORTRAN.splitlines()[2:4] + POWER.splitlines()[:1]:
+        for text in FORTRAN.splitlines()[2:4] + POWER.splitlines()[:1] + POWER.splitlines()[2:] + OTHER_FORMS.splitlines()[:4]:
             self.write(CALLER, text + "\n")
             self.assertEqual(self.run_main()[0], 1, text)
 
@@ -764,8 +792,7 @@ class DecisionCode(unittest.TestCase):
     def build_and_run(self, code_flags, mode):
         with tempfile.TemporaryDirectory() as d:
             self.build(d, code_flags, CONTROL_COUNT, ("driver", DRIVER))
-            # stderr: one line of Final_decide per row at which its guard fires; the driver counts them
-            done = subprocess.run(["./driver.out", mode], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            done = subprocess.run(["./driver.out", mode], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   check=False)
         print("%s\n%s" % (" ".join(self.fc + code_flags), done.stdout))
         return done.returncode, done.stdout
@@ -808,6 +835,8 @@ class DecisionCode(unittest.TestCase):
                     self.assertEqual(rc, 1, out)
                     self.assertIn("issue #526", out)
                     self.assertIn("Determinant phase is NaN or has |phase| /= 1", out)
+                    with open(os.path.join(d, "info")) as f:
+                        self.assertIn("issue #526", f.read())
                     # complex ratio: production flags as above; strict flags give NaN, which Control_PrecisionP stops
                     rc, out = move(size, size)
                     if opt is PRODUCTION:

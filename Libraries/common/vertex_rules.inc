@@ -48,6 +48,13 @@
    weight, an acceptance, or NaN, a rejection; a zero ratio is a rejection. A replay that forces the acceptance of a zero ratio, and
    an accepted infinite ratio, make the phase NaN.
 
+   Do not tidy the order of the terms. In a*b + c*d a compiler with fused multiply-add rounds only one of the two products, and the
+   order decides which. In the imaginary parts of the flavour ratio, of the product over the flavours and of the phase, im*re stands
+   before re*im: with this order gfortran fuses the same product as in the native complex multiplication it replaced (measured on
+   arm64 and with -march=x86-64-v3, pull request 539). The other order moved whole-run outputs by up to 6e-12 on such builds, more
+   than the 1e-14 of ADR 0009. The product with prev has the other order: on arm64 that one matches. With strict flags the order does
+   not matter, since an IEEE sum commutes. The power has no native counterpart.
+
    What every preprocessor takes, so please keep to it:
      - comments only between "if 0" and "endif", never behind a statement, and no apostrophe in them (a preprocessor reads
        it as an open string);
@@ -67,11 +74,11 @@
 #if defined(RULE_RATIO_FLAVOUR) || defined(RULE_FLAVOUR_FACTOR) || defined(RULE_RATIO_PRODUCT)
 #ifndef RULE_RATIO_PRODUCT
   RULE_LET(fl_re, det_re*ex_re - det_im*ex_im)
-  RULE_LET(fl_im, det_re*ex_im + det_im*ex_re)
+  RULE_LET(fl_im, det_im*ex_re + det_re*ex_im)
 #endif
 #ifndef RULE_FLAVOUR_FACTOR
   RULE_LET(t_re, rt_re*fl_re - rt_im*fl_im)
-  RULE_LET(t_im, rt_re*fl_im + rt_im*fl_re)
+  RULE_LET(t_im, rt_im*fl_re + rt_re*fl_im)
   RULE_LET(rt_re, t_re)
   RULE_LET(rt_im, t_im)
 #endif
@@ -120,7 +127,7 @@
 #elif defined(RULE_PHASE)
 #undef RULE_PHASE
   RULE_LET(t_re, ph_re*rt_re - ph_im*rt_im)
-  RULE_LET(t_im, ph_re*rt_im + ph_im*rt_re)
+  RULE_LET(t_im, ph_im*rt_re + ph_re*rt_im)
   RULE_LET(modulus, RULE_SQRT(rt_re*rt_re + rt_im*rt_im))
   RULE_LET(q, (rt_im*rt_re - rt_re*rt_im)/modulus)
   RULE_LET(ph_re, (t_re + t_im*q)/modulus)
