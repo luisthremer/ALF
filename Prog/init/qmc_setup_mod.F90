@@ -332,7 +332,7 @@ Module qmc_setup_mod
       Real(Kind=Kind(0.d0)), allocatable :: cache(:)
       Integer :: seed_of(size(walkers)), n_philox, i
       Logical :: philox
-      Character(128) :: refusal
+      Character(256) :: refusal
 
       N_w = size(walkers)
       If (N_w<1 .or. N_w>huge(0)/comm_size(Group_Comm)) then
@@ -604,22 +604,28 @@ Module qmc_setup_mod
          ! a backend whose individual walkers are tested with plain sweeps only declares philox_individual.
          individual = .not.Accel_limit('philox_individual') .and. .not.Device_resident_requested()
          If (type_four .and. .not.individual) then
-            refusal = 'Philox is not tested with fields of type 4 on this GPU path'
+            refusal = 'Philox is not tested with fields of type 4 on this GPU path'// &
+                 & ' (issue #421)'
          Else If ((get_Sequential_MALA() .or. get_Global_tau_MALA_moves()) .and. .not.individual) then
-            refusal = 'Philox is not tested with sequential or global-tau MALA moves on this GPU path'
+            refusal = 'Philox is not tested with sequential or global-tau MALA moves on this GPU path'// &
+                 & ' (issue #421)'
          Else If (continuous .and. .not.individual) then
-            refusal = 'Philox is not tested with continuous fields or updates in GPU builds on this path'
+            refusal = 'Philox is not tested with continuous fields or updates in GPU builds on this path'// &
+                 & ' (issue #421)'
          Else If (.not.Accel_get_log('gpu_disable')) then
             If (mpi_enabled .and. Device_resident_requested()) then
-               refusal = 'Philox resident execution requires a serial build'
+               refusal = 'Philox resident execution requires a serial build'// &
+                    & ' (issue #421)'
             Else If (mpi_enabled .and. .not.individual) then
-               refusal = 'Philox on the device path is tested in serial builds only'
+               refusal = 'Philox on the device path is tested in serial builds only'// &
+                    & ' (issue #421)'
             Else If (individual) then
                If (.not.get_Sequential() .and. .not.dynamics) &
                     & refusal = 'Philox needs sequential sweeps or Langevin, HMC or global MALA to measure a bin'
             Else If (Projector .or. get_Propose_S0() .or. get_Global_moves() .or. get_Global_tau_moves() &
                  & .or. .not.get_Sequential()) then
-               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'
+               refusal = 'Philox on the device path is tested with plain sequential sweeps at finite temperature only'// &
+                    & ' (issue #421)'
             Endif
          Endif
       Endif
