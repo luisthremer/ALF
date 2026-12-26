@@ -50,7 +50,7 @@ Module dev_group_mod
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, &
        &                     Ker_site_factors, Ker_copy_out     ! no kernel in this module: nvfortran loses the device symbols of a module with internal procedures
-  Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
+  Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, Ker_blocks, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
   Implicit none
   Private
   Public :: dev_group_t, dev_model_t, dev_obs_t, dev_tile_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
@@ -602,7 +602,7 @@ Contains
     Subroutine side(left, kind_, slice)
       Logical, intent(in) :: left
       Integer, intent(in) :: kind_, slice
-      Integer :: u, i, k, nu, np1, t, m0
+      Integer :: u, i, k, nu, np1, t, m0, j, todo(size(model%hops%pass)), n_todo
       Logical :: forward, final
       Associate (h => model%hops)
       nu = h%units(fe)
@@ -610,21 +610,38 @@ Contains
       If (t == 0) t = model%lt
       ! the matrix is the product of the units, in the order 1 ... nu for these kinds and nu ... 1 for the others
       forward = (kind_ == HOP .or. kind_ == HOP_HALF) .neqv. left
+      n_todo = 0
       Do u = merge(1, nu, forward), merge(nu, 1, forward), merge(1, -1, forward)
          np1 = h%unit1(u+1,fe)-h%unit1(u,fe)
          Do i = 1, np1
             k = h%unit1(u,fe)+merge(np1-i, i-1, left)
-            final = last .and. i == np1 .and. u == merge(nu, 1, forward)
-            m0 = 0
-            If (h%pass(k)%sk > 0) m0 = (kind_-1)*h%pass(k)%sk
-            If (h%pass(k)%st > 0) m0 = m0+(t-1)*h%pass(k)%st
-            If (in_y) then
-               Call one_pass(k, m0, left, final, 1, sa, Y, A)
-            else
-               Call one_pass(k, m0, left, final, sa, 1, A, Y)
-            Endif
-            in_y = .not. in_y
+            If (h%pass(k)%idle(min(kind_,size(h%pass(k)%idle,1)),min(t,size(h%pass(k)%idle,2)))) cycle
+            n_todo = n_todo+1
+            todo(n_todo) = k
          Enddo
+      Enddo
+      ! a scale needs a pass
+      If (last .and. n_todo == 0) then
+         n_todo = 1
+         todo(1) = h%unit1(merge(nu, 1, forward),fe)
+      Endif
+      Do j = 1, n_todo
+         k = todo(j)
+         final = last .and. j == n_todo
+         m0 = 0
+         If (h%pass(k)%sk > 0) m0 = (kind_-1)*h%pass(k)%sk
+         If (h%pass(k)%st > 0) m0 = m0+(t-1)*h%pass(k)%st
+         If (h%pass(k)%line > 0 .and. in_y) then
+            Call in_place(k, m0, left, final, 1, Y)
+         elseif (h%pass(k)%line > 0) then
+            Call in_place(k, m0, left, final, sa, A)
+         elseif (in_y) then
+            Call one_pass(k, m0, left, final, 1, sa, Y, A)
+            in_y = .false.
+         else
+            Call one_pass(k, m0, left, final, sa, 1, A, Y)
+            in_y = .true.
+         Endif
       Enddo
       End Associate
     End Subroutine side
@@ -638,6 +655,17 @@ Contains
            & size(model%hops%site), model%hops%site, m0, size(model%hops%rm), model%hops%rm, size(model%hops%cm), model%hops%cm, d%dv, X, Z)
       d%launches = d%launches+1
     End Subroutine one_pass
+
+    Subroutine in_place(k, m0, left, scaled, sx, X)
+      Integer, intent(in) :: k, m0, sx
+      Logical, intent(in) :: left, scaled
+      Complex (dp), intent(inout) :: X(*)
+      Associate (h => model%hops)
+        Call Ker_blocks(left, h%pass(k)%is_real, scaled, h%pass(k)%line, merge(model%n,nc,left), merge(nc,model%n,left), model%n, nc, nw, sx, &
+             & h%pass(k)%b1, h%pass(k)%nb, size(h%blk,2), h%blk, size(h%site), h%site, m0, size(h%rm), h%rm, size(h%cm), h%cm, d%dv, X)
+      End associate
+      d%launches = d%launches+1
+    End Subroutine in_place
   End Subroutine Dev_hop
 
   !> d%dv(i,w) = factor of the diagonal vertices n1..n2 (all of them by default) at site i, with the fields in d%phi.

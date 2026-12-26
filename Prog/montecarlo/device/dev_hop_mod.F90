@@ -41,12 +41,14 @@
 !> commutes with the hopping and moves every site around in cycles of one length (a translation, found from the matrix alone). In the
 !> modes of the cycles the matrix falls into small blocks, and the unit becomes three passes: modes, blocks, modes back. The cheapest
 !> of the forms is taken. The new blocks are compared with the full matrix, so a wrong guess costs speed and never a digit.
-!> A pass reads one array and writes another. Matrices without imaginary part are stored and multiplied as real ones.
+!> A pass whose blocks all have one of the lengths 4, 8, ..., 48 works in place with a kernel of its own for every length
+!> (Ker_blocks), any other pass reads one array and writes another (Ker_lines). Matrices without imaginary part are stored and
+!> multiplied as real ones.
 #ifdef ALF_GPU
 Module dev_hop_mod
   Implicit none
   Private
-  Public :: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Hop_plan_text, Ker_lines, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
+  Public :: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Hop_plan_text, Ker_lines, Ker_blocks, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
 
   Integer, parameter :: dp = kind(0.d0)
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
@@ -59,7 +61,9 @@ Module dev_hop_mod
   !> one pass: tiles t1+1 ... t1+nt; its matrices start at the offset of the block + (kind-1)*sk + (slice-1)*st
   Type :: pass_t
      Integer :: t1 = 0, nt = 0, sk = 0, st = 0, q = 0
+     Integer :: b1 = 0, nb = 0, line = 0             !< blocks b1+1 ... b1+nb; line: their common length for Ker_blocks, 0: none
      Logical :: is_real = .false.
+     Logical, allocatable :: idle(:,:)               !< (kind,slice), one element if all are the same: the matrices are 1, nothing to do
   End Type pass_t
 
   Type :: hop_plan_t
@@ -75,6 +79,7 @@ Module dev_hop_mod
   End Type hop_plan_t
 
   Integer, parameter :: B = 4                          !< lines and rows of a tile of Ker_lines
+  Integer, parameter :: LONGEST = 48                   !< longest line of Ker_blocks
 Contains
 
   Subroutine Hop_plan_begin(p, n, nfe, nhop, lt)
@@ -449,12 +454,16 @@ Contains
     Integer, intent(in) :: nc, c1(nc+1), s(p%n), sz, nk, nt
     Complex (dp), intent(in) :: E(sz,nk,nt)
     Type (pass_t) :: x
-    Integer :: c, r, q, z, ne
+    Integer :: c, r, q, z, ne, k, t
     ne = sz*nk*nt
     x%is_real = maxval(abs(aimag(E))) <= TOL*maxval(abs(E))
     x%sk = merge(sz, 0, nk > 1)
     x%st = merge(sz*nk, 0, nt > 1)
     x%t1 = p%ntile
+    x%b1 = p%nblk
+    x%nb = nc
+    q = c1(2)-c1(1)
+    If (all(c1(2:nc+1)-c1(1:nc) == q) .and. mod(q,4) == 0 .and. q <= LONGEST) x%line = q
     z = merge(p%nrm, p%ncm, x%is_real)
     Do c = 1, nc
        q = c1(c+1)-c1(c)
@@ -470,6 +479,20 @@ Contains
        Enddo
     Enddo
     x%nt = p%ntile-x%t1
+    Allocate (x%idle(nk,nt))
+    Do t = 1, nt
+       Do k = 1, nk
+          x%idle(k,t) = .true.
+          z = 0
+          Do c = 1, nc
+             q = c1(c+1)-c1(c)
+             Do r = 1, q*q
+                If (E(z+r,k,t) /= merge(one, zero, mod(r-1,q+1) == 0)) x%idle(k,t) = .false.
+             Enddo
+             z = z+q*q
+          Enddo
+       Enddo
+    Enddo
     p%site = [p%site(:p%nsite), s]
     p%nsite = p%nsite+p%n
     If (x%is_real) then
@@ -777,6 +800,55 @@ Contains
 #include "dev_hop.inc"
 #define HOP_TILE tile_right
 #include "dev_hop.inc"
+
+  !> The same in place, for a pass whose blocks b1+1 ... b1+nb have q sites, q = 4, 8, ..., LONGEST.
+  Subroutine Ker_blocks(left, is_real, scaled, q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X)
+    Logical, intent(in) :: left, is_real, scaled
+    Integer, intent(in) :: q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk(3,nblk), nsite, site(nsite), m0, nrm, ncm
+    Real (dp), intent(in) :: rm(nrm)
+    Complex (dp), intent(in) :: cm(ncm), dv(n,nw)
+    Complex (dp), intent(inout) :: X(d1,d2,1+(nw-1)*sx)
+    Integer :: w, j, k
+    Select case (q)
+#define HOP_Q 4
+#include "dev_hop_kernel.inc"
+#define HOP_Q 8
+#include "dev_hop_kernel.inc"
+#define HOP_Q 12
+#include "dev_hop_kernel.inc"
+#define HOP_Q 16
+#include "dev_hop_kernel.inc"
+#define HOP_Q 20
+#include "dev_hop_kernel.inc"
+#define HOP_Q 24
+#include "dev_hop_kernel.inc"
+#define HOP_Q 28
+#include "dev_hop_kernel.inc"
+#define HOP_Q 32
+#include "dev_hop_kernel.inc"
+#define HOP_Q 36
+#include "dev_hop_kernel.inc"
+#define HOP_Q 40
+#include "dev_hop_kernel.inc"
+#define HOP_Q 44
+#include "dev_hop_kernel.inc"
+#define HOP_Q 48
+#include "dev_hop_kernel.inc"
+    End Select
+  End Subroutine Ker_blocks
+
+#define HOP_LINE line_left_real
+#define HOP_LEFT
+#define HOP_REAL
+#include "dev_hop_line.inc"
+#define HOP_LINE line_left
+#define HOP_LEFT
+#include "dev_hop_line.inc"
+#define HOP_LINE line_right_real
+#define HOP_REAL
+#include "dev_hop_line.inc"
+#define HOP_LINE line_right
+#include "dev_hop_line.inc"
 
 End Module dev_hop_mod
 #endif
