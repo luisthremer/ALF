@@ -280,16 +280,16 @@ Module visit_mod
         Logical, intent(in) :: draws, action
         Real (Kind=Kind(0.d0)) :: u
         Integer :: v
-        Associate (p => slice%own(w), lane => lanes(w))
+        Associate (p => slice%own(w))
           Do v = 1, size(list%vert)
              u = 0.d0
-             If (draws) Call draw_proposal(lane, list%vert(v), nt, p%hs_new(v), u)
-             If (action) p%s0(v) = bare_ratio(lane, list%vert(v), nt, p%hs_new(v))
+             If (draws) Call draw_proposal(lanes(w), list%vert(v), nt, p%hs_new(v), u)
+             If (action) p%s0(v) = bare_ratio(lanes(w), list%vert(v), nt, p%hs_new(v))
              If (.not. draws) cycle
              Call judge_proposal(propose_s0, list%vert(v), p%s0(v), u, p%active(v), p%t0(v))
              If (.not. p%active(v)) cycle
-             p%draw(v) = lane%rng%uniform()
-             p%position(v) = lane%rng%position()
+             p%draw(v) = lanes(w)%rng%uniform()
+             p%position(v) = lanes(w)%rng%position()
           Enddo
         End associate
       End Subroutine walker
