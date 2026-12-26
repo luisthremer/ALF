@@ -235,6 +235,8 @@ GNUDEVFLAGS="-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10"
 GNUDEVFLAGS="${GNUDEVFLAGS} -pedantic"
 # GNUDEVFLAGS="${GNUDEVFLAGS} -Wall -Wno-error=unused-function -Wno-error=unused-variable -Wno-error=unused-dummy-argument -Wno-error=maybe-uninitialized"
 GNUDEVFLAGS="${GNUDEVFLAGS} -Werror -Wno-error=cpp"
+# "omp master" is deprecated since OpenMP 5.1; its successor "masked" is not known to every compiler of the device kernels
+GNUDEVFLAGS="${GNUDEVFLAGS} -Wno-deprecated-openmp"
 GNUUSEFULFLAGS="-std=f2008"
 
 # default optimization flags for PGI compiler
