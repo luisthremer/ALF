@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! One line of a block of Ker_blocks (dev_hop_mod): X(s,j) <- M X(s,j) for the q sites s of block k (HOP_LEFT) or X(j,s) <- X(j,s) M, in
 ! place. Every element is read once and the new line stays in registers: q is a number at the place of the call, so that the compiler
 ! unrolls the loops over it. A multiple of 4. mat: M (HOP_LEFT) or its transpose, so that the numbers needed together lie in one

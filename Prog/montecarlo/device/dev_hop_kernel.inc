@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! The kernels of Ker_blocks (dev_hop_mod) for blocks of HOP_Q sites. The lines that a team works on use the same matrix and lie next to
 ! each other in memory: if all blocks share a matrix, the products from the left run over the blocks first, else every team has a block of
 ! its own. 16 lanes: with 32 the line does not fit the registers of a Max 1550. A routine for each length: amdflang (23.0) numbers

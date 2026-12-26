@@ -4,6 +4,7 @@ module iso8601_datetime_mod
     character(len=29) function iso8601_datetime()
         ! Return current date and time in ISO 8601 format.
         ! Taken from https://cyber.dabamos.de/programming/modernfortran/date-and-time.html
+        ! (Philipp Engel; the site states the licence CC BY 4.0)
         character(len=*), parameter :: ISO_FMT = &
             '(i4, 2("-", i2.2), "T", 2(i0.2, ":"), i0.2, ".", i0.3, a, ":", a)'
         character(len=5)  :: zone

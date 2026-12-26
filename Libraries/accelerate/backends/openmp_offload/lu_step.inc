@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! Column J_ of the panel of lu_panel: pivot, exchange of the rows, elimination. See qr_step.inc for J_, min(l,ib-1) and "flush".
       if (J_ < ib) then
         d = i0 + J_

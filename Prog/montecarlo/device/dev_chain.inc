@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! The kernel of Ker_tile_chain (dev_tile_kernels_mod) and what one thread of a team does in it for walker w. A routine of its own: amdflang (23.0) gives
 ! wrong values for private arrays of a target region, local arrays of a routine are right. Included for the properties of a tile that
 ! decide how large the arrays of a thread are, since small ones stay in registers: CHAIN_Q = largest vertex, CHAIN_NF = largest number of

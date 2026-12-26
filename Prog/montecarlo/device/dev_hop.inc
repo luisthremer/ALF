@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! One tile of Ker_lines (dev_hop_mod): the rows r+1..r+4 of a block times 4 lines, HOP_LEFT for blocks of rows, HOP_REAL for real
 ! matrices. At the border it repeats the last row or column and does not write it twice. A routine per tile: amdflang gives wrong
 ! values for private arrays of a target region, local arrays of a routine are right (test 2026-12-26, version 23.0).

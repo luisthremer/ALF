@@ -1,3 +1,4 @@
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
 ! OpenMP capabilities of the build's compiler (ticket #35, ADR 0007 "capability macros"). Included by the device-variant
 ! modules of Prog/ with #include "omp_capabilities.inc"; the build configuration (configure.sh) sets the capability macro
 ! for the compilers that have the capability. No technology or compiler name here or at the place of use.
