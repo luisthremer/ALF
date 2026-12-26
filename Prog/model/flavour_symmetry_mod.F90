@@ -42,7 +42,9 @@
 !>   particle-hole    s_i s_j X_r(i,j) = - X_c(j,i)             G_r(i,j) = d_ij - s_i s_j G_c(j,i)      w_r = w_c
 !>   p.-h., conj.     s_i s_j X_r(i,j) = - conj X_c(j,i)        G_r(i,j) = d_ij - s_i s_j conj G_c(j,i) w_r = conj w_c
 !> (B_r = S (B_c^-1)^T S and so on), if the shifts alpha fit, g_r alpha_r = g_c (alpha_c + tr O_c) for particle-hole, and with a
-!> projector if the trial states of r and c are the same or fill up the space. w is the factor of a flavour in the weight.
+!> projector if the trial states of r and c are the same or fill up the space, to TOL as every factor: trial states of two
+!> diagonalisations that agree to 2.d-13 only gave ratios that differ by 1.d-12 from those with both flavours computed.
+!> w is the factor of a flavour in the weight.
 !> A model that chooses its flavours itself (Calc_Fl) is left alone, and so are runs whose updates do not support reconstructed
 !> flavours (MALA, Langevin, HMC). The default CPU build never comes here.
 module flavour_symmetry_mod
@@ -239,7 +241,7 @@ contains
        A = conjg(A)
        B = conjg(B)
     endif
-    if (max(maxval(abs(matmul(conjg(transpose(A)), L_c))), maxval(abs(matmul(conjg(transpose(B)), R_c)))) > 1.d-11) return
+    if (max(maxval(abs(matmul(conjg(transpose(A)), L_c))), maxval(abs(matmul(conjg(transpose(B)), R_c)))) > TOL) return
     z_r = phase_of(matmul(conjg(transpose(L_r)), R_r))
     z_c = phase_of(matmul(conjg(transpose(L_c)), R_c))
     if (cc) z_c = conjg(z_c)
