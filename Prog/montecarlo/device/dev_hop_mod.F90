@@ -57,6 +57,11 @@ Module dev_hop_mod
   Integer, parameter :: TRIES = 40                   !< images of the first site that the search for a cycle tries
   Real (dp), parameter :: TOL = 1.d-13               !< relative size of what may be left outside of the blocks
 #include "omp_capabilities.inc"
+#ifdef OMP_TEAM_LINES
+  Logical, parameter :: TEAM_BLOCK = .true.          !< a block with a matrix of its own gets teams of its own (dev_hop_kernel.inc)
+#else
+  Logical, parameter :: TEAM_BLOCK = .false.
+#endif
 
   !> one pass: tiles t1+1 ... t1+nt; its matrices start at the offset of the block + (kind-1)*sk + (slice-1)*st
   Type :: pass_t
