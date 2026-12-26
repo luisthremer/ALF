@@ -61,7 +61,7 @@ contains
     t%concurrent = .true.
     call Offload_use_product(product)
     t%gemm_grid => grid
-    t%grid_min = 32.d0**3                  ! to be measured
+    t%grid_min = 32.d0**3                  ! Max 1550, lines of 32 sites: hopping 20 %, stack 50 % less time than with the loop nest
     call la_set_device(t)
     call Accel_set_backend_label('OpenMP offload, matrix product of oneMKL', 'ONEMKL')
   end subroutine Backend_install
