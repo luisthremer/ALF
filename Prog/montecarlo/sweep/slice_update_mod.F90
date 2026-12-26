@@ -208,9 +208,7 @@ Module slice_update_mod
         Do v = 1, size(list%vert)
            n = list%vert(v)
            If (list%mala(v)) then
-              Do iw = 1, nw
-                 Call Wrapgr_MALA_visit(lanes(iw:iw), G(:,:,:,iw), n, nt, dir, phase(iw), plan%dt_mala_seq, plan%force_mala_seq)
-              Enddo
+              Call Wrapgr_MALA_visit(lanes, G, nw, n, nt, dir, phase, plan%dt_mala_seq, plan%force_mala_seq)
               cycle
            Endif
            Do iw = 1, nw

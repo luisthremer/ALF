@@ -55,7 +55,7 @@ Module dev_engine_mod
   Use dev_group_mod, only: dev_group_t, model, groups, n_groups, most_in_flight, Dev_group_setup, Dev_group_free, Dev_model_free, Dev_find, Dev_begin, Dev_end, Dev_find_id, &
        &                   Dev_error, Dev_stage, SL, SR, STAGE_NAME, N_STAGE, AT_NONE, AT_OTHER
   Use dev_stack_mod, only: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green
-  Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
+  Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_place, Dev_propagate, &
        &                    Dev_stack_fill, Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
   Use dev_tile_mod, only: Dev_block, Dev_block_ready, Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_tile_host_why
   Use dev_hop_mod, only: Hop_plan_text
@@ -78,7 +78,7 @@ Contains
     Integer :: i
     Do i = 1, size(scheme)
        Call Local_update_add(trim(scheme(i)), Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, &
-            & ACCEL_STABLE, .true., block=Dev_block, ready=Dev_block_ready)
+            & ACCEL_STABLE, .true., block=Dev_block, ready=Dev_block_ready, place=Dev_place)
     Enddo
     Call Local_update_declare()
     Do i = 2, size(scheme)

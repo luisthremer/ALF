@@ -43,7 +43,7 @@
 Module dev_kernels_mod
   Implicit none
   Private
-  Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_unit, Ker_trial
+  Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_copy_some, Ker_unit, Ker_trial
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_det_u
   Public :: Ker_core, Ker_lu_det, Ker_core_rhs, Ker_scale_rows, Ker_compare, Ker_store_green, Ker_add_green, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
@@ -250,6 +250,19 @@ Contains
        B(i) = A(i)
     Enddo
   End Subroutine Ker_copy
+
+  Subroutine Ker_copy_some(n, nw, which, A, B)      !< B(:,w) = A(:,w) where which(w) = 1
+    Integer, intent(in) :: n, nw, which(nw)
+    Complex (dp), intent(in) :: A(n,nw)
+    Complex (dp), intent(inout) :: B(n,nw)
+    Integer :: i, w
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: A,B) map(to: which) OMP_TARGET_TL
+    Do w = 1, nw
+       Do i = 1, n
+          If (which(w) == 1) B(i,w) = A(i,w)
+       Enddo
+    Enddo
+  End Subroutine Ker_copy_some
 
   !> B(:,:,f,w) = alpha*A(:,:,f,w) for all flavours and walkers of a group.
   Subroutine Ker_copy_flavours(n, nn, alpha, A, B)
@@ -867,26 +880,28 @@ Contains
     Enddo
   End Subroutine Ker_visit_update
 
-  !> F(f,w) = sum O(i,j) (delta_ij - G(P_j,P_i)) of one vertex.
-  Subroutine Ker_force(n, nfl, nfe, nw, G, fl, np, ps, os, ns, sites, no, omat, F_)
-    Integer, intent(in) :: n, nfl, nfe, nw, fl(nfe), np(nfe), ps(nfe), os(nfe), ns, sites(ns), no
+  !> F(f,v,w) = sum O(i,j) (delta_ij - G(P_j,P_i)) of the vertices v = v1..v2; F holds the vertices lo..hi.
+  Subroutine Ker_force(n, nfl, nfe, nw, G, fl, nop, v1, v2, lo, hi, np, ps, os, ns, sites, no, omat, F_)
+    Integer, intent(in) :: n, nfl, nfe, nw, fl(nfe), nop, v1, v2, lo, hi, np(nop,nfe), ps(nop,nfe), os(nop,nfe), ns, sites(ns), no
     Complex (dp), intent(in) :: G(n,n,nfl,nw), omat(no)
-    Complex (dp), intent(inout) :: F_(nfe,nw)
-    Integer :: w, f, i, j
+    Complex (dp), intent(inout) :: F_(nfe,lo:hi,nw)
+    Integer :: w, v, f, i, j
     Complex (dp) :: s, z
-    !$omp target teams distribute parallel do collapse(2) private(i,j,s,z) map(OMP_DEV_ALLOC: G,sites,omat,F_) map(to: fl,np,ps,os) &
+    !$omp target teams distribute parallel do collapse(3) private(i,j,s,z) map(OMP_DEV_ALLOC: G,sites,omat,F_,fl,np,ps,os) &
     !$omp& OMP_TARGET_TL
     Do w = 1, nw
-       Do f = 1, nfe
-          s = zero
-          Do i = 1, np(f)
-             Do j = 1, np(f)
-                z = -G(sites(ps(f)+j),sites(ps(f)+i),fl(f),w)
-                If (i == j) z = z+one
-                s = s+omat(os(f)+i+(j-1)*np(f))*z
+       Do v = v1, v2
+          Do f = 1, nfe
+             s = zero
+             Do i = 1, np(v,f)
+                Do j = 1, np(v,f)
+                   z = -G(sites(ps(v,f)+j),sites(ps(v,f)+i),fl(f),w)
+                   If (i == j) z = z+one
+                   s = s+omat(os(v,f)+i+(j-1)*np(v,f))*z
+                Enddo
              Enddo
+             F_(f,v,w) = s
           Enddo
-          F_(f,w) = s
        Enddo
     Enddo
   End Subroutine Ker_force

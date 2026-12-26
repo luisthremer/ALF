@@ -93,7 +93,7 @@ module shell_trace_mod
   Use accel_coverage_mod, only: Coverage_running, Coverage_watch, WATCH_VARIANT
   Use accel_config_mod, only: NLEN, VLEN, ACCEL_STABLE, Accel_get_str
   Use accelerate_mod, only: Propagate_slice, Propagate_slice_add, Propagate_slice_pick, Propagate_slice_on_device, &
-       & Local_wrap, Local_ratio, Local_accept, Local_flush, Local_force, Local_store, Local_recall, Local_block, &
+       & Local_wrap, Local_ratio, Local_accept, Local_flush, Local_force, Local_store, Local_recall, Local_place, Local_block, &
        & Local_block_ready, Local_update_add, &
        & Local_update_pick, Local_update_on_device
   Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN, Stab_apply, Stab_variant_add, Stab_pick
@@ -384,10 +384,11 @@ contains
        If (associated(Local_block)) then
           next_block => Local_block
           Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, Local_force, Local_store, &
-               & Local_recall, ACCEL_STABLE, Local_update_on_device(), block=watch_block, ready=Local_block_ready)
+               & Local_recall, ACCEL_STABLE, Local_update_on_device(), block=watch_block, ready=Local_block_ready, &
+               & place=Local_place)
        Else
           Call Local_update_add(trim(name), Local_wrap, watch_ratio, Local_accept, Local_flush, Local_force, Local_store, &
-               & Local_recall, ACCEL_STABLE, Local_update_on_device())
+               & Local_recall, ACCEL_STABLE, Local_update_on_device(), place=Local_place)
        Endif
        Call Local_update_pick(trim(name))
     Endif

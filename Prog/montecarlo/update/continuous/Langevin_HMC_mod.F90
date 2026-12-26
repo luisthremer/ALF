@@ -1049,18 +1049,21 @@
 
 !--------------------------------------------------------------------
 !> @brief
-!> Force of the field n at slice ntau from G behind the vertex n.
+!> Force of the field n at slice ntau from G behind the vertex n, for every walker of lanes.
 !--------------------------------------------------------------------
-      Complex (Kind=Kind(0.d0)) function calculate_Force(lanes, n, ntau, gr)
+      function calculate_Force(lanes, n, ntau, gr) result(force)
         Type(field_view_t), intent(in) :: lanes(:)
         integer, intent(in) :: n, ntau
-        Complex (Kind=Kind(0.d0)), contiguous, intent(in) :: Gr(:,:,:)
-        Complex (Kind=Kind(0.d0)) :: Z(N_FL,1)
+        Complex (Kind=Kind(0.d0)), intent(in) :: Gr(Ndim,Ndim,N_FL,size(lanes))
+        Complex (Kind=Kind(0.d0)) :: force(size(lanes)), Z(N_FL,size(lanes))
+        Integer :: w
 
-        calculate_Force = cmplx(0.d0, 0.d0, kind(0.d0))
+        force = cmplx(0.d0, 0.d0, kind(0.d0))
         If (Op_V(n,1)%type /= 3) return
-        Call Local_force(lanes, Gr, Ndim, N_FL, 1, n, Z)
-        calculate_Force = Force_combine(lanes(1)%sigma, n, ntau, Z(:,1))
+        Call Local_force(lanes, Gr, Ndim, N_FL, size(lanes), n, Z)
+        Do w = 1, size(lanes)
+           force(w) = Force_combine(lanes(w)%sigma, n, ntau, Z(:,w))
+        Enddo
       end function calculate_Force
 
     end Module Langevin_HMC_mod

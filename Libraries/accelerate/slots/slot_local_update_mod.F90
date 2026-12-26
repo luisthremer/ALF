@@ -57,6 +57,9 @@
 !>        LOCAL_SLICE_END / LOCAL_SWEEP_END bracket the vertex loop of a slice (the end also flushes; LOCAL_SWEEP_END
 !>        after the last slice of a sweep, slice 1 on the way down); LOCAL_SLICE_ENTER (first call of
 !>        a slice), LOCAL_G_SAVE, then LOCAL_G_RESTORE on rejection or LOCAL_G_COMMIT on acceptance.
+!>   Local_place (lanes, G, n, nfl, nw, m, m1, nt)
+!>        the explicit G of slice nt from behind vertex m to behind vertex m1 with the fields of the lanes. A variant without
+!>        its own gets the row of Local_wrap calls.
 !> explicit_g = .true.: G must stay the explicit Green function for this vertex (global tau moves, MALA vertices, the
 !> placement Wrapgr_PlaceGR); a variant that keeps updates pending flushes first and takes the standard update.
 !> The operations serve a group of any width.
@@ -72,6 +75,7 @@ module slot_local_update_mod
   private
   public :: local_wrap_if, local_ratio_if, local_accept_if, local_flush_if
   public :: Local_wrap, Local_ratio, Local_accept, Local_flush, Local_force, Local_store, Local_recall, Local_gstore_host, Local_block, Local_block_ready
+  public :: Local_place
   public :: Local_update_add, Local_update_declare, Local_update_pick, Local_update_on_device
 
   !> points of Local_flush
@@ -132,12 +136,19 @@ module slot_local_update_mod
        complex(kind=kind(0.d0)), intent(in) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), pointer, contiguous, intent(out) :: GS(:,:,:,:)
      end subroutine local_store_if
-     subroutine local_recall_if(lanes, G, n, nfl, nw)
+     subroutine local_recall_if(lanes, G, n, nfl, nw, which)
        Use field_state_mod, only: field_view_t
        Type(field_view_t), intent(in) :: lanes(:)
        integer, intent(in) :: n, nfl, nw
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+       logical, intent(in) :: which(nw)
      end subroutine local_recall_if
+     subroutine local_place_if(lanes, G, n, nfl, nw, m, m1, nt)
+       Use field_state_mod, only: field_view_t
+       Type(field_view_t), intent(in) :: lanes(:)
+       integer, intent(in) :: n, nfl, nw, m, m1, nt
+       complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+     end subroutine local_place_if
      !> Optional: the visits 1..nv (vertices vert, in this order) of slice nt with proposals made by the caller: field, bare
      !> ratios s0, t0 and the number of the decision; a walker that is not active in a visit only wraps. Out: G with all
      !> wraps and accepted updates, and for every visit ratio, weight, phase behind the visit and decision. The caller books
@@ -167,7 +178,8 @@ module slot_local_update_mod
   procedure(local_flush_if),  pointer, protected :: Local_flush  => null()
   procedure(local_force_if),  pointer, protected :: Local_force  => null()      !< sum O_ij (delta_ij - G_ji) of one vertex, every flavour
   procedure(local_store_if),  pointer, protected :: Local_store  => null()      !< a second copy of G; GS points to it and may be wrapped
-  procedure(local_recall_if), pointer, protected :: Local_recall => null()      !< G back from that copy
+  procedure(local_recall_if), pointer, protected :: Local_recall => null()      !< G of some walkers back from that copy (same lanes)
+  procedure(local_place_if),  pointer, protected :: Local_place  => null()      !< G from behind vertex m to behind vertex m1
   procedure(local_block_if),  pointer, protected :: Local_block  => null()      ! only if Local_block_ready()
   procedure(local_ready_if),  pointer, protected :: Local_block_ready => null()
   type :: proc_t
@@ -178,6 +190,7 @@ module slot_local_update_mod
      procedure(local_force_if),  pointer, nopass :: force  => null()
      procedure(local_store_if),  pointer, nopass :: store  => null()
      procedure(local_recall_if), pointer, nopass :: recall => null()
+     procedure(local_place_if),  pointer, nopass :: place  => null()
      procedure(local_block_if),  pointer, nopass :: block  => null()
      procedure(local_ready_if),  pointer, nopass :: ready  => null()
   end type proc_t
@@ -189,7 +202,7 @@ contains
 
   !> @brief Offers variant \p name with its four operations, status ACCEL_STABLE or ACCEL_EXPERIMENTAL, \p on_device =
   !> .true. if it works on device-resident G.
-  subroutine Local_update_add(name, wrap, ratio, accept, flush, force, store, recall, status, on_device, kind, block, ready)
+  subroutine Local_update_add(name, wrap, ratio, accept, flush, force, store, recall, status, on_device, kind, block, ready, place)
     character(len=*), intent(in) :: name
     procedure(local_wrap_if) :: wrap
     procedure(local_ratio_if) :: ratio
@@ -202,6 +215,7 @@ contains
     procedure(local_recall_if) :: recall
     procedure(local_block_if), optional :: block     ! with ready
     procedure(local_ready_if), optional :: ready
+    procedure(local_place_if), optional :: place
     integer, intent(in), optional :: kind   ! VK_VENDOR: needs a vendor library (accel_config_mod)
     integer :: i
     i = variants%add('Sequential_scheme', name, status, on_device, grows=.true., kind=kind)
@@ -214,6 +228,8 @@ contains
     procs(i)%force  => force
     procs(i)%store  => store
     procs(i)%recall => recall
+    procs(i)%place => place_by_wraps
+    if (present(place)) procs(i)%place => place
     procs(i)%block => null()
     procs(i)%ready => never_ready
     if (present(block) .and. present(ready)) then
@@ -227,7 +243,30 @@ contains
     never_ready = .false.
   end function never_ready
 
-  !> @brief The pass of a variant without one: nothing done.
+  !> @brief Local_place of a variant without its own: the wraps of the vertices one by one.
+  subroutine place_by_wraps(lanes, G, n, nfl, nw, m, m1, nt)
+    Use field_state_mod, only: field_view_t
+    Type(field_view_t), intent(in) :: lanes(:)
+    integer, intent(in) :: n, nfl, nw, m, m1, nt
+    complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
+    complex(kind=kind(0.d0)) :: field(nw)
+    integer :: v, first, last, dir
+    dir = merge(+1, -1, m1 > m)
+    first = merge(m+1, m, dir > 0)
+    last = merge(m1, m1+1, dir > 0)
+    do v = first, last, dir
+       call take_fields()
+       call Local_wrap(lanes, G, n, nfl, nw, v, nt, field, merge(1, 2, dir > 0), dir, .true.)
+       call Local_wrap(lanes, G, n, nfl, nw, v, nt, field, merge(2, 1, dir > 0), dir, .true.)
+    enddo
+  contains
+    subroutine take_fields()
+      integer :: w
+      do w = 1, nw
+         field(w) = lanes(w)%sigma%f(v,nt)
+      enddo
+    end subroutine take_fields
+  end subroutine place_by_wraps
 
   !> @brief Save or restore the explicit Green function of one walker.
   !> @details The caller restores the fields and phase. A restore consumes the snapshot.
@@ -284,6 +323,7 @@ contains
     Local_force  => procs(i)%force
     Local_store  => procs(i)%store
     Local_recall => procs(i)%recall
+    Local_place  => procs(i)%place
     Local_block  => procs(i)%block
     Local_block_ready => procs(i)%ready
   end subroutine Local_update_pick

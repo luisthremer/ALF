@@ -72,6 +72,7 @@ Module dev_group_mod
      Integer :: n = 0, nfl = 0, nfe = 0, lt = 0, nop = 0, nhop = 0, qmax = 1, vsize = 0
      Integer, allocatable :: fl(:), npart(:)                       !< flavour of the computed flavour fe; particles (n at finite T)
      Integer, allocatable :: vnp(:,:), vps(:,:), vus(:,:), ves(:,:), vms(:,:)   !< (n,fe): order, sites, U and O, E, matrix of walker 1
+     Integer, allocatable :: apart(:)                              !< (n) first vertex of the longest row up to n in which no site occurs twice
      Logical, allocatable :: vdiag(:,:), onsite(:)                 !< diagonal; (fe) all diagonal and no site twice
      Complex (dp), allocatable :: vg(:,:,:), val(:,:)              !< (n,fe,t); alpha (n,fe)
      Integer, allocatable :: sites(:)
@@ -123,7 +124,7 @@ Module dev_group_mod
      Real (dp), allocatable :: norm(:,:), logdet(:), bad(:), col(:,:,:), check(:,:)
      Integer, allocatable :: perm(:,:), ipiv(:,:)
      ! one vertex visit, order q = largest vertex
-     Complex (dp), allocatable :: K(:,:,:,:), W(:,:,:,:), C2(:,:,:,:), D2(:,:,:), X(:,:,:,:), Y(:,:,:,:), vdet(:,:), force(:,:)
+     Complex (dp), allocatable :: K(:,:,:,:), W(:,:,:,:), C2(:,:,:,:), D2(:,:,:), X(:,:,:,:), Y(:,:,:,:), vdet(:,:), force(:,:,:)
         ! a second copy of G (global tau moves, MALA), G with the symmetric hopping for the measurement: allocated at first use
      Complex (dp), allocatable :: Gst(:,:,:,:), Gsym(:,:,:,:,:)
      ! time-displaced walk
@@ -303,6 +304,7 @@ Contains
        Enddo
        k%onsite(fe) = all(k%vdiag(:,fe)) .and. all(taken < 2)
     Enddo
+    Call rows_apart(k)
     If (Projector) then
        Allocate (k%trial(k%n,maxval(k%npart),k%nfe,2))
        k%trial = 0.d0
@@ -324,6 +326,29 @@ Contains
     k%ready = .true.
     End Associate
   End Subroutine Dev_model_setup
+
+  !> k%apart: the vertices k%apart(n)..n act on different sites, for every computed flavour.
+  Subroutine rows_apart(k)
+    Type (dev_model_t), intent(inout) :: k
+    Integer :: i, j, fe, q, last(k%n,k%nfe)                !< the last vertex on a site
+    Allocate (k%apart(k%nop))
+    last = 0
+    Do i = 1, k%nop
+       k%apart(i) = 1
+       If (i > 1) k%apart(i) = k%apart(i-1)
+       Do fe = 1, k%nfe
+          Do j = 1, k%vnp(i,fe)
+             q = k%sites(k%vps(i,fe)+j)
+             k%apart(i) = max(k%apart(i), last(q,fe)+1)
+          Enddo
+       Enddo
+       Do fe = 1, k%nfe
+          Do j = 1, k%vnp(i,fe)
+             last(k%sites(k%vps(i,fe)+j),fe) = i
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine rows_apart
 
   !> The tables that the kernels take as map(to:) arguments stay on the device for the whole run. All groups share them: if one
   !> group mapped a column for its launch while another one mapped a single element of it, the maps would overlap in part, which
@@ -451,7 +476,7 @@ Contains
     Allocate (d%a(n,n,nw), d%b(n,n,nw), d%c(n,n,nw), d%d(n,n,nw), d%tau(n,nw), d%phase(nw))
     Allocate (d%norm(n,nw), d%logdet(nw), d%bad(nw), d%col(4,n,nw), d%check(4,nw), d%perm(n,nw), d%ipiv(n,nw))
     Allocate (d%K(q,q,nfe,nw), d%W(q,q,nfe,nw), d%C2(q,q,nfe,nw), d%D2(q,nfe,nw), d%X(n,q,nfe,nw), d%Y(q,n,nfe,nw), &
-         & d%vdet(nfe,nw), d%force(nfe,nw))
+         & d%vdet(nfe,nw), d%force(nfe,max(model%nop,1),nw))
     d%L = 0.d0; d%det = 1.d0; d%SL = 0.d0; d%Sdet = 1.d0
     d%dv = 0.d0; d%phi = 0.d0; d%vm = 0.d0; d%tau = 0.d0; d%phase = 0.d0
     d%norm = 0.d0; d%logdet = 0.d0; d%bad = 0.d0; d%col = 0.d0; d%check = 0.d0; d%perm = 1; d%ipiv = 1

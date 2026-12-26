@@ -52,7 +52,7 @@ Module Wrapgr_mod
 #ifdef ALF_TRACE_UPDATES
   Use Trace_updates_mod, only: Trace_update_write, MOVE_MALA_SEQ, MOVE_MALA_GTAU
 #endif
-  Use accelerate_mod, only: Local_wrap, Local_flush, Local_store, Local_recall, LOCAL_FLUSH_NOW, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
+  Use accelerate_mod, only: Local_wrap, Local_place, Local_flush, Local_store, Local_recall, LOCAL_FLUSH_NOW, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT
   Use visit_mod, only: proposal_t
   use upgrade_mod, only: Upgrade2
   use accel_coverage_mod, only: Coverage_untraced
@@ -78,109 +78,121 @@ Contains
 
   !--------------------------------------------------------------------
   !> @brief
-  !> The visit of a sequential MALA vertex (continuous field) n on slice nt, for one walker: wrap, Langevin proposal from
-  !> the force, update, Metropolis decision with the forces of both ends, wrap.
+  !> The visit of a sequential MALA vertex (continuous field) n on slice nt, for a group of walkers: wrap, Langevin proposal
+  !> from the force, update, Metropolis decision with the forces of both ends, wrap.
   !> @details
   !> The move needs the explicit G. dir = +1 and -1 take the force at another place: on the way up from a copy of G wrapped by
   !> the vertex, on the way down before the vertex is taken out.
   !> Max_Force bounds the step: Delta_t is scaled down for a larger force.
   !--------------------------------------------------------------------
-  Subroutine Wrapgr_MALA_visit(lanes, GR, n, nt, dir, Phase, Delta_t_MALA, Max_Force)
+  Subroutine Wrapgr_MALA_visit(lanes, GR, nw, n, nt, dir, Phase, Delta_t_MALA, Max_Force)
     Use field_state_mod, only: field_view_t
     Implicit none
     Type(field_view_t), intent(in) :: lanes(:)
-    COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
-    Integer, intent(in) :: n, nt, dir
-    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
+    Integer, intent(in) :: nw, n, nt, dir
+    COMPLEX (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,nw)
+    COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
     Real    (Kind=Kind(0.d0)), intent(in) :: Delta_t_MALA, Max_Force
 
     Complex (Kind=Kind(0.d0)), pointer, contiguous :: GS(:,:,:,:)
-    Complex (Kind=Kind(0.d0)) :: HS_Field(1), HS_New, Phase1(1)
-    Complex (Kind=Kind(0.d0)) :: force_old, force_new, phase_st, nsigma_st, Prev_Ratiotot
-    Real    (Kind=Kind(0.d0)) :: T0_Proposal_ratio, S0_ratio, T0_draw
-    real    (kind=kind(0.d0)) :: force_0_old, force_0_new, weight, ranf_val
-    real    (kind=kind(0.d0)) :: delta_t_running_old, Xmax, Delta_t_running_new
-    Logical :: Acc
+    Complex (Kind=Kind(0.d0)), dimension(nw) :: HS_Field, HS_New, force_old, force_new, phase_st, nsigma_st
+    Complex (Kind=Kind(0.d0)) :: Prev_Ratiotot
+    Real    (Kind=Kind(0.d0)) :: T0_Proposal_ratio, T0_draw, weight, ranf_val, Delta_t_running_new
+    Real    (Kind=Kind(0.d0)), dimension(nw) :: force_0_old, force_0_new, delta_t_running_old
+    Logical :: Acc(nw)
     Type(proposal_t) :: prop
+    Integer :: w
 
-    Call prop%alloc(1)
-    nsigma_st = lanes(1)%sigma%f(n,nt)
+    Call prop%alloc(nw)
+    Do w = 1, nw
+       nsigma_st(w) = lanes(w)%sigma%f(n,nt)
+    Enddo
     phase_st = Phase
-    HS_Field(1) = nsigma_st
+    HS_Field = nsigma_st
     if (dir == 1) then
-       Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 1, +1, .true.)
-       Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
-       Call Local_wrap(lanes, GS, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
-       force_old = calculate_force(lanes, n,nt,GS(:,:,:,1))
+       Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, +1, .true.)
+       Call Local_store(lanes, GR, Ndim, N_FL, nw, GS)
+       Call Local_wrap(lanes, GS, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .true.)
+       force_old = calculate_force(lanes, n, nt, GS)
     else
-       call Local_flush(lanes, GR, Ndim, N_FL, 1, LOCAL_FLUSH_NOW)
-       force_old = calculate_force(lanes, n,nt,GR)
-       Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
-       Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
+       call Local_flush(lanes, GR, Ndim, N_FL, nw, LOCAL_FLUSH_NOW)
+       force_old = calculate_force(lanes, n, nt, GR)
+       Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, -1, .true.)
+       Call Local_store(lanes, GR, Ndim, N_FL, nw, GS)
     endif
-    Call Model_enter()
-    Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_old,n, nt)
-    Call Model_leave()
     Call Coverage_untraced('sequential_MALA', 521)
-    call Control_MALA_sequential(lanes(1)%report%stats, force_old, force_0_old)
-    Xmax = abs(dble(force_old))
-    if (abs(force_0_old) > Xmax) Xmax = abs(force_0_old)
-    delta_t_running_old = Delta_t_MALA
-    if (Xmax > Max_Force) delta_t_running_old = Max_Force*Delta_t_MALA/Xmax
-    HS_New =  lanes(1)%sigma%f(n,nt)  -  ( force_0_old +  &
-         &  real( Phase*force_old,kind(0.d0)) / Real(Phase,kind(0.d0)) ) * delta_t_running_old + &
-         &  sqrt( 2.d0 * delta_t_running_old) * lanes(1)%rng%gaussian()
-    Call Model_enter()
-    S0_ratio = ham%S0(lanes(1)%sigma, n,nt, Hs_New )
-    Call Model_leave()
-    T0_draw = lanes(1)%rng%uniform()     ! the number of the proposal, as for every vertex; this proposal is always made
+    Do w = 1, nw
+       Call Model_enter()
+       Call ham%Ham_Langevin_HMC_S0_single(lanes(w)%sigma, force_0_old(w), n, nt)
+       Call Model_leave()
+       call Control_MALA_sequential(lanes(w)%report%stats, force_old(w), force_0_old(w))
+       delta_t_running_old(w) = Bounded_step(Delta_t_MALA, Max_Force, force_old(w), force_0_old(w))
+       HS_New(w) =  lanes(w)%sigma%f(n,nt)  -  ( force_0_old(w) +  &
+            &  real( Phase(w)*force_old(w),kind(0.d0)) / Real(Phase(w),kind(0.d0)) ) * delta_t_running_old(w) + &
+            &  sqrt( 2.d0 * delta_t_running_old(w)) * lanes(w)%rng%gaussian()
+       Call Model_enter()
+       prop%s0(w) = ham%S0(lanes(w)%sigma, n, nt, HS_New(w))
+       Call Model_leave()
+       T0_draw = lanes(w)%rng%uniform()     ! the number of the proposal, as for every vertex; this proposal is always made
+    Enddo
 
-    prop%hs_new(1) = HS_New
-    prop%s0(1) = S0_ratio
-    prop%t0(1) = 1.d0
-    Phase1(1) = Phase
-    Call Upgrade2(lanes, GR, 1, n, nt, Phase1, prop, final=.false., explicit_g=.true.)
-    Phase = Phase1(1)      ! unchanged; see the note at the same place in Wrapgr_Langevin_update
-    Prev_Ratiotot = prop%prev(1)
-    Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, +1, .true.)
+    prop%hs_new = HS_New
+    prop%t0 = 1.d0
+    Call Upgrade2(lanes, GR, nw, n, nt, Phase, prop, final=.false., explicit_g=.true.)      ! leaves Phase as it is
+    Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, +1, .true.)
+    force_new = calculate_force(lanes, n, nt, GR)
 
-    phase = Phase * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
-    Call Model_enter()
-    Call ham%Ham_Langevin_HMC_S0_single(lanes(1)%sigma,  force_0_new,n,nt)
-    Call Model_leave()
-    force_new = calculate_force(lanes, n,nt,GR)
-    call Control_MALA_sequential(lanes(1)%report%stats, force_new, force_0_new)
-    Xmax = abs(dble(force_new))
-    if (abs(force_0_new) > Xmax) Xmax = abs(force_0_new)
-    Delta_t_running_new = Delta_t_MALA
-    if (Xmax > Max_Force) Delta_t_running_new = Max_Force*Delta_t_MALA/Xmax
+    Do w = 1, nw
+       Prev_Ratiotot = prop%prev(w)
+       phase(w) = Phase(w) * Prev_Ratiotot/sqrt(Prev_Ratiotot*conjg(Prev_Ratiotot))
+       Call Model_enter()
+       Call ham%Ham_Langevin_HMC_S0_single(lanes(w)%sigma, force_0_new(w), n, nt)
+       Call Model_leave()
+       call Control_MALA_sequential(lanes(w)%report%stats, force_new(w), force_0_new(w))
+       Delta_t_running_new = Bounded_step(Delta_t_MALA, Max_Force, force_new(w), force_0_new(w))
 
-    t0_Proposal_ratio = sqrt(delta_t_running_old/Delta_t_running_new) * exp(-0.25d0/Delta_t_running_new * (Abs(nsigma_st - hs_new + &
-         & Delta_t_running_new*(force_0_new +  real( Phase*force_new,kind(0.d0)) / Real(Phase,kind(0.d0))) )**2) + 0.25d0/delta_t_running_old * ( &
-         & Abs(hs_new - nsigma_st + delta_t_running_old*(force_0_old + real( phase_st*force_old,kind(0.d0)) / Real(phase_st,kind(0.d0)))  )**2 ) )
+       t0_Proposal_ratio = sqrt(delta_t_running_old(w)/Delta_t_running_new) * exp(-0.25d0/Delta_t_running_new * &
+            & (Abs(nsigma_st(w) - hs_new(w) + Delta_t_running_new*(force_0_new(w) + &
+            &  real( Phase(w)*force_new(w),kind(0.d0)) / Real(Phase(w),kind(0.d0))) )**2) + 0.25d0/delta_t_running_old(w) * ( &
+            & Abs(hs_new(w) - nsigma_st(w) + delta_t_running_old(w)*(force_0_old(w) + &
+            &  real( phase_st(w)*force_old(w),kind(0.d0)) / Real(phase_st(w),kind(0.d0)))  )**2 ) )
 
-    ranf_val = lanes(1)%rng%uniform()
-    call Decide_move(lanes(1)%report, REPLAY_MALA_SEQ, lanes(1)%rng%position(), Phase_st, Prev_Ratiotot, S0_ratio, T0_proposal_ratio, &
-         & ranf_val, weight, acc)
-    if (acc) then
-       if (dir == -1) Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 2, -1, .true.)
-    else
-       lanes(1)%sigma%f(n,nt) = nsigma_st
-       Call Local_recall(lanes, GR, Ndim, N_FL, 1)
-       phase = phase_st
-    endif
+       ranf_val = lanes(w)%rng%uniform()
+       call Decide_move(lanes(w)%report, REPLAY_MALA_SEQ, lanes(w)%rng%position(), Phase_st(w), Prev_Ratiotot, prop%s0(w), &
+            & T0_proposal_ratio, ranf_val, weight, acc(w))
+       if (.not. acc(w)) then
+          lanes(w)%sigma%f(n,nt) = nsigma_st(w)
+          phase(w) = phase_st(w)
+       endif
 #ifdef ALF_TRACE_UPDATES
-    Call Trace_update_write(lanes(1)%report, MOVE_MALA_SEQ, nt, n, Prev_Ratiotot, weight, ranf_val, acc, phase)
+       Call Trace_update_write(lanes(w)%report, MOVE_MALA_SEQ, nt, n, Prev_Ratiotot, weight, ranf_val, acc(w), phase(w))
 #endif
+       Call Control_upgrade(lanes(w)%report%stats, acc(w))
+       Call Control_upgrade_eff(lanes(w)%report%stats, acc(w))
+    Enddo
 
-    Call Control_upgrade(lanes(1)%report%stats, acc)
-    Call Control_upgrade_eff(lanes(1)%report%stats, acc)
-
+    ! On the way down the copy is G without the vertex, so every walker takes the vertex out before the copy comes back.
+    if (dir == -1 .and. any(acc)) Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 2, -1, .true.)
+    if (.not. all(acc)) Call Local_recall(lanes, GR, Ndim, N_FL, nw, .not. acc)
     if (dir == -1) then
        ! The field has changed after the update
-       HS_Field(1) = lanes(1)%sigma%f(n,nt)
-       Call Local_wrap(lanes, GR, Ndim, N_FL, 1, n, nt, HS_Field, 1, -1, .true.)
+       Do w = 1, nw
+          HS_Field(w) = lanes(w)%sigma%f(n,nt)
+       Enddo
+       Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, nt, HS_Field, 1, -1, .true.)
     endif
+
+  contains
+    !> The time step, scaled down if one of the forces is larger than bound.
+    Real (Kind=Kind(0.d0)) function Bounded_step(step, bound, force, force_0)
+      Real (Kind=Kind(0.d0)), intent(in) :: step, bound, force_0
+      Complex (Kind=Kind(0.d0)), intent(in) :: force
+      Real (Kind=Kind(0.d0)) :: Xmax
+      Xmax = abs(dble(force))
+      if (abs(force_0) > Xmax) Xmax = abs(force_0)
+      Bounded_step = step
+      if (Xmax > bound) Bounded_step = bound*step/Xmax
+    end function Bounded_step
   End Subroutine Wrapgr_MALA_visit
 
 
@@ -210,32 +222,8 @@ Contains
     COMPLEX (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,size(lanes))
     Integer, INTENT(IN) :: m,m1, ntau
 
-    !Local 
-    Integer :: n, w, nw
-    Complex (Kind=Kind(0.d0)) :: HS_Field(size(lanes))
+    If (m /= m1) Call Local_place(lanes, GR, Ndim, N_FL, size(lanes), m, m1, ntau)
 
-    If (m == m1) return
-    nw = size(lanes)
-    if  ( m1 > m  ) then
-       Do n = m+1,m1
-          Call Take_fields()
-          Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, ntau, HS_Field, 1, +1, .true.)
-          Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, ntau, HS_Field, 2, +1, .true.)
-       Enddo
-    else
-       Do n =  m, m1+1 ,-1 
-          Call Take_fields()
-          Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, ntau, HS_Field, 2, -1, .true.)
-          Call Local_wrap(lanes, GR, Ndim, N_FL, nw, n, ntau, HS_Field, 1, -1, .true.)
-       enddo
-    endif
-
-  contains
-    Subroutine Take_fields()
-      Do w = 1, nw
-         HS_Field(w) = lanes(w)%sigma%f(n,ntau)
-      Enddo
-    End Subroutine Take_fields
   end Subroutine Wrapgr_PlaceGR
 
 
@@ -431,7 +419,7 @@ Contains
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
           If ( Flip_count == 1 ) Call Local_store(lanes, GR, Ndim, N_FL, 1, GS)
-          forces_old(Flip_count)   = calculate_force(lanes, n,ntau,GR)
+          forces_old(Flip_count:Flip_count) = calculate_force(lanes, n,ntau,GR)
           Call Model_enter()
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           Call Model_leave()
@@ -486,7 +474,7 @@ Contains
           !Write(6,*)  "PlaceGR",  m, n-1,ntau
           Call Wrapgr_PlaceGR(lanes, GR,m, n, ntau)
           !Write(6,*)  "Back from PlaceGR",  m, n-1,ntau
-          forces_new(Flip_count)   = calculate_force(lanes, n,ntau,GR)
+          forces_new(Flip_count:Flip_count) = calculate_force(lanes, n,ntau,GR)
           Call Model_enter()
           call ham%Ham_Langevin_HMC_S0_single (lanes(1)%sigma, force_0,n,ntau)
           Call Model_leave()
@@ -516,7 +504,7 @@ Contains
        call Decide_move(lanes(1)%report, REPLAY_MALA_GTAU, lanes(1)%rng%position(), Phase_st, Prev_Ratiotot, S0_ratio, &
             & T0_proposal_ratio, ranf_val, weight, acc)
        if (.not. acc) then
-          Call Local_recall(lanes, GR, Ndim, N_FL, 1)
+          Call Local_recall(lanes, GR, Ndim, N_FL, 1, [.true.])
           phase = phase_st
           m = Flip_list(1)
           Do Flip_count = 1, Flip_length

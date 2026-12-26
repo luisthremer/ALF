@@ -49,14 +49,14 @@ Module dev_update_mod
   Use upgrade_mod, only: Ratio_assemble
   Use vertex_rules_mod, only: Rule_flavour_factor
   Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_SLICE_BEGIN
-  Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy
+  Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy, Ker_copy_some
   Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
-       &                   Dev_hop, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_NONE
+       &                   Dev_hop, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_WRAP, AT_NONE
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
-  Use dev_tile_mod, only: Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
+  Use dev_tile_mod, only: Dev_wrap_row, Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
   Implicit none
   Private
-  Public :: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate
+  Public :: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_place, Dev_propagate
   Public :: Dev_stack_fill, Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
 
   Integer, parameter :: dp = kind(0.d0)
@@ -216,7 +216,7 @@ Contains
     Call Dev_find(lanes, d, w0)
     If (point /= LOCAL_SLICE_BEGIN) Call pending(d, w0, G)
     If (point == LOCAL_G_SAVE) Call Dev_store(lanes, G, n, nfl, nw, GS)
-    If (point == LOCAL_G_RESTORE) Call Dev_recall(lanes, G, n, nfl, nw)
+    If (point == LOCAL_G_RESTORE) Call Dev_recall(lanes, G, n, nfl, nw, spread(.true., 1, nw))
   End Subroutine Dev_flush
 
   Subroutine Dev_store(lanes, G, n, nfl, nw, GS)
@@ -233,15 +233,16 @@ Contains
     d%launches = d%launches+1
   End Subroutine Dev_store
 
-  Subroutine Dev_recall(lanes, G, n, nfl, nw)
+  Subroutine Dev_recall(lanes, G, n, nfl, nw, which)
     Type (field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw
     Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Logical, intent(in) :: which(nw)
     Type (dev_group_t), pointer :: d
     Integer :: w0
     Call Dev_find(lanes, d, w0)
     If (.not. allocated(d%Gst)) Call Dev_error('G is called back before it was stored')
-    Call Ker_copy(size(G), d%Gst(1,1,1,w0), G)
+    Call Ker_copy_some(n*n*nfl, nw, merge(1, 0, which), d%Gst(1,1,1,w0), G)
     d%launches = d%launches+1
   End Subroutine Dev_recall
 
@@ -253,15 +254,43 @@ Contains
     Type (dev_group_t), pointer :: d
     Integer :: w0, fe
     Call Dev_find(lanes, d, w0)
-    Call Ker_force(n, nfl, model%nfe, nw, G, model%fl, model%vnp(n_op,:), model%vps(n_op,:), model%vus(n_op,:), size(model%sites), &
+    Call Ker_force(n, nfl, model%nfe, nw, G, model%fl, model%nop, n_op, n_op, n_op, n_op, model%vnp, model%vps, model%vus, size(model%sites), &
          & model%sites, size(model%omat), model%omat, d%force)
-    Call Dev_get_z(model%nfe*nw, d%force)
     d%launches = d%launches+1
     Z = 0.d0
-    Do fe = 1, model%nfe
-       Z(model%fl(fe),:) = d%force(fe,1:nw)
-    Enddo
+    Call hand_out(model%nfe, nw, d%force, nfl, Z)
   End Subroutine Dev_force
+
+  !> The forces of one vertex, stored without gaps, from the device to their flavours.
+  Subroutine hand_out(nfe, nw, F_, nfl, Z)
+    Integer, intent(in) :: nfe, nw, nfl
+    Complex (dp), intent(inout) :: F_(nfe,nw), Z(nfl,nw)
+    Integer :: fe
+    Call Dev_get_z(nfe*nw, F_)
+    Do fe = 1, nfe
+       Z(model%fl(fe),:) = F_(fe,:)
+    Enddo
+  End Subroutine hand_out
+
+  !> @brief G from behind vertex m to behind vertex m1 of slice nt, in one step.
+  Subroutine Dev_place(lanes, G, n, nfl, nw, m, m1, nt)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Integer, intent(in) :: n, nfl, nw, m, m1, nt
+    Complex (dp), intent(inout) :: G(n, n, nfl, nw)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0, n1, n2
+    If (m == m1) Return
+    Call Dev_find(lanes, d, w0)
+    Call pending(d, w0, G)
+    n1 = min(m, m1)+1
+    n2 = max(m, m1)
+    Call Dev_begin(d)
+    Call Dev_stage(d, AT_WRAP)
+    Call Dev_slice_fields(d, w0, lanes, nt)
+    Call Dev_wrap_row(d, w0, nw, G, n1, n2, model%apart(n2) <= n1 .and. all(model%vdiag(n1:n2,:)), nt, m1 > m)
+    Call Dev_stage(d, AT_NONE)
+    Call Dev_end()
+  End Subroutine Dev_place
 
   Subroutine Dev_propagate(lanes, G, n, nfl, nw, t, dir)
     Type (field_view_t), intent(in) :: lanes(:)
@@ -380,18 +409,40 @@ Contains
     Integer, intent(in) :: n, nfl, nw, nt, nop
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(out) :: Z(nfl,nop,nw)
-    Integer :: v, w
-    Complex (dp) :: field(nw)
+    Type (dev_group_t), pointer :: d
+    Integer :: v1, v2, fe, w0, w
     Call Dev_propagate(lanes, G, n, nfl, nw, nt, +1)
     Z = 0.d0
-    Do v = 1, nop
-       Do w = 1, nw
-          field(w) = lanes(w)%sigma%f(v,nt)
+    If (nop == 0) Return
+    Call Dev_find(lanes, d, w0)
+    Call Dev_begin(d)
+    Call Dev_stage(d, AT_WRAP)
+    ! A later vertex on other sites leaves the block of G that a force needs as it is: one kernel for a whole row of vertices.
+    v1 = 1
+    Do while (v1 <= nop)
+       v2 = v1
+       Do while (v2 < nop)
+          If (model%apart(v2+1) > v1) exit
+          v2 = v2+1
        Enddo
-       Call Dev_wrap(lanes, G, n, nfl, nw, v, nt, field, 1, +1, .true.)
-       Call Dev_wrap(lanes, G, n, nfl, nw, v, nt, field, 2, +1, .true.)
-       If (Op_V(v,1)%type == 3) Call Dev_force(lanes, G, n, nfl, nw, v, Z(:,v,:))
+       Call Dev_slice_fields(d, w0, lanes, nt)
+       Call Dev_wrap_row(d, w0, nw, G, v1, v2, all(model%vdiag(v1:v2,:)), nt, .true.)
+       Call Ker_force(n, nfl, model%nfe, nw, G, model%fl, nop, v1, v2, 1, nop, model%vnp, model%vps, model%vus, size(model%sites), &
+            & model%sites, size(model%omat), model%omat, d%force)
+       d%launches = d%launches+1
+       v1 = v2+1
     Enddo
+    Call Dev_get_z(size(d%force,1)*nop*nw, d%force)
+    Do w = 1, nw
+       Do v1 = 1, nop
+          If (Op_V(v1,1)%type /= 3) cycle
+          Do fe = 1, model%nfe
+             Z(model%fl(fe),v1,w) = d%force(fe,v1,w)
+          Enddo
+       Enddo
+    Enddo
+    Call Dev_stage(d, AT_NONE)
+    Call Dev_end()
   End Subroutine Dev_force_slice
 
 End Module dev_update_mod

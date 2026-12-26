@@ -606,7 +606,7 @@ module upgrade_mod
 
 !--------------------------------------------------------------------
 !> @brief
-!> Host variant of the operations force, store and recall (see slot_local_update_mod): the copy is updates%gr_st of the lane.
+!> Host variant of the operations force, store and recall (see slot_local_update_mod): the copy is updates%gr_st of the first lane.
 !--------------------------------------------------------------------
       Subroutine Upgrade_force_host(lanes, G, n, nfl, nw, n_op, Z)
         Use field_state_mod, only: field_view_t
@@ -633,27 +633,34 @@ module upgrade_mod
         Integer :: status
         Character(len=256) :: message
 
-        If (nw /= 1 .or. .not.associated(lanes(1)%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (.not.associated(lanes(1)%updates)) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        If (allocated(lanes(1)%updates%gr_st)) then
+           If (size(lanes(1)%updates%gr_st,4) /= nw) Deallocate(lanes(1)%updates%gr_st)
+        Endif
         If (.not.allocated(lanes(1)%updates%gr_st)) then
            ! Not through an associate name: amdflang 23.0.0git refuses it (KNOWN_ISSUES AF2).
-           Allocate(lanes(1)%updates%gr_st(n,n,nfl), stat=status, errmsg=message)
+           Allocate(lanes(1)%updates%gr_st(n,n,nfl,nw), stat=status, errmsg=message)
            If (status /= 0) then
               Write(error_unit,'(A)') trim(message)
               Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
            Endif
         Endif
-        lanes(1)%updates%gr_st(:,:,:) = G(:,:,:,1)
-        GS(1:n,1:n,1:nfl,1:1) => lanes(1)%updates%gr_st
+        lanes(1)%updates%gr_st(:,:,:,:) = G
+        GS => lanes(1)%updates%gr_st
       end Subroutine Upgrade_store_host
 
-      Subroutine Upgrade_recall_host(lanes, G, n, nfl, nw)
+      Subroutine Upgrade_recall_host(lanes, G, n, nfl, nw, which)
         Use field_state_mod, only: field_view_t
         Implicit none
         Type(field_view_t), intent(in) :: lanes(:)
         Integer, intent(in) :: n, nfl, nw
         Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
-        If (nw /= 1) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-        G(:,:,:,1) = lanes(1)%updates%gr_st
+        Logical, intent(in) :: which(nw)
+        Integer :: w
+        If (size(lanes(1)%updates%gr_st,4) /= nw) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+        Do w = 1, nw
+           If (which(w)) G(:,:,:,w) = lanes(1)%updates%gr_st(:,:,:,w)
+        Enddo
       end Subroutine Upgrade_recall_host
 
 end module upgrade_mod

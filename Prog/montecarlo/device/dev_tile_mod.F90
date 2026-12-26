@@ -73,7 +73,7 @@ Module dev_tile_mod
   Implicit none
   Private
   Public :: Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_block, Dev_block_ready, Dev_tile_host_why
-  Public :: Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
+  Public :: Dev_wrap_row, Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
 
   Integer, parameter :: dp = kind(0.d0)
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
@@ -347,23 +347,33 @@ Contains
     Type (cut_t), intent(in) :: c
     Integer, intent(in) :: ir, nt
     Logical, intent(in) :: up
-    Integer :: fe, n1, n2
     Call Dev_stage(d, AT_WRAP)
-    n1 = min(c%rfirst(ir), c%rlast(ir))
-    n2 = max(c%rfirst(ir), c%rlast(ir))
+    Call Dev_wrap_row(d, 1, d%nw, G, min(c%rfirst(ir), c%rlast(ir)), max(c%rfirst(ir), c%rlast(ir)), c%onsite(ir), nt, up)
+  End Subroutine wrap_run
+
+  !> @brief The wraps of the vertices n1..n2 for the lanes w0.. of the group, with the fields in d%phi. onsite: they are diagonal and
+  !> no site occurs twice.
+  Subroutine Dev_wrap_row(d, w0, nw, G, n1, n2, onsite, nt, up)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: w0, nw, n1, n2, nt
+    Complex (dp), intent(inout) :: G(d%n,d%n,d%nfl,nw)
+    Logical, intent(in) :: onsite, up
+    Integer :: fe, first, last
+    first = merge(n1, n2, up)
+    last = merge(n2, n1, up)
     Do fe = 1, d%nfe
-       If (c%onsite(ir)) then
-          Call Dev_site_factors(d, 1, d%nw, fe, nt, .false., n1, n2)
-          Call Ker_wrap_diagonal(d%n, d%nfl, d%nw, up, d%dv, G(1,1,model%fl(fe),1))
+       If (onsite) then
+          Call Dev_site_factors(d, w0, nw, fe, nt, .false., n1, n2)
+          Call Ker_wrap_diagonal(d%n, d%nfl, nw, up, d%dv, G(1,1,model%fl(fe),1))
           d%launches = d%launches+1
        else
-          Call Dev_vertices(d, 1, d%nw, fe, nt, merge(1, 3, up))
-          Call Dev_vertex_left(d, d%nw, fe, n1, n2, d%n, d%nfl, G(1,1,model%fl(fe),1), d%b)
-          Call Dev_vertices(d, 1, d%nw, fe, nt, merge(3, 1, up))
-          Call Dev_vertex_right(d, d%nw, fe, n1, n2, d%n, d%nfl, G(1,1,model%fl(fe),1), d%b)
+          Call Dev_vertices(d, w0, nw, fe, nt, merge(1, 3, up))
+          Call Dev_vertex_left(d, nw, fe, first, last, d%n, d%nfl, G(1,1,model%fl(fe),1), d%b)
+          Call Dev_vertices(d, w0, nw, fe, nt, merge(3, 1, up))
+          Call Dev_vertex_right(d, nw, fe, first, last, d%n, d%nfl, G(1,1,model%fl(fe),1), d%b)
        Endif
     Enddo
-  End Subroutine wrap_run
+  End Subroutine Dev_wrap_row
 
   !> The tile of panel ip from G0 and the pending update.
   Subroutine load(d, G, c, ip)

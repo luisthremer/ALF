@@ -138,7 +138,7 @@
           Type(legacy_draw_t), allocatable :: decisions(:)  ! deferred vertex-block accepts
           Complex (Kind=Kind(0.d0)), allocatable :: std_Delta(:,:), std_Mat(:,:), std_u(:,:), std_v(:,:)
           Complex (Kind=Kind(0.d0)), allocatable :: std_y_v(:,:), std_xp_v(:,:), std_x_v(:,:)
-          Complex (Kind=Kind(0.d0)), allocatable :: gstore(:,:,:), gr_st(:,:,:)
+          Complex (Kind=Kind(0.d0)), allocatable :: gstore(:,:,:), gr_st(:,:,:,:)
           Logical :: saved = .false., valid = .false.
           Integer :: vertex = 0, slice = 0
           Complex (Kind=Kind(0.d0)) :: proposed = (0.d0,0.d0)
