@@ -50,9 +50,10 @@ Module visit_mod
   !>   (Plan_updates of slice_update_mod), or by a test with Plan_make.
   !--------------------------------------------------------------------
 
+  Use, intrinsic :: iso_fortran_env, only: int64
   Use model_turn_mod, only: Model_enter, Model_leave
   Use field_state_mod, only: field_view_t
-  Use Hamiltonian_main, only: ham, Op_V
+  Use Hamiltonian_main, only: ham, Op_V, host_parallel_safe
 
   Implicit none
   private
@@ -74,12 +75,21 @@ Module visit_mod
      procedure :: alloc => proposal_alloc
   End Type proposal_t
 
+  !> The visits of one slice in one walker.
+  Type, private :: stream_proposal_t
+     Complex (Kind=Kind(0.d0)), allocatable :: hs_new(:)
+     Real    (Kind=Kind(0.d0)), allocatable :: s0(:), t0(:), draw(:)
+     Integer (int64), allocatable :: position(:)                      !< of the stream behind the draw
+     Logical, allocatable :: active(:)
+  End Type stream_proposal_t
+
   !> All visits of one slice for a variant that takes them in blocks: element (w,v) is walker w in visit v.
   Type, public :: slice_proposal_t
      Complex (Kind=Kind(0.d0)), allocatable :: hs_new(:,:), ratio(:,:), phase(:,:)   !< phase behind the visit
      Real    (Kind=Kind(0.d0)), allocatable :: s0(:,:), t0(:,:), weight(:,:)
      Real    (Kind=Kind(0.d0)), allocatable :: draw(:,:), compare(:,:)               !< compare: draw, or forced by a replay
      Logical, allocatable :: active(:,:), accept(:,:)
+     Type (stream_proposal_t), allocatable :: own(:)                                 !< (w): what walker w draws, in the order of its visits
    contains
      procedure :: alloc => slice_alloc
   End Type slice_proposal_t
@@ -152,65 +162,137 @@ Module visit_mod
       Integer, intent(in) :: n, nt
       Logical, intent(in) :: propose_s0
       Type (proposal_t), intent(inout) :: prop
-      Real (Kind=Kind(0.d0)) :: S0_ratio, T0_proposal, T0_Proposal_ratio
+      Real (Kind=Kind(0.d0)) :: u
       Integer :: w
 
       Do w = 1, size(lanes)
-         prop%hs_new(w) = lanes(w)%sigma%flip(n, nt, lanes(w)%rng)
-         Call Model_enter()
-         S0_ratio = ham%S0(lanes(w)%sigma, n, nt, prop%hs_new(w))
-         Call Model_leave()
-         T0_proposal       = 1.5D0
-         T0_Proposal_ratio = 1.D0
-         If (propose_s0 .and. Op_V(n,1)%type == 1) then
-            T0_proposal       = 1.d0 - 1.d0/(1.d0+S0_ratio)
-            T0_Proposal_ratio = 1.d0/S0_ratio
-         Endif
-         prop%active(w) = T0_proposal > lanes(w)%rng%uniform()
-         prop%s0(w) = S0_ratio
-         prop%t0(w) = T0_Proposal_ratio
+         Call draw_proposal(lanes(w), n, nt, prop%hs_new(w), u)
+         prop%s0(w) = bare_ratio(lanes(w), n, nt, prop%hs_new(w))
+         Call judge_proposal(propose_s0, n, prop%s0(w), u, prop%active(w), prop%t0(w))
          prop%prev(w) = cmplx(1.d0, 0.d0, kind(0.d0))
       Enddo
     End Subroutine Propose_visit
 
+    !> @brief The two draws of a proposal: the new field and the number that Propose_S0 compares.
+    Subroutine draw_proposal(lane, n, nt, hs_new, u)
+      Type (field_view_t), intent(in) :: lane
+      Integer, intent(in) :: n, nt
+      Complex (Kind=Kind(0.d0)), intent(out) :: hs_new
+      Real (Kind=Kind(0.d0)), intent(out) :: u
+      hs_new = lane%sigma%flip(n, nt, lane%rng)
+      u = lane%rng%uniform()
+    End Subroutine draw_proposal
+
+    !> @brief The ratio of the bare action.
+    Real (Kind=Kind(0.d0)) Function bare_ratio(lane, n, nt, hs_new)
+      Type (field_view_t), intent(in) :: lane
+      Integer, intent(in) :: n, nt
+      Complex (Kind=Kind(0.d0)), intent(in) :: hs_new
+      Call Model_enter()
+      bare_ratio = ham%S0(lane%sigma, n, nt, hs_new)
+      Call Model_leave()
+    End Function bare_ratio
+
+    !> @brief Is the proposal made, and with which ratio of the proposal probabilities?
+    Subroutine judge_proposal(propose_s0, n, s0, u, active, t0)
+      Logical, intent(in) :: propose_s0
+      Integer, intent(in) :: n
+      Real (Kind=Kind(0.d0)), intent(in) :: s0, u
+      Logical, intent(out) :: active
+      Real (Kind=Kind(0.d0)), intent(out) :: t0
+      Real (Kind=Kind(0.d0)) :: T0_proposal
+      T0_proposal = 1.5D0
+      t0 = 1.D0
+      If (propose_s0 .and. Op_V(n,1)%type == 1) then
+         T0_proposal = 1.d0 - 1.d0/(1.d0+s0)
+         t0 = 1.d0/s0
+      Endif
+      active = T0_proposal > u
+    End Subroutine judge_proposal
+
     Subroutine slice_alloc(this, nw, nv)
       Class (slice_proposal_t), intent(inout) :: this
       Integer, intent(in) :: nw, nv
+      Integer :: w
 
       Allocate (this%hs_new(nw,nv), this%ratio(nw,nv), this%phase(nw,nv), this%s0(nw,nv), this%t0(nw,nv), &
            &    this%weight(nw,nv), this%draw(nw,nv), this%compare(nw,nv), this%active(nw,nv), this%accept(nw,nv))
       this%draw = 0.d0
       this%compare = 0.d0
+      Allocate (this%own(nw))
+      Do w = 1, nw
+         Allocate (this%own(w)%hs_new(nv), this%own(w)%s0(nv), this%own(w)%t0(nv), this%own(w)%draw(nv), this%own(w)%active(nv), &
+              & this%own(w)%position(nv))
+      Enddo
     End Subroutine slice_alloc
 
     !> @brief The proposals of all visits of a slice before the first decision.
     !> @details Each walker draws in the order of the single visits: proposal of visit v, its decision, proposal of v+1.
     !> The proposals are those of the single visits only if the bare action of a vertex does not see the other fields of
-    !> the slice (S0_slice_local); the variant checks this before it asks for blocks.
-    Subroutine Propose_slice(lanes, list, nt, propose_s0, prop, slice)
+    !> the slice (S0_slice_local); the variant checks this before it asks for blocks. The walkers draw in parallel, each
+    !> from its own stream. S0 is a procedure of the model: in parallel only if the model allows it (host_parallel_safe).
+    Subroutine Propose_slice(lanes, list, nt, propose_s0, slice)
       Use replay_mod, only: replay_mode, Replay_force, REPLAY_LOCAL
       Type (field_view_t), intent(in) :: lanes(:)
       Type (visit_list_t), intent(in) :: list
       Integer, intent(in) :: nt
       Logical, intent(in) :: propose_s0
-      Type (proposal_t), intent(inout) :: prop
       Type (slice_proposal_t), intent(inout) :: slice
-      Integer :: v, w
+      Integer :: v, w, nw
 
+      nw = size(lanes)
+      If (host_parallel_safe .or. propose_s0) then
+         !$omp parallel do schedule(static) if(host_parallel_safe .and. nw > 1)
+         Do w = 1, nw
+            Call walker(w, .true., .true.)
+         Enddo
+         !$omp end parallel do
+      else                                            ! what is drawn does not depend on S0: every proposal is made
+         !$omp parallel do schedule(static) if(nw > 1)
+         Do w = 1, nw
+            Call walker(w, .true., .false.)
+         Enddo
+         !$omp end parallel do
+         Do w = 1, nw
+            Call walker(w, .false., .true.)
+         Enddo
+      Endif
       Do v = 1, size(list%vert)
-         Call Propose_visit(lanes, list%vert(v), nt, propose_s0, prop)
-         Do w = 1, size(lanes)
-            slice%hs_new(w,v) = prop%hs_new(w)
-            slice%s0(w,v) = prop%s0(w)
-            slice%t0(w,v) = prop%t0(w)
-            slice%active(w,v) = prop%active(w)
-            If (.not. prop%active(w)) cycle
-            slice%draw(w,v) = lanes(w)%rng%uniform()
+         Do w = 1, nw
+            slice%hs_new(w,v) = slice%own(w)%hs_new(v)
+            slice%s0(w,v) = slice%own(w)%s0(v)
+            slice%t0(w,v) = slice%own(w)%t0(v)
+            slice%active(w,v) = slice%own(w)%active(v)
+            If (.not. slice%active(w,v)) cycle
+            slice%draw(w,v) = slice%own(w)%draw(v)
             slice%compare(w,v) = slice%draw(w,v)
-            If (replay_mode /= 0) &
-                 & Call Replay_force(lanes(w)%report, REPLAY_LOCAL, slice%compare(w,v), lanes(w)%rng%position())
          Enddo
       Enddo
+      If (replay_mode == 0) Return
+      Do w = 1, nw
+         Do v = 1, size(list%vert)
+            If (slice%active(w,v)) Call Replay_force(lanes(w)%report, REPLAY_LOCAL, slice%compare(w,v), slice%own(w)%position(v))
+         Enddo
+      Enddo
+    Contains
+      Subroutine walker(w, draws, action)
+        Integer, intent(in) :: w
+        Logical, intent(in) :: draws, action
+        Real (Kind=Kind(0.d0)) :: u
+        Integer :: v
+        Associate (p => slice%own(w), lane => lanes(w))
+          Do v = 1, size(list%vert)
+             u = 0.d0
+             If (draws) Call draw_proposal(lane, list%vert(v), nt, p%hs_new(v), u)
+             If (action) p%s0(v) = bare_ratio(lane, list%vert(v), nt, p%hs_new(v))
+             If (.not. draws) cycle
+             Call judge_proposal(propose_s0, list%vert(v), p%s0(v), u, p%active(v), p%t0(v))
+             If (.not. p%active(v)) cycle
+             p%draw(v) = lane%rng%uniform()
+             p%position(v) = lane%rng%position()
+          Enddo
+        End associate
+      End Subroutine walker
     End Subroutine Propose_slice
 
 End Module visit_mod

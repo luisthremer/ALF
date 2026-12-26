@@ -193,7 +193,7 @@ Module slice_update_mod
       Subroutine Visit_blocks(list)
         Type (visit_list_t), intent(in) :: list
         Associate (s => plan%slice)
-          Call Propose_slice(lanes, list, nt, plan%propose_s0, plan%prop, s)
+          Call Propose_slice(lanes, list, nt, plan%propose_s0, s)
           Call Local_block(lanes, G, Ndim, N_FL, nw, nt, dir, size(list%vert), list%vert, s%hs_new, s%s0, s%t0, s%compare, &
                & s%active, phase, s%ratio, s%weight, s%phase, s%accept)
           Call Commit_slice(lanes, nw, nt, list%vert, s, phase)

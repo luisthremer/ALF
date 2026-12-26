@@ -455,6 +455,7 @@ Contains
     n1 = min(vert(1), vert(nv))
     n2 = max(vert(1), vert(nv))
     Associate (t => d%tile)
+    !$omp parallel do private(k,w,z) schedule(static)
     Do v = 1, nv
        k = vert(v)
        Do w = 1, nw
@@ -472,6 +473,7 @@ Contains
           t%inp(IN_ACTIVE,w,k) = merge(1.d0, 0.d0, active(w,v))
        Enddo
     Enddo
+    !$omp end parallel do
     Do w = 1, nw
        t%ph(1,w) = real(phase(w),dp)
        t%ph(2,w) = aimag(phase(w))
@@ -514,6 +516,7 @@ Contains
     Enddo
     Call Dev_stage(d, AT_PROPOSE)
     Call Dev_get_d(size(t%out), t%out)
+    !$omp parallel do private(k,w) schedule(static)
     Do v = 1, nv
        k = vert(v)
        Do w = 1, nw
@@ -523,6 +526,7 @@ Contains
           accept(w,v) = t%out(OUT_ACCEPT,w,k) > 0.d0
        Enddo
     Enddo
+    !$omp end parallel do
     End Associate
     d%visits = d%visits+nv
     Call Dev_stage(d, AT_NONE)
