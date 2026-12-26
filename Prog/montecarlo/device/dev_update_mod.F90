@@ -57,7 +57,7 @@ Module dev_update_mod
   Implicit none
   Private
   Public :: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate
-  Public :: Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
+  Public :: Dev_stack_fill, Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
 
   Integer, parameter :: dp = kind(0.d0)
 
@@ -286,6 +286,16 @@ Contains
 
   ! ---- the whole stack ------------------------------------------------------------------------------------------------------
 
+  !> @brief The left stack of all lanes of a group at once, at the start of a run. The first Dev_stack_rebuild of a lane uses it.
+  Subroutine Dev_stack_fill(lanes)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (dev_group_t), pointer :: d
+    Integer :: w0
+    Call Dev_find(lanes, d, w0)
+    Call Dev_rebuild_left(d, w0, lanes)
+    d%filled(w0:w0+size(lanes)-1) = .true.
+  End Subroutine Dev_stack_fill
+
   Subroutine Dev_stack_rebuild(lane, stack, G, keep_left, phase_array)
     Type (field_view_t), intent(in) :: lane
     Type (stack_t), intent(inout) :: stack
@@ -296,7 +306,8 @@ Contains
     Type (g_check_t) :: chk(size(G,3))
     Integer :: w0
     Call Dev_find([lane], d, w0)
-    If (.not. keep_left) Call Dev_rebuild_left(d, w0, [lane])
+    If (.not. (keep_left .or. d%filled(w0))) Call Dev_rebuild_left(d, w0, [lane])
+    d%filled(w0) = .false.
     Call Dev_reset(d, w0, 1, SR)
     Call new_green(d, w0, 0, G, phase_array, chk)
   End Subroutine Dev_stack_rebuild

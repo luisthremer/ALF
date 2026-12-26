@@ -110,6 +110,7 @@ Module dev_group_mod
      Type (dev_tile_t) :: tile
      Integer :: n = 0, m = 0, nfl = 0, nfe = 0, nw = 0, nstm = 0, first_id = 0
      Integer, allocatable :: ids(:), stab_nt(:)
+     Logical, allocatable :: filled(:)                                         !< the left stack of a lane is that of its first fields (Dev_stack_fill)
      Complex (dp), allocatable :: U(:,:,:,:,:), V(:,:,:,:,:), det(:,:,:)       !< (n,m,nw,fe,side), (nw,fe,side)
      Real (dp), allocatable :: L(:,:,:,:)                                      !< (m,nw,fe,side)
      Complex (dp), allocatable :: SU(:,:,:,:,:), SV(:,:,:,:,:), Sdet(:,:,:)    !< the same at every stabilisation slice
@@ -440,6 +441,7 @@ Contains
     d%ids = ids
     Allocate (d%stab_nt(0:d%nstm))
     d%stab_nt = stab_nt
+    Allocate (d%filled(nw), source=.false.)
     ns = merge(ST, SR, with_tau)                      ! the side ST belongs to the time-displaced walk
     Allocate (d%U(n,m,nw,nfe,ns), d%V(n,n,nw,nfe,ns), d%L(m,nw,nfe,ns), d%det(nw,nfe,ns))
     Allocate (d%SU(n,m,nw,nfe,d%nstm), d%SV(n,merge(1,n,model%projector),nw,nfe,d%nstm), d%SL(m,nw,nfe,d%nstm), d%Sdet(nw,nfe,d%nstm))

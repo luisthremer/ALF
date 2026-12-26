@@ -56,7 +56,7 @@ Module dev_engine_mod
        &                   Dev_error, Dev_stage, SL, SR, STAGE_NAME, N_STAGE, AT_NONE, AT_OTHER
   Use dev_stack_mod, only: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green
   Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
-       &                    Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
+       &                    Dev_stack_fill, Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
   Use dev_tile_mod, only: Dev_block, Dev_block_ready, Dev_tile_setup, Dev_tile_free, Dev_tile_group_free
   Use dev_hop_mod, only: Hop_plan_text
   Use dev_tau_mod, only: Dev_tau_begin, Dev_tau_open, Dev_tau_slice, Dev_tau_stab, Dev_tau_end
@@ -104,6 +104,9 @@ Contains
     Enddo
     Call Dev_tile_setup(host_groups(1)%walkers(1)%sigma)
     Call Dev_measure_setup(host_groups(1)%walkers(1)%sigma)
+    Do ig = 1, size(host_groups)
+       Call Dev_stack_fill(host_groups(ig)%ctx%lanes)
+    Enddo
     Call observables_where(1, 'equal-time observables of the model')
     If (get_Ltau() == 1) Call observables_where(2, 'time-displaced observables of the model')
     Call Coverage_set_path(.true.)
