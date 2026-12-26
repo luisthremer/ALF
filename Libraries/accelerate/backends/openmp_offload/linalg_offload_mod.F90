@@ -123,6 +123,7 @@ contains
     t%batch_ungqr => of_ungqr_batch
     t%batch_getrf => of_getrf_batch
     t%batch_getri => of_getri_batch
+    t%batch_getrs => of_getrs_batch
     t%batch_workspace => of_batch_workspace
     t%batch_reserve => of_batch_reserve
     t%sync => of_sync
@@ -1457,18 +1458,16 @@ contains
     enddo
   end subroutine lu_rows
 
-  !> C = A^-1 from the factors of lu_core; stat(w) = first zero diagonal element of U (C is then not usable), else 0
-  subroutine inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, perm, stat)
-    integer, intent(in) :: count, n, lda, ldc
-    integer(i8), intent(in) :: la, sa, lc, sc
+  !> The order perm of the rows after the exchanges ipiv of an LU; stat = the first zero diagonal element of U, else 0.
+  subroutine lu_row_order(count, n, a, la, lda, sa, ipiv, perm, stat)
+    integer, intent(in) :: count, n, lda
+    integer(i8), intent(in) :: la, sa
     complex(dp), intent(in) :: a(la)
     integer, intent(in) :: ipiv(n,count)
-    complex(dp), intent(inout) :: c(lc)
     integer, intent(inout) :: perm(n,count), stat(count)
     integer :: w, i, j, p
-    integer(i8) :: o, d, dc
+    integer(i8) :: o, d
     d = lda
-    dc = ldc
     !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv, perm, stat) private(i, j, p, o)
     do w = 1, count
       stat(w) = 0
@@ -1486,6 +1485,20 @@ contains
         perm(p,w) = j
       enddo
     enddo
+  end subroutine lu_row_order
+
+  !> C = inverse of A from its LU
+  subroutine inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, perm, stat)
+    integer, intent(in) :: count, n, lda, ldc
+    integer(i8), intent(in) :: la, sa, lc, sc
+    complex(dp), intent(in) :: a(la)
+    integer, intent(in) :: ipiv(n,count)
+    complex(dp), intent(inout) :: c(lc)
+    integer, intent(inout) :: perm(n,count), stat(count)
+    integer :: w, i, j
+    integer(i8) :: o, dc
+    dc = ldc
+    call lu_row_order(count, n, a, la, lda, sa, ipiv, perm, stat)
     !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: c, perm) private(o)
     do w = 1, count
       do j = 1, n
@@ -1502,6 +1515,31 @@ contains
     call trsm_op(count, 'L', 'L', 'N', 'U', n, n, a, lda, sa, c, ldc, sc)
     call trsm_op(count, 'L', 'U', 'N', 'N', n, n, a, lda, sa, c, ldc, sc)
   end subroutine inverse_core
+
+  !> C = A^-1 B for nr right-hand sides from the LU of A
+  subroutine solve_core(count, n, nr, a, la, lda, sa, ipiv, b, lb, ldb, sb, c, lc, ldc, sc, perm, stat)
+    integer, intent(in) :: count, n, nr, lda, ldb, ldc
+    integer(i8), intent(in) :: la, sa, lb, sb, lc, sc
+    complex(dp), intent(in) :: a(la), b(lb)
+    integer, intent(in) :: ipiv(n,count)
+    complex(dp), intent(inout) :: c(lc)
+    integer, intent(inout) :: perm(n,count), stat(count)
+    integer :: w, i, j
+    integer(i8) :: db, dc
+    db = ldb
+    dc = ldc
+    call lu_row_order(count, n, a, la, lda, sa, ipiv, perm, stat)
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: b, c, perm)
+    do w = 1, count
+      do j = 1, nr
+        do i = 1, n
+          c((w-1)*sc + (j-1)*dc + i) = b((w-1)*sb + (j-1)*db + perm(i,w))
+        enddo
+      enddo
+    enddo
+    call trsm_op(count, 'L', 'L', 'N', 'U', n, nr, a, lda, sa, c, ldc, sc)
+    call trsm_op(count, 'L', 'U', 'N', 'N', n, nr, a, lda, sa, c, ldc, sc)
+  end subroutine solve_core
 
   !> @brief la_zgetrf on the device; info as ZGETRF (one integer comes back).
   logical function of_zgetrf(m, n, a, lda, ipiv, info)
@@ -1599,6 +1637,30 @@ contains
     method = LA_BATCH_UNAVAILABLE
     if (done) method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_getrf_batch
+
+  !> @brief la_zgetrs_batch on the device, out of place.
+  subroutine of_getrs_batch(n, nr, a, lda, sa, ipiv, b, ldb, sb, c, ldc, sc, count, info, method)
+    integer, intent(in) :: n, nr, lda, ldb, ldc, count
+    integer, target, intent(in) :: ipiv(*)
+    integer(i8), intent(in) :: sa, sb, sc
+    complex(dp), target, intent(in) :: a(*), b(*)
+    complex(dp), target, intent(inout) :: c(*)
+    integer, intent(out) :: info(*), method
+    integer(i8) :: la, lb, lc
+    method = LA_BATCH_UNAVAILABLE
+    call need_device('solve')
+    if (.not. all_mapped('solve', [c_loc(a(1)), c_loc(ipiv(1)), c_loc(b(1)), c_loc(c(1))])) return
+    la = last(n, n, lda, sa, count)
+    lb = last(n, nr, ldb, sb, count)
+    lc = last(n, nr, ldc, sc, count)
+    if (.not. span('solve', count, [c_loc(a(la)), c_loc(ipiv(n*count)), c_loc(b(lb)), c_loc(c(lc))])) return
+    call grow_i(wrk(me())%perm, int(n,i8)*count)
+    call grow_i(wrk(me())%stat, int(count,i8))
+    call solve_core(count, n, nr, a, la, lda, sa, ipiv, b, lb, ldb, sb, c, lc, ldc, sc, wrk(me())%perm, wrk(me())%stat)
+    call fetch_i(count, wrk(me())%stat)
+    info(1:count) = wrk(me())%stat(1:count)
+    method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_getrs_batch
 
   !> @brief la_zgetri_batch on the device, out of place.
   subroutine of_getri_batch(n, a, lda, sa, ipiv, c, ldc, sc, count, info, method)

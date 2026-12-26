@@ -68,7 +68,7 @@ module linalg_mod
   public :: la_dev_zgemm_if, la_dev_zgemm_cr_if, la_dev_ztrsm_if, la_dev_zgetrf_if, la_dev_zgetri_if, la_dev_zgeqrf_if, &
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
-  public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch
+  public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch, la_zgetrs_batch
   public :: la_batch_workspace, la_batch_reserve, la_batch_available, la_decompose_q_members
   integer, parameter, public :: LA_BATCH_INVALID=-2, LA_BATCH_UNAVAILABLE=-1, LA_BATCH_EMPTY=0
   integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
@@ -133,6 +133,15 @@ module linalg_mod
       integer, target, intent(in) :: ipiv(*)
       integer(int64), intent(in) :: sa,sc
       complex(kind=kind(0.d0)), target, intent(in) :: a(*)
+      complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
+      integer, intent(out) :: info(*),method
+    end subroutine
+    subroutine batch_getrs_if(n,nr,a,lda,sa,ipiv,b,ldb,sb,c,ldc,sc,count,info,method)
+      import :: int64
+      integer, intent(in) :: n,nr,lda,ldb,ldc,count
+      integer, target, intent(in) :: ipiv(*)
+      integer(int64), intent(in) :: sa,sb,sc
+      complex(kind=kind(0.d0)), target, intent(in) :: a(*),b(*)
       complex(kind=kind(0.d0)), target, intent(inout) :: c(*)
       integer, intent(out) :: info(*),method
     end subroutine
@@ -225,6 +234,7 @@ module linalg_mod
     procedure(batch_ungqr_if), pointer, nopass :: batch_ungqr => null()     ! optional
     procedure(batch_getrf_if), pointer, nopass :: batch_getrf => null()
     procedure(batch_getri_if), pointer, nopass :: batch_getri => null()
+    procedure(batch_getrs_if), pointer, nopass :: batch_getrs => null()     ! optional
     procedure(batch_workspace_if), pointer, nopass :: batch_workspace => null()
     procedure(batch_reserve_if), pointer, nopass :: batch_reserve => null()
   end type la_device_t
@@ -237,6 +247,7 @@ module linalg_mod
   procedure(batch_ungqr_if), pointer :: dev_batch_ungqr => null()
   procedure(batch_getrf_if), pointer :: dev_batch_getrf => null()
   procedure(batch_getri_if), pointer :: dev_batch_getri => null()
+  procedure(batch_getrs_if), pointer :: dev_batch_getrs => null()
   procedure(batch_workspace_if), pointer :: dev_batch_workspace => null()
   procedure(batch_reserve_if), pointer :: dev_batch_reserve => null()
   procedure(la_dev_zgemm_if), pointer :: dev_zgemm => null()
@@ -298,6 +309,7 @@ contains
     dev_batch_ungqr => table%batch_ungqr
     dev_batch_getrf => table%batch_getrf
     dev_batch_getri => table%batch_getri
+    dev_batch_getrs => table%batch_getrs
     dev_batch_workspace => table%batch_workspace
     dev_batch_reserve => table%batch_reserve
     dev_zgemm => table%gemm
@@ -798,6 +810,58 @@ contains
        enddo
        method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
     endif
+  end subroutine
+
+  !> @brief C = A^-1 B for nr right-hand sides from the LU factors of A; B is kept.
+  !> @details The caller checks every LU status before; info /= 0: a zero on the diagonal of U.
+  subroutine la_zgetrs_batch(n,nr,a,lda,sa,ipiv,b,ldb,sb,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,nr,lda,ldb,ldc,ipiv(:,:),count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(kind=kind(0.d0)), intent(in) :: a(:,:,:),b(:,:,:)
+    complex(kind=kind(0.d0)), intent(inout) :: c(:,:,:)
+    integer, intent(out) :: info(:),method
+    method=LA_BATCH_INVALID
+    if (min(n,nr,count)<0) return
+    if (min(n,nr,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(n,nr,ldb,sb,count,size(b,kind=int64))) return
+    if (.not.fits(n,nr,ldc,sc,count,size(c,kind=int64))) return
+    if (size(info,kind=int64)<count) return
+    if (size(ipiv,kind=int64)<int(n,int64)*count) return
+    if (.not.is_contiguous(ipiv) .or. .not.is_contiguous(info) .or. .not.is_contiguous(a)) return
+    if (.not.is_contiguous(b) .or. .not.is_contiguous(c)) return
+    if (partial_batch) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call getrs_flat(n,nr,a,lda,sa,ipiv,b,ldb,sb,c,ldc,sc,count,info,method)
+  end subroutine
+
+  subroutine getrs_flat(n,nr,a,lda,sa,ipiv,b,ldb,sb,c,ldc,sc,count,info,method)
+    integer, intent(in) :: n,nr,lda,ldb,ldc,ipiv(*),count
+    integer(int64), intent(in) :: sa,sb,sc
+    complex(kind=kind(0.d0)), intent(in) :: a(*),b(*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(*)
+    integer, intent(out) :: info(*),method
+    integer :: i,j
+    if (associated(dev_batch_getrs)) then
+       call dev_batch_getrs(n,nr,a(1),lda,sa,ipiv(1),b(1),ldb,sb,c(1),ldc,sc,count,info(1),method)
+       return
+    endif
+    if (associated(dev_batch_gemm)) then        ! a device without this routine: the caller must not get host data
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    do i=0,count-1
+       do j=0,nr-1
+          c(1+i*sc+j*ldc:n+i*sc+j*ldc)=b(1+i*sb+j*ldb:n+i*sb+j*ldb)
+       enddo
+       call la_zgetrs('N',n,nr,a(1+i*sa),lda,ipiv(1+i*n),c(1+i*sc),ldc,info(i+1))
+    enddo
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
   end subroutine
 
   !> @brief Invert LU factors into independent output matrices.

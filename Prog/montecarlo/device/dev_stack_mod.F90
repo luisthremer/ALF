@@ -48,7 +48,7 @@ Module dev_stack_mod
   Use dev_group_mod
   Use dev_kernels_mod
   Use field_state_mod, only: field_view_t
-  Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch, LA_BATCH_GROUP, &
+  Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetrs_batch, LA_BATCH_GROUP, &
        & LA_BATCH_HOST, LA_BATCH_SINGLE
   Implicit none
   Private
@@ -123,7 +123,7 @@ Contains
     Enddo
     Do fe = 1, d%nfe
        Call decompose(d, d%n, model%npart(fe), d%m, nw, side /= SL, d%U(1,1,w0,fe,side), d%V(1,1,w0,fe,side), &
-            & d%L(1,w0,fe,side), d%det(w0,fe,side), d%a, d%b, d%c, d%d, d%tau, d%norm, d%bad, d%perm)
+            & d%L(1,w0,fe,side), d%det(w0,fe,side), d%a, d%b, d%c, d%tau, d%norm, d%bad, d%perm)
     Enddo
     d%stabs = d%stabs+1
     Call Dev_stage(d, was)
@@ -191,16 +191,17 @@ Contains
     End Subroutine hopping
   End Subroutine columns
 
-  Subroutine decompose(dd, n, m, mmax, nw, right, U, V, L, det, A, B, C, S, tau, norm, bad, perm)
+  Subroutine decompose(dd, n, m, mmax, nw, right, U, V, L, det, A, B, C, tau, norm, bad, perm)
     Type (dev_group_t), intent(inout) :: dd
     Integer, intent(in) :: n, m, mmax, nw
     Logical, intent(in) :: right
-    Complex (dp), intent(inout) :: U(n,mmax,nw), V(n,n,nw), det(nw), A(n,n,nw), B(n,n,nw), C(n,n,nw), S(n,n,nw), tau(n,nw)
+    Complex (dp), intent(inout) :: U(n,mmax,nw), V(n,n,nw), det(nw), A(n,n,nw), B(n,n,nw), C(n,n,nw), tau(n,nw)
     Real (dp), intent(inout) :: L(mmax,nw), norm(mmax,nw), bad(nw)
     Integer, intent(inout) :: perm(mmax,nw)
-    Integer :: info(nw), method, w
+    Integer :: info(nw), method, w, i, k, step
     Integer (int64) :: nn
     nn = int(n,int64)*n
+    step = max(128, (n+3)/4)
     Call Dev_stage(dd, AT_QR)
     Call Ker_pivot(n, m, mmax, nw, U, L, norm, perm)
     Call Ker_permute(n, m, mmax, nw, U, perm, A)
@@ -216,9 +217,15 @@ Contains
        Call Ker_scales(n, m, mmax, nw, A, L, perm, C, norm, bad)
        Call Ker_new_v(n, nw, right, V, perm, B)
        If (right) then
-          Call Dev_gemm(dd, 'N', 'N', n, n, n, one, C, n, nn, B, n, nn, zero, V, n, nn, nw)
+          Do i = 1, n, step                                  ! C is upper triangular: only its blocks on and above the diagonal
+             k = min(step, n-i+1)
+             Call Dev_gemm(dd, 'N', 'N', k, n, n-i+1, one, C(i,i,1), n, nn, B(i,1,1), n, nn, zero, V(i,1,1), n, nn, nw)
+          Enddo
        else
-          Call Dev_gemm(dd, 'N', 'C', n, n, n, one, B, n, nn, C, n, nn, zero, V, n, nn, nw)
+          Do i = 1, n, step
+             k = min(step, n-i+1)
+             Call Dev_gemm(dd, 'N', 'C', n, k, n-i+1, one, B(1,i,1), n, nn, C(i,i,1), n, nn, zero, V(1,i,1), n, nn, nw)
+          Enddo
        Endif
     Endif
     Call Dev_get_d(nw, bad)
@@ -288,16 +295,16 @@ Contains
     d%rebuilds = d%rebuilds+1
   End Subroutine Dev_rebuild_left
 
-  !> LU of the core matrix (finite T: T, projector: U_L^H U_R), its inverse in d%b, phase and log modulus of the determinant.
-  Subroutine core(d, nw, fe, UL, VL, LL, detl, UR, VR, LR, detr, A, X, C, S, ipiv, phase, logdet)
+  !> LU of the core matrix (finite T: T, projector: U_L^H U_R) in A, phase and log modulus of the determinant.
+  Subroutine core(d, nw, fe, UL, VL, LL, detl, UR, VR, LR, detr, A, C, S, ipiv, phase, logdet)
     Type (dev_group_t), intent(inout) :: d
     Integer, intent(in) :: nw, fe
     Complex (dp), intent(in) :: UL(d%n,d%m,nw), VL(d%n,d%n,nw), detl(nw), UR(d%n,d%m,nw), VR(d%n,d%n,nw), detr(nw)
     Real (dp), intent(in) :: LL(d%m,nw), LR(d%m,nw)
-    Complex (dp), intent(inout) :: A(d%n,d%n,nw), X(d%n,d%n,nw), C(d%n,d%n,nw), S(d%n,d%n,nw), phase(nw)
+    Complex (dp), intent(inout) :: A(d%n,d%n,nw), C(d%n,d%n,nw), S(d%n,d%n,nw), phase(nw)
     Real (dp), intent(inout) :: logdet(nw)
     Integer, intent(inout) :: ipiv(d%n,nw)
-    Integer :: n, m, info(nw), method
+    Integer :: n, m
     Integer (int64) :: nn, nm
     n = d%n
     m = model%npart(fe)
@@ -312,24 +319,40 @@ Contains
        Call Ker_core(n, nw, S, C, LR, LL, A)
     Endif
     Call Dev_stage(d, AT_SOLVE)
-    Call lu(d, m, nw, A, X, ipiv, info, method)
+    Call lu(d, m, nw, A, ipiv)
     Call Ker_lu_det(n, m, d%m, nw, A, ipiv, .not. model%projector, LR, LL, detr, detl, phase, logdet)
-    Call la_zgetri_batch(m, A, n, nn, ipiv, X, n, nn, nw, info, method)
-    Call check_method(method, 'getri')
-    If (any(info(1:nw) /= 0)) Call Dev_error('the matrix of the Green function is singular')
-    d%launches = d%launches+4
+    d%launches = d%launches+3
   End Subroutine core
 
-  Subroutine lu(d, m, nw, A, X, ipiv, info, method)
+  Subroutine lu(d, m, nw, A, ipiv)
     Type (dev_group_t), intent(in) :: d
     Integer, intent(in) :: m, nw
-    Complex (dp), intent(inout) :: A(d%n,d%n,nw), X(d%n,d%n,nw)
+    Complex (dp), intent(inout) :: A(d%n,d%n,nw)
     Integer, intent(inout) :: ipiv(m,nw)
-    Integer, intent(out) :: info(nw), method
+    Integer :: info(nw), method
     Call la_zgetrf_batch(m, A, d%n, int(d%n,int64)*d%n, ipiv, nw, info, method)
     Call check_method(method, 'getrf')
     If (any(info /= 0)) Call Dev_error('LU failed')
   End Subroutine lu
+
+  !> X = A^-1 f(L) op(Y) from the LU of the core matrix; k: see Ker_core_rhs. B: work.
+  Subroutine core_solve(d, m, nw, k, L, Y, A, ipiv, B, X)
+    Type (dev_group_t), intent(inout) :: d
+    Integer, intent(in) :: m, nw, k
+    Real (dp), intent(in) :: L(d%m,nw)
+    Complex (dp), intent(in) :: Y(d%n,d%m,nw), A(d%n,d%n,nw)
+    Integer, intent(in) :: ipiv(m,nw)
+    Complex (dp), intent(inout) :: B(d%n,d%n,nw), X(d%n,d%n,nw)
+    Integer :: info(nw), method
+    Integer (int64) :: nn
+    nn = int(d%n,int64)*d%n
+    Call Dev_stage(d, AT_SOLVE)
+    Call Ker_core_rhs(d%n, m, d%m, nw, k, L, Y, B)
+    Call la_zgetrs_batch(m, d%n, A, d%n, nn, ipiv, B, d%n, nn, X, d%n, nn, nw, info, method)
+    Call check_method(method, 'getrs')
+    If (any(info /= 0)) Call Dev_error('the matrix of the Green function is singular')
+    d%launches = d%launches+2
+  End Subroutine core_solve
 
   !> The Green functions G(t,t) of all computed flavours of nw lanes from the left state (l) and the right state (r).
   !> stored > 0: the left state is the stored one of that slice. G = null: only phase and log|det|.
@@ -377,17 +400,18 @@ Contains
     nn = int(n,int64)*n
     nm = int(n,int64)*d%m
     Call core(d, nw, fe, UL, VL, LL, detl, d%U(1,1,w0,fe,right), d%V(1,1,w0,fe,right), d%L(1,w0,fe,right), d%det(w0,fe,right), &
-         & d%a, d%b, d%c, d%d, d%ipiv, d%phase, d%logdet)
-    Call Dev_stage(d, AT_GREEN)
+         & d%a, d%c, d%d, d%ipiv, d%phase, d%logdet)
     If (.not. want) Return
     If (model%projector) then
-       Call Dev_gemm(d, 'N', 'N', n, m, m, one, d%U(1,1,w0,fe,right), n, nm, d%b, n, nn, zero, d%c, n, nn, nw)
-       Call Dev_gemm(d, 'N', 'C', n, n, m, one, d%c, n, nn, UL, n, nm, zero, d%a, n, nn, nw)
+       Call core_solve(d, m, nw, 0, LL, UL, d%a, d%ipiv, d%b, d%c)
+       Call Dev_stage(d, AT_GREEN)
+       Call Dev_gemm(d, 'N', 'N', n, n, m, one, d%U(1,1,w0,fe,right), n, nm, d%c, n, nn, zero, d%a, n, nn, nw)
        Call Ker_one_minus(n, nw, d%a)
     else
-       Call Ker_scale_core(n, nw, d%b, 1, LL, 1, d%L(1,w0,fe,right), d%d)
-       Call Dev_gemm(d, 'N', 'N', n, n, n, one, UL, n, nm, d%d, n, nn, zero, d%c, n, nn, nw)
-       Call Dev_gemm(d, 'N', 'C', n, n, n, one, d%c, n, nn, d%U(1,1,w0,fe,right), n, nm, zero, d%a, n, nn, nw)
+       Call core_solve(d, n, nw, 1, d%L(1,w0,fe,right), d%U(1,1,w0,fe,right), d%a, d%ipiv, d%b, d%c)
+       Call Dev_stage(d, AT_GREEN)
+       Call Ker_scale_rows(n, nw, 1, LL, d%c, d%b)
+       Call Dev_gemm(d, 'N', 'N', n, n, n, one, UL, n, nm, d%b, n, nn, zero, d%a, n, nn, nw)
     Endif
   End Subroutine green_flavour
 
@@ -403,20 +427,22 @@ Contains
     nn = int(n,int64)*n
     Do fe = 1, d%nfe
        Call core(d, nw, fe, d%SU(1,1,w0,fe,nst), d%SV(1,1,w0,fe,nst), d%SL(1,w0,fe,nst), d%Sdet(w0,fe,nst), d%U(1,1,w0,fe,ST), &
-            & d%V(1,1,w0,fe,ST), d%L(1,w0,fe,ST), d%det(w0,fe,ST), d%a, d%b, d%c, d%d, d%ipiv, d%phase, d%logdet)
+            & d%V(1,1,w0,fe,ST), d%L(1,w0,fe,ST), d%det(w0,fe,ST), d%a, d%c, d%d, d%ipiv, d%phase, d%logdet)
+       Call core_solve(d, n, nw, 1, d%L(1,w0,fe,ST), d%U(1,1,w0,fe,ST), d%a, d%ipiv, d%c, d%b)
+       Call core_solve(d, n, nw, 2, d%L(1,w0,fe,ST), d%V(1,1,w0,fe,ST), d%a, d%ipiv, d%c, d%d)
+       Call Dev_stage(d, AT_GREEN)
        Do k = 1, 4
           ka = merge(1, 2, k == 2 .or. k == 3)               ! GTT, GT0 start with U_L/D_L>, G00, G0T with V_L D_L<
           kb = merge(1, 2, k == 2 .or. k == 4)               ! GTT, G0T end with /D_R> U_R^H, G00, GT0 with D_R< V_R
-          Call Ker_scale_core(n, nw, d%b, ka, d%SL(1,w0,fe,nst), kb, d%L(1,w0,fe,ST), d%d)
-          If (ka == 1) then
-             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%SU(1,1,w0,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
-          else
-             Call Dev_gemm(d, 'N', 'N', n, n, n, merge(-one, one, k == 4), d%SV(1,1,w0,fe,nst), n, nn, d%d, n, nn, zero, d%c, n, nn, nw)
-          Endif
           If (kb == 1) then
-             Call Dev_gemm(d, 'N', 'C', n, n, n, one, d%c, n, nn, d%U(1,1,w0,fe,ST), n, nn, zero, d%a, n, nn, nw)
+             Call Ker_scale_rows(n, nw, ka, d%SL(1,w0,fe,nst), d%b, d%c)
           else
-             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%c, n, nn, d%V(1,1,w0,fe,ST), n, nn, zero, d%a, n, nn, nw)
+             Call Ker_scale_rows(n, nw, ka, d%SL(1,w0,fe,nst), d%d, d%c)
+          Endif
+          If (ka == 1) then
+             Call Dev_gemm(d, 'N', 'N', n, n, n, one, d%SU(1,1,w0,fe,nst), n, nn, d%c, n, nn, zero, d%a, n, nn, nw)
+          else
+             Call Dev_gemm(d, 'N', 'N', n, n, n, merge(-one, one, k == 4), d%SV(1,1,w0,fe,nst), n, nn, d%c, n, nn, zero, d%a, n, nn, nw)
           Endif
           Select case (k)
           case (1)

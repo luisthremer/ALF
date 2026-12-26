@@ -45,7 +45,7 @@ Module dev_kernels_mod
   Private
   Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_unit, Ker_trial
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_det_u
-  Public :: Ker_core, Ker_lu_det, Ker_scale_core, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
+  Public :: Ker_core, Ker_lu_det, Ker_core_rhs, Ker_scale_rows, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
   Public :: Ker_copy_flavours, Ker_shift_diagonal, Ker_site_factors, Ker_copy_out, Ker_copy_real
   Integer, parameter :: dp = kind(0.d0)
@@ -509,33 +509,49 @@ Contains
     Enddo
   End Subroutine Ker_lu_det
 
-  !> B(i,j) = a_i X(i,j) b_j; ka, kb = 1: 1/D>, 2: D<.
-  Subroutine Ker_scale_core(n, nw, X, ka, LA, kb, LB, B)
-    Integer, intent(in) :: n, nw, ka, kb
-    Complex (dp), intent(in) :: X(n,n,nw)
-    Real (dp), intent(in) :: LA(n,nw), LB(n,nw)
-    Complex (dp), intent(inout) :: B(n,n,nw)
+  !> Right-hand side of the core matrix: X = f(L) op(Y), k = 1: Y^H /max(D,1), k = 2: min(D,1) Y, k = 0: Y^H (projector).
+  Subroutine Ker_core_rhs(n, m, mmax, nw, k, L, Y, X)
+    Integer, intent(in) :: n, m, mmax, nw, k
+    Real (dp), intent(in) :: L(mmax,nw)
+    Complex (dp), intent(in) :: Y(n,mmax,nw)
+    Complex (dp), intent(inout) :: X(n,n,nw)
     Integer :: i, j, w
-    Real (dp) :: e
-    !$omp target teams distribute parallel do collapse(3) private(e) map(OMP_DEV_ALLOC: X,LA,LB,B) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: X,L,Y) OMP_TARGET_TL
     Do w = 1, nw
        Do j = 1, n
-          Do i = 1, n
-             If (ka == 1) then
-                e = -max(LA(i,w),0.d0)
+          Do i = 1, m
+             If (k == 0) then
+                X(i,j,w) = conjg(Y(j,i,w))
+             elseif (k == 1) then
+                X(i,j,w) = conjg(Y(j,i,w))*exp(-max(L(i,w),0.d0))
              else
-                e = min(LA(i,w),0.d0)
+                X(i,j,w) = Y(i,j,w)*exp(min(L(i,w),0.d0))
              Endif
-             If (kb == 1) then
-                e = e-max(LB(j,w),0.d0)
-             else
-                e = e+min(LB(j,w),0.d0)
-             Endif
-             B(i,j,w) = X(i,j,w)*exp(e)
           Enddo
        Enddo
     Enddo
-  End Subroutine Ker_scale_core
+  End Subroutine Ker_core_rhs
+
+  !> B = X/max(D,1) (k = 1) or min(D,1) X (k = 2), D by rows
+  Subroutine Ker_scale_rows(n, nw, k, L, X, B)
+    Integer, intent(in) :: n, nw, k
+    Real (dp), intent(in) :: L(n,nw)
+    Complex (dp), intent(in) :: X(n,n,nw)
+    Complex (dp), intent(inout) :: B(n,n,nw)
+    Integer :: i, j, w
+    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: X,L,B) OMP_TARGET_TL
+    Do w = 1, nw
+       Do j = 1, n
+          Do i = 1, n
+             If (k == 1) then
+                B(i,j,w) = X(i,j,w)*exp(-max(L(i,w),0.d0))
+             else
+                B(i,j,w) = X(i,j,w)*exp(min(L(i,w),0.d0))
+             Endif
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_scale_rows
 
   Subroutine Ker_scale_v(n, nw, V, LR, B)          !< B = D_R< V: not used by the solve with one LU, kept for the projector
     Integer, intent(in) :: n, nw
