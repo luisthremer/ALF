@@ -60,7 +60,7 @@ Module dev_tile_mod
   Use dev_stack_mod, only: Dev_gemm
   Use dev_tile_kernels_mod, only: IN_ACTIVE, IN_DPHI, IN_DRAW, IN_GAMA, IN_PHI, IN_S0, IN_T0, Ker_tile_chain, Ker_tile_clear, Ker_tile_cols, &
        &                   Ker_tile_delta, Ker_tile_fields, Ker_tile_gather, Ker_tile_pending, Ker_tile_pivot, Ker_tile_put, &
-       &                   Ker_wrap_diagonal, N_IN, N_OUT, OUT_ACCEPT, OUT_PHASE, OUT_RATIO, OUT_WEIGHT, Q_SMALL, SMALL_PIVOT, &
+       &                   Ker_wrap_diagonal, N_IN, N_MV, N_OUT, OUT_ACCEPT, OUT_PHASE, OUT_RATIO, OUT_WEIGHT, Q_SMALL, SMALL_PIVOT, &
        &                   Tile_accept_host, Tile_begin_host, Tile_pivot_host, Tile_ratio_host
   Implicit none
   Private
@@ -264,13 +264,14 @@ Contains
     d%tile%smax = smax
     d%tile%cap = cap
     Associate (t => d%tile)
-    Allocate (t%inp(N_IN,nw,nop), t%out(N_OUT,nw,nop), t%ph(2,nw), t%dm(max(model%vsize,1)*nw*nfe), t%ex(nfe,nw,nop))
+    Allocate (t%inp(N_IN,nw,nop), t%out(N_OUT,nw,nop), t%ph(2,nw), t%dm(max(model%vsize,1)*nw*nfe), t%ex(nfe,nw,nop), &
+         & t%mv(N_MV,nfe,nw,nop), t%first(nop+1,nw))
     Allocate (t%T(smax,smax,nfe,nw), t%DG(smax,2,nfe,nw), t%DT(smax,smax,nfe,nw), t%X(2*smax,smax,nfe,nw), t%Y(2*smax,smax,nfe,nw), t%RX(smax,smax,nfe,nw), &
          & t%RY(smax,smax,nfe,nw), t%TA(smax,smax,nfe,nw), &
          & t%TB(smax,smax,nfe,nw), t%M(smax,smax,nfe,nw), t%kb(smax,nfe,nw), t%km(smax,nfe,nw), t%px(smax,nfe,nw), t%r(nfe,nw), t%off(nfe,nw))
     Allocate (t%U(n,cap,nw,nfe), t%W(cap,n,nw,nfe), t%XC(n,smax,nw), t%XM(n,smax,nw), t%YR(smax,n,nw), t%YM(smax,n,nw), t%Us(smax,cap,nw), t%Ws(cap,smax,nw), &
          & t%Ch(q*q,nfe,nw), t%Dh(q*q,nfe,nw), t%pivot(nfe,nw), t%pivot_min(nfe,nw))
-    t%inp = 0.d0; t%out = 0.d0; t%ph = 0.d0; t%dm = zero; t%ex = zero; t%T = zero; t%X = zero; t%Y = zero; t%DG = zero; t%RX = zero; t%RY = zero; t%DT = zero; t%Dh = zero; t%TA = zero
+    t%inp = 0.d0; t%out = 0.d0; t%mv = 0.d0; t%first = 0; t%ph = 0.d0; t%dm = zero; t%ex = zero; t%T = zero; t%X = zero; t%Y = zero; t%DG = zero; t%RX = zero; t%RY = zero; t%DT = zero; t%Dh = zero; t%TA = zero
     t%TB = zero; t%M = zero; t%kb = 0; t%km = 0; t%px = 1; t%r = 0; t%off = 0; t%U = zero; t%W = zero; t%XC = zero; t%XM = zero
     t%YR = zero; t%YM = zero; t%Us = zero; t%Ws = zero; t%Ch = zero; t%pivot = 1.d0; t%pivot_min = 1.d0
     End Associate
@@ -282,6 +283,8 @@ Contains
     Logical, intent(in) :: enter
     Call Dev_map_d(enter, size(t%inp), t%inp)
     Call Dev_map_d(enter, size(t%out), t%out)
+    Call Dev_map_d(enter, size(t%mv), t%mv)
+    Call Dev_map_i(enter, size(t%first), t%first)
     Call Dev_map_d(enter, size(t%ph), t%ph)
     Call Dev_map_z(enter, size(t%dm), t%dm)
     Call Dev_map_z(enter, size(t%ex), t%ex)
@@ -498,7 +501,7 @@ Contains
           Call Dev_stage(d, AT_CHAIN)
           Call Ker_tile_chain(model%qmax, smax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
                & model%vnp, model%vps, model%vms, size(c%tp), c%tp, t%inp, max(model%vsize,1)*nw, t%dm, t%ex, t%ph, t%T, t%DG, t%X, t%Y, &
-               & t%RX, t%RY, t%px, t%r, t%out)
+               & t%RX, t%RY, t%px, t%r, t%out, t%mv, t%first)
           Call Dev_get_i(size(t%r), t%r)
           If (any(t%r < 0)) then
              Call Ker_tile_pivot(smax, d%nfe, nw, model%nop, c%first(ip), c%last(ip), dir, model%vnp, model%vps, model%vms, size(c%tp), c%tp, &

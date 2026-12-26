@@ -19,7 +19,7 @@
                    with row exchange, M = DT U^-1, L^-1 P for the rows
    Names the including file declares: T DT TA TB M_(smax,smax,nfe,nw), X Y(2*smax,smax,nfe,nw), RX RY(smax,smax,nfe,nw): the
    first smax rows of X and Y with the column as first index, DG(smax,2,nfe,nw): the diagonal of T_,
-   kb km px(smax,nfe,nw), r(nfe,nw), tp(*), the macros TILE_DM(x) = element x of the matrices D and TILE_NEXT(nc) = the copy of the
+   kb km px(smax,nfe,nw), r(nfe,nw), tp(*), the macros TILE_DM(x) = element x of the matrices D, TILE_SITE(j) = tp(o+j) and TILE_NEXT(nc) = the copy of the
    diagonal that is written (on the device the other one: a thread may still read the present one); s, m, nr columns, nc the present
    diagonal, o (offset of p in tp), od (offset of D), z, x0, x1, C K(q,q), V(q), c0, c1, loop indices.
    TILE_FROM(a), TILE_STEP: the share of a thread in a loop, a+me and the number of threads (host: a and 1), with a barrier behind the
@@ -45,16 +45,16 @@
 
 #elif defined(TILE_SOLVE)
           If (m == 1) then
-             z = one+(one-DG(tp(o+1),nc,f,w))*TILE_DM(od+1)
+             z = one+(one-DG(TILE_SITE(1),nc,f,w))*TILE_DM(od+1)
              x1 = abs(z)
              C(1,1) = zero
              If (abs(z) > 0.d0) C(1,1) = TILE_DM(od+1)/z
           else
              Do j = 1, m                                   ! T_pp
                 Do i = 1, m
-                   c0 = T(tp(o+i),tp(o+j),f,w)
+                   c0 = T(TILE_SITE(i),TILE_SITE(j),f,w)
                    Do l = 1, nr
-                      c0 = c0-RX(l,tp(o+i),f,w)*RY(l,tp(o+j),f,w)
+                      c0 = c0-RX(l,TILE_SITE(i),f,w)*RY(l,TILE_SITE(j),f,w)
                    Enddo
                    C(i,j) = c0
                 Enddo
@@ -138,7 +138,7 @@
           !$omp master
 #endif
           Do l = 1, m
-             px(nr+l,f,w) = tp(o+l)
+             px(nr+l,f,w) = TILE_SITE(l)
           Enddo
 #ifdef TILE_DEVICE
           !$omp end master
@@ -147,7 +147,7 @@
              i2 = i
              If (i > s) i2 = smax+i-s
              Do j = 1, m
-                e = tp(o+j)
+                e = TILE_SITE(j)
                 If (i <= s) then
                    c0 = T(i,e,f,w)
                    c1 = -T(e,i,f,w)

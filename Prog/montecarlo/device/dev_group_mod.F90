@@ -99,6 +99,8 @@ Module dev_group_mod
      Complex (dp), allocatable :: dm(:), ex(:,:,:)
      Complex (dp), allocatable :: T(:,:,:,:), DG(:,:,:,:), DT(:,:,:,:), X(:,:,:,:), Y(:,:,:,:), RX(:,:,:,:), RY(:,:,:,:), TA(:,:,:,:), TB(:,:,:,:), M(:,:,:,:)
      Integer, allocatable :: kb(:,:,:), km(:,:,:), px(:,:,:), r(:,:), off(:,:)
+     Real (dp), allocatable :: mv(:,:,:,:)                                     !< work of Ker_tile_chain
+     Integer, allocatable :: first(:,:)                                        !< work of Ker_tile_chain
      Complex (dp), allocatable :: U(:,:,:,:), W(:,:,:,:), XC(:,:,:), XM(:,:,:), YR(:,:,:), YM(:,:,:), Us(:,:,:), Ws(:,:,:)
      Complex (dp), allocatable :: Ch(:,:,:), Dh(:,:,:)                         !< host route: C and D of the last ratio (q*q,fe,w)
      Real (dp), allocatable :: pivot(:,:), pivot_min(:,:)                          !< host route: smallest pivot of the last ratio, of the tile

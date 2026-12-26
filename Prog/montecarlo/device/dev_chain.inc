@@ -2,6 +2,9 @@
 ! wrong values for private arrays of a target region, local arrays of a routine are right. Included for the properties of a tile that
 ! decide how large the arrays of a thread are, since small ones stay in registers: CHAIN_Q = largest vertex, CHAIN_NF = largest number of
 ! computed flavours.
+! A rejected proposal changes nothing, so the threads judge all open visits at the same time, each its own, with the tile and the phase as
+! they are; the first accepted one is applied and the visits behind it are judged again. The decisions are those of one visit after the
+! other, with as many dependent steps as accepted moves instead of visits.
 #if CHAIN_NF == 1
 #define CHAIN_LAST 1
 #define CHAIN_AT(x) 1
@@ -9,28 +12,35 @@
 #define CHAIN_LAST nfe
 #define CHAIN_AT(x) x
 #endif
+#undef TILE_SITE
+#if CHAIN_Q == 1
+#define TILE_SITE(j) e
+#else
+#define TILE_SITE(j) tp(o+(j))
+#endif
   Subroutine CHAIN_KERNEL(CHAIN_ARGS)
     Integer, intent(in) :: smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src(nfl), ns(nfe), np(nop,nfe), ps(nop,nfe), ms(nop,nfe), &
          &                 nt, tp(nt), nm
     Real (dp), intent(in) :: inp(N_IN,nw,nop)
     Complex (dp), intent(in) :: dm(nm,nfe), ex(nfe,nw,nop), T(smax,smax,nfe,nw)
     Real (dp), intent(inout) :: ph(2,nw), out(N_OUT,nw,nop)
+    Real (dp), intent(inout) :: mv(N_MV,nfe,nw,nop)
     Complex (dp), intent(inout) :: DG(smax,2,nfe,nw), X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw), RX(smax,smax,nfe,nw), RY(smax,smax,nfe,nw)
-    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw)
+    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw), first(nop+1,nw)
     Integer :: w
 #ifdef OMP_FLAT_TEAMS
     Integer :: th
 #endif
 #ifdef OMP_FLAT_TEAMS
     !$omp target teams distribute parallel do collapse(2) OMP_FLAT_TEAMS(nw) &
-    !$omp& map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,DG,X,Y,RX,RY,px,r,out)
+    !$omp& map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,DG,X,Y,RX,RY,px,r,out,mv,first)
     Do w = 1, nw
        Do th = 1, TEAM_ROWS
           Call CHAIN_NAME(w, CHAIN_ARGS)
        Enddo
     Enddo
 #else
-    !$omp target teams distribute map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,DG,X,Y,RX,RY,px,r,out) OMP_TARGET_TL
+    !$omp target teams distribute map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,DG,X,Y,RX,RY,px,r,out,mv,first) OMP_TARGET_TL
     Do w = 1, nw
        !$omp parallel
        Call CHAIN_NAME(w, CHAIN_ARGS)
@@ -48,110 +58,128 @@
     Real (dp), intent(in) :: inp(N_IN,nw,nop)
     Complex (dp), intent(in) :: dm(nm,nfe), ex(nfe,nw,nop), T(smax,smax,nfe,nw)
     Real (dp), intent(inout) :: ph(2,nw), out(N_OUT,nw,nop)
+    Real (dp), intent(inout) :: mv(N_MV,nfe,nw,nop)
     Complex (dp), intent(inout) :: DG(smax,2,nfe,nw), X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw), RX(smax,smax,nfe,nw), RY(smax,smax,nfe,nw)
-    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw)
-    Complex (dp) :: z, c0, c1, C(CHAIN_Q,CHAIN_Q), K(CHAIN_Q,CHAIN_Q), CF(CHAIN_Q,CHAIN_Q,2), V(CHAIN_Q)
-    Real (dp) :: x0, x1, fr(CHAIN_NF), fi(CHAIN_NF), rt_re, rt_im, weight, p1, p2, xf(CHAIN_NF), xm(CHAIN_NF)
-    Integer :: vi, nv, vis, f, nf, m, s, o, od, i, i2, j, l, e, nr, nc, nrf(CHAIN_NF), ncf(CHAIN_NF), me, team
+    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw), first(nop+1,nw)
+    Complex (dp) :: z, c0, c1, C(CHAIN_Q,CHAIN_Q), K(CHAIN_Q,CHAIN_Q), V(CHAIN_Q)
+    Real (dp) :: x0, x1, fr(CHAIN_NF), fi(CHAIN_NF), rt_re, rt_im, weight, p1, p2, q1, q2, xm(CHAIN_NF)
+    Integer :: vi, nv, vis, lo, turn, f, nf, m, s, o, od, i, i2, j, l, e, nr, nc, nrf(CHAIN_NF), ncf(CHAIN_NF), me, team
     Logical :: accept, ok
     me = omp_get_thread_num()
     team = omp_get_num_threads()
     nv = (n2-n1)/step+1
     p1 = ph(1,w)
     p2 = ph(2,w)
+    Do i = TILE_FROM(1), nv+1, TILE_STEP
+       first(i,w) = nv+1
+    Enddo
     Do f = 1, CHAIN_LAST
 #define TILE_BEGIN
 #include "dev_tile.inc"
        nrf(f) = nr
        ncf(f) = nc
        xm(f) = x1
-       xf(f) = x1
     Enddo
-    Do vis = 1, nv
-       vi = n1+(vis-1)*step
-       If (inp(IN_ACTIVE,w,vi) > 0.d0) then
-          Do f = 1, CHAIN_LAST
-             m = np(vi,f)
-             z = one
-             If (m > 0) then
-#if CHAIN_Q == 1
-                m = 1                                      ! known to the compiler
-#endif
-                o = ps(vi,f)
-                od = ms(vi,f)*nw+(w-1)*m*m
-                nr = nrf(f)
-                nc = ncf(f)
-#define TILE_SOLVE
-#include "dev_tile.inc"
-                xf(f) = x1
-                If (f <= 2) then
-                   Do j = 1, m
-                      Do i = 1, m
-                         CF(i,j,f) = C(i,j)
-                      Enddo
-                   Enddo
-                Endif
-             Endif
-             Call Rule_flavour_factor(real(z,dp), aimag(z), real(ex(f,w,vi),dp), aimag(ex(f,w,vi)), fr(f), fi(f))
-          Enddo
-          rt_re = 1.d0
-          rt_im = 0.d0
-          Do nf = 1, nfl
-             If (src(nf) > 0) then
-                Call Rule_ratio_product(fr(CHAIN_AT(src(nf))), fi(CHAIN_AT(src(nf))), rt_re, rt_im)
-             else
-                Call Rule_ratio_product(fr(CHAIN_AT(-src(nf))), -fi(CHAIN_AT(-src(nf))), rt_re, rt_im)
-             Endif
-          Enddo
-          Call Rule_ratio_total(n_sun, inp(IN_GAMA,w,vi), inp(IN_GAMA+1,w,vi), 1.d0, 0.d0, rt_re, rt_im)
-          Call Rule_visit(inp(IN_S0,w,vi), inp(IN_T0,w,vi), inp(IN_DRAW,w,vi), rt_re, rt_im, p1, p2, weight, accept, ok)
-          !$omp master
-          out(OUT_RATIO,w,vi) = rt_re
-          out(OUT_RATIO+1,w,vi) = rt_im
-          out(OUT_WEIGHT,w,vi) = weight
-          out(OUT_PHASE,w,vi) = p1
-          out(OUT_PHASE+1,w,vi) = p2
-          out(OUT_ACCEPT,w,vi) = merge(1.d0, 0.d0, accept)
-          out(OUT_LOST,w,vi) = 0.d0
-          If (.not. ok) out(OUT_LOST,w,vi) = 1.d0
-          !$omp end master
-          If (accept) then
+    lo = 1
+    turn = 1
+    Do while (lo <= nv)
+       ! ---- the open visits: ratio and decision
+       Do vis = TILE_FROM(1), nv, TILE_STEP
+          If (vis < lo) cycle
+          vi = n1+(vis-1)*step
+          If (inp(IN_ACTIVE,w,vi) > 0.d0) then
              Do f = 1, CHAIN_LAST
                 m = np(vi,f)
+                z = one
                 If (m > 0) then
 #if CHAIN_Q == 1
-                m = 1                                      ! known to the compiler
+                   m = 1                                   ! known to the compiler
+                   e = tp(ps(vi,f)+1)
 #endif
-                   s = ns(f)
-                   nr = nrf(f)
-                   nc = ncf(f)
-                   If (xf(f) < xm(f)) xm(f) = xf(f)
                    o = ps(vi,f)
                    od = ms(vi,f)*nw+(w-1)*m*m
-                   If (f <= 2) then
-                      Do j = 1, m
-                         Do i = 1, m
-                            C(i,j) = CF(i,j,f)
-                         Enddo
-                      Enddo
-                   else
+                   nr = nrf(f)
+                   nc = ncf(f)
 #define TILE_SOLVE
 #include "dev_tile.inc"
-                   Endif
-#define TILE_APPLY
-#include "dev_tile.inc"
-                   nrf(f) = nr
-                   ncf(f) = nc
+#if CHAIN_Q == 1
+                   mv(MV_C,f,w,vi) = real(C(1,1),dp)
+                   mv(MV_C+1,f,w,vi) = aimag(C(1,1))
+                   mv(MV_PIVOT,f,w,vi) = x1
+                   mv(MV_SITE,f,w,vi) = real(e,dp)
+                else
+                   mv(MV_SITE,f,w,vi) = 0.d0
+#endif
+                Endif
+                Call Rule_flavour_factor(real(z,dp), aimag(z), real(ex(f,w,vi),dp), aimag(ex(f,w,vi)), fr(f), fi(f))
+             Enddo
+             rt_re = 1.d0
+             rt_im = 0.d0
+             Do nf = 1, nfl
+                If (src(nf) > 0) then
+                   Call Rule_ratio_product(fr(CHAIN_AT(src(nf))), fi(CHAIN_AT(src(nf))), rt_re, rt_im)
+                else
+                   Call Rule_ratio_product(fr(CHAIN_AT(-src(nf))), -fi(CHAIN_AT(-src(nf))), rt_re, rt_im)
                 Endif
              Enddo
+             Call Rule_ratio_total(n_sun, inp(IN_GAMA,w,vi), inp(IN_GAMA+1,w,vi), 1.d0, 0.d0, rt_re, rt_im)
+             q1 = p1
+             q2 = p2
+             Call Rule_visit(inp(IN_S0,w,vi), inp(IN_T0,w,vi), inp(IN_DRAW,w,vi), rt_re, rt_im, q1, q2, weight, accept, ok)
+             out(OUT_RATIO,w,vi) = rt_re
+             out(OUT_RATIO+1,w,vi) = rt_im
+             out(OUT_WEIGHT,w,vi) = weight
+             out(OUT_PHASE,w,vi) = q1
+             out(OUT_PHASE+1,w,vi) = q2
+             out(OUT_ACCEPT,w,vi) = merge(1.d0, 0.d0, accept)
+             out(OUT_LOST,w,vi) = merge(0.d0, 1.d0, ok)
+             If (accept) then
+                !$omp atomic update
+                first(turn,w) = min(first(turn,w), vis)
+             Endif
+          else
+             Do i = 1, N_OUT
+                out(i,w,vi) = 0.d0
+             Enddo
           Endif
-       else
-          !$omp master
-          Do i = 1, N_OUT
-             out(i,w,vi) = 0.d0
-          Enddo
-          !$omp end master
-       Endif
+       Enddo
+#ifdef TILE_DEVICE
+       OMP_FLUSH
+       !$omp barrier
+#endif
+       ! ---- the first accepted one
+       vis = first(turn,w)
+       If (vis > nv) exit
+       vi = n1+(vis-1)*step
+       p1 = out(OUT_PHASE,w,vi)
+       p2 = out(OUT_PHASE+1,w,vi)
+       Do f = 1, CHAIN_LAST
+          s = ns(f)
+          nr = nrf(f)
+          nc = ncf(f)
+#if CHAIN_Q == 1
+          e = nint(mv(MV_SITE,f,w,vi))
+          If (e > 0) then
+             m = 1                                         ! known to the compiler
+             C(1,1) = cmplx(mv(MV_C,f,w,vi), mv(MV_C+1,f,w,vi), dp)
+             x1 = mv(MV_PIVOT,f,w,vi)
+#else
+          m = np(vi,f)
+          If (m > 0) then
+             o = ps(vi,f)
+             od = ms(vi,f)*nw+(w-1)*m*m
+#define TILE_SOLVE
+#include "dev_tile.inc"
+#endif
+             If (x1 < xm(f)) xm(f) = x1
+#define TILE_APPLY
+#include "dev_tile.inc"
+             nrf(f) = nr
+             ncf(f) = nc
+          Endif
+       Enddo
+       lo = vis+1
+       turn = turn+1
     Enddo
     !$omp master
     Do f = 1, CHAIN_LAST

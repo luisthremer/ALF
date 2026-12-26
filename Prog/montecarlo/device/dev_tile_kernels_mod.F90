@@ -51,6 +51,8 @@ Module dev_tile_kernels_mod
   Integer, parameter, public :: IN_DPHI = 1, IN_GAMA = 3, IN_S0 = 5, IN_T0 = 6, IN_DRAW = 7, IN_ACTIVE = 8, IN_PHI = 9, N_IN = 10
   !> rows of the table of decisions: ratio, weight, phase behind the visit, 1 if accepted, 1 if the phase is lost
   Integer, parameter, public :: OUT_RATIO = 1, OUT_WEIGHT = 3, OUT_PHASE = 4, OUT_ACCEPT = 6, OUT_LOST = 7, N_OUT = 7
+  Integer, parameter :: MV_C = 1, MV_PIVOT = 3, MV_SITE = 4
+  Integer, parameter, public :: N_MV = 4
   Real (dp), parameter, public :: SMALL_PIVOT = 1.d-2  !< below it the factors of a tile come from the factorisation with row exchange
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
 
@@ -89,16 +91,17 @@ Contains
   !> The visits of the vertices n1, n1+step, ..., n2 on the tile: ratio, decision, phase and update for every walker (dev_tile.inc).
   !> src(nf): the computed flavour that gives the ratio of flavour nf, negative: its complex conjugate.
   !> r = number of columns, negative if a pivot was small: Ker_tile_pivot.
-#define CHAIN_ARGS smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src, ns, np, ps, ms, nt, tp, inp, nm, dm, ex, ph, T, DG, X, Y, RX, RY, px, r, out
+#define CHAIN_ARGS smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src, ns, np, ps, ms, nt, tp, inp, nm, dm, ex, ph, T, DG, X, Y, RX, RY, px, r, out, mv, first
   Subroutine Ker_tile_chain(qmax, smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src, ns, np, ps, ms, nt, tp, inp, nm, dm, ex, ph, T, DG, X, Y, &
-       & RX, RY, px, r, out)
+       & RX, RY, px, r, out, mv, first)
     Integer, intent(in) :: qmax, smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src(nfl), ns(nfe), np(nop,nfe), ps(nop,nfe), ms(nop,nfe), &
          &                 nt, tp(nt), nm
     Real (dp), intent(in) :: inp(N_IN,nw,nop)
     Complex (dp), intent(in) :: dm(nm,nfe), ex(nfe,nw,nop), T(smax,smax,nfe,nw)
     Real (dp), intent(inout) :: ph(2,nw), out(N_OUT,nw,nop)
     Complex (dp), intent(inout) :: DG(smax,2,nfe,nw), X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw), RX(smax,smax,nfe,nw), RY(smax,smax,nfe,nw)
-    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw)
+    Real (dp), intent(inout) :: mv(N_MV,nfe,nw,nop)                      !< work: what an accepted visit on one site needs
+    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw), first(nop+1,nw)  !< first: work, the accepted visits
     If (qmax == 1 .and. nfe == 1) then
        Call tile_chain_site_one(CHAIN_ARGS)
     elseif (qmax == 1) then
@@ -130,6 +133,8 @@ Contains
 #define CHAIN_NF 8
 #include "dev_chain.inc"
 
+#undef TILE_SITE
+#define TILE_SITE(j) tp(o+(j))
   !> The factors of the tiles with a small pivot, r(f,w) < 0, once more: with row exchange, on the different sites of the accepted visits.
   Subroutine Ker_tile_pivot(smax, nfe, nw, nop, n1, n2, step, np, ps, ms, nt, tp, nm, dm, out, T, DT, kb, km, px, r, TA, TB, M_, X, Y)
     Integer, intent(in) :: smax, nfe, nw, nop, n1, n2, step, np(nop,nfe), ps(nop,nfe), ms(nop,nfe), nt, tp(nt), nm
