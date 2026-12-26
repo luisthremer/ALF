@@ -49,7 +49,10 @@ Module dev_measure_mod
   Use Fields_mod, only: Fields
   Use slot_measure_mod, only: Measure_workspace
   Use measure_mod, only: Observe_eq, Observe_tau
-  Use Predefined_Obs_device
+  Use Predefined_Obs_device, only: OBS_PARITY, OBS_PLAN_EQ, OBS_PLAN_TAU, OBS_RC_PH, OBS_STEP_CORR, OBS_STEP_DIMER, OBS_STEP_RECON, &
+       &                   OBS_STEP_TBOND, OBS_STEP_TRECON, OBS_STEP_VEC, OBS_STEP_WCORR, Obs_dev_install, Obs_dev_run_begin, &
+       &                   Obs_dev_run_end, obs_nfield, obs_nref, obs_nstep, obs_ntarget, obs_plan_hi, obs_plan_lo, obs_refs, obs_steps, &
+       &                   obs_tg
   Use dev_kernels_mod, only: Ker_copy_flavours
   Use dev_obs_kernels_mod, only: Ker_obs_scalars, Ker_obs_targets, Ker_obs_eq, Ker_obs_tau, Ker_obs_field_sum, Ker_obs_field_corr, &
        &                         Ker_obs_recon, Ker_obs_recon_tau, Ker_obs_diagonal, Ker_obs_pairs, Ker_obs_collect, OBS_PARTS

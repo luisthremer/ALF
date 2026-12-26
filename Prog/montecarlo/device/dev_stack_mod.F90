@@ -45,8 +45,11 @@
 #ifdef ALF_GPU
 Module dev_stack_mod
   Use, intrinsic :: iso_fortran_env, only: int64
-  Use dev_group_mod
-  Use dev_kernels_mod
+  Use dev_group_mod, only: AT_CORE, AT_GREEN, AT_QR, AT_RV, AT_SOLVE, AT_STACK, Dev_error, Dev_get_d, Dev_get_z, Dev_hop, &
+       &                   Dev_site_factors, Dev_slice_fields, Dev_stage, Dev_vertex_left, Dev_vertices, HOP, HOP_ADJ, SL, SR, ST, &
+       &                   dev_group_t, model
+  Use dev_kernels_mod, only: Ker_compare, Ker_copy, Ker_copy_real, Ker_core, Ker_core_rhs, Ker_det_u, Ker_det_v, Ker_lu_det, Ker_new_v, &
+       &                   Ker_one_minus, Ker_permute, Ker_pivot, Ker_scale_rows, Ker_scales, Ker_store_green, Ker_trial, Ker_unit
   Use field_state_mod, only: field_view_t
   Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetrs_batch, LA_BATCH_GROUP, &
        & LA_BATCH_HOST, LA_BATCH_SINGLE

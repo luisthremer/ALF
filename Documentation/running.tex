@@ -215,13 +215,9 @@ and restores the saved generator on continuation. A continuation needs no \path{
 the original one if the model draws random numbers during initialisation. Without it ALF uses
 a fixed stream for that step and warns.
 A conflicting explicit selection stops the run. To start with Philox, use \path{rng = "philox"}.
-Whole simulations with Philox have run on one real GPU, the Intel Max 1550, as short runs
-compared with the host variant: the Hubbard model and \path{Spin_Peierls} with one walker per
-process, and the Hubbard model with four walkers per process. Other models and other Intel
-cards have not been run with Philox. On an NVIDIA card only test programs (draws, grouped
-local updates) ran, no whole simulation. AMD builds refuse Philox.
-\path{CHANGELOG.md} (entry of 2026-12-22) lists what ran. In any other case, first compare a
-short run with one that sets \path{gpu_disable = .true.} in the acceleration file.
+On a GPU Philox draws the same random numbers as on a CPU: whole short runs of the Hubbard model on an Intel Max 1550, an AMD MI210
+and an NVIDIA A30 made the same decisions as the CPU build. For another model or card, first compare a short run with
+the same run of a CPU build (\path{GPU=none}).
 
 \subsubsection*{Interrupted Langevin runs}
 A restart set includes the adaptive step. With plain checkpoints keep each

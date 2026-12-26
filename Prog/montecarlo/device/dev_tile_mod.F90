@@ -58,7 +58,10 @@ Module dev_tile_mod
        &                   Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i, Dev_slice_fields, Dev_vertices, &
        &                   Dev_vertex_left, Dev_vertex_right, Dev_site_factors, Dev_stage, AT_NONE, AT_PROPOSE, AT_WRAP, AT_TILE, AT_CHAIN, AT_APPEND, AT_FLUSH
   Use dev_stack_mod, only: Dev_gemm
-  Use dev_tile_kernels_mod
+  Use dev_tile_kernels_mod, only: IN_ACTIVE, IN_DPHI, IN_DRAW, IN_GAMA, IN_PHI, IN_S0, IN_T0, Ker_tile_chain, Ker_tile_clear, Ker_tile_cols, &
+       &                   Ker_tile_delta, Ker_tile_fields, Ker_tile_gather, Ker_tile_pending, Ker_tile_pivot, Ker_tile_put, &
+       &                   Ker_wrap_diagonal, N_IN, N_OUT, OUT_ACCEPT, OUT_PHASE, OUT_RATIO, OUT_WEIGHT, Q_SMALL, SMALL_PIVOT, &
+       &                   Tile_accept_host, Tile_begin_host, Tile_pivot_host, Tile_ratio_host
   Implicit none
   Private
   Public :: Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_block, Dev_block_ready

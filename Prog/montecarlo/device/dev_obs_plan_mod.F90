@@ -49,7 +49,12 @@ Module dev_obs_plan_mod
   Use QMC_runtime_var, only: get_Ltau
   Use Fields_mod, only: Fields
   Use Observables, only: observable_set
-  Use Predefined_Obs_device
+  Use Predefined_Obs_device, only: OBS_COTUN, OBS_PARITY, OBS_PLAN_EQ, OBS_PLAN_TAU, OBS_RC_PH, OBS_SPINMZ, OBS_SPINSUN, OBS_STEP_CORR, &
+       &                   OBS_STEP_DIMER, OBS_STEP_GRC, OBS_STEP_HOST, OBS_STEP_RECON, OBS_STEP_SCAL, OBS_STEP_TBOND, OBS_STEP_TCORR, &
+       &                   OBS_STEP_TRECON, OBS_STEP_VEC, OBS_STEP_WCORR, OBS_STEP_WSUM, OBS_TDIMER, Obs_dev_record_begin, &
+       &                   Obs_dev_record_end, Obs_dev_reset, Obs_dev_resolve_channels, obs_helpers_only, obs_imj, obs_nref, obs_nstep, &
+       &                   obs_ntarget, obs_nterm, obs_nti, obs_ntx, obs_plan_hi, obs_plan_lo, obs_steps, obs_tc, obs_te, obs_tg, obs_ti, &
+       &                   obs_tx
   Use dev_group_mod, only: Dev_map_i, Dev_map_z, Dev_map_d
   Use dev_obs_kernels_mod, only: KO_DIMER, KO_COTUN, KO_CELLS, KR_NONE, KR_COPY, KR_PH
   Implicit none

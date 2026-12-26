@@ -310,8 +310,7 @@ Module qmc_walker_mod
     !> @details
     !> Call it after Sweep_down (G on slice 0, udvr reset) and before Sweep_up; G and the phase stay as they are. The
     !> walker is then bit for bit the walker a run started with this Nwrap would have.
-    !> Host storage only: with a device-resident stack (walker%device%stack_on_device) a change of the layout stops the run (the
-    !> device buffers are sized by NSTM once; no caller changes Nwrap in production yet).
+    !> Host storage only: the device engine sizes its stack once, for the Nwrap of the start.
     !--------------------------------------------------------------------
     Subroutine Walker_set_nwrap(walker, Ltrot, Nwrap)
       Type (qmc_walker_t), pointer, intent(in) :: walker
@@ -347,8 +346,7 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     !> @brief
     !> Declares walker_group_size (acceleration file): the number of walkers that every algorithm step advances
-    !> together. Default: all walkers of the process on the host; \p single = .true. (device builds, until
-    !> luisthremer/ALF#517): each walker its own group.
+    !> together. Default: all walkers of the process.
     !--------------------------------------------------------------------
     Subroutine Walker_declare_settings()
       Call Accel_declare_number('walker_group_size', get_N_walkers(), 1, huge(0), ACCEL_STABLE)
