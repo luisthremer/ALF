@@ -1,4 +1,4 @@
-! Column J_ of the panel of lu_panel: pivot, exchange of the rows, elimination. See qr_step.inc for J_ and "flush".
+! Column J_ of the panel of lu_panel: pivot, exchange of the rows, elimination. See qr_step.inc for J_, min(l,ib-1) and "flush".
       if (J_ < ib) then
         d = i0 + J_
         if (id < nt) then
@@ -11,46 +11,38 @@
         do k = 0, TEAM/FAN-1
           big = -1.d0
           at = 0
-          do i = k*FAN, k*FAN + FAN-1
-            if (i < nt) then
-              if (tp(i) > big .or. (tp(i) >= big .and. tq(i) < at)) then
-                big = tp(i)
-                at = tq(i)
-              endif
-            endif
+          do i = k*FAN, min(k*FAN + FAN, nt) - 1    ! no constant bound: unrolled, the device linker of LLVM needs minutes for it
+            more = tp(i) > big .or. (tp(i) == big .and. tq(i) < at)
+            big = merge(tp(i), big, more)
+            at = merge(tq(i), at, more)
           enddo
           tp(TEAM + k) = big
           tq(TEAM + k) = at
         enddo
         big = -1.d0
         p = d
-        do k = 0, TEAM/FAN-1
-          if (tp(TEAM + k) > big .or. (tp(TEAM + k) >= big .and. tq(TEAM + k) < p)) then
-            big = tp(TEAM + k)
-            p = tq(TEAM + k)
-          endif
+        do k = 0, (nt-1)/FAN
+          more = tp(TEAM + k) > big .or. (tp(TEAM + k) == big .and. tq(TEAM + k) < p)
+          big = merge(tp(TEAM + k), big, more)
+          p = merge(tq(TEAM + k), p, more)
         enddo
         do l = 0, PANEL-1
-          ur(l) = 0.d0
-          ui(l) = 0.d0
-          rr(l) = 0.d0
-          ri(l) = 0.d0
-          if (l < ib) then
-            ur(l) = dble(a(o + p + l*lda))
-            ui(l) = aimag(a(o + p + l*lda))
-            rr(l) = dble(a(o + d + l*lda))
-            ri(l) = aimag(a(o + d + l*lda))
-          endif
+          ur(l) = dble(a(o + p + min(l,ib-1)*lda))
+          ui(l) = aimag(a(o + p + min(l,ib-1)*lda))
+          rr(l) = dble(a(o + d + min(l,ib-1)*lda))
+          ri(l) = aimag(a(o + d + min(l,ib-1)*lda))
         enddo
         !$omp barrier
-        ! every thread has the pivot row (u) and row d (r); row d takes u here, row p takes r in the loop
-        !$omp master
+        !$omp master                           ! every thread has both rows: exchange them
         ipiv(d+1,w+1) = p + 1
         if (.not. big > 0.d0 .and. stat(w+1) == 0) stat(w+1) = d + 1
-        do l = 0, PANEL-1
-          if (l < ib) a(o + d + l*lda) = cmplx(ur(l), ui(l), dp)
+        do l = PANEL-1, 0, -1
+          a(o + p + min(l,ib-1)*lda) = cmplx(rr(l), ri(l), dp)
+          a(o + d + min(l,ib-1)*lda) = cmplx(ur(l), ui(l), dp)
         enddo
         !$omp end master
+        OMP_FLUSH
+        !$omp barrier
         s = max(abs(ur(J_)), abs(ui(J_)))
         yr = 1.d0
         yi = 0.d0
@@ -68,36 +60,22 @@
         if (id < nt) then
           do i = d+1+id, m-1, nt
             do l = 0, PANEL-1
-              xr(l) = 0.d0
-              xi(l) = 0.d0
-              if (l < ib .and. i /= p) then
-                xr(l) = dble(a(o + i + l*lda))
-                xi(l) = aimag(a(o + i + l*lda))
-              endif
+              xr(l) = dble(a(o + i + min(l,ib-1)*lda))
+              xi(l) = aimag(a(o + i + min(l,ib-1)*lda))
             enddo
-            if (i == p) then
-              do l = 0, PANEL-1
-                xr(l) = rr(l)
-                xi(l) = ri(l)
-              enddo
-              do l = 0, J_-1
-                a(o + i + l*lda) = cmplx(xr(l), xi(l), dp)
-              enddo
-            endif
             tr = (xr(J_)*yr - xi(J_)*yi)/s
             ti = (xr(J_)*yi + xi(J_)*yr)/s
-            a(o + i + J_*lda) = cmplx(tr, ti, dp)
-            do l = J_+1, PANEL-1
+            do l = PANEL-1, J_+1, -1
               xr(l) = xr(l) - (tr*ur(l) - ti*ui(l))
               xi(l) = xi(l) - (tr*ui(l) + ti*ur(l))
-              if (l < ib) a(o + i + l*lda) = cmplx(xr(l), xi(l), dp)
+              a(o + i + min(l,ib-1)*lda) = cmplx(xr(l), xi(l), dp)
             enddo
+            a(o + i + J_*lda) = cmplx(tr, ti, dp)
 #if J_ < 7
             tr = abs(xr(J_+1)) + abs(xi(J_+1))
-            if (tr > big) then
-              big = tr
-              at = i
-            endif
+            more = tr > big
+            big = merge(tr, big, more)
+            at = merge(i, at, more)
 #endif
           enddo
         endif

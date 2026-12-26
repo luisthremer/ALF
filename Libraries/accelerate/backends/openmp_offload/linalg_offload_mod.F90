@@ -1364,9 +1364,10 @@ contains
     integer :: tq(0:TEAM+TEAM/FAN-1)           ! and its row
     real(dp) :: ur(0:PANEL-1), ui(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1), xr(0:PANEL-1), xi(0:PANEL-1)
     real(dp) :: big, s, yr, yi, den, tr, ti
+    logical :: more
     !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, ipiv, stat) private(tp, tq)
     do w = 0, count-1
-      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, p, o, ur, ui, rr, ri, xr, xi, big, at, s, yr, yi, den, tr, ti)
+      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, p, o, ur, ui, rr, ri, xr, xi, big, at, s, yr, yi, den, tr, ti, more)
       nt = min(omp_get_num_threads(), TEAM)
       id = omp_get_thread_num()
       o = 1 + w*sa + i0*lda
