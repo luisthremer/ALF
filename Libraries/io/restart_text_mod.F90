@@ -1047,7 +1047,12 @@ Contains
        n=size(cache,kind=int64)
        If (n>=huge(0) .or. lbound(cache,1)/=1) return
     Endif
+#ifdef __INTEL_COMPILER
+    ! This file is compiled without -no-wrap-margin (Libraries/Modules/Makefile): the record length keeps the words on one line.
+    Open(newunit=u,file=path,status='new',action='write',recl=4096+32*size(words),iostat=ios,iomsg=detail)
+#else
     Open(newunit=u,file=path,status='new',action='write',iostat=ios,iomsg=detail)
+#endif
     If (ios/=0) return
     Call ieee_get_flag(ieee_all,flags)
     abrupt=Abrupt_underflow()

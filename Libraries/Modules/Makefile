@@ -118,6 +118,10 @@ lattices_armv8.4-a.so: ../common/runtime_error_mod.F90 ../lattice/lattices_inter
 # gen_deps.py does not follow submodule parents
 io_adapter_restart_smod.o: io_adapter_mod.o
 
+# ifx 2025.3 needs 0.5 ms for every Write statement of a file compiled with -no-wrap-margin, and a configuration has
+# one line per field
+restart_text_mod.o: ALF_FLAGS_MODULES := $(filter-out -no-wrap-margin,$(ALF_FLAGS_MODULES))
+
 # nor included files: the rules of the local update
 vertex_rules_mod.o: vertex_rules.inc
 
