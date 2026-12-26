@@ -82,7 +82,7 @@ Contains
          If (plan%ok(OBS_PLAN_TAU)) then
             Allocate (o%TA(plan%cells,plan%nt,plan%nb,plan%nb,max(plan%na(2),1),nw), o%TB(plan%nb,max(plan%na(2),1),nw))
          else
-            Allocate (o%TA(1,1,1,1,1,1), o%TB(1,1,1))
+            Allocate (o%TA(1,1,1,1,1,nw), o%TB(1,1,nw))
          Endif
          If (any(plan%fused)) then
             Allocate (o%P(plan%cells,plan%nblk,5,maxval(plan%no),maxval(plan%no),nw), o%D(model%n,model%nfl,nw,2))
