@@ -50,3 +50,8 @@
 #else
 #define OMP_FLUSH !$omp flush
 #endif
+! OMP_LINE_PARTS: a line that is multiplied by a small matrix is made four elements at a time (1.2 to 1.8 times faster with nvfortran
+!   on an A30), else all at once (two to three times faster on a Max 1550 and an MI210, 2026-12-26).
+#ifdef __NVCOMPILER
+#define OMP_LINE_PARTS
+#endif

@@ -663,7 +663,8 @@ Contains
       Complex (dp), intent(inout) :: X(*)
       Associate (h => model%hops)
         Call Ker_blocks(left, h%pass(k)%is_real, scaled, h%pass(k)%line, merge(model%n,nc,left), merge(nc,model%n,left), model%n, nc, nw, sx, &
-             & h%pass(k)%b1, h%pass(k)%nb, size(h%blk,2), h%blk, size(h%site), h%site, m0, size(h%rm), h%rm, size(h%cm), h%cm, d%dv, X)
+             & h%pass(k)%b1, h%pass(k)%nb, size(h%blk,2), h%blk, size(h%site), h%site, m0+merge(0,h%pass(k)%tr,left), &
+             & size(h%rm), h%rm, size(h%cm), h%cm, d%dv, X)
       End associate
       d%launches = d%launches+1
     End Subroutine in_place

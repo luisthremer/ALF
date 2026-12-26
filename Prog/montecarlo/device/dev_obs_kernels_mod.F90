@@ -258,7 +258,7 @@ Contains
     Complex (dp), intent(inout) :: A(nc,nb,nb,na,nw), B(nb,na,nw)
     Integer :: w, p, q, d, I, J
     Complex (dp) :: s1, s2, s3, x1, x2, x3
-    !$omp target teams distribute collapse(4) private(s1,s2,s3) map(OMP_DEV_ALLOC: tab,jc,G,Z,A) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(4) private(I,J,s1,s2,s3,x1,x2,x3) map(OMP_DEV_ALLOC: tab,jc,G,Z,A) OMP_TARGET_TL
     Do w = 1, nw
        Do q = 1, no
           Do p = 1, no
@@ -266,7 +266,6 @@ Contains
                 s1 = (0.d0,0.d0)
                 s2 = (0.d0,0.d0)
                 s3 = (0.d0,0.d0)
-                !$omp parallel do private(J,x1,x2,x3) reduction(+:s1,s2,s3)
                 Do I = 1, nc
                    J = jc(I,d)
                    Call eq_pair(knd, tab(I,p,1), tab(I,p,ne), tab(J,q,1), tab(J,q,ne), nd, nfl, nsun, G(1,1,1,w), x1, x2, x3)
@@ -274,7 +273,6 @@ Contains
                    s2 = s2+x2
                    s3 = s3+x3
                 Enddo
-                !$omp end parallel do
                 A(d,p,q,o1,w) = A(d,p,q,o1,w)+s1*Z(k,w)
                 If (knd == KO_SPINMZ) then
                    A(d,p,q,o2,w) = A(d,p,q,o2,w)+s2*Z(k,w)
@@ -294,7 +292,7 @@ Contains
     Complex (dp), intent(inout) :: A(nc,nt,nb,nb,na,nw), B(nb,na,nw)
     Integer :: w, p, q, d, I, J
     Complex (dp) :: s1, s2, s3, x1, x2, x3
-    !$omp target teams distribute collapse(4) private(s1,s2,s3) map(OMP_DEV_ALLOC: tab,jc,GT0,G0T,G00,GTT,Z,A) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(4) private(I,J,s1,s2,s3,x1,x2,x3) map(OMP_DEV_ALLOC: tab,jc,GT0,G0T,G00,GTT,Z,A) OMP_TARGET_TL
     Do w = 1, nw
        Do q = 1, no
           Do p = 1, no
@@ -302,7 +300,6 @@ Contains
                 s1 = (0.d0,0.d0)
                 s2 = (0.d0,0.d0)
                 s3 = (0.d0,0.d0)
-                !$omp parallel do private(J,x1,x2,x3) reduction(+:s1,s2,s3)
                 Do I = 1, nc
                    J = jc(I,d)
                    Call tau_pair(knd, tab(I,p,1), tab(I,p,ne), tab(J,q,1), tab(J,q,ne), nd, nfl, nsun, &
@@ -311,7 +308,6 @@ Contains
                    s2 = s2+x2
                    s3 = s3+x3
                 Enddo
-                !$omp end parallel do
                 A(d,it,p,q,o1,w) = A(d,it,p,q,o1,w)+s1*Z(k,w)
                 If (knd == KO_SPINMZ) then
                    A(d,it,p,q,o2,w) = A(d,it,p,q,o2,w)+s2*Z(k,w)

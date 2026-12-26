@@ -62,6 +62,7 @@ Module dev_hop_mod
   Type :: pass_t
      Integer :: t1 = 0, nt = 0, sk = 0, st = 0, q = 0
      Integer :: b1 = 0, nb = 0, line = 0             !< blocks b1+1 ... b1+nb; line: their common length for Ker_blocks, 0: none
+     Integer :: tr = 0                               !< with line > 0: offset of the transposed matrices, for the products from the right
      Logical :: is_real = .false.
      Logical, allocatable :: idle(:,:)               !< (kind,slice), one element if all are the same: the matrices are 1, nothing to do
   End Type pass_t
@@ -454,6 +455,7 @@ Contains
     Integer, intent(in) :: nc, c1(nc+1), s(p%n), sz, nk, nt
     Complex (dp), intent(in) :: E(sz,nk,nt)
     Type (pass_t) :: x
+    Complex (dp), allocatable :: ET(:,:,:)
     Integer :: c, r, q, z, ne, k, t
     ne = sz*nk*nt
     x%is_real = maxval(abs(aimag(E))) <= TOL*maxval(abs(E))
@@ -495,11 +497,25 @@ Contains
     Enddo
     p%site = [p%site(:p%nsite), s]
     p%nsite = p%nsite+p%n
+    ! a product from the right takes one row of the matrix after the other: with the transposed matrix it lies in one piece
+    Allocate (ET(sz,nk,nt))
+    q = x%line
+    If (q > 0) then
+       x%tr = ne
+       Do c = 0, nc-1
+          Do r = 1, q
+             Do z = 1, q
+                ET(c*q*q+(r-1)*q+z,:,:) = E(c*q*q+(z-1)*q+r,:,:)
+             Enddo
+          Enddo
+       Enddo
+       ne = 2*ne
+    Endif
     If (x%is_real) then
-       p%rm = [p%rm(:p%nrm), reshape(real(E,dp), [ne])]
+       p%rm = [p%rm(:p%nrm), reshape(real(E,dp), [size(E)]), reshape(real(ET,dp), [x%tr])]
        p%nrm = p%nrm+ne
     else
-       p%cm = [p%cm(:p%ncm), reshape(E, [ne])]
+       p%cm = [p%cm(:p%ncm), reshape(E, [size(E)]), reshape(ET, [x%tr])]
        p%ncm = p%ncm+ne
     Endif
     p%nps = p%nps+1
