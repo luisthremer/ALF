@@ -118,7 +118,8 @@ qmc_init_mod.o: git.h
 git.h: $(wildcard ../.git/HEAD ../.git/index) $(SRCS)
 	./Git_config.sh
 
-.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py
+# The model files too: a parameter added to a model needs a new reader
+.parse_parameters: Hamiltonians.list $(HAM_LIST_D) parse_ham.py parse_ham_mod.py $(shell ./parse_ham.py --print_src_list 2>/dev/null)
 	@echo "Parsing Hamiltonian parameters"
 	./parse_ham.py --create_read_write_par
 	@touch $@
