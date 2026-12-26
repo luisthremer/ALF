@@ -131,7 +131,31 @@ contains
     t%batch_reserve => of_batch_reserve
     t%sync => of_sync
     t%finalize => of_finalize
+#ifdef OMP_FLAT_TEAMS
+    call check_teams()
+#endif
   end function Offload_table
+
+#ifdef OMP_FLAT_TEAMS
+  !> The kernels with one iteration per thread give wrong numbers if a thread gets two: stop if a team is smaller than TEAM.
+  subroutine check_teams()
+    use omp_lib, only: omp_get_num_threads
+    integer :: n(4), w, id
+    character(len=96) :: msg
+    if (.not. has_device()) return
+    n = 0
+    !$omp target teams distribute parallel do collapse(2) OMP_FLAT_TEAMS(4) map(tofrom: n)
+    do w = 1, 4
+      do id = 0, TEAM-1
+        if (id == 0) n(w) = omp_get_num_threads()
+      enddo
+    enddo
+    if (all(n == TEAM)) return
+    write(msg,'(A,I0,A,I0,A)') 'a team on the device has ', minval(n), ' threads, the kernels need ', TEAM, &
+         & ' (is OMP_TEAMS_THREAD_LIMIT or OMP_THREAD_LIMIT set?)'
+    call of_fail(trim(msg))
+  end subroutine check_teams
+#endif
 
   !> @brief Tests only: run the kernels on the host too when there is no offload device.
   !> @details Without it, on a machine without a device, a single call returns to the host BLAS/LAPACK and a grouped call stops.

@@ -41,6 +41,7 @@
 !> Every walker has its own stream, fields and observables: the results do not depend on the order.
 !> A run whose groups have to advance in turn does so, and the info file says why.
 !--------------------------------------------------------------------
+#include "omp_capabilities.inc"
 Module group_schedule_mod
   Use qmc_group_mod, only: walker_group_t
   Implicit none
@@ -58,6 +59,7 @@ Module group_schedule_mod
 
   Logical, save :: choice = .false.
   Integer, save :: threads = 1      !< groups that advance at the same time
+  Integer, parameter :: LAUNCHERS = OMP_LAUNCHERS      !< threads that may start kernels at the same time in this build
 
 Contains
 
@@ -86,7 +88,7 @@ Contains
     If (.not. choice) Return
     reason = refusal()
     If (len_trim(reason) == 0) then
-       !$ threads = min(n_groups, omp_get_max_threads())
+       !$ threads = min(n_groups, omp_get_max_threads(), LAUNCHERS)
        If (threads < 2) reason = 'OMP_NUM_THREADS allows one thread'
     Endif
     Call Model_turns(threads > 1 .and. .not. host_parallel_safe)
@@ -96,6 +98,7 @@ Contains
        Write(unit,'(A)') ' Walker groups advance in turn ('//trim(reason)//')'
     Else
        Write(unit,'(A,I0,A)') ' Walker groups advance at the same time: ', threads, ' threads'
+       If (threads == LAUNCHERS) Write(unit,'(A)') ' Walker groups: the offload runtime of this build allows no more at the same time'
        If (.not. host_parallel_safe) Write(unit,'(A)') ' Walker groups, procedures of the model: in turn (host_parallel_safe not declared)'
     Endif
     Close(unit)

@@ -28,7 +28,7 @@
 !
 ! Kernels in which one team works on one matrix and its threads share the rows (panels of the QR and of the LU, decisions of a
 !   tile): OMP_TEAM_LIMIT on the target teams directive, OMP_TEAM_THREADS on the parallel directive in it. Without the
-!   numbers ifx takes 64 threads. TEAM_ROWS is also the size of the arrays of a team.
+!   numbers a compiler may take fewer threads. TEAM_ROWS is also the size of the arrays of a team.
 #define TEAM_ROWS 256
 #ifdef ALF_OMP_SERIAL_TARGET
 #define OMP_TEAM_LIMIT thread_limit(1)
@@ -38,27 +38,31 @@
 #define OMP_TEAM_THREADS num_threads(TEAM_ROWS)
 #endif
 ! ALF_OMP_FLAT_TEAMS: the compiler runs "teams distribute" with a parallel region inside in a mode in which barriers are loops
-!   in software (amdflang 23.0: a panel takes 500 instead of 50 us). Then such a kernel is one "teams distribute parallel do" with one
-!   iteration for each thread of each team, OMP_FLAT_TEAMS(number of teams), and what a team shares is in device memory.
+!   in software (ten times slower). Then such a kernel is one "teams distribute parallel do" with one
+!   iteration for each thread of each team, OMP_FLAT_TEAMS(number of teams), and what a team shares is in device memory. It needs teams of
+!   exactly TEAM_ROWS threads: linalg_offload_mod looks at the start of the run and stops if there are fewer.
 #ifdef ALF_OMP_FLAT_TEAMS
 #define OMP_FLAT_TEAMS(n) num_teams(n) thread_limit(TEAM_ROWS)
 #endif
-! OMP_FLUSH, a line of its own before a barrier: ifx shows data that a thread wrote to global memory to the others of the team
-!   only after it. nvfortran refuses the directive in a target region and does not need it.
-#ifdef __NVCOMPILER
+! OMP_FLUSH, a line of its own before a barrier: with some compilers the threads of a team see what another one wrote to global
+!   memory only after it. ALF_OMP_NO_FLUSH: the compiler refuses the directive in a target region and does not need it.
+#if defined(ALF_OMP_NO_FLUSH) || defined(ALF_OMP_SERIAL_TARGET)
 #define OMP_FLUSH
 #else
 #define OMP_FLUSH !$omp flush
 #endif
-! OMP_LINE_PARTS: a line that is multiplied by a small matrix is made four elements at a time (1.2 to 1.8 times faster with nvfortran
-!   on an A30), else all at once (two to three times faster on a Max 1550 and an MI210, 2026-12-26).
-#ifdef __NVCOMPILER
+! ALF_OMP_LINE_PARTS: a line that is multiplied by a small matrix is made four elements at a time, else all at once.
+#ifdef ALF_OMP_LINE_PARTS
 #define OMP_LINE_PARTS
 #endif
-! OMP_TEAM_LINES: with ifx a team that has one small matrix for this many neighbouring lines is 1.1 to 2.6 times faster than the loops
-!   collapsed into one (Max 1550, 2026-12-26). The other compilers are faster with the collapsed loops.
-#ifdef __INTEL_LLVM_COMPILER
-#ifndef ALF_OMP_SERIAL_TARGET
-#define OMP_TEAM_LINES 256
+! ALF_OMP_TEAM_LINES: a team has one small matrix for this many neighbouring lines, else the loops are collapsed into one.
+#ifdef ALF_OMP_TEAM_LINES
+#define OMP_TEAM_LINES ALF_OMP_TEAM_LINES
 #endif
+! ALF_OMP_LAUNCHERS: the most host threads that may start target regions at the same time without wrong results, if the offload
+!   runtime has such a limit; else any number. The walker groups that advance at the same time obey it (group_schedule_mod).
+#ifdef ALF_OMP_LAUNCHERS
+#define OMP_LAUNCHERS ALF_OMP_LAUNCHERS
+#else
+#define OMP_LAUNCHERS huge(0)
 #endif

@@ -829,7 +829,10 @@ case "$GPU_TARGET" in
           _alf_omp="-fiopenmp -fopenmp-targets=spir64"
         fi
         _alf_omp="${_alf_omp} -Xopenmp-target-backend -ze-opt-large-register-file"      # the decision chain: 1.4 ms -> 0.94 ms a panel
-        _alf_def="$_alf_def -DALF_OMP_PRESENT_MAP"
+        # ALF_OMP_LAUNCHERS: three or four host threads that start kernels gave wrong Green functions or hung (oneAPI 2025.3, Max 1550,
+        # with and without oneMKL; not with LIBOMPTARGET_LEVEL_ZERO_USE_IMMEDIATE_COMMAND_LIST=0; KNOWN_ISSUES SPI1)
+        # ALF_OMP_TEAM_LINES: 1.1 to 2.6 times faster hopping on a Max 1550 (2026-12-26)
+        _alf_def="$_alf_def -DALF_OMP_PRESENT_MAP -DALF_OMP_TEAM_LINES=256 -DALF_OMP_LAUNCHERS=2"
         # -qmkl next to the offload flags links the SYCL libraries of oneMKL: without GPU=intel, and in the analysis, name the CPU library
         _alf_mkl="s| -qmkl[=a-z]* | -L${MKLROOT}/lib -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core |g"
         [ "$GPU_TARGET" = "intel" ] || ALF_LIB="$(echo " ${ALF_LIB} " | sed -e "$_alf_mkl")"
@@ -839,6 +842,8 @@ case "$GPU_TARGET" in
       PGI|HELMAGPU)
         _alf_drop='s/ -mp / /g'
         _alf_omp="-mp=gpu -gpu=${ALF_GPU_CC:-cc80}"
+        # ALF_OMP_LINE_PARTS: 1.2 to 1.8 times faster hopping on an A30 (2026-12-26)
+        _alf_def="$_alf_def -DALF_OMP_NO_FLUSH -DALF_OMP_LINE_PARTS"
         _alf_prog="-Mnofma"                          # KNOWN_ISSUES G12, as GPU=nvidia
       ;;
       AMDFLANG)
