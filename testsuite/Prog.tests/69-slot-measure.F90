@@ -195,7 +195,7 @@ Program Test_slot_measure
         endif
      Enddo
      Call keep_ref()
-     Call Measure_eq(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], G, N, NFL, 2, ph, nts(it), w)
+     Call Measure_eq(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], G, N, NFL, 2, ph, nts(it), [w, w])
      Call check_fields()
      Call compare('equal time')
      If (any(G /= Gref)) Call fail('equal time: G after the measurement')
@@ -220,7 +220,7 @@ Program Test_slot_measure
            Call tau_reference(T4ref(:,:,:,k,:), conv, lab, t, ph(k), .false., lab > 0)
         Enddo
         Call keep_ref()
-        Call Measure_tau(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, w, lab > 0)
+        Call Measure_tau(scratch, [(field_view_t(lanes(k),streams(k),k),k=1,2)], T4(:,:,:,:,1), T4(:,:,:,:,2), T4(:,:,:,:,3), T4(:,:,:,:,4), N, NFL, 2, ph, lab, t, t0, [w, w], lab > 0)
         Call check_fields()
         Call compare('time displaced')
         If (any(T4 /= T4ref)) Call fail('time displaced: matrices after the measurement')

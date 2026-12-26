@@ -117,16 +117,14 @@ Program continuous_bins
      Do i = 1, nw
         iw = merge(i, nw-i+1, mod(ib,2)==1)
         Call ham%Init_obs(get_Ltau())
-        Associate (group => walkers(iw:iw))
-          If (get_Global_moves()) Call Global_step(group)
-          If (get_Langevin()) Call Langevin_update(group, 1)
-          If (get_HMC()) Call HMC_update(group, 1)
-          If (get_Global_MALA_moves()) Call MALA_update(group, 1)
+          If (get_Global_moves()) Call Global_step(walkers(iw:iw))
+          If (get_Langevin()) Call Langevin_update(groups(iw), 1)
+          If (get_HMC()) Call HMC_update(groups(iw), 1)
+          If (get_Global_MALA_moves()) Call MALA_update(groups(iw), 1)
           If (get_Sequential()) then
              Call Sweep_up(groups(iw))
              Call Sweep_down(groups(iw))
           Endif
-        End associate
         Call Device_bin()           ! a GPU build sums on the device until the end of a bin
         ! Observe counts before pooling and normalisation. A doubled
         ! measurement can leave all normalised averages unchanged.

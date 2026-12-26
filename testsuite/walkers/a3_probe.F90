@@ -256,7 +256,7 @@ contains
       Allocate(gt0(Ndim,Ndim,N_FL,nw), g0t(Ndim,Ndim,N_FL,nw), g00(Ndim,Ndim,N_FL,nw))
       g00 = green
       If (mode == separate) &
-           & Call Measure_eq(scratch,views,green,Ndim,N_FL,nw,phase,1,weight)
+           & Call Measure_eq(scratch,views,green,Ndim,N_FL,nw,phase,1,spread(weight,1,nw))
       Do nt = 0, Ltrot
          ! Leave the enabled tau channels empty on just the last rank.
          If (mode == separate .and. empty_rank) exit
@@ -265,7 +265,7 @@ contains
          Do i_site = 1,Ndim
             g0t(i_site,i_site,:,:) = g0t(i_site,i_site,:,:)-1.d0
          Enddo
-         Call Measure_tau(scratch,views,gt0,g0t,g00,green,Ndim,N_FL,nw,phase,nt,1+mod(nt,Ltrot),1,weight, &
+         Call Measure_tau(scratch,views,gt0,g0t,g00,green,Ndim,N_FL,nw,phase,nt,1+mod(nt,Ltrot),1,spread(weight,1,nw), &
               & nt == 0 .and. (mode == with_eq .or. mode == inspect))
          If (mode == inspect) exit
       Enddo

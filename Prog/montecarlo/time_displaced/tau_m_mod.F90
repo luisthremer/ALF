@@ -57,9 +57,14 @@
        use cgr2_2_mod, only: CGR2_2
        Use files_mod, only: str_to_upper
        Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+       Use Langevin_HMC_mod, only: langevin_ref_t, Wrapgrup_Forces
        Use qmc_walker_mod, only: qmc_walker_t, Walker_view, Walker_stack
        Implicit none
        Private
+       !> Points a pass to its walkers: one walker, or a whole group for a variant that keeps the state of the group.
+       interface Tau_bind
+          module procedure Tau_bind_walker, Tau_bind_group
+       end interface Tau_bind
        Public :: Tau_m_declare_settings, tau_pass_t, Tau_bind, Tau_run
        Public :: Tau_begin_host, Tau_open_host, Tau_slice_host, Tau_stab_host, Tau_end_host
 
@@ -71,18 +76,37 @@
          END SUBROUTINE Tau_m_declare_settings
 
 !> @brief Binds pass to one walker, for one walk.
-         SUBROUTINE Tau_bind(pass, walker)
+         SUBROUTINE Tau_bind_walker(pass, walker)
            Type(tau_pass_t), intent(inout) :: pass
            Type(qmc_walker_t), pointer, intent(in) :: walker
 
            pass%lanes = [Walker_view(walker)]
            pass%phase = [walker%Phase]
+           pass%Langevin_HMC = [langevin_ref_t(walker%Langevin_HMC)]
            pass%measure => walker%measure
-           pass%Langevin_HMC => walker%Langevin_HMC
            pass%work => walker%tau
            pass%stack = Walker_stack(walker)
            pass%GR(1:Ndim,1:Ndim,1:N_FL,1:1) => walker%GR
-         END SUBROUTINE Tau_bind
+         END SUBROUTINE Tau_bind_walker
+
+!> @brief Binds pass to all walkers of a group with the Green functions GR, for a variant that keeps the state of the group.
+         SUBROUTINE Tau_bind_group(pass, walkers, GR)
+           Type(tau_pass_t), intent(inout) :: pass
+           Type(qmc_walker_t), pointer, intent(in) :: walkers(:)
+           Complex (Kind=Kind(0.d0)), pointer, contiguous, intent(in) :: GR(:,:,:,:)
+           Type(qmc_walker_t), pointer :: walker
+           Integer :: iw
+
+           Allocate (pass%lanes(size(walkers)), pass%phase(size(walkers)), pass%Langevin_HMC(size(walkers)))
+           Do iw = 1, size(walkers)
+              walker => walkers(iw)
+              pass%lanes(iw) = Walker_view(walker)
+              pass%phase(iw) = walker%Phase
+              pass%Langevin_HMC(iw)%p => walker%Langevin_HMC
+           Enddo
+           pass%measure => walkers(1)%measure
+           pass%GR => GR
+         END SUBROUTINE Tau_bind_group
 
 !--------------------------------------------------------------------
 !> @brief
@@ -102,16 +126,20 @@
            Type(tau_spec_t) :: spec
            Character(len=:), allocatable :: scheme
            Logical :: collect
-           Integer :: ip
+           Integer :: ip, iw
 
            collect = .true.
            If (present(cache_only)) collect = .not. cache_only
-           scheme = trim(str_to_upper(passes(1)%Langevin_HMC%get_Update_scheme()))
+           scheme = trim(str_to_upper(passes(1)%Langevin_HMC(1)%p%get_Update_scheme()))
            spec = Tau_spec(Projector, start, stab_nt, Ltrot, Thtrot, scheme == "LANGEVIN" .or. scheme == "HMC")
            Do ip = 1, size(passes)
               ! integration weight in Langevin; HMC takes care of it in the acceptance ratio
-              passes(ip)%weight = 1.d0
-              If (scheme == "LANGEVIN") passes(ip)%weight = passes(ip)%Langevin_HMC%get_Delta_t_running()
+              passes(ip)%weight = spread(1.d0, 1, size(passes(ip)%lanes))
+              If (scheme == "LANGEVIN") then
+                 Do iw = 1, size(passes(ip)%lanes)
+                    passes(ip)%weight(iw) = passes(ip)%Langevin_HMC(iw)%p%get_Delta_t_running()
+                 Enddo
+              Endif
               passes(ip)%measure%g00_same = .false.
               Call Tau_step_begin(passes(ip), spec)
            Enddo
@@ -181,13 +209,9 @@
            Type(tau_spec_t), intent(in) :: spec
            Integer, intent(in) :: t
            Logical, intent(in) :: displaced
-           Integer :: iw
 
            Call Tau_step_slice(pass, t, displaced, .not. spec%has_forces)
-           If (.not. spec%has_forces) return
-           Do iw = 1, size(pass%lanes)
-              Call pass%Langevin_HMC%Wrap_Forces(pass%lanes(iw), pass%GTT(:,:,:,iw), t)
-           Enddo
+           If (spec%has_forces) Call Wrapgrup_Forces(pass%Langevin_HMC, pass%lanes, pass%GTT, t)
          End Subroutine Tau_advance
 
          !> @brief Measurement at time displacement nt.

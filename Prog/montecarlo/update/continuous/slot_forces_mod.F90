@@ -33,7 +33,7 @@
 !> @author
 !> ALF-project
 !> @brief
-!> Slot langevin_forces: the operations on the whole imaginary time axis of one walker, and the forces of one slice.
+!> Slot langevin_forces: the operations on the whole imaginary time axis of a walker group, and the forces of one slice.
 !> @details
 !> The start of a run, Langevin, HMC and global MALA steps, global moves and the restart use the same five procedures:
 !>   Stack_rebuild  the left stack from the fields, the right side at its start, G and the flavour phases at slice 0
@@ -42,7 +42,8 @@
 !>   Stack_det      phase and log modulus of the fermion determinant of every computed flavour
 !>   Force_slice    G to slice t through hopping and all vertices, with sum_ij O_ij (delta_ij - G_ji) after every vertex
 !> The flavour phases are those of the determinant without the alpha term of the vertices (weight_phase_mod adds it).
-!> stack_t points to the state of the walker on the host. A device variant finds its own state by the logical ID of the lane.
+!> Every operation takes nw >= 1 neighbouring walkers of a group. stack_t points to the state of one walker on the host. A device
+!> variant finds its own state by the logical ID of the lane.
 module slot_forces_mod
   Use UDV_State_mod, only: UDV_State
   Use cgr1_mod, only: CGR_workspace
@@ -63,35 +64,36 @@ module slot_forces_mod
   end type stack_t
 
   abstract interface
-     subroutine stack_rebuild_if(lane, stack, G, keep_left, phase_array)
+     subroutine stack_rebuild_if(lanes, stacks, G, n, nfl, nw, keep_left, phase_array)
        import :: field_view_t, stack_t
-       Type (field_view_t), intent(in) :: lane
-       Type (stack_t), intent(inout) :: stack
-       Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: G(:,:,:)
+       Type (field_view_t), intent(in) :: lanes(:)
+       Type (stack_t), intent(inout) :: stacks(:)
+       Integer, intent(in) :: n, nfl, nw
+       Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
        Logical, intent(in) :: keep_left               !< the left stack is that of the fields already (a Stack_det with rebuild)
-       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(:)
+       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(nfl,nw)
      end subroutine stack_rebuild_if
-     subroutine stack_start_if(lane, stack)
+     subroutine stack_start_if(lanes, stacks)
        import :: field_view_t, stack_t
-       Type (field_view_t), intent(in) :: lane
-       Type (stack_t), intent(inout) :: stack
+       Type (field_view_t), intent(in) :: lanes(:)
+       Type (stack_t), intent(inout) :: stacks(:)
      end subroutine stack_start_if
-     subroutine stack_refresh_if(lane, stack, nst, G, phase_array, chk)
+     subroutine stack_refresh_if(lanes, stacks, nst, G, n, nfl, nw, phase_array, chk)
        import :: field_view_t, stack_t, g_check_t
-       Type (field_view_t), intent(in) :: lane
-       Type (stack_t), intent(inout) :: stack
-       Integer, intent(in) :: nst
-       Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: G(:,:,:)
-       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(:)
-       Type (g_check_t), intent(inout) :: chk(:)
+       Type (field_view_t), intent(in) :: lanes(:)
+       Type (stack_t), intent(inout) :: stacks(:)
+       Integer, intent(in) :: nst, n, nfl, nw
+       Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
+       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(nfl,nw)
+       Type (g_check_t), intent(inout) :: chk(nfl,nw)
      end subroutine stack_refresh_if
-     subroutine stack_det_if(lane, stack, rebuild, phase_det, det_vec)
+     subroutine stack_det_if(lanes, stacks, rebuild, phase_det, det_vec)
        import :: field_view_t, stack_t
-       Type (field_view_t), intent(in) :: lane
-       Type (stack_t), intent(inout) :: stack
+       Type (field_view_t), intent(in) :: lanes(:)
+       Type (stack_t), intent(inout) :: stacks(:)
        Logical, intent(in) :: rebuild                 !< the left stack is stale: from the fields first
-       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_det(:)
-       Real (Kind=Kind(0.d0)), intent(inout) :: det_vec(:,:)    !< the logarithm is the sum over the first index
+       Complex (Kind=Kind(0.d0)), intent(inout) :: phase_det(:,:)     !< (computed flavour, walker)
+       Real (Kind=Kind(0.d0)), intent(inout) :: det_vec(:,:,:)        !< the logarithm is the sum over the first index
      end subroutine stack_det_if
      subroutine force_slice_if(lanes, G, n, nfl, nw, nt, nop, Z)
        import :: field_view_t

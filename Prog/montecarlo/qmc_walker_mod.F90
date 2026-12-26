@@ -285,9 +285,9 @@ Module qmc_walker_mod
     !--------------------------------------------------------------------
     Subroutine Walker_init_GR(walker)
       Type (qmc_walker_t), pointer, intent(in) :: walker
-      Type (stack_t) :: stack
-      stack = Walker_stack(walker)
-      Call Stack_rebuild(Walker_bind_view(walker), stack, walker%GR, .false., walker%Phase_array)
+      Type (stack_t) :: stack(1)
+      stack(1) = Walker_stack(walker)
+      Call Stack_rebuild([Walker_bind_view(walker)], stack, walker%GR, Ndim, N_FL, 1, .false., walker%Phase_array)
       Call Assemble_phase(walker%sigma, walker%Phase_array, walker%Phase)
     end Subroutine Walker_init_GR
 

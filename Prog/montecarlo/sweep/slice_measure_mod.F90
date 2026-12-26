@@ -69,7 +69,7 @@ Module slice_measure_mod
       Call Lowrank_assert_flushed("before group slot")
       Call Group_begin(group)
       Associate (ctx => group%ctx)
-         Call Measure_eq(walkers(1)%measure, ctx%lanes, ctx%G, Ndim, N_FL, ctx%nw, ctx%phase, Ntau1, 1.d0)
+         Call Measure_eq(walkers(1)%measure, ctx%lanes, ctx%G, Ndim, N_FL, ctx%nw, ctx%phase, Ntau1, spread(1.d0, 1, ctx%nw))
       End associate
       Call Lowrank_assert_flushed("after group slot")
       Call Group_end(group,updated=.false.)

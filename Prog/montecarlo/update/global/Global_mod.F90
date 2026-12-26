@@ -109,33 +109,33 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Global_Updates(lane, stack, Phase, GR, N_Global)
+      Subroutine Global_Updates(lanes, stack, Phase, GR, N_Global)
         Implicit none
 
-        Type(field_view_t), intent(in) :: lane
-        Type(stack_t), intent(inout) :: stack
+        Type(field_view_t), intent(in) :: lanes(1)
+        Type(stack_t), intent(inout) :: stack(1)
         COMPLEX (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase
-        COMPLEX (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
+        COMPLEX (Kind=Kind(0.d0)), intent(inout) :: GR(Ndim,Ndim,N_FL,1)
         Integer, INTENT(IN) :: N_Global
 
         Integer :: N, NC
         Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val, size_clust
         Complex (Kind=Kind(0.d0)) :: Z, Ratiotot, Phase_old, Phase_new, Ratio(2)
-        Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
-        Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
+        Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:,:), Phase_Det_old(:,:)
+        Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:,:), Det_vec_new(:,:,:)
         Type   (Fields)   :: nsigma_old
-        Complex (Kind=Kind(0.d0)) :: Phase_array(N_Fl)
+        Complex (Kind=Kind(0.d0)) :: Phase_array(N_Fl,1)
         Logical :: TOGGLE
 
         Call Coverage_untraced('global_moves', 465)
-        Associate (nsigma => lane%sigma, rng => lane%rng, report => lane%report)
+        Associate (nsigma => lanes(1)%sigma, rng => lanes(1)%rng, report => lanes(1)%report)
         Call nsigma_old%make_like(nsigma)
-        Allocate ( Det_vec_old(NDIM,N_FL_eff), Det_vec_new(NDIM,N_FL_eff) )
-        Allocate ( Phase_Det_new(N_FL_eff), Phase_Det_old(N_FL_eff) )
+        Allocate ( Det_vec_old(NDIM,N_FL_eff,1), Det_vec_new(NDIM,N_FL_eff,1) )
+        Allocate ( Phase_Det_new(N_FL_eff,1), Phase_Det_old(N_FL_eff,1) )
 
         ! The left stack is that of the present fields: weight of the old configuration
-        Call Stack_det(lane, stack, .false., Phase_det_old, Det_Vec_old)
-        Call Det_phase(nsigma, Phase_det_old, Phase_old)
+        Call Stack_det(lanes, stack, .false., Phase_det_old, Det_Vec_old)
+        Call Det_phase(nsigma, Phase_det_old(:,1), Phase_old)
 
         !> Store old configuration
         nsigma_old%f = nsigma%f
@@ -150,11 +150,11 @@ Module Global_mod
            if (log_T0_Proposal_ratio > LOG_T0_REJECTED) then
               NC = NC + 1
               !> Compute the new Green function
-              Call Stack_det(lane, stack, .true., Phase_det_new, Det_Vec_new)
-              Call Det_phase(nsigma, Phase_det_new, Phase_new)
+              Call Stack_det(lanes, stack, .true., Phase_det_new, Det_Vec_new)
+              Call Det_phase(nsigma, Phase_det_new(:,1), Phase_new)
 
-              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
-                   &                          Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio, Ratio)
+              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old(:,1), Phase_Det_new(:,1), &
+                   &                          Det_vec_old(:,:,1), Det_vec_new(:,:,1), nsigma_old, log_T0_Proposal_ratio, Ratio)
               if (Predicted_phase(Phase_old, Ratiotot, Ratio, Z)) Call Control_PrecisionP_Glob(report%stats, Z,Phase_new)
 
               ranf_val = rng%uniform()
@@ -178,8 +178,8 @@ Module Global_mod
 
         If (NC > 0 ) then
            ! after an accepted last move the left stack is that of the fields already
-           Call Stack_rebuild(lane, stack, GR, TOGGLE, Phase_array)
-           Call Assemble_phase(nsigma, Phase_array, Phase)
+           Call Stack_rebuild(lanes, stack, GR, Ndim, N_FL, 1, TOGGLE, Phase_array)
+           Call Assemble_phase(nsigma, Phase_array(:,1), Phase)
         endif
 
         call nsigma_old%clear
@@ -240,8 +240,8 @@ Module Global_mod
 
         ! Arguments
         Type(Fields), intent(in) :: nsigma
-        Complex (Kind=Kind(0.d0)), allocatable, INTENT(IN) :: Phase_Det_old(:), Phase_Det_new(:)
-        REAL    (Kind=Kind(0.d0)), allocatable, INTENT(IN) :: Det_vec_old(:,:), Det_vec_new(:,:)
+        Complex (Kind=Kind(0.d0)), INTENT(IN) :: Phase_Det_old(:), Phase_Det_new(:)
+        REAL    (Kind=Kind(0.d0)), INTENT(IN) :: Det_vec_old(:,:), Det_vec_new(:,:)
         Real    (Kind=Kind(0.d0)),    INTENT(IN)  :: log_T0_proposal_ratio
         Type    (Fields),             INTENT(IN)  :: nsigma_old
         Complex (Kind=Kind(0.d0)),    INTENT(out) :: Ratio(2)
@@ -360,7 +360,20 @@ Module Global_mod
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Stack_det_host(lane, stack, rebuild, Phase_det, Det_Vec)
+      Subroutine Stack_det_host(lanes, stacks, rebuild, phase_det, det_vec)
+        Type(field_view_t), intent(in) :: lanes(:)
+        Type(stack_t), intent(inout) :: stacks(:)
+        Logical, intent(in) :: rebuild
+        Complex (Kind=Kind(0.d0)), intent(inout) :: phase_det(:,:)
+        Real    (Kind=Kind(0.d0)), intent(inout) :: det_vec(:,:,:)
+        Integer :: w
+        Do w = 1, size(lanes)
+           Call Det_one(lanes(w), stacks(w), rebuild, phase_det(:,w), det_vec(:,:,w))
+        Enddo
+      End Subroutine Stack_det_host
+
+      !> @brief Stack_det_host of one walker.
+      Subroutine Det_one(lane, stack, rebuild, Phase_det, Det_Vec)
         Use UDV_Wrap_mod, only: UDV_WRAP
         Use UDV_State_mod, only: UDV_State
         Use stack_rebuild_mod, only: Rebuild_left
@@ -508,7 +521,7 @@ Module Global_mod
         CALL udvlocal%dealloc
         end associate
 
-      end subroutine Stack_det_host
+      end subroutine Det_one
 
 
 

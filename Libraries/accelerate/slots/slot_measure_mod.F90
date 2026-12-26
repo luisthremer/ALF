@@ -81,7 +81,8 @@ module slot_measure_mod
   end type Measure_workspace
 
   abstract interface
-     !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau.
+     !> Equal-time measurements of nw walkers (G: n x n, nfl flavours each) on slice ntau. weight: of the configuration of
+     !> every walker in Monte Carlo time (1, or the running time step of Langevin).
      subroutine measure_eq_if(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
        import :: Measure_workspace, field_view_t
        type(Measure_workspace), intent(inout) :: measure
@@ -89,7 +90,7 @@ module slot_measure_mod
        integer, intent(in) :: n, nfl, nw, ntau
        complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-       real(kind=kind(0.d0)), intent(in) :: weight
+       real(kind=kind(0.d0)), intent(in) :: weight(nw)
      end subroutine measure_eq_if
      !> Time-displaced measurements of nw walkers at displacement nt (GTT on slice t, G00 on slice t0); with_eq: also
      !> the equal-time ones on GTT.
@@ -102,7 +103,7 @@ module slot_measure_mod
        complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
             &                                     GTT(n, n, nfl, nw)
        complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-       real(kind=kind(0.d0)), intent(in) :: weight
+       real(kind=kind(0.d0)), intent(in) :: weight(nw)
      end subroutine measure_tau_if
   end interface
 
@@ -262,7 +263,7 @@ contains
     integer, intent(in) :: n, nfl, nw, ntau
     complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-    real(kind=kind(0.d0)), intent(in) :: weight
+    real(kind=kind(0.d0)), intent(in) :: weight(nw)
     integer :: iw
 
     ! min: a call with too few lanes is the variant's own guard to refuse
@@ -282,7 +283,7 @@ contains
     complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
          &                                     GTT(n, n, nfl, nw)
     complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-    real(kind=kind(0.d0)), intent(in) :: weight
+    real(kind=kind(0.d0)), intent(in) :: weight(nw)
     integer :: iw
 
     do iw = 1, min(nw, size(lanes))

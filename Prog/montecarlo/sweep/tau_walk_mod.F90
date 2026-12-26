@@ -36,6 +36,7 @@ Module tau_walk_mod
   !> @details Called by Sweep_down of qmc_sweep_mod. The walk itself, for both algorithms, is Tau_walk of tau_m_mod.
   !--------------------------------------------------------------------
 
+  Use Hamiltonian_main, only: Projector
   Use qmc_group_mod, only: walker_group_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use measure_schedule_mod, only: measure_walk_t, Measure_walk, LOCAL_TAU
@@ -47,7 +48,7 @@ Module tau_walk_mod
   Implicit none
   private
 
-  public :: Tau_p_group, Tau_m_group
+  public :: Tau_p_group, Tau_m_group, Tau_forces_group
 
   contains
 
@@ -64,12 +65,21 @@ Module tau_walk_mod
       Call Walk(group, 0, ST_TAUM)
     end Subroutine Tau_m_group
 
+    !> @brief The walk from time slice 0 that computes the forces of every walker (Langevin, HMC) and measures equal-time
+    !> observables on the slices first..last.
+    Subroutine Tau_forces_group(group, first, last)
+      Type (walker_group_t), intent(inout) :: group
+      Integer, intent(in) :: first, last
+      Call Walk(group, 0, merge(ST_TAUP, ST_TAUM, Projector), first, last)
+    end Subroutine Tau_forces_group
+
     !> @brief The walk of all walkers of a group, step by step.
     !> @details The host variant keeps its matrices in the walkers, so it gets one pass per walker. A device variant keeps
     !> them in the group and serves all lanes in one pass. The order of the steps is that of Tau_run in both cases.
-    Subroutine Walk(group, start, timer)
+    Subroutine Walk(group, start, timer, first, last)
       Type (walker_group_t), intent(inout) :: group
       Integer, intent(in) :: start, timer
+      Integer, optional, intent(in) :: first, last      ! slices of the equal-time measurements with forces
       Type (tau_pass_t), allocatable :: passes(:)
       Type (qmc_walker_t), pointer :: walkers(:), walker
       Type (measure_walk_t) :: range
@@ -77,6 +87,8 @@ Module tau_walk_mod
 
       walkers => group%walkers
       range = Measure_walk(LOCAL_TAU)
+      If (present(first)) range%first = first
+      If (present(last)) range%last = last
       Call Slot_timer_start(timer)
       Do iw = 1, size(walkers)
          If (walkers(iw)%NSTM /= walkers(1)%NSTM) Call Group_error("Walkers of a group with different stabilisation slices")
@@ -85,11 +97,7 @@ Module tau_walk_mod
       Enddo
       If (Tau_step_on_device()) then
          Allocate (passes(1))
-         walker => walkers(1)
-         Call Tau_bind(passes(1), walker)
-         passes(1)%lanes = group%ctx%lanes
-         passes(1)%phase = walkers(:)%Phase
-         passes(1)%GR => group%ctx%G
+         Call Tau_bind(passes(1), walkers, group%ctx%G)
       Else
          Allocate (passes(size(walkers)))
          Do iw = 1, size(walkers)

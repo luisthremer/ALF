@@ -89,49 +89,59 @@ module stack_rebuild_mod
       Call WRAPUL(lane%sigma, stack%stab_nt(1), 0, stack%udvl)
     end Subroutine Rebuild_left
 
-    Subroutine Stack_rebuild_host(lane, stack, G, keep_left, phase_array)
-      Type (field_view_t), intent(in) :: lane
-      Type (stack_t), intent(inout) :: stack
-      Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: G(:,:,:)
+    Subroutine Stack_rebuild_host(lanes, stacks, G, n, nfl, nw, keep_left, phase_array)
+      Type (field_view_t), intent(in) :: lanes(:)
+      Type (stack_t), intent(inout) :: stacks(:)
+      Integer, intent(in) :: n, nfl, nw
+      Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
       Logical, intent(in) :: keep_left
-      Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(:)
-      Integer :: nf, nf_eff
+      Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(nfl,nw)
+      Integer :: nf, nf_eff, w
 
-      If (.not. keep_left) Call Rebuild_left(lane, stack)
-      Call Reset_udv(stack%udvr, 'r')
       phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-      Do nf_eff = 1, N_FL_eff
-         nf = Calc_Fl_map(nf_eff)
-         Call CGR(phase_array(nf), 1, G(:,:,nf), stack%udvr(nf_eff), stack%udvl(nf_eff), stack%solver)
+      Do w = 1, nw
+         If (.not. keep_left) Call Rebuild_left(lanes(w), stacks(w))
+         Call Reset_udv(stacks(w)%udvr, 'r')
+         Do nf_eff = 1, N_FL_eff
+            nf = Calc_Fl_map(nf_eff)
+            Call CGR(phase_array(nf,w), 1, G(:,:,nf,w), stacks(w)%udvr(nf_eff), stacks(w)%udvl(nf_eff), stacks(w)%solver)
+         Enddo
       Enddo
     end Subroutine Stack_rebuild_host
 
-    Subroutine Stack_start_host(lane, stack)
-      Type (field_view_t), intent(in) :: lane
-      Type (stack_t), intent(inout) :: stack
-      Call Reset_udv(stack%udvr, 'r')
+    Subroutine Stack_start_host(lanes, stacks)
+      Type (field_view_t), intent(in) :: lanes(:)
+      Type (stack_t), intent(inout) :: stacks(:)
+      Integer :: w
+      Do w = 1, size(lanes)
+         Call Reset_udv(stacks(w)%udvr, 'r')
+      Enddo
     end Subroutine Stack_start_host
 
-    Subroutine Stack_refresh_host(lane, stack, nst, G, phase_array, chk)
-      Type (field_view_t), intent(in) :: lane
-      Type (stack_t), intent(inout) :: stack
-      Integer, intent(in) :: nst
-      Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: G(:,:,:)
-      Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(:)
-      Type (g_check_t), intent(inout) :: chk(:)
+    Subroutine Stack_refresh_host(lanes, stacks, nst, G, n, nfl, nw, phase_array, chk)
+      Type (field_view_t), intent(in) :: lanes(:)
+      Type (stack_t), intent(inout) :: stacks(:)
+      Integer, intent(in) :: nst, n, nfl, nw
+      Complex (Kind=Kind(0.d0)), intent(inout) :: G(n,n,nfl,nw)
+      Complex (Kind=Kind(0.d0)), intent(inout) :: phase_array(nfl,nw)
+      Type (g_check_t), intent(inout) :: chk(nfl,nw)
       Complex (Kind=Kind(0.d0)), allocatable :: before(:,:)
-      Integer :: nf, nf_eff, nvar
+      Integer :: nf, nf_eff, nvar, w
 
       Allocate (before(Ndim,Ndim))
-      Call WRAPUR(lane%sigma, stack%stab_nt(nst-1), stack%stab_nt(nst), stack%udvr)
       phase_array = cmplx(1.d0, 0.d0, kind(0.D0))
-      nvar = merge(2, 1, stack%stab_nt(nst) > Ltrot/2)
-      Do nf_eff = 1, N_FL_eff
-         nf = Calc_Fl_map(nf_eff)
-         Call stack%udvl(nf_eff)%assign(stack%udvst(nst, nf_eff))
-         before(:,:) = G(:,:,nf)
-         Call CGR(phase_array(nf), nvar, G(:,:,nf), stack%udvr(nf_eff), stack%udvl(nf_eff), stack%solver)
-         Call Control_G_deviation(G(:,:,nf), before, Ndim, chk(nf)%xmax, chk(nf)%xsum, chk(nf)%n_bad_new, chk(nf)%n_bad_old)
+      Do w = 1, nw
+         Associate (stack => stacks(w))
+         Call WRAPUR(lanes(w)%sigma, stack%stab_nt(nst-1), stack%stab_nt(nst), stack%udvr)
+         nvar = merge(2, 1, stack%stab_nt(nst) > Ltrot/2)
+         Do nf_eff = 1, N_FL_eff
+            nf = Calc_Fl_map(nf_eff)
+            Call stack%udvl(nf_eff)%assign(stack%udvst(nst, nf_eff))
+            before(:,:) = G(:,:,nf,w)
+            Call CGR(phase_array(nf,w), nvar, G(:,:,nf,w), stack%udvr(nf_eff), stack%udvl(nf_eff), stack%solver)
+            Call Control_G_deviation(G(:,:,nf,w), before, Ndim, chk(nf,w)%xmax, chk(nf,w)%xsum, chk(nf,w)%n_bad_new, chk(nf,w)%n_bad_old)
+         Enddo
+         End associate
       Enddo
     end Subroutine Stack_refresh_host
 

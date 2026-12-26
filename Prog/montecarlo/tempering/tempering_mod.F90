@@ -186,10 +186,10 @@ contains
   Subroutine Tempering_exchange(walker)
     Type (qmc_walker_t), target, intent(inout) :: walker
 #if defined(TEMPERING) && !defined(PARALLEL_PARAMS)
-    Type (stack_t) :: stack
+    Type (stack_t) :: stack(1)
     Call Coverage_untraced('tempering_exchange', 466)
-    stack = Walker_stack(walker)
-    Call Exchange_Step(Walker_view(walker), stack, walker%Phase, walker%GR, get_N_exchange_steps(), get_Tempering_calc_det())
+    stack(1) = Walker_stack(walker)
+    Call Exchange_Step([Walker_view(walker)], stack, walker%Phase, walker%GR, get_N_exchange_steps(), get_Tempering_calc_det())
 #endif
   end Subroutine Tempering_exchange
 
@@ -333,9 +333,9 @@ contains
 !> \endverbatim
 !>
 !--------------------------------------------------------------------
-      Subroutine Exchange_Step(lane, stack, Phase, GR, N_exchange_steps, Tempering_calc_det)
-        Type(field_view_t), intent(in) :: lane
-        Type(stack_t), intent(inout) :: stack
+      Subroutine Exchange_Step(lanes, stack, Phase, GR, N_exchange_steps, Tempering_calc_det)
+        Type(field_view_t), intent(in) :: lanes(1)
+        Type(stack_t), intent(inout) :: stack(1)
         Complex (Kind=Kind(0.d0)), intent(inout) :: Phase
         Complex (Kind=Kind(0.d0)), contiguous, intent(inout) :: GR(:,:,:)
         Integer, intent(in) :: N_exchange_steps
@@ -345,10 +345,10 @@ contains
         Type    (Fields)          :: nsigma_old
         Real    (Kind=Kind(0.d0)) :: log_T0_Proposal_ratio, Weight, ranf_val
         Complex (Kind=Kind(0.d0)) :: Ratiotot, Phase_old, Phase_new
-        Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:), Det_vec_new(:,:)
-        Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:), Phase_Det_old(:)
+        Real    (Kind=Kind(0.d0)), allocatable :: Det_vec_old(:,:,:), Det_vec_new(:,:,:)
+        Complex (Kind=Kind(0.d0)), allocatable :: Phase_Det_new(:,:), Phase_Det_old(:,:)
         ! W(new)/W(old) = Ratio(1) exp(Ratio(2)), |Re W(new) / Re W(old)| = Ratio(3) exp(Ratio(2)); _p: of the partner
-        Complex (Kind=Kind(0.d0)) :: Ratio(3), Ratio_p(3), Phase_array(N_FL)
+        Complex (Kind=Kind(0.d0)) :: Ratio(3), Ratio_p(3), Phase_array(N_FL,1)
         Logical :: TOGGLE
         Integer, allocatable :: List_partner(:), List_masters(:)
 
@@ -362,7 +362,7 @@ contains
 
 
 
-        Associate (nsigma => lane%sigma, rng => lane%rng, report => lane%report)
+        Associate (nsigma => lanes(1)%sigma, rng => lanes(1)%rng, report => lanes(1)%report)
         ISIZE   = comm_world_size()
         IRANK   = comm_world_rank()
         irank_g = comm_rank(Group_Comm)
@@ -372,8 +372,8 @@ contains
 
         Call nsigma_old%make_like(nsigma)
         if (Tempering_calc_det) then
-           Allocate ( Det_vec_old(NDIM,N_FL), Det_vec_new(NDIM,N_FL) )
-           Allocate ( Phase_Det_new(N_FL), Phase_Det_old(N_FL) )
+           Allocate ( Det_vec_old(NDIM,N_FL,1), Det_vec_new(NDIM,N_FL,1) )
+           Allocate ( Phase_Det_new(N_FL,1), Phase_Det_old(N_FL,1) )
         endif
         Allocate ( List_partner(0:Isize-1), List_masters(Isize/2) )
 
@@ -382,8 +382,8 @@ contains
 
         !  Compute for each core the old weights.
         if (Tempering_calc_det) then
-           Call Stack_det(lane, stack, .false., Phase_det_old, Det_Vec_old)
-           Call Det_phase(nsigma, Phase_det_old, Phase_old)
+           Call Stack_det(lanes, stack, .false., Phase_det_old, Det_Vec_old)
+           Call Det_phase(nsigma, Phase_det_old(:,1), Phase_old)
         endif
         nsigma_old%f = nsigma%f
         nsigma_old_irank = nsigma_irank
@@ -428,12 +428,12 @@ contains
            if (Tempering_calc_det) then
               !  HERE
               !  Compute ratio on weights one each rank
-              Call Stack_det(lane, stack, .true., Phase_det_new, Det_Vec_new)
-              Call Det_phase(nsigma, Phase_det_new, Phase_new)
+              Call Stack_det(lanes, stack, .true., Phase_det_new, Det_Vec_new)
+              Call Det_phase(nsigma, Phase_det_new(:,1), Phase_new)
 
               log_T0_Proposal_ratio = 0.d0
-              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old, Phase_Det_new, &
-                   &            Det_vec_old, Det_vec_new, nsigma_old, log_T0_Proposal_ratio,Ratio(1:2))
+              Ratiotot = Compute_Ratio_Global(nsigma, Phase_Det_old(:,1), Phase_Det_new(:,1), &
+                   &            Det_vec_old(:,:,1), Det_vec_new(:,:,1), nsigma_old, log_T0_Proposal_ratio,Ratio(1:2))
               Ratio(3) = Move_weight(Phase_old, Ratio(1), 1.d0, 1.d0)
 
            else
@@ -496,8 +496,8 @@ contains
         ! Finalize
         if (Tempering_calc_det) then
            ! If the last move was accepted, the left stack is that of the fields already.
-           Call Stack_rebuild(lane, stack, GR, TOGGLE, Phase_array)
-           Call Assemble_phase(nsigma, Phase_array, Phase)
+           Call Stack_rebuild(lanes, stack, GR, Ndim, N_FL, 1, TOGGLE, Phase_array)
+           Call Assemble_phase(nsigma, Phase_array(:,1), Phase)
         else
            !  Send >> Phase, GR, udvr, udvl, udvst << to new node
            !  First step: Each node sends to IRANK=0 its value nsigma_irank,
@@ -523,8 +523,8 @@ contains
 
            if ( nsigma_irank /= irank .and. Forces_on_device() ) then
               ! a stack on the device is not sent: it follows from the fields
-              Call Stack_rebuild(lane, stack, GR, .false., Phase_array)
-              Call Assemble_phase(nsigma, Phase_array, Phase)
+              Call Stack_rebuild(lanes, stack, GR, Ndim, N_FL, 1, .false., Phase_array)
+              Call Assemble_phase(nsigma, Phase_array(:,1), Phase)
            elseif ( nsigma_irank /= irank ) then
               CALL comm_sendrecv_replace(Phase, nsigma_old_irank, 0, nsigma_irank, 0)
 
@@ -538,14 +538,14 @@ contains
               CALL comm_sendrecv_replace(GR, nsigma_old_irank, 0, nsigma_irank, 0)
 
               do nf_eff = 1,N_Fl_eff
-                 CALL stack%udvr(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL stack(1)%udvr(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
               do nf_eff = 1,N_Fl_eff
-                 CALL stack%udvl(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                 CALL stack(1)%udvl(nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
               enddo
-              do NST = 1, size(stack%udvst,1)
+              do NST = 1, size(stack(1)%udvst,1)
                  do nf_eff = 1,N_Fl_eff
-                    CALL stack%udvst(NST, nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
+                    CALL stack(1)%udvst(NST, nf_eff)%Sendrecv(nsigma_old_irank, 0, nsigma_irank, 0, STATUS, IERR)
                  enddo
               enddo
            endif

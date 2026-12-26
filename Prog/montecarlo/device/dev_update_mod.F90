@@ -325,82 +325,88 @@ Contains
     d%filled(w0:w0+size(lanes)-1) = .true.
   End Subroutine Dev_stack_fill
 
-  Subroutine Dev_stack_rebuild(lane, stack, G, keep_left, phase_array)
-    Type (field_view_t), intent(in) :: lane
-    Type (stack_t), intent(inout) :: stack
-    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
+  Subroutine Dev_stack_rebuild(lanes, stacks, G, n, nfl, nw, keep_left, phase_array)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (stack_t), intent(inout) :: stacks(:)
+    Integer, intent(in) :: n, nfl, nw
+    Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Logical, intent(in) :: keep_left
-    Complex (dp), intent(inout) :: phase_array(:)
+    Complex (dp), intent(inout) :: phase_array(nfl,nw)
     Type (dev_group_t), pointer :: d
-    Type (g_check_t) :: chk(size(G,3))
+    Type (g_check_t) :: chk(nfl,nw)
     Integer :: w0
-    Call Dev_find([lane], d, w0)
-    If (.not. (keep_left .or. d%filled(w0))) Call Dev_rebuild_left(d, w0, [lane])
-    d%filled(w0) = .false.
-    Call Dev_reset(d, w0, 1, SR)
-    Call new_green(d, w0, 0, G, phase_array, chk)
+    Call Dev_find(lanes, d, w0)
+    If (.not. (keep_left .or. all(d%filled(w0:w0+nw-1)))) Call Dev_rebuild_left(d, w0, lanes)
+    d%filled(w0:w0+nw-1) = .false.
+    Call Dev_reset(d, w0, nw, SR)
+    Call new_green(d, w0, 0, G, nfl, nw, phase_array, chk)
   End Subroutine Dev_stack_rebuild
 
-  Subroutine new_green(d, w0, stored, G, phase_array, chk)
+  Subroutine new_green(d, w0, stored, G, nfl, nw, phase_array, chk)
     Type (dev_group_t), intent(inout) :: d
-    Integer, intent(in) :: w0, stored
-    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
-    Complex (dp), intent(inout) :: phase_array(:)
-    Type (g_check_t), intent(inout) :: chk(:)
-    Complex (dp) :: phase(model%nfe,1)
-    Real (dp) :: logdet(model%nfe,1), check(4,model%nfe,1)
-    Integer :: fe, nf
-    Call Dev_green(d, w0, 1, SR, stored, .true., G, phase, logdet, check)
+    Integer, intent(in) :: w0, stored, nfl, nw
+    Complex (dp), intent(inout) :: G(model%n,model%n,nfl,nw)
+    Complex (dp), intent(inout) :: phase_array(nfl,nw)
+    Type (g_check_t), intent(inout) :: chk(nfl,nw)
+    Complex (dp) :: phase(model%nfe,nw)
+    Real (dp) :: logdet(model%nfe,nw), check(4,model%nfe,nw)
+    Integer :: fe, nf, w
+    Call Dev_green(d, w0, nw, SR, stored, .true., G, phase, logdet, check)
     phase_array = 1.d0
-    Do fe = 1, model%nfe
-       nf = model%fl(fe)
-       phase_array(nf) = phase(fe,1)
-       chk(nf) = g_check_t(check(1,fe,1), check(2,fe,1), nint(check(3,fe,1)), nint(check(4,fe,1)))
+    Do w = 1, nw
+       Do fe = 1, model%nfe
+          nf = model%fl(fe)
+          phase_array(nf,w) = phase(fe,w)
+          chk(nf,w) = g_check_t(check(1,fe,w), check(2,fe,w), nint(check(3,fe,w)), nint(check(4,fe,w)))
+       Enddo
     Enddo
   End Subroutine new_green
 
-  Subroutine Dev_stack_start(lane, stack)
-    Type (field_view_t), intent(in) :: lane
-    Type (stack_t), intent(inout) :: stack
+  Subroutine Dev_stack_start(lanes, stacks)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (stack_t), intent(inout) :: stacks(:)
     Type (dev_group_t), pointer :: d
     Integer :: w0
-    Call Dev_find([lane], d, w0)
-    Call Dev_reset(d, w0, 1, SR)
+    Call Dev_find(lanes, d, w0)
+    Call Dev_reset(d, w0, size(lanes), SR)
   End Subroutine Dev_stack_start
 
-  Subroutine Dev_stack_refresh(lane, stack, nst, G, phase_array, chk)
-    Type (field_view_t), intent(in) :: lane
-    Type (stack_t), intent(inout) :: stack
-    Integer, intent(in) :: nst
-    Complex (dp), contiguous, intent(inout) :: G(:,:,:)
-    Complex (dp), intent(inout) :: phase_array(:)
-    Type (g_check_t), intent(inout) :: chk(:)
+  Subroutine Dev_stack_refresh(lanes, stacks, nst, G, n, nfl, nw, phase_array, chk)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (stack_t), intent(inout) :: stacks(:)
+    Integer, intent(in) :: nst, n, nfl, nw
+    Complex (dp), intent(inout) :: G(n,n,nfl,nw)
+    Complex (dp), intent(inout) :: phase_array(nfl,nw)
+    Type (g_check_t), intent(inout) :: chk(nfl,nw)
     Type (dev_group_t), pointer :: d
     Integer :: w0
-    Call Dev_find([lane], d, w0)
-    Call Dev_advance(d, w0, [lane], SR, d%stab_nt(nst-1), d%stab_nt(nst))
-    Call new_green(d, w0, nst, G, phase_array, chk)
+    Call Dev_find(lanes, d, w0)
+    Call Dev_advance(d, w0, lanes, SR, d%stab_nt(nst-1), d%stab_nt(nst))
+    Call new_green(d, w0, nst, G, nfl, nw, phase_array, chk)
   End Subroutine Dev_stack_refresh
 
   !> The right side is at its start here: G at slice 0 has the determinant of the configuration.
-  Subroutine Dev_stack_det(lane, stack, rebuild, phase_det, det_vec)
-    Type (field_view_t), intent(in) :: lane
-    Type (stack_t), intent(inout) :: stack
+  Subroutine Dev_stack_det(lanes, stacks, rebuild, phase_det, det_vec)
+    Type (field_view_t), intent(in) :: lanes(:)
+    Type (stack_t), intent(inout) :: stacks(:)
     Logical, intent(in) :: rebuild
-    Complex (dp), intent(inout) :: phase_det(:)
-    Real (dp), intent(inout) :: det_vec(:,:)
+    Complex (dp), intent(inout) :: phase_det(:,:)
+    Real (dp), intent(inout) :: det_vec(:,:,:)
     Type (dev_group_t), pointer :: d
-    Complex (dp) :: phase(model%nfe,1), none(1)
-    Real (dp) :: logdet(model%nfe,1), check(4,model%nfe,1)
-    Integer :: w0, fe
-    Call Dev_find([lane], d, w0)
-    If (rebuild) Call Dev_rebuild_left(d, w0, [lane])
-    Call Dev_reset(d, w0, 1, SR)
-    Call Dev_green(d, w0, 1, SR, 0, .false., none, phase, logdet, check)
-    Do fe = 1, model%nfe
-       phase_det(fe) = phase(fe,1)
-       det_vec(:,fe) = 0.d0
-       det_vec(1,fe) = logdet(fe,1)
+    Complex (dp) :: phase(model%nfe,size(lanes)), none(1)
+    Real (dp) :: logdet(model%nfe,size(lanes)), check(4,model%nfe,size(lanes))
+    Integer :: w0, nw, w, fe
+    nw = size(lanes)
+    Call Dev_find(lanes, d, w0)
+    If (rebuild) Call Dev_rebuild_left(d, w0, lanes)
+    Call Dev_reset(d, w0, nw, SR)
+    Call Dev_green(d, w0, nw, SR, 0, .false., none, phase, logdet, check)
+    Do w = 1, nw
+       Do fe = 1, model%nfe
+          phase_det(fe,w) = phase(fe,w)
+          det_vec(:,fe,w) = 0.d0
+          det_vec(1,fe,w) = logdet(fe,w)
+       Enddo
     Enddo
   End Subroutine Dev_stack_det
 

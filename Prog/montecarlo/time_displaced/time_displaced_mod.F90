@@ -38,7 +38,7 @@ module time_displaced_mod
   Use field_state_mod, only: field_view_t
   Use slot_measure_mod, only: Measure_workspace
   Use slot_forces_mod, only: stack_t
-  Use Langevin_HMC_mod, only: Langevin_HMC_type
+  Use Langevin_HMC_mod, only: langevin_ref_t
   Use accel_slot_mod, only: accel_variants_t, ACCEL_MAX_VARIANTS
   Use accel_config_mod, only: Accel_declare_slot, Accel_get_str
   Implicit none
@@ -98,12 +98,12 @@ module time_displaced_mod
   Type, public :: tau_pass_t
      Type(field_view_t), allocatable :: lanes(:)
      Complex (Kind=Kind(0.d0)), allocatable :: phase(:)
-     Real (Kind=Kind(0.d0)) :: weight = 1.d0     !< Langevin: the running time step
+     Real (Kind=Kind(0.d0)), allocatable :: weight(:)      !< Langevin: the running time step of every lane
      Complex (Kind=Kind(0.d0)), pointer, contiguous :: GT0(:,:,:,:)=>null(), G0T(:,:,:,:)=>null(), &
           &                                            G00(:,:,:,:)=>null(), GTT(:,:,:,:)=>null()
      Complex (Kind=Kind(0.d0)), pointer, contiguous :: GR(:,:,:,:)=>null()     !< G at the start slice of the walk
      Type(Measure_workspace), pointer :: measure=>null()
-     Type(Langevin_HMC_type), pointer :: Langevin_HMC=>null()
+     Type(langevin_ref_t), allocatable :: Langevin_HMC(:)     !< the forces of every lane
      ! the state of the walker on the host (one lane)
      Type(Tau_workspace), pointer :: work=>null()
      Type(stack_t) :: stack

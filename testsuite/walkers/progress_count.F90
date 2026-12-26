@@ -44,7 +44,7 @@ Contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex(Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex(Kind=Kind(0.d0)), intent(in) :: phase(nw)
-    Real(Kind=Kind(0.d0)), intent(in) :: weight
+    Real(Kind=Kind(0.d0)), intent(in) :: weight(nw)
     eq_calls = eq_calls+1
   End Subroutine Probe_eq
 
@@ -56,7 +56,7 @@ Contains
     Complex(Kind=Kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
          & GTT(n, n, nfl, nw)
     Complex(Kind=Kind(0.d0)), intent(in) :: phase(nw)
-    Real(Kind=Kind(0.d0)), intent(in) :: weight
+    Real(Kind=Kind(0.d0)), intent(in) :: weight(nw)
     tau_calls = tau_calls+1
   End Subroutine Probe_tau
 End Module progress_probe
@@ -79,13 +79,13 @@ Program progress_count
   g = 0.d0; phase = 1.d0
   Call Measure_add('probe', Probe_eq, Probe_tau, 1, .false.)
   Call Measure_pick('probe')
-  Call Measure_eq(measure, lanes, g, 1, 1, 2, phase, 1, 1.d0)
-  Call Measure_eq(measure, lanes(2:2), g(:,:,:,2:2), 1, 1, 1, phase(2:2), 1, 1.d0)
-  Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 0, 1, 1, 1.d0, .false.)
+  Call Measure_eq(measure, lanes, g, 1, 1, 2, phase, 1, [1.d0, 1.d0])
+  Call Measure_eq(measure, lanes(2:2), g(:,:,:,2:2), 1, 1, 1, phase(2:2), 1, [1.d0])
+  Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 0, 1, 1, [1.d0, 1.d0], .false.)
   Call Measure_tau(measure, lanes(1:1), g(:,:,:,1:1), g(:,:,:,1:1), g(:,:,:,1:1), g(:,:,:,1:1), 1, 1, 1, &
-       & phase(1:1), 0, 1, 1, 1.d0, .true.)
+       & phase(1:1), 0, 1, 1, [1.d0], .true.)
   ! The later displacements of a pass are not further measurements.
-  Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 1, 1, 1, 1.d0, .false.)
+  Call Measure_tau(measure, lanes, g, g, g, g, 1, 1, 2, phase, 1, 1, 1, [1.d0, 1.d0], .false.)
   If (eq_calls/=2 .or. tau_calls/=3) Error stop 'the variant did not run'
   If (reports(1)%equal_count/=2 .or. reports(2)%equal_count/=2) Error stop 'equal-time count'
   If (reports(1)%tau_count/=2 .or. reports(2)%tau_count/=1) Error stop 'time-displaced count'

@@ -116,24 +116,26 @@ program test_measurement_cache
   use Tau_m_mod
   use cgr1_mod, only: CGR_workspace
   use slot_measure_mod, only: Measure_workspace
-  use device_memory_mod, only: Device_workspace
   use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   use measure_mod, only: Measure_declare_settings
-  use slot_forces_mod, only: Forces_pick
+  use slot_forces_mod, only: Forces_pick, stack_t
   use time_displaced_mod, only: Tau_step_pick, Tau_workspace
   implicit none
   Type(Fields), target :: trial
   Type(legacy_rng_t), target :: rng
   Type(walker_report_t), target :: report
-  Type(Tau_workspace) :: tw
-  Type(CGR_workspace) :: solver
-  Type(Measure_workspace) :: measure
-  Type(Device_workspace) :: device
-  type(Langevin_HMC_type) :: cached, fresh, no_forces
-  class(UDV_State), allocatable :: left(:), right(:), storage(:,:)
-  complex(dp), allocatable :: gr(:,:,:), work(:,:)
-  complex(dp) :: phase, cached_phase, before(1,2), after(1,2)
-  integer, allocatable :: stab(:), seed_before(:), seed_after(:), seed_fresh(:)
+  Type(Tau_workspace), target :: tw
+  Type(CGR_workspace), target :: solver
+  Type(Measure_workspace), target :: measure
+  type(Langevin_HMC_type), target :: cached, fresh, no_forces
+  class(UDV_State), allocatable, target :: left(:), right(:), storage(:,:)
+  complex(dp), allocatable, target :: gr(:,:,:)
+  type(stack_t) :: stack(1)
+  type(field_view_t) :: lanes(1)
+  type(tau_pass_t) :: pass(1)
+  complex(dp) :: phase(1), cached_phase, before(1,2), after(1,2)
+  integer, allocatable, target :: stab(:)
+  integer, allocatable :: seed_before(:), seed_after(:), seed_fresh(:)
   integer :: i, scheme, k, accepted, rejected, count_before
   integer :: seed(1) = [8752143]
   type(Operator), allocatable :: model_Op_T(:,:), model_Op_V(:,:)
@@ -166,13 +168,22 @@ program test_measurement_cache
   call measure%alloc(Ndim,1,.false.,.true.)
   call solver%alloc(Ndim)   ! CGR work arrays (normally allocated by Walker_alloc)
   call tw%alloc(Ndim,1,1)        ! Tau_m work arrays (normally allocated by Walker_alloc)
-  allocate(left(1),right(1),storage(2,1),stab(0:2),gr(1,1,1),work(1,1))
+  allocate(left(1),right(1),storage(2,1),stab(0:2),gr(1,1,1))
   stab=[0,1,2]
   call left(1)%init(Ndim,'l')
   call right(1)%init(Ndim,'r')
   do i=1,2
     call storage(i,1)%alloc(Ndim)
   enddo
+  stack(1)%udvr => right; stack(1)%udvl => left; stack(1)%udvst => storage; stack(1)%solver => solver
+  stack(1)%stab_nt(0:) => stab
+  lanes(1) = field_view_t(trial,rng,0,report=report)
+  pass(1)%lanes = lanes
+  pass(1)%Langevin_HMC = [langevin_ref_t(no_forces)]
+  pass(1)%measure => measure
+  pass(1)%work => tw
+  pass(1)%stack = stack(1)
+  pass(1)%GR(1:1,1:1,1:1,1:1) => gr
   call Get_seed_Len(k)
   allocate(seed_before(k),seed_after(k),seed_fresh(k))
 
@@ -196,9 +207,9 @@ program test_measurement_cache
       call rng%export(seed_before)
       measurements_allowed=.false.
       count_before=measurements
-      call cached%update([field_view_t(trial,rng,0,report=report)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call Langevin_HMC_update([langevin_ref_t(cached)], lanes, phase,gr,stack,measure,1,Ltrot,1)
       call require(measurements==count_before, 'update must not measure')
-      after=trial%f; cached_phase=phase
+      after=trial%f; cached_phase=phase(1)
       if (force_rejection) call require(all(after==before), 'forced rejection must exactly restore the field')
       call rng%export(seed_after)
       call check_decision()
@@ -214,9 +225,9 @@ program test_measurement_cache
       call rng%restore(seed_before,0,0)
       call reset_storage()
       call fresh%invalidate()
-      call fresh%update([field_view_t(trial,rng,0,report=report)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,1)
+      call Langevin_HMC_update([langevin_ref_t(fresh)], lanes, phase,gr,stack,measure,1,Ltrot,1)
       call require(maxval(abs(trial%f-after)) < 1.d-10, 'cached and fresh proposals differ')
-      call require(abs(phase-cached_phase) < 1.d-10, 'cached and fresh phases differ')
+      call require(abs(phase(1)-cached_phase) < 1.d-10, 'cached and fresh phases differ')
       call rng%export(seed_fresh)
       call require(all(seed_fresh==seed_after), 'cached and fresh RNG states differ')
 
@@ -224,19 +235,20 @@ program test_measurement_cache
       ! test untouched, so a measurement pass cannot hide rejection-cache bugs.
       retained=after
       measurements_allowed=.true.
-      call fresh%calc_Forces([field_view_t(trial,rng,0,report=report)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.true.)
+      call Langevin_HMC_Forces([langevin_ref_t(fresh)], lanes, phase,gr,stack,measure,1,Ltrot,.true.)
       call require(measurements-count_before==Ltrot, 'must measure after rejection as well as acceptance')
       call reset_storage()
       count_before=tau_measurements
-      call Tau_m(tw, no_forces, device, measure, [field_view_t(trial,rng,0,report=report)], storage,gr,phase,2,1,stab,1,Ltrot)
+      pass(1)%phase = phase
+      call Tau_run(pass, stab, 0, 1, Ltrot)
       call require(tau_measurements-count_before==Ltrot+1, 'missing time-displaced observations')
       measurements_allowed=.false.
       if (scheme==2) then
         call require(.not. cached%matches(after), 'last leapfrog force must be invalid after decision')
-        call cached%calc_Forces([field_view_t(trial,rng,0,report=report)], phase,gr,solver,device,measure,work,right,left,stab,storage,1,Ltrot,.false.)
+        call Langevin_HMC_Forces([langevin_ref_t(cached)], lanes, phase,gr,stack,measure,1,Ltrot,.false.)
         call reset_storage()
       endif
-      call cached%remember(after,phase)
+      call cached%remember(after,phase(1))
       call require(cached%matches(after), 'incorrect retained cache validity')
       if (mod(i+1,13)==0) then
         before=after
@@ -296,6 +308,6 @@ contains
   end function
 
   subroutine reset_storage()
-    call Langevin_HMC_Reset_storage(solver, device, trial, phase,gr,right,left,stab,storage)
+    call Langevin_HMC_Reset_storage(lanes, stack, phase, gr)
   end subroutine
 end program

@@ -97,10 +97,10 @@ Program Test_slot_group_guards
      Call Measure_pick('host')
      Call measure%alloc(N,NFL,.false.,.true.)
      If (trim(mode) == 'measure-eq') then
-        Call Measure_eq(measure, [field_view_t(trial(1))], G, N, NFL, NW, hs, 1, 1.d0)
+        Call Measure_eq(measure, [field_view_t(trial(1))], G, N, NFL, NW, hs, 1, spread(1.d0, 1, NW))
      else
         G2 = G; G3 = G; G4 = G
-        Call Measure_tau(measure, [field_view_t(trial(1))], G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, 1.d0, .false.)
+        Call Measure_tau(measure, [field_view_t(trial(1))], G, G2, G3, G4, N, NFL, NW, hs, 0, 1, 1, spread(1.d0, 1, NW), .false.)
      endif
   case default
      Write(*,*) 'usage: 82-slot-group-guards lowrank-wrap|lowrank-ratio|lowrank-accept|lowrank-flush|gstore|measure-eq|measure-tau'

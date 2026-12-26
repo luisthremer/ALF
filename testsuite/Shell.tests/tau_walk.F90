@@ -136,6 +136,7 @@ contains
     Use Control, only: Control_Precision_tau_vals
     Use time_displaced_mod, only: tau_check_t, tau_spec_t, TAU_SOLVE, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
     Use Tau_m_mod, only: tau_pass_t, Tau_bind
+    Use Langevin_HMC_mod, only: langevin_ref_t, Wrapgrup_Forces
     Type (qmc_walker_t), pointer, intent(in) :: w
     Integer, intent(in) :: lo, hi
     Complex (dp), pointer, contiguous :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
@@ -161,14 +162,14 @@ contains
     Do t = 0, Ltrot
        If (t > 0) then
           Call Tau_step_slice(pass, t, .true., .not. forces)
-          If (forces) Call w%Langevin_HMC%Wrap_Forces(lanes(1), GTT, t)
+          If (forces) Call Wrapgrup_Forces([langevin_ref_t(w%Langevin_HMC)], lanes, GTT, t)
        Endif
        If (pending) then
           Call advance_all(w%sigma, old, t)
           new(:,:,:,1) = GT0; new(:,:,:,2) = G0T; new(:,:,:,3) = G00; new(:,:,:,4) = GTT
           GT0 = old(:,:,:,1); G0T = old(:,:,:,2); G00 = old(:,:,:,3); GTT = old(:,:,:,4)
        Endif
-       Call Measure_tau(w%measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [w%Phase], t, t, 0, weight, &
+       Call Measure_tau(w%measure, lanes, GT0, G0T, G00, GTT, Ndim, N_FL, 1, [w%Phase], t, t, 0, [weight], &
             &           forces .and. t > 0 .and. t >= lo .and. t <= hi)
        If (pending) then
           GT0 = new(:,:,:,1); G0T = new(:,:,:,2); G00 = new(:,:,:,3); GTT = new(:,:,:,4)
@@ -191,6 +192,7 @@ contains
 
   ! ---- projector before the one walk (Tau_p), with its four copies of the recomputation
   Subroutine old_tau_p(w, nst_in, lo, hi)
+    Use Langevin_HMC_mod, only: langevin_ref_t, Wrapgrup_Forces
     Use qmc_walker_mod, only: qmc_walker_t, Walker_view
     Use field_state_mod, only: field_view_t
     Use accelerate_mod, only: Measure_eq, Measure_tau
@@ -219,16 +221,16 @@ contains
       work%GTT = w%GR
       nt_st = nst_in
       If (repaired .and. forces .and. Stab_nt(nst_in) == Thtrot+1) &
-           & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], Thtrot+1, weight)
+           & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], Thtrot+1, [weight])
       Do nt = Stab_nt(nt_st)+1, Thtrot+1
          If (forces) then
-            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt)
+            Call Wrapgrup_Forces([langevin_ref_t(w%Langevin_HMC)], lanes, work%GTT, nt)
          Else
             Call proprm1(sigma, work%GTT, nt)
             Call propr  (sigma, work%GTT, nt)
          Endif
          If (forces .and. nt >= lo .and. nt <= hi) &
-              & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], nt, weight)
+              & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], nt, [weight])
          If (nt == Stab_nt(nt_st+1)) then
             Call WRAPUR(sigma, Stab_nt(nt_st), Stab_nt(nt_st+1), work%right)
             Do nf = 1, NFL
@@ -253,7 +255,7 @@ contains
       work%G0T = work%GRUPB
       ntau = 0
       Call Measure_tau(w%measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [w%Phase], ntau, &
-           &           Thtrot+1, Thtrot+1, weight, .false.)
+           &           Thtrot+1, Thtrot+1, [weight], .false.)
       ncheck = 0
       Do nt = Thtrot+1, Ltrot-Thtrot
          ntau = nt-Thtrot-1
@@ -287,7 +289,7 @@ contains
          Call propr  (sigma, work%GT0, nt1)
          Call proprm1(sigma, work%G0T, nt1)
          If (forces) then
-            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt1)
+            Call Wrapgrup_Forces([langevin_ref_t(w%Langevin_HMC)], lanes, work%GTT, nt1)
          Else
             Call proprm1(sigma, work%GTT, nt1)
             Call propr  (sigma, work%GTT, nt1)
@@ -299,7 +301,7 @@ contains
          Endif
          with_eq = forces .and. nt1 >= lo .and. nt1 <= hi
          Call Measure_tau(w%measure, lanes, work%GT0, work%G0T, work%G00, work%GTT, Ndim, N_FL, 1, [w%Phase], ntau+1, &
-              &           nt1, Thtrot+1, weight, with_eq)
+              &           nt1, Thtrot+1, [weight], with_eq)
          If (pending) then
             work%GT0 = new(:,:,:,1); work%G0T = new(:,:,:,2); work%G00 = new(:,:,:,3); work%GTT = new(:,:,:,4)
             pending = .false.
@@ -335,9 +337,9 @@ contains
                work%GTT = work%GRUP
             Endif
             nt1 = nt+1
-            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt1)
+            Call Wrapgrup_Forces([langevin_ref_t(w%Langevin_HMC)], lanes, work%GTT, nt1)
             If (nt1 >= lo .and. nt1 <= hi) &
-                 & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], nt1, weight)
+                 & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], nt1, [weight])
          Enddo
       Endif
       Call work%complete()

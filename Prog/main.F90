@@ -252,9 +252,9 @@ contains
     If (get_Global_moves()) Call Global_step(group%walkers)
 
     ! Continuous fields: one Langevin, HMC or MALA step, as chosen by Update_scheme
-    If (get_Langevin())          Call Langevin_update(group%walkers, NSW)
-    If (get_HMC())               Call HMC_update(group%walkers, NSW)
-    If (get_Global_MALA_moves()) Call MALA_update(group%walkers, NSW)
+    If (get_Langevin())          Call Langevin_update(group, NSW)
+    If (get_HMC())               Call HMC_update(group, NSW)
+    If (get_Global_MALA_moves()) Call MALA_update(group, NSW)
 
     ! Local updates, sweeping up and down in imaginary time; measurements happen inside the sweep
     If (get_sequential()) then

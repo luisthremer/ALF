@@ -227,7 +227,7 @@ Contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (dp), intent(inout) :: G(n, n, nfl, nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Type (dev_group_t), pointer :: d
     Integer :: before, w0
     Call Dev_find(lanes, d, w0)
@@ -248,7 +248,7 @@ Contains
     Type (field_view_t), intent(in) :: lanes(nw)
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Type (observable_set), pointer :: dest
     Integer :: w, k, r
     r = merge(2, 1, plan%derive(OBS_PLAN_EQ))
@@ -274,7 +274,7 @@ Contains
          Call Model_enter()
          Call Obs_dev_run_begin(OBS_PLAN_EQ, o%S(:,w0+w-1), o%Z(:,w0+w-1), o%x(:,w0+w-1), G(:,:,:,w))
          If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
-         Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, G(:,:,:,w), phase(w), ntau, weight)
+         Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, G(:,:,:,w), phase(w), ntau, weight(w))
          Call Obs_dev_run_end()
          Call Model_leave()
       Enddo
@@ -356,13 +356,13 @@ Contains
     Type (field_view_t), intent(in) :: lanes(nw)
     Complex (dp), intent(inout) :: G(n, n, nfl, nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Integer :: w
     Do w = 1, nw
        Call Model_enter()
        If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, G(:,:,:,w))
        Call Model_leave()
-       Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight)
+       Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight(w))
     Enddo
   End Subroutine observe_eq_group
 
@@ -373,7 +373,7 @@ Contains
     Logical, intent(in) :: with_eq
     Complex (dp), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), GTT(n, n, nfl, nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Type (dev_group_t), pointer :: d
     Integer :: before, w0, s0, te
     Call Dev_find(lanes, d, w0)
@@ -402,7 +402,7 @@ Contains
     Type (field_view_t), intent(in) :: lanes(nw)
     Complex (dp), intent(inout) :: GT0(n,n,nfl,nw), G0T(n,n,nfl,nw), G00(n,n,nfl,nw), GTT(n,n,nfl,nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Type (observable_set), pointer :: dest
     Integer :: w, k, seen, half
     If (.not. plan%ok(OBS_PLAN_TAU)) then
@@ -444,7 +444,7 @@ Contains
             Call ham%GR_reconstruction(lanes(w)%sigma, GTT(:,:,:,w))
             Call ham%GRT_reconstruction(lanes(w)%sigma, GT0(:,:,:,w), G0T(:,:,:,w))
          Endif
-         Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+         Call ham%ObserT(lanes(w)%sigma, dest%tau, nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight(w))
          Call Obs_dev_run_end()
          Call Model_leave()
       Enddo
@@ -468,7 +468,7 @@ Contains
     Type (field_view_t), intent(in) :: lanes(nw)
     Complex (dp), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), GTT(n, n, nfl, nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Integer :: w
     Do w = 1, nw
        If (reconstruction_needed) then
@@ -482,7 +482,7 @@ Contains
           Call ham%GRT_reconstruction(lanes(w)%sigma, GT0(:,:,:,w), G0T(:,:,:,w))
           Call Model_leave()
        Endif
-       Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
+       Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight(w))
     Enddo
   End Subroutine observe_tau_group
 

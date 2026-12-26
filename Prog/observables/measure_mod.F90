@@ -81,7 +81,7 @@ contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
-    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Real (Kind=Kind(0.d0)), intent(in) :: weight(nw)
     Integer :: w, scratch, workers
 
     ! only a lane alone may come without a stream: isolated slot tests measure one set of fields
@@ -115,9 +115,9 @@ contains
        Integer, intent(in) :: w, scratch
        Call Prepare_green(measure, scratch, lanes(w), G(:,:,:,w), ntau)
        If (Symm) then
-          Call Observe_eq(lanes(w), measure%prepared(:,:,:,scratch), phase(w), ntau, weight)
+          Call Observe_eq(lanes(w), measure%prepared(:,:,:,scratch), phase(w), ntau, weight(w))
        else
-          Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight)
+          Call Observe_eq(lanes(w), G(:,:,:,w), phase(w), ntau, weight(w))
        endif
     End Subroutine Measure_one
   end Subroutine Measure_eq_host
@@ -133,7 +133,7 @@ contains
     Complex (Kind=Kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
          &                                      GTT(n, n, nfl, nw)
     Complex (Kind=Kind(0.d0)), intent(in) :: phase(nw)
-    Real (Kind=Kind(0.d0)), intent(in) :: weight
+    Real (Kind=Kind(0.d0)), intent(in) :: weight(nw)
     Integer :: w, s0, te
 
     ! only a lane alone may come without a stream: isolated slot tests measure one set of fields
@@ -149,11 +149,11 @@ contains
        Call Prepare_green_tau(measure, lanes(w), GT0(:,:,:,w), G0T(:,:,:,w), t, te)
        If (Symm) then
           Call Observe_tau(lanes(w), nt, measure%prepared(:,:,:,1), measure%prepared(:,:,:,2), &
-               & measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight)
-          If (with_eq) Call Observe_eq(lanes(w), measure%prepared(:,:,:,4), phase(w), t, weight)
+               & measure%prepared(:,:,:,3), measure%prepared(:,:,:,4), phase(w), weight(w))
+          If (with_eq) Call Observe_eq(lanes(w), measure%prepared(:,:,:,4), phase(w), t, weight(w))
        else
-          Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight)
-          If (with_eq) Call Observe_eq(lanes(w), GTT(:,:,:,w), phase(w), t, weight)
+          Call Observe_tau(lanes(w), nt, GT0(:,:,:,w), G0T(:,:,:,w), G00(:,:,:,w), GTT(:,:,:,w), phase(w), weight(w))
+          If (with_eq) Call Observe_eq(lanes(w), GTT(:,:,:,w), phase(w), t, weight(w))
        endif
     Enddo
     Call measure%complete()
