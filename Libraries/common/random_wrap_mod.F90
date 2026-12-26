@@ -58,6 +58,9 @@ Module Random_Wrap
    ! This number has no part in the stream or its exported state.
    Integer(int64) :: last_generation = 0
 
+   ! Numbers that an intrinsic stream draws at once: one PUT and one GET of the state for all of them.
+   Integer, parameter :: BATCH = 64
+
    ! A staging record, never live state. The native vector carries its own
    ! exact length. State and stream versions are independent of file formats.
    Type :: rng_state_t
@@ -89,7 +92,10 @@ Module Random_Wrap
    Type :: legacy_rng_t
       Private
       Integer :: algorithm = 0
-      Integer, allocatable :: words(:)
+      Integer, allocatable :: words(:)                  !< intrinsic state behind the batch
+      Integer, allocatable :: first(:)                  !< intrinsic state before the batch
+      Real(Kind=Kind(0.d0)) :: batch(BATCH) = 0.d0      !< numbers drawn ahead, 1..used are given out
+      Integer :: used = BATCH
       Type(philox_t) :: philox
       ! One confirmed vertex demand. Only the ordinary scalar API
       ! consumes these draws and advances the event offset.
@@ -315,7 +321,7 @@ Module Random_Wrap
           state%stream_version = RNG_FORTRAN_VERSION
           state%runtime = compiler_version()
           state%word_bits = storage_size(0)
-          state%words = this%words
+          state%words = Present_words(this)
        Case (RNG_PHILOX)
           If (.not.allocated(state%philox)) Allocate(state%philox)
           Call this%philox%snapshot(state%philox,ok)
@@ -474,6 +480,7 @@ Module Random_Wrap
        !$omp end critical(alf_legacy_random)
        If (.not.ok) return
        Call move_alloc(staged,this%words)
+       this%used = BATCH
        this%algorithm = RNG_FORTRAN
        this%parameter_group = parameter_group
        this%logical_id = logical_id
@@ -487,8 +494,39 @@ Module Random_Wrap
        If (this%algorithm/=RNG_FORTRAN) Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
        If (size(words,kind=int64)/=size(this%words) .or. .not.this%idle()) &
             & Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
-       words = this%words
+       words = Present_words(this)
      End Subroutine Stream_export
+
+     !> The intrinsic state behind the last number given out: the batch once more up to there.
+     Function Present_words(this) result(words)
+       Class(legacy_rng_t), intent(in) :: this
+       Integer, allocatable :: words(:)
+       Real(Kind=Kind(0.d0)) :: x
+       Integer :: i
+       words = this%words
+       If (this%used==BATCH) return
+       !$omp critical(alf_legacy_random)
+       Call random_seed(put=this%first)
+       Do i=1,this%used
+          Call random_number(x)
+       Enddo
+       Call random_seed(get=words)
+       !$omp end critical(alf_legacy_random)
+     End Function Present_words
+
+     Subroutine Refill(this)
+       Class(legacy_rng_t), intent(inout) :: this
+       Integer :: i
+       this%first = this%words
+       !$omp critical(alf_legacy_random)
+       Call random_seed(put=this%words)
+       Do i=1,BATCH
+          Call random_number(this%batch(i))
+       Enddo
+       Call random_seed(get=this%words)
+       !$omp end critical(alf_legacy_random)
+       this%used = 0
+     End Subroutine Refill
 
      !> @brief Check the parameter group and persistent ID, independent of lane position.
      Logical Function Stream_owns(this, parameter_group, logical_id)
@@ -714,32 +752,37 @@ Module Random_Wrap
        Endif
      End Function Stream_choose
 
-     ! One owner uses a handle at a time. Hold the lock across PUT, every scalar
-     ! draw in this variate and GET, even if the intrinsic state is thread-local.
-     ! Analysis retains its original handle-free entry points.
+     ! One owner uses a handle at a time. A stream takes its numbers from its batch, in the order of single draws. Analysis retains
+     ! its original handle-free entry points: there the lock is held for every scalar draw in this variate.
      Subroutine Draw_intrinsic(x,y,rng,ok)
        Real(Kind=Kind(0.d0)), intent(out) :: x
        Real(Kind=Kind(0.d0)), intent(out), optional :: y
        Class(legacy_rng_t), intent(inout), optional :: rng
        Logical, optional, intent(out) :: ok
        Integer :: count
-       count = merge(2,1,present(y))
        If (present(rng)) then
+          count = merge(2,1,present(y))
           If (rng%algorithm/=RNG_FORTRAN .or. rng%offset>huge(rng%offset)-count) then
              Call Refuse_draw(ok)
              x = 0.d0
              return
           Endif
+          If (rng%used==BATCH) Call Refill(rng)
+          rng%used = rng%used+1
+          x = rng%batch(rng%used)
+          If (present(y)) then
+             If (rng%used==BATCH) Call Refill(rng)
+             rng%used = rng%used+1
+             y = rng%batch(rng%used)
+          Endif
+          rng%offset = rng%offset+count
+          If (present(ok)) ok = .true.
+          return
        Endif
        If (present(ok)) ok = .true.
        !$omp critical(alf_legacy_random)
-       If (present(rng)) Call random_seed(put=rng%words)
        Call random_number(x)
        If (present(y)) Call random_number(y)
-       If (present(rng)) then
-          Call random_seed(get=rng%words)
-          rng%offset = rng%offset + count
-       Endif
        !$omp end critical(alf_legacy_random)
      End Subroutine Draw_intrinsic
 
