@@ -165,24 +165,64 @@ Contains
     Integer,           Intent(IN)    :: nf
     Type  (Fields),    Intent(IN)    :: Nsigma
     Type (Operator),   dimension(:,:), Intent(In) :: Op_V
-    Real  (Kind=Kind(0.d0))                       :: angle
-    
-    Integer :: n, nt
-    complex (kind=kind(0.d0)) :: g_loc
-    
-    do n = 1,size(Op_V,1)
-       do nt = 1,size(nsigma%f,2)
-          g_loc = Op_V(n,nf)%g
-          if (op_v(n,nf)%g_t_alloc) g_loc = Op_V(n,nf)%g_t(nt)
-          angle = Aimag( g_loc * Op_V(n,nf)%alpha * nsigma%Phi(n,nt) )
-          if (angle == 0.d0) then      ! real couplings: the same factor without cos and sin
-             Phase = Phase*CMPLX(1.d0, angle, Kind(0.D0))
+
+    ! A discrete field has few values: the factor of a value is computed once per operator. The fields are read in blocks of operators
+    ! (they lie behind each other in memory), the factors are multiplied in the order of operators and slices, whatever the block.
+    Integer, parameter :: BLOCK = 16
+    Integer :: n, n0, nt, k, v, val(size(nsigma%f,2),BLOCK)
+    Logical :: listed(BLOCK), unit_
+    complex (kind=kind(0.d0)) :: factor(-2:2)
+
+    do n0 = 1, size(Op_V,1), BLOCK
+       do k = 1, min(BLOCK, size(Op_V,1)-n0+1)
+          n = n0+k-1
+          listed(k) = (Nsigma%t(n) == 1 .or. Nsigma%t(n) == 2) .and. .not. Op_V(n,nf)%g_t_alloc
+       enddo
+       do nt = 1, size(nsigma%f,2)
+          do k = 1, min(BLOCK, size(Op_V,1)-n0+1)
+             if (listed(k)) val(nt,k) = nint(real(nsigma%f(n0+k-1,nt)))
+          enddo
+       enddo
+       do k = 1, min(BLOCK, size(Op_V,1)-n0+1)
+          n = n0+k-1
+          if (listed(k)) then
+             unit_ = .true.
+             do v = -2, 2
+                if (.not. any(val(:,k) == v)) cycle
+                nt = findloc(val(:,k), v, 1)
+                factor(v) = field_factor(n, nt)
+                unit_ = unit_ .and. real(factor(v)) == 1.d0 .and. aimag(factor(v)) == 0.d0
+             enddo
+             ! products with (1,0) change nothing, except the sign of a zero
+             if (unit_ .and. real(Phase) /= 0.d0 .and. (aimag(Phase) /= 0.d0 .or. sign(1.d0,aimag(Phase)) > 0.d0)) cycle
+             do nt = 1, size(nsigma%f,2)
+                Phase = Phase*factor(val(nt,k))
+             enddo
           else
-             Phase = Phase*CMPLX(cos(angle),sin(angle), Kind(0.D0))
+             do nt = 1, size(nsigma%f,2)
+                Phase = Phase*field_factor(n, nt)
+             enddo
           endif
        enddo
     enddo
-    
+
+  contains
+
+    !> exp(i Im(g alpha phi)) of operator n at slice nt
+    complex (kind=kind(0.d0)) function field_factor(n, nt)
+      Integer, intent(in) :: n, nt
+      complex (kind=kind(0.d0)) :: g_loc
+      Real  (Kind=Kind(0.d0)) :: angle
+      g_loc = Op_V(n,nf)%g
+      if (op_v(n,nf)%g_t_alloc) g_loc = Op_V(n,nf)%g_t(nt)
+      angle = Aimag( g_loc * Op_V(n,nf)%alpha * nsigma%Phi(n,nt) )
+      if (angle == 0.d0) then      ! real couplings: the same factor without cos and sin
+         field_factor = CMPLX(1.d0, angle, Kind(0.D0))
+      else
+         field_factor = CMPLX(cos(angle),sin(angle), Kind(0.D0))
+      endif
+    end function field_factor
+
   end Subroutine Op_phase
   
 !--------------------------------------------------------------------
