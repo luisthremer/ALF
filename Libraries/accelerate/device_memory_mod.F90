@@ -44,6 +44,7 @@ Module device_memory_mod
   Use iso_c_binding, only: c_intptr_t
   Implicit none
   Private
+  Public :: Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i
   Public :: Sync_to_host_r, Sync_to_host_i, Sync_to_device_i, Sync_to_device_addr
 #if defined(ALF_OMP_OFFLOAD)
   Public :: Target_on_device
@@ -95,5 +96,83 @@ contains
     If (n <= 0) Return
     !$omp target update to(x)
   end Subroutine Sync_to_device_addr
+
+  !> @brief Map n numbers with their values (enter) or release them without a copy.
+  Subroutine Dev_map_z(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_z
+
+  !> @brief Map n numbers with their values (enter) or release them without a copy.
+  Subroutine Dev_map_d(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_d
+
+  !> @brief Map n numbers with their values (enter) or release them without a copy.
+  Subroutine Dev_map_i(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    If (enter) then
+       !$omp target enter data map(to: x)
+    else
+       !$omp target exit data map(delete: x)
+    Endif
+  End Subroutine Dev_map_i
+
+  !> @brief Host to device, n numbers; n >= 1.
+  Subroutine Dev_put_z(n, x)
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_z
+
+  !> @brief Device to host, n numbers; n >= 1.
+  Subroutine Dev_get_z(n, x)
+    Integer, intent(in) :: n
+    Complex (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_z
+
+  !> @brief Host to device, n numbers; n >= 1.
+  Subroutine Dev_put_d(n, x)
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_d
+
+  !> @brief Device to host, n numbers; n >= 1.
+  Subroutine Dev_get_d(n, x)
+    Integer, intent(in) :: n
+    Real (Kind=Kind(0.d0)), intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_d
+
+  !> @brief Host to device, n numbers; n >= 1.
+  Subroutine Dev_put_i(n, x)
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    !$omp target update to(x)
+  End Subroutine Dev_put_i
+
+  !> @brief Device to host, n numbers; n >= 1.
+  Subroutine Dev_get_i(n, x)
+    Integer, intent(in) :: n
+    Integer, intent(inout) :: x(n)
+    !$omp target update from(x)
+  End Subroutine Dev_get_i
 
 end Module device_memory_mod

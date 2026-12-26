@@ -48,6 +48,7 @@ Module dev_group_mod
   Use field_state_mod, only: field_view_t
   Use Fields_mod, only: Fields
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use device_memory_mod, only: Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, &
        &                     Ker_site_factors, Ker_copy_out     ! no kernel in this module: nvfortran loses the device symbols of a module with internal procedures
   Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, Ker_blocks, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
@@ -63,7 +64,7 @@ Module dev_group_mod
   Integer, parameter, public :: AT_NONE = 0, AT_PROPOSE = 1, AT_WRAP = 2, AT_TILE = 3, AT_CHAIN = 4, AT_APPEND = 5, AT_FLUSH = 6, AT_HOP = 7, &
        & AT_STACK = 8, AT_QR = 9, AT_RV = 10, AT_CORE = 11, AT_SOLVE = 12, AT_GREEN = 13, AT_TAU = 14, AT_MEASURE = 15, AT_OTHER = 16, N_STAGE = 16
   Character (len=8), parameter, public :: STAGE_NAME(N_STAGE) = [character(len=8) :: 'propose', 'wrap', 'tile', 'chain', 'append', 'flush', &
-       & 'hop', 'stack', 'qr', 'scale_v', 'core', 'solve', 'green', 'tau', 'measure', 'other']
+       & 'hop', 'stack', 'qr', 'scale_v', 'core', 'solve', 'make_g', 'tau', 'measure', 'other']
   Integer, parameter, public :: SL = 1, SR = 2, ST = 3
 
   Type :: dev_model_t
@@ -790,76 +791,6 @@ Contains
       c = 0
     End Subroutine flush_list
   End Subroutine run_chain
-
-  ! ---- mapping and copies -------------------------------------------------------------------------------------------------
-  Subroutine Dev_map_z(enter, n, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: n
-    Complex (dp), intent(inout) :: x(n)
-    If (enter) then
-       !$omp target enter data map(to: x)
-    else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine Dev_map_z
-
-  Subroutine Dev_map_d(enter, n, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: n
-    Real (dp), intent(inout) :: x(n)
-    If (enter) then
-       !$omp target enter data map(to: x)
-    else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine Dev_map_d
-
-  Subroutine Dev_map_i(enter, n, x)
-    Logical, intent(in) :: enter
-    Integer, intent(in) :: n
-    Integer, intent(inout) :: x(n)
-    If (enter) then
-       !$omp target enter data map(to: x)
-    else
-       !$omp target exit data map(delete: x)
-    Endif
-  End Subroutine Dev_map_i
-
-  Subroutine Dev_put_z(n, x)
-    Integer, intent(in) :: n
-    Complex (dp), intent(inout) :: x(n)
-    !$omp target update to(x)
-  End Subroutine Dev_put_z
-
-  Subroutine Dev_get_z(n, x)
-    Integer, intent(in) :: n
-    Complex (dp), intent(inout) :: x(n)
-    !$omp target update from(x)
-  End Subroutine Dev_get_z
-
-  Subroutine Dev_put_d(n, x)
-    Integer, intent(in) :: n
-    Real (dp), intent(inout) :: x(n)
-    !$omp target update to(x)
-  End Subroutine Dev_put_d
-
-  Subroutine Dev_get_d(n, x)
-    Integer, intent(in) :: n
-    Real (dp), intent(inout) :: x(n)
-    !$omp target update from(x)
-  End Subroutine Dev_get_d
-
-  Subroutine Dev_put_i(n, x)
-    Integer, intent(in) :: n
-    Integer, intent(inout) :: x(n)
-    !$omp target update to(x)
-  End Subroutine Dev_put_i
-
-  Subroutine Dev_get_i(n, x)
-    Integer, intent(in) :: n
-    Integer, intent(inout) :: x(n)
-    !$omp target update from(x)
-  End Subroutine Dev_get_i
 
 End Module dev_group_mod
 #endif

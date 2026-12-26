@@ -30,8 +30,6 @@ HAM_PARAM = re.compile(r"(?<!%)(?<!%\s)\bham_(?!name\b)\w+", re.I)
 
 # (path, text the line contains, owner): known exceptions, each with the issue that removes it
 ALLOW = [
-    # debug-only negative control of ticket #40 (ALF_GPU_FAULT=ownloop): imitates a model that reads G in a loop of its own
-    ("Prog/observables/gpu_measure_mod.F90", "probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)", "luisthremer/ALF#40"),
 ]
 
 

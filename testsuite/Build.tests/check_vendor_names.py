@@ -35,17 +35,18 @@ SUFFIX = (".f90", ".f", ".c", ".cpp", ".h", ".hpp", ".cu", ".cuh", ".hip")
 # only files of Prog that may test ALF_GPU (ADR 0007).
 DEVICE_MODULES = {
     "Prog/montecarlo/device_path_mod.F90",
-    "Prog/montecarlo/gpu_state_mod.F90",
-    "Prog/debug/gpu_uprof_mod.F90",
-    "Prog/montecarlo/propagation/gpu_wrap_mod.F90",
-    "Prog/montecarlo/update/local/gpu_update_mod.F90",
-    "Prog/montecarlo/update/local/gpu_lowrank_mod.F90",
-    "Prog/montecarlo/update/local/gpu_vxblock_mod.F90",
-    "Prog/montecarlo/stabilisation/householder_qr/gpu_stab_mod.F90",
-    "Prog/montecarlo/stabilisation/householder_qr/householder_qr_device_mod.F90",
-    "Prog/observables/gpu_measure_mod.F90",
-    "Prog/montecarlo/time_displaced/gpu_tau_mod.F90",
-    "Prog/montecarlo/update/continuous/gpu_langevin_mod.F90",
+    "Prog/montecarlo/device/dev_engine_mod.F90",
+    "Prog/montecarlo/device/dev_group_mod.F90",
+    "Prog/montecarlo/device/dev_hop_mod.F90",
+    "Prog/montecarlo/device/dev_kernels_mod.F90",
+    "Prog/montecarlo/device/dev_measure_mod.F90",
+    "Prog/montecarlo/device/dev_obs_kernels_mod.F90",
+    "Prog/montecarlo/device/dev_obs_plan_mod.F90",
+    "Prog/montecarlo/device/dev_stack_mod.F90",
+    "Prog/montecarlo/device/dev_tau_mod.F90",
+    "Prog/montecarlo/device/dev_tile_kernels_mod.F90",
+    "Prog/montecarlo/device/dev_tile_mod.F90",
+    "Prog/montecarlo/device/dev_update_mod.F90",
 }
 
 # vendors, their libraries and compilers, machines (lower case; matched against the parts of a word split at "_")

@@ -404,7 +404,7 @@ Contains
       If (d%ok(OBS_PLAN_EQ)) then
          d%scal = pack([(k, k = obs_plan_lo(1), obs_plan_hi(1))], obs_steps(obs_plan_lo(1):obs_plan_hi(1))%knd == OBS_STEP_SCAL)
       else
-         Allocate (d%scal(0))
+         d%scal = [Integer ::]
       Endif
       d%t0 = obs_steps(d%scal)%t0
       d%t1 = obs_steps(d%scal)%t1

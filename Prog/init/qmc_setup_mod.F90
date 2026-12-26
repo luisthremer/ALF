@@ -211,7 +211,8 @@ Module qmc_setup_mod
 
 
       ! Flavours to compute: Calc_Fl (default all), N_FL_eff, Calc_Fl_map, reconstruction_needed
-      Call Setup_flavor_map(updates_allow_reconstruction())
+      ! The device engine computes only flavours that do not follow from another one.
+      Call Setup_flavor_map(Device_gpu_build() .and. updates_allow_reconstruction())
 
       if(Projector) then
          do nf_eff=1,N_fl_eff

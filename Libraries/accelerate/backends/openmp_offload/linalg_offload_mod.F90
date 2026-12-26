@@ -66,6 +66,7 @@ module linalg_offload_mod
 #endif
   use linalg_mod, only: la_device_t, LA_BATCH_UNAVAILABLE, LA_BATCH_SINGLE, LA_BATCH_GROUP
   use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  use device_memory_mod, only: Sync_to_host_i
   implicit none
   private
 
@@ -239,13 +240,6 @@ contains
     !$omp target exit data map(delete: x)
     deallocate(x)
   end subroutine free_r
-
-  !> the first n integers of a mapped array to the host
-  subroutine fetch_i(n, x)
-    integer, intent(in) :: n
-    integer, intent(inout) :: x(n)
-    !$omp target update from(x)
-  end subroutine fetch_i
 
   subroutine grow_i(x, n)
     integer, allocatable, intent(inout) :: x(:)
@@ -1306,7 +1300,7 @@ contains
     call grow_r(wrk(me())%norm, int(n,i8))
     call column_norms(1, m, n, a, la, lda, 0_i8, wrk(me())%norm)
     call Offload_norm_order(1, n, wrk(me())%norm, ipvt)
-    call fetch_i(n, ipvt)
+    call Sync_to_host_i(n, ipvt)
     if (ipvt(1) == 0) then
       info = -101
       return
@@ -1715,7 +1709,7 @@ contains
     if (.not. done) return
     call grow_i(wrk(me())%stat, int(count,i8))
     call lu_core(count, m, n, a, la, lda, sa, ipiv, np, wrk(me())%stat)
-    call fetch_i(count, wrk(me())%stat)
+    call Sync_to_host_i(count, wrk(me())%stat)
     info(1:count) = wrk(me())%stat(1:count)
   end subroutine getrf_checked
 
@@ -1748,7 +1742,7 @@ contains
     call grow_i(wrk(me())%perm, int(n,i8))
     call grow_i(wrk(me())%stat, 1_i8)
     call inverse_core(1, n, a, la, lda, 0_i8, ipiv, wrk(me())%copy, int(n,i8)*n, n, 0_i8, wrk(me())%perm, wrk(me())%stat)
-    call fetch_i(1, wrk(me())%stat)
+    call Sync_to_host_i(1, wrk(me())%stat)
     info(1) = wrk(me())%stat(1)
     if (info(1) == 0) call copy_square(n, wrk(me())%copy, a, la, lda)
   end subroutine getri_checked
@@ -1802,7 +1796,7 @@ contains
     call grow_i(wrk(me())%perm, int(n,i8)*count)
     call grow_i(wrk(me())%stat, int(count,i8))
     call solve_core(count, n, nr, a, la, lda, sa, ipiv, b, lb, ldb, sb, c, lc, ldc, sc, wrk(me())%perm, wrk(me())%stat)
-    call fetch_i(count, wrk(me())%stat)
+    call Sync_to_host_i(count, wrk(me())%stat)
     info(1:count) = wrk(me())%stat(1:count)
     method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_getrs_batch
@@ -1825,7 +1819,7 @@ contains
     call grow_i(wrk(me())%perm, int(n,i8)*count)
     call grow_i(wrk(me())%stat, int(count,i8))
     call inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, wrk(me())%perm, wrk(me())%stat)
-    call fetch_i(count, wrk(me())%stat)
+    call Sync_to_host_i(count, wrk(me())%stat)
     info(1:count) = wrk(me())%stat(1:count)
     method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_getri_batch

@@ -1635,23 +1635,20 @@
     !> allocate Calc_Fl, all flavours are computed. N_FL_eff counts the
     !> computed flavours, Calc_Fl_map(1:N_FL_eff) lists them, and
     !> reconstruction_needed is set if some flavours are reconstructed
-    !> instead of computed. A device build looks for flavours that follow
-    !> from another one itself (flavour_symmetry_mod).
+    !> instead of computed. With derive, flavours that follow from another one
+    !> are found here (flavour_symmetry_mod).
     !--------------------------------------------------------------------
     subroutine Setup_flavor_map(derive)
       implicit none
-      Logical, intent(in), optional :: derive   !< look for flavours that follow from others (device build only)
+      Logical, intent(in), optional :: derive   !< look for flavours that follow from others (default .false.)
       Integer :: I
 
       If ( .not. allocated(Calc_Fl)) then
         allocate(Calc_Fl(N_FL))
         Calc_Fl=.True.
-#ifdef ALF_GPU
-        ! the device engine computes only flavours that do not follow from another one
         if (present(derive)) then
            if (derive) call Flavour_symmetry_find(Ndim, Op_T, Op_V, Projector, WF_L, WF_R, Calc_Fl)
         endif
-#endif
       endif
       ! Count number of flavors to be calculated
       N_FL_eff=0
