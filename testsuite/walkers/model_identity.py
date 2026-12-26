@@ -83,9 +83,6 @@ special = {
     ('Z2_Matter', 'var_lattice.lattice_type'): None, ('LRC', 'var_model_generic.n_fl'): None,
 }
 
-# (hamiltonian, namelist.name) -> (value, settings it needs): varied against a base with those settings
-needs = {('Hubbard', 'var_hubbard.pin_slice'): ('1', {('VAR_Hubbard', 'ham_h0'): '0.5d0', ('VAR_Model_Generic', 'symm'): '.F.'})}
-
 def keys(text):
     return [l.split('=')[0][2:] for l in text.splitlines() if l.startswith('p:')]
 
@@ -99,13 +96,6 @@ for ham, fixed in hams.items():
     names = keys(base)
     for key in names:
         nl, name = key.split('.', 1)
-        if (ham, key) in needs:
-            value, more = needs[(ham, key)]
-            plain = identity(base_set | more)
-            got = identity(base_set | more | {('VAR_Hubbard', name): value})
-            if plain.startswith('RUN') or got.startswith('RUN'): bad.append(f'{ham}: {key}={value}: {plain[:300]} {got[:300]}')
-            elif got == plain: bad.append(f'{ham}: {key}={value} does not change the identity')
-            continue
         value = special.get((ham, key), other.get(name, None))
         if (ham, key) in special and value is None: continue
         if value is None:                              # real couplings

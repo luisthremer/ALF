@@ -184,7 +184,6 @@
       real(Kind=Kind(0.d0)) :: Ham_U2     = 4.d0    ! For bilayer systems
       real(Kind=Kind(0.d0)) :: ham_Tperp  = 1.d0     ! For bilayer systems
       real(Kind=Kind(0.d0)) :: ham_h0     = 0.d0     ! Pinning field strength. Local magnetic field on site i=0, orbital=1
-      Integer               :: Pin_slice  = 0        ! 0: the pinning field acts on every time slice, exp(-Dtau ham_h0 S). n > 0: on time slice n only, exp(-ham_h0 S), a point defect in space and time
       logical               :: Mz         = .true.   ! When true, sets the M_z-Hubbard model: Nf=2, demands that N_sun is even, HS field couples to the z-component of magnetization; otherwise, HS field couples to the density
       logical               :: Continuous = .false.  ! Uses (T: continuous; F: discrete) HS transformation
       !#PARAMETERS END#
@@ -257,10 +256,6 @@
             Write(error_unit,*) 'Ham_Set: Set N_fl=2 if you want to use the pinning field'
             CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
           endif
-          If (Pin_slice /= 0 .and. (Pin_slice < 0 .or. Pin_slice > Ltrot .or. abs(ham_h0) < Eps_small .or. Symm)) then
-            Write(error_unit,*) 'Ham_Set: Pin_slice names one time slice of a run with ham_h0 /= 0 and Symm = .F.'
-            CALL Terminate_on_error(ERROR_HAMILTONIAN,__FILE__,__LINE__)
-          endif
 
           If (N_FL == 2 )  then 
             N_SUN = N_SUN/2
@@ -324,7 +319,6 @@
              Write(unit_info,*) 't             : ', Ham_T
              Write(unit_info,*) 'Ham_U         : ', Ham_U
              if (abs(ham_h0) >= Eps_small ) Write(unit_info,*) 'Pinning field : ', ham_h0
-             if (Pin_slice > 0) Write(unit_info,*) 'Pinned slice  : ', Pin_slice
              if (Index(str_to_upper(Lattice_type),'BILAYER') > 0 )  then
                Write(unit_info,*) 't2            : ', Ham_T2
                Write(unit_info,*) 'Ham_U2        : ', Ham_U2
@@ -442,13 +436,11 @@
             pinning_factor(1,2) =   1.d0 
             pinning_offset(1,1) =   ham_h0
             pinning_offset(1,2) =  -ham_h0 
-            If (Pin_slice > 0) pinning_offset = cmplx(0.d0, 0.d0, kind(0.d0))
           
 
             Call  Predefined_Hoppings_set_OPT(Hopping_Matrix,List,Invlist,Latt,  Latt_unit,  Dtau, Checkerboard, Symm, OP_T,  & 
                                           & pinned_vertices, pinning_factor, pinning_offset) 
             Deallocate (pinned_vertices, pinning_factor, pinning_offset)
-            If (Pin_slice > 0) Call Pin_one_slice(i)
           else
             Call  Predefined_Hoppings_set_OPT(Hopping_Matrix,List,Invlist,Latt,  Latt_unit,  Dtau, Checkerboard, Symm, OP_T )
           endif
@@ -458,31 +450,6 @@
 
 
         end Subroutine Ham_Hop
-
-!--------------------------------------------------------------------
-!> @brief
-!> A further hopping factor: exp(-+ ham_h0 n_i) of flavours 1 and 2 on time slice Pin_slice, one on all others.
-!--------------------------------------------------------------------
-        Subroutine Pin_one_slice(i)
-          Integer, intent(in) :: i
-          Type (Operator), allocatable :: Op(:,:)
-          Integer :: n, nf
-          n = size(OP_T,1)
-          Allocate (Op(n+1,N_FL))
-          Op(1:n,:) = OP_T
-          Do nf = 1, N_FL
-             Call Op_make(Op(n+1,nf), 1)
-             Op(n+1,nf)%P(1) = i
-             Op(n+1,nf)%O(1,1) = cmplx(1.d0, 0.d0, kind(0.d0))
-             Op(n+1,nf)%g = cmplx(-Dtau, 0.d0, kind(0.d0))
-             Allocate (Op(n+1,nf)%g_t(Ltrot))
-             Op(n+1,nf)%g_t = cmplx(0.d0, 0.d0, kind(0.d0))
-             Op(n+1,nf)%g_t(Pin_slice) = cmplx(merge(-ham_h0, ham_h0, nf == 1), 0.d0, kind(0.d0))
-             Op(n+1,nf)%alpha = cmplx(0.d0, 0.d0, kind(0.d0))
-             Call Op_set(Op(n+1,nf))
-          Enddo
-          Call move_alloc(Op, OP_T)
-        end Subroutine Pin_one_slice
 !--------------------------------------------------------------------
 !> @author
 !> ALF Collaboration

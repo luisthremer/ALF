@@ -18,8 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 BASE = "9d6dcf8396c1609da1446e80f58bfeb6bc7c4739"
-# Start/parameters at BASE plus the line Pin_slice = 0 (default: the pinning field on every slice).
-TEMPLATE_SHA256 = "63649aaf0eed952fae289617e0a2498d061c51053b235483c268ccb0fe5f2c6e"
+TEMPLATE_SHA256 = "490098717934277043cd12358b27dfb0dabdf25477051c760ccc727b64d2293d"
 # In this parameter group stable ID c reads line 4-c of Start/seeds, writes
 # confout_c and resumes from confin_c. A separate process uses line 1 and file 0.
 SEEDS_BY_ID = (814342, 1048, 452938, 790789)
