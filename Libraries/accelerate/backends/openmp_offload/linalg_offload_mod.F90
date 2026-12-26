@@ -828,42 +828,55 @@ contains
   !> reflectors with unit diagonal and zeros in v (row and column 0 are j0, leading dimension nv, distance sv) and the
   !> products v_r^H v_j, r < j, in g(1 + r + QR_BLOCK*j + w*QR_BLOCK**2).
   subroutine qr_panel(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg)
-    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
     integer, intent(in) :: count, m, j0, i0, ib
     integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
     complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
-    integer :: w, i, l, k, d, id, nt, q
-    integer(i8) :: o, og, ov
+    integer :: w
     real(dp) :: tp(0:2*SLOTS*PANEL-1)          ! of the team: partial sums
-    real(dp) :: zr(0:PANEL-1), zi(0:PANEL-1), fr(0:PANEL-1), fi(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1)
-    real(dp) :: ar, ai, beta, tr, ti, er, den, pr, pi, xr, xi, yr, yi
     !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, tau, v, g) private(tp)
     do w = 0, count-1
-      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, q, o, og, ov, zr, zi, fr, fi, rr, ri, ar, ai, beta, tr, ti, er, den, pr, pi, &
-      !$omp& xr, xi, yr, yi)
-      nt = min(omp_get_num_threads(), TEAM)
-      id = omp_get_thread_num()
-      o = 1 + w*sa + i0*lda
-      og = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
-      ov = 1 + w*sv + (i0-j0)*nv - j0
-      do l = 0, PANEL-1
-        zr(l) = 0.d0
-        zi(l) = 0.d0
-      enddo
-      if (id < nt) then
-        do i = i0+1+id, m-1, nt
-          yr = dble(a(o + i))
-          yi = aimag(a(o + i))
-          do l = 0, PANEL-1
-            if (l < ib) then
-              xr = dble(a(o + i + l*lda))
-              xi = aimag(a(o + i + l*lda))
-              zr(l) = zr(l) + yr*xr + yi*xi
-              zi(l) = zi(l) + yr*xi - yi*xr
-            endif
-          enddo
+      !$omp parallel OMP_TEAM_THREADS
+      call qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+      !$omp end parallel
+    enddo
+  end subroutine qr_panel
+
+  !> What one thread of a team does in qr_panel for member w. A routine of its own: amdflang gives wrong values for private arrays
+  !> of a parallel region (tested with 23.0), local arrays of a routine are right.
+  subroutine qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    !$omp declare target
+    integer, intent(in) :: w, m, j0, i0, ib
+    integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
+    complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
+    real(dp), intent(inout) :: tp(0:2*SLOTS*PANEL-1)
+    integer :: i, l, k, d, id, nt, q
+    integer(i8) :: o, og, ov
+    real(dp) :: zr(0:PANEL-1), zi(0:PANEL-1), fr(0:PANEL-1), fi(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1)
+    real(dp) :: ar, ai, beta, tr, ti, er, den, pr, pi, xr, xi, yr, yi
+    nt = min(omp_get_num_threads(), TEAM)
+    id = omp_get_thread_num()
+    o = 1 + w*sa + i0*lda
+    og = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
+    ov = 1 + w*sv + (i0-j0)*nv - j0
+    do l = 0, PANEL-1
+      zr(l) = 0.d0
+      zi(l) = 0.d0
+    enddo
+    if (id < nt) then
+      do i = i0+1+id, m-1, nt
+        yr = dble(a(o + i))
+        yi = aimag(a(o + i))
+        do l = 0, PANEL-1
+          if (l < ib) then
+            xr = dble(a(o + i + l*lda))
+            xi = aimag(a(o + i + l*lda))
+            zr(l) = zr(l) + yr*xr + yi*xi
+            zi(l) = zi(l) + yr*xi - yi*xr
+          endif
         enddo
-      endif
+      enddo
+    endif
 #define J_ 0
 #include "qr_step.inc"
 #define J_ 1
@@ -880,24 +893,22 @@ contains
 #include "qr_step.inc"
 #define J_ 7
 #include "qr_step.inc"
-      OMP_FLUSH
-      !$omp barrier
-      if (id < nt) then
-        do i = j0+id, m-1, nt
-          do l = 0, ib-1
-            if (i > i0+l) then
-              v(ov + i + l*nv) = a(o + i + l*lda)
-            elseif (i == i0+l) then
-              v(ov + i + l*nv) = cmplx(1.d0, 0.d0, dp)
-            else
-              v(ov + i + l*nv) = cmplx(0.d0, 0.d0, dp)
-            endif
-          enddo
+    OMP_FLUSH
+    !$omp barrier
+    if (id < nt) then
+      do i = j0+id, m-1, nt
+        do l = 0, ib-1
+          if (i > i0+l) then
+            v(ov + i + l*nv) = a(o + i + l*lda)
+          elseif (i == i0+l) then
+            v(ov + i + l*nv) = cmplx(1.d0, 0.d0, dp)
+          else
+            v(ov + i + l*nv) = cmplx(0.d0, 0.d0, dp)
+          endif
         enddo
-      endif
-      !$omp end parallel
-    enddo
-  end subroutine qr_panel
+      enddo
+    endif
+  end subroutine qr_thread
 
   !> The reflectors j0..j0+jb-1 of A with unit diagonal and zeros ((m-j0) x jb) in wrk(me())%v, their products in wrk(me())%g
   subroutine block_reflector(count, m, j0, jb, a, la, lda, sa)
@@ -1353,35 +1364,50 @@ contains
   !> threads share the rows. The loop over the rows that eliminates column j also looks for the pivot of column j+1: the largest
   !> |re| + |im|, of equal ones the first.
   subroutine lu_panel(count, m, i0, ib, a, la, lda, sa, ipiv, np, stat)
-    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
     integer, intent(in) :: count, m, i0, ib, np
     integer(i8), intent(in) :: la, lda, sa
     complex(dp), intent(inout) :: a(la)
     integer, intent(inout) :: ipiv(np,count), stat(count)
-    integer :: w, i, l, k, d, id, nt, p, at
+    integer :: w
+    ! of the team: largest entry found by a thread, by a group; behind them the rows
+    real(dp) :: tp(0:2*(TEAM+TEAM/FAN)-1)
+    !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, ipiv, stat) private(tp)
+    do w = 0, count-1
+      !$omp parallel OMP_TEAM_THREADS
+      call lu_thread(w, m, i0, ib, a, la, lda, sa, ipiv(1,w+1), np, stat(w+1), tp)
+      !$omp end parallel
+    enddo
+  end subroutine lu_panel
+
+  !> What one thread of a team does in lu_panel for member w; see qr_thread.
+  subroutine lu_thread(w, m, i0, ib, a, la, lda, sa, ipiv, np, stat, tp)
+    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    !$omp declare target
+    integer, intent(in) :: w, m, i0, ib, np
+    integer(i8), intent(in) :: la, lda, sa
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(inout) :: ipiv(np), stat
+    real(dp), intent(inout) :: tp(0:2*(TEAM+TEAM/FAN)-1)
+    integer, parameter :: ROW = TEAM + TEAM/FAN     ! offset of the rows in tp
+    integer :: i, l, k, d, id, nt, p, at
     integer(i8) :: o
-    real(dp) :: tp(0:TEAM+TEAM/FAN-1)          ! of the team: largest entry found by a thread, by a group
-    integer :: tq(0:TEAM+TEAM/FAN-1)           ! and its row
     real(dp) :: ur(0:PANEL-1), ui(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1), xr(0:PANEL-1), xi(0:PANEL-1)
     real(dp) :: big, s, yr, yi, den, tr, ti
     logical :: more
-    !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, ipiv, stat) private(tp, tq)
-    do w = 0, count-1
-      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, p, o, ur, ui, rr, ri, xr, xi, big, at, s, yr, yi, den, tr, ti, more)
-      nt = min(omp_get_num_threads(), TEAM)
-      id = omp_get_thread_num()
-      o = 1 + w*sa + i0*lda
-      big = -1.d0
-      at = 0
-      if (id < nt) then
-        do i = i0+id, m-1, nt
-          s = abs(dble(a(o + i))) + abs(aimag(a(o + i)))
-          if (s > big) then
-            big = s
-            at = i
-          endif
-        enddo
-      endif
+    nt = min(omp_get_num_threads(), TEAM)
+    id = omp_get_thread_num()
+    o = 1 + w*sa + i0*lda
+    big = -1.d0
+    at = 0
+    if (id < nt) then
+      do i = i0+id, m-1, nt
+        s = abs(dble(a(o + i))) + abs(aimag(a(o + i)))
+        if (s > big) then
+          big = s
+          at = i
+        endif
+      enddo
+    endif
 #define J_ 0
 #include "lu_step.inc"
 #define J_ 1
@@ -1398,9 +1424,7 @@ contains
 #include "lu_step.inc"
 #define J_ 7
 #include "lu_step.inc"
-      !$omp end parallel
-    enddo
-  end subroutine lu_panel
+  end subroutine lu_thread
 
   !> The row exchanges k..k+kb-1 in the columns c1..k-1 and c2..c3-1; of the latter also U12 = L11^-1 A12. One thread per column.
   subroutine lu_rows(count, k, kb, c1, c2, c3, a, la, lda, sa, ipiv, np)

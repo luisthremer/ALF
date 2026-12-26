@@ -12,8 +12,7 @@
         endif
         OMP_FLUSH
         !$omp barrier
-        !$omp do
-        do q = 0, 2*PANEL*(TEAM/FAN)-1
+        do q = id, 2*PANEL*(TEAM/FAN)-1, nt     ! no "omp do": in a called routine amdflang does not wait at its end
           k = mod(q, TEAM/FAN)
           xr = 0.d0
           do i = k*FAN, min(k*FAN + FAN, nt) - 1
@@ -21,14 +20,17 @@
           enddo
           tp(TEAM + k + (q/(TEAM/FAN))*SLOTS) = xr
         enddo
-        !$omp do
-        do q = 0, 2*PANEL-1
+        OMP_FLUSH
+        !$omp barrier
+        do q = id, 2*PANEL-1, nt
           xr = 0.d0
           do k = 0, (nt-1)/FAN
             xr = xr + tp(TEAM + k + q*SLOTS)
           enddo
           tp(SLOTS-1 + q*SLOTS) = xr
         enddo
+        OMP_FLUSH
+        !$omp barrier
         do l = 0, PANEL-1
           zr(l) = tp(SLOTS-1 + (2*l)*SLOTS)
           zi(l) = tp(SLOTS-1 + (2*l+1)*SLOTS)

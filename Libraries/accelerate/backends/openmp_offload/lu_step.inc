@@ -3,28 +3,29 @@
         d = i0 + J_
         if (id < nt) then
           tp(id) = big
-          tq(id) = at
+          tp(ROW + id) = at
         endif
         OMP_FLUSH
         !$omp barrier
-        !$omp do
-        do k = 0, TEAM/FAN-1
+        do k = id, TEAM/FAN-1, nt               ! no "omp do": in a called routine amdflang does not wait at its end
           big = -1.d0
           at = 0
           do i = k*FAN, min(k*FAN + FAN, nt) - 1    ! no constant bound: unrolled, the device linker of LLVM needs minutes for it
-            more = tp(i) > big .or. (tp(i) == big .and. tq(i) < at)
+            more = tp(i) > big .or. (tp(i) == big .and. int(tp(ROW + i)) < at)
             big = merge(tp(i), big, more)
-            at = merge(tq(i), at, more)
+            at = merge(int(tp(ROW + i)), at, more)
           enddo
           tp(TEAM + k) = big
-          tq(TEAM + k) = at
+          tp(ROW + TEAM + k) = at
         enddo
+        OMP_FLUSH
+        !$omp barrier
         big = -1.d0
         p = d
         do k = 0, (nt-1)/FAN
-          more = tp(TEAM + k) > big .or. (tp(TEAM + k) == big .and. tq(TEAM + k) < p)
+          more = tp(TEAM + k) > big .or. (tp(TEAM + k) == big .and. int(tp(ROW + TEAM + k)) < p)
           big = merge(tp(TEAM + k), big, more)
-          p = merge(tq(TEAM + k), p, more)
+          p = merge(int(tp(ROW + TEAM + k)), p, more)
         enddo
         do l = 0, PANEL-1
           ur(l) = dble(a(o + p + min(l,ib-1)*lda))
@@ -34,8 +35,8 @@
         enddo
         !$omp barrier
         !$omp master                           ! every thread has both rows: exchange them
-        ipiv(d+1,w+1) = p + 1
-        if (.not. big > 0.d0 .and. stat(w+1) == 0) stat(w+1) = d + 1
+        ipiv(d+1) = p + 1
+        if (.not. big > 0.d0 .and. stat == 0) stat = d + 1
         do l = PANEL-1, 0, -1
           a(o + p + min(l,ib-1)*lda) = cmplx(rr(l), ri(l), dp)
           a(o + d + min(l,ib-1)*lda) = cmplx(ur(l), ui(l), dp)
