@@ -61,30 +61,42 @@ Contains
     Integer, intent(in) :: nm
     Complex (dp), intent(inout) :: A(n,m,1+(nw-1)*sa)
     Complex (dp), intent(in) :: mats(nm)
-    Complex (dp) :: x(NP_SMALL), y
-    Integer :: w, j, k, i, l, q, o, e
-    !$omp target teams distribute parallel do collapse(2) private(x,y,k,i,l,q,o,e) map(OMP_DEV_ALLOC: A,sites,mats) &
+    Integer :: w, j
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: A,sites,mats) &
     !$omp& map(to: np,ps,ms,mw) OMP_TARGET_TL
     Do w = 1, nw
        Do j = 1, m
-          e = 1+(w-1)*sa
-          Do k = 1, nk
-             q = np(k)
-             o = ms(k)+(w-1)*mw(k)
-             Do i = 1, q
-                x(i) = A(sites(ps(k)+i),j,e)
-             Enddo
-             Do i = 1, q
-                y = zero
-                Do l = 1, q
-                   y = y + mats(o+i+(l-1)*q)*x(l)
-                Enddo
-                A(sites(ps(k)+i),j,e) = y
-             Enddo
-          Enddo
+          Call chain_left(w, j, n, m, nw, sa, A, nk, np, ps, ms, mw, ns, sites, nm, mats)
        Enddo
     Enddo
   End Subroutine Ker_chain_left
+
+  !> One vector of Ker_chain_left; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  Subroutine chain_left(w, j, n, m, nw, sa, A, nk, np, ps, ms, mw, ns, sites, nm, mats)
+    !$omp declare target
+    Integer, intent(in) :: w, j
+    Integer, intent(in) :: n, m, nw, sa, nk, ns, np(nk), ps(nk), ms(nk), mw(nk), sites(ns)
+    Integer, intent(in) :: nm
+    Complex (dp), intent(inout) :: A(n,m,1+(nw-1)*sa)
+    Complex (dp), intent(in) :: mats(nm)
+    Complex (dp) :: x(NP_SMALL), y
+    Integer :: k, i, l, q, o, e
+    e = 1+(w-1)*sa
+    Do k = 1, nk
+       q = np(k)
+       o = ms(k)+(w-1)*mw(k)
+       Do i = 1, q
+          x(i) = A(sites(ps(k)+i),j,e)
+       Enddo
+       Do i = 1, q
+          y = zero
+          Do l = 1, q
+             y = y + mats(o+i+(l-1)*q)*x(l)
+          Enddo
+          A(sites(ps(k)+i),j,e) = y
+       Enddo
+    Enddo
+  End Subroutine chain_left
 
   !> A <- A F(1) ... F(nk) for every walker.
   Subroutine Ker_chain_right(n, m, nw, sa, A, nk, np, ps, ms, mw, ns, sites, nm, mats)
@@ -92,30 +104,42 @@ Contains
     Integer, intent(in) :: nm
     Complex (dp), intent(inout) :: A(n,m,1+(nw-1)*sa)
     Complex (dp), intent(in) :: mats(nm)
-    Complex (dp) :: x(NP_SMALL), y
-    Integer :: w, j, k, i, l, q, o, e
-    !$omp target teams distribute parallel do collapse(2) private(x,y,k,i,l,q,o,e) map(OMP_DEV_ALLOC: A,sites,mats) &
+    Integer :: w, j
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: A,sites,mats) &
     !$omp& map(to: np,ps,ms,mw) OMP_TARGET_TL
     Do w = 1, nw
        Do j = 1, n
-          e = 1+(w-1)*sa
-          Do k = 1, nk
-             q = np(k)
-             o = ms(k)+(w-1)*mw(k)
-             Do i = 1, q
-                x(i) = A(j,sites(ps(k)+i),e)
-             Enddo
-             Do i = 1, q
-                y = zero
-                Do l = 1, q
-                   y = y + x(l)*mats(o+l+(i-1)*q)
-                Enddo
-                A(j,sites(ps(k)+i),e) = y
-             Enddo
-          Enddo
+          Call chain_right(w, j, n, m, nw, sa, A, nk, np, ps, ms, mw, ns, sites, nm, mats)
        Enddo
     Enddo
   End Subroutine Ker_chain_right
+
+  !> One vector of Ker_chain_right; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  Subroutine chain_right(w, j, n, m, nw, sa, A, nk, np, ps, ms, mw, ns, sites, nm, mats)
+    !$omp declare target
+    Integer, intent(in) :: w, j
+    Integer, intent(in) :: n, m, nw, sa, nk, ns, np(nk), ps(nk), ms(nk), mw(nk), sites(ns)
+    Integer, intent(in) :: nm
+    Complex (dp), intent(inout) :: A(n,m,1+(nw-1)*sa)
+    Complex (dp), intent(in) :: mats(nm)
+    Complex (dp) :: x(NP_SMALL), y
+    Integer :: k, i, l, q, o, e
+    e = 1+(w-1)*sa
+    Do k = 1, nk
+       q = np(k)
+       o = ms(k)+(w-1)*mw(k)
+       Do i = 1, q
+          x(i) = A(j,sites(ps(k)+i),e)
+       Enddo
+       Do i = 1, q
+          y = zero
+          Do l = 1, q
+             y = y + x(l)*mats(o+l+(i-1)*q)
+          Enddo
+          A(j,sites(ps(k)+i),e) = y
+       Enddo
+    Enddo
+  End Subroutine chain_right
 
   !> One factor of any order through the scratch matrix Y: every element of the product is one iteration.
   Subroutine Ker_big_left(n, m, nw, sa, A, q, ps, ms, mw, ns, sites, nm, mats, Y)

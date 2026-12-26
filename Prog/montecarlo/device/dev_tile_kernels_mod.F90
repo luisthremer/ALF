@@ -98,120 +98,142 @@ Contains
     Real (dp), intent(inout) :: ph(2,nw), out(N_OUT,nw,nop)
     Complex (dp), intent(inout) :: DG(smax,2,nfe,nw), X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw), RX(smax,smax,nfe,nw), RY(smax,smax,nfe,nw)
     Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw)
-    Complex (dp) :: z, c0, c1, C(Q_SMALL,Q_SMALL), K(Q_SMALL,Q_SMALL), CF(Q_SMALL,Q_SMALL,2), V(Q_SMALL)
-    Real (dp) :: x0, x1, fr(8), fi(8), rt_re, rt_im, weight, p1, p2, xf(8), xm(8)
-    Integer :: w, vi, nv, vis, f, nf, m, s, o, od, i, i2, j, l, e, nr, nc, nrf(8), ncf(8)
-    Logical :: accept, ok
-    nv = (n2-n1)/step+1
-#define TILE_DEVICE
-#define TILE_DM(x) dm(x,f)
-#undef TILE_NEXT
-#define TILE_NEXT(c) (3-c)
+    Integer :: w
     !$omp target teams distribute map(OMP_DEV_ALLOC: src,ns,np,ps,ms,tp,inp,dm,ex,ph,T,DG,X,Y,RX,RY,px,r,out) OMP_TARGET_TL
     Do w = 1, nw
-       !$omp parallel private(z,c0,c1,C,K,CF,V,x0,x1,xf,xm,fr,fi,p1,p2,rt_re,rt_im,weight,vi,vis,f,nf,m,s,o,od,i,i2,j,l,e,nr,nc,nrf,ncf, &
-       !$omp& accept,ok)
-       p1 = ph(1,w)
-       p2 = ph(2,w)
-       Do f = 1, nfe
-#define TILE_BEGIN
-#include "dev_tile.inc"
-          nrf(f) = nr
-          ncf(f) = nc
-          xm(f) = x1
-          xf(f) = x1
-       Enddo
-       Do vis = 1, nv
-          vi = n1+(vis-1)*step
-          If (inp(IN_ACTIVE,w,vi) > 0.d0) then
-             Do f = 1, nfe
-                m = np(vi,f)
-                z = one
-                If (m > 0) then
-                   o = ps(vi,f)
-                   od = ms(vi,f)*nw+(w-1)*m*m
-                   nr = nrf(f)
-                   nc = ncf(f)
-#define TILE_SOLVE
-#include "dev_tile.inc"
-                   xf(f) = x1
-                   If (f <= 2) then
-                      Do j = 1, m
-                         Do i = 1, m
-                            CF(i,j,f) = C(i,j)
-                         Enddo
-                      Enddo
-                   Endif
-                Endif
-                Call Rule_flavour_factor(real(z,dp), aimag(z), real(ex(f,w,vi),dp), aimag(ex(f,w,vi)), fr(f), fi(f))
-             Enddo
-             rt_re = 1.d0
-             rt_im = 0.d0
-             Do nf = 1, nfl
-                If (src(nf) > 0) then
-                   Call Rule_ratio_product(fr(src(nf)), fi(src(nf)), rt_re, rt_im)
-                else
-                   Call Rule_ratio_product(fr(-src(nf)), -fi(-src(nf)), rt_re, rt_im)
-                Endif
-             Enddo
-             Call Rule_ratio_total(n_sun, inp(IN_GAMA,w,vi), inp(IN_GAMA+1,w,vi), 1.d0, 0.d0, rt_re, rt_im)
-             Call Rule_visit(inp(IN_S0,w,vi), inp(IN_T0,w,vi), inp(IN_DRAW,w,vi), rt_re, rt_im, p1, p2, weight, accept, ok)
-             !$omp master
-             out(OUT_RATIO,w,vi) = rt_re
-             out(OUT_RATIO+1,w,vi) = rt_im
-             out(OUT_WEIGHT,w,vi) = weight
-             out(OUT_PHASE,w,vi) = p1
-             out(OUT_PHASE+1,w,vi) = p2
-             out(OUT_ACCEPT,w,vi) = merge(1.d0, 0.d0, accept)
-             out(OUT_LOST,w,vi) = 0.d0
-             If (.not. ok) out(OUT_LOST,w,vi) = 1.d0
-             !$omp end master
-             If (accept) then
-                Do f = 1, nfe
-                   m = np(vi,f)
-                   If (m > 0) then
-                      s = ns(f)
-                      nr = nrf(f)
-                      nc = ncf(f)
-                      If (xf(f) < xm(f)) xm(f) = xf(f)
-                      o = ps(vi,f)
-                      od = ms(vi,f)*nw+(w-1)*m*m
-                      If (f <= 2) then
-                         Do j = 1, m
-                            Do i = 1, m
-                               C(i,j) = CF(i,j,f)
-                            Enddo
-                         Enddo
-                      else
-#define TILE_SOLVE
-#include "dev_tile.inc"
-                      Endif
-#define TILE_APPLY
-#include "dev_tile.inc"
-                      nrf(f) = nr
-                      ncf(f) = nc
-                   Endif
-                Enddo
-             Endif
-          else
-             !$omp master
-             Do i = 1, N_OUT
-                out(i,w,vi) = 0.d0
-             Enddo
-             !$omp end master
-          Endif
-       Enddo
-       !$omp master
-       Do f = 1, nfe
-          r(f,w) = nrf(f)
-          If (xm(f) < SMALL_PIVOT) r(f,w) = -nrf(f)
-       Enddo
-       ph(1,w) = p1
-       ph(2,w) = p2
-       !$omp end master
+       !$omp parallel
+       Call chain_thread(w, smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src, ns, np, ps, ms, nt, tp, inp, nm, dm, ex, ph, T, DG, X, Y, &
+            & RX, RY, px, r, out)
        !$omp end parallel
     Enddo
   End Subroutine Ker_tile_chain
+
+  !> What one thread of a team does in Ker_tile_chain for walker w. A routine of its own: amdflang (23.0) gives wrong values for
+  !> private arrays of a target region, local arrays of a routine are right.
+  Subroutine chain_thread(w, smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src, ns, np, ps, ms, nt, tp, inp, nm, dm, ex, ph, T, DG, X, Y, &
+       & RX, RY, px, r, out)
+    Use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    !$omp declare target
+    Integer, intent(in) :: w
+    Integer, intent(in) :: smax, nfe, nfl, nw, nop, n1, n2, step, n_sun, src(nfl), ns(nfe), np(nop,nfe), ps(nop,nfe), ms(nop,nfe), &
+         &                 nt, tp(nt), nm
+    Real (dp), intent(in) :: inp(N_IN,nw,nop)
+    Complex (dp), intent(in) :: dm(nm,nfe), ex(nfe,nw,nop), T(smax,smax,nfe,nw)
+    Real (dp), intent(inout) :: ph(2,nw), out(N_OUT,nw,nop)
+    Complex (dp), intent(inout) :: DG(smax,2,nfe,nw), X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw), RX(smax,smax,nfe,nw), RY(smax,smax,nfe,nw)
+    Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw)
+    Complex (dp) :: z, c0, c1, C(Q_SMALL,Q_SMALL), K(Q_SMALL,Q_SMALL), CF(Q_SMALL,Q_SMALL,2), V(Q_SMALL)
+    Real (dp) :: x0, x1, fr(8), fi(8), rt_re, rt_im, weight, p1, p2, xf(8), xm(8)
+    Integer :: vi, nv, vis, f, nf, m, s, o, od, i, i2, j, l, e, nr, nc, nrf(8), ncf(8), me, team
+    Logical :: accept, ok
+#define TILE_DEVICE
+#define TILE_FROM(a) (a)+me
+#define TILE_STEP team
+#define TILE_DM(x) dm(x,f)
+#undef TILE_NEXT
+#define TILE_NEXT(c) (3-c)
+    me = omp_get_thread_num()
+    team = omp_get_num_threads()
+    nv = (n2-n1)/step+1
+    p1 = ph(1,w)
+    p2 = ph(2,w)
+    Do f = 1, nfe
+#define TILE_BEGIN
+#include "dev_tile.inc"
+       nrf(f) = nr
+       ncf(f) = nc
+       xm(f) = x1
+       xf(f) = x1
+    Enddo
+    Do vis = 1, nv
+       vi = n1+(vis-1)*step
+       If (inp(IN_ACTIVE,w,vi) > 0.d0) then
+          Do f = 1, nfe
+             m = np(vi,f)
+             z = one
+             If (m > 0) then
+                o = ps(vi,f)
+                od = ms(vi,f)*nw+(w-1)*m*m
+                nr = nrf(f)
+                nc = ncf(f)
+#define TILE_SOLVE
+#include "dev_tile.inc"
+                xf(f) = x1
+                If (f <= 2) then
+                   Do j = 1, m
+                      Do i = 1, m
+                         CF(i,j,f) = C(i,j)
+                      Enddo
+                   Enddo
+                Endif
+             Endif
+             Call Rule_flavour_factor(real(z,dp), aimag(z), real(ex(f,w,vi),dp), aimag(ex(f,w,vi)), fr(f), fi(f))
+          Enddo
+          rt_re = 1.d0
+          rt_im = 0.d0
+          Do nf = 1, nfl
+             If (src(nf) > 0) then
+                Call Rule_ratio_product(fr(src(nf)), fi(src(nf)), rt_re, rt_im)
+             else
+                Call Rule_ratio_product(fr(-src(nf)), -fi(-src(nf)), rt_re, rt_im)
+             Endif
+          Enddo
+          Call Rule_ratio_total(n_sun, inp(IN_GAMA,w,vi), inp(IN_GAMA+1,w,vi), 1.d0, 0.d0, rt_re, rt_im)
+          Call Rule_visit(inp(IN_S0,w,vi), inp(IN_T0,w,vi), inp(IN_DRAW,w,vi), rt_re, rt_im, p1, p2, weight, accept, ok)
+          !$omp master
+          out(OUT_RATIO,w,vi) = rt_re
+          out(OUT_RATIO+1,w,vi) = rt_im
+          out(OUT_WEIGHT,w,vi) = weight
+          out(OUT_PHASE,w,vi) = p1
+          out(OUT_PHASE+1,w,vi) = p2
+          out(OUT_ACCEPT,w,vi) = merge(1.d0, 0.d0, accept)
+          out(OUT_LOST,w,vi) = 0.d0
+          If (.not. ok) out(OUT_LOST,w,vi) = 1.d0
+          !$omp end master
+          If (accept) then
+             Do f = 1, nfe
+                m = np(vi,f)
+                If (m > 0) then
+                   s = ns(f)
+                   nr = nrf(f)
+                   nc = ncf(f)
+                   If (xf(f) < xm(f)) xm(f) = xf(f)
+                   o = ps(vi,f)
+                   od = ms(vi,f)*nw+(w-1)*m*m
+                   If (f <= 2) then
+                      Do j = 1, m
+                         Do i = 1, m
+                            C(i,j) = CF(i,j,f)
+                         Enddo
+                      Enddo
+                   else
+#define TILE_SOLVE
+#include "dev_tile.inc"
+                   Endif
+#define TILE_APPLY
+#include "dev_tile.inc"
+                   nrf(f) = nr
+                   ncf(f) = nc
+                Endif
+             Enddo
+          Endif
+       else
+          !$omp master
+          Do i = 1, N_OUT
+             out(i,w,vi) = 0.d0
+          Enddo
+          !$omp end master
+       Endif
+    Enddo
+    !$omp master
+    Do f = 1, nfe
+       r(f,w) = nrf(f)
+       If (xm(f) < SMALL_PIVOT) r(f,w) = -nrf(f)
+    Enddo
+    ph(1,w) = p1
+    ph(2,w) = p2
+    !$omp end master
+  End Subroutine chain_thread
 
   !> The factors of the tiles with a small pivot, r(f,w) < 0, once more: with row exchange, on the different sites of the accepted visits.
   Subroutine Ker_tile_pivot(smax, nfe, nw, nop, n1, n2, step, np, ps, ms, nt, tp, nm, dm, out, T, DT, kb, km, px, r, TA, TB, M_, X, Y)
@@ -221,41 +243,70 @@ Contains
     Complex (dp), intent(inout) :: DT(smax,smax,nfe,nw), TA(smax,smax,nfe,nw), TB(smax,smax,nfe,nw), M_(smax,smax,nfe,nw), &
          &                         X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw)
     Integer, intent(inout) :: kb(smax,nfe,nw), km(smax,nfe,nw), px(smax,nfe,nw), r(nfe,nw)
-    Complex (dp) :: c0, c1, K(Q_SMALL,Q_SMALL)
-    Real (dp) :: x0
-    Integer :: w, f, i, j, l, e, n_, vi, vis, m, o, od
-    !$omp target teams distribute parallel do collapse(2) private(K,i,j,l,vi,vis,m,o,od) map(OMP_DEV_ALLOC: np,ps,ms,tp,dm,out,DT,km,r) OMP_TARGET_TL
+    Integer :: w, f
+    !$omp target teams distribute parallel do collapse(2) map(OMP_DEV_ALLOC: np,ps,ms,tp,dm,out,DT,km,r) OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
-          If (r(f,w) < 0) then
-#define TILE_ZERO
-#include "dev_tile.inc"
-             Do vis = 1, (n2-n1)/step+1
-                vi = n1+(vis-1)*step
-                m = np(vi,f)
-                If (m > 0 .and. out(OUT_ACCEPT,w,vi) > 0.d0) then
-                   o = ps(vi,f)
-                   od = ms(vi,f)*nw+(w-1)*m*m
-#define TILE_CHANGE
-#include "dev_tile.inc"
-                Endif
-             Enddo
-          Endif
+          If (r(f,w) < 0) Call change_tile(w, f, smax, nfe, nw, nop, n1, n2, step, np, ps, ms, nt, tp, nm, dm, out, DT, km)
        Enddo
     Enddo
     !$omp target teams distribute collapse(2) map(OMP_DEV_ALLOC: T,DT,kb,km,px,r,TA,TB,M_,X,Y) OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
           If (r(f,w) < 0) then
-             !$omp parallel private(c0,c1,x0,i,j,l,e,n_)
-#define TILE_PIVOT
-#include "dev_tile.inc"
+             !$omp parallel
+             Call pivot_thread(w, f, smax, nfe, nw, T, DT, kb, km, px, r, TA, TB, M_, X, Y)
              !$omp end parallel
           Endif
        Enddo
     Enddo
   End Subroutine Ker_tile_pivot
+
+  !> DT = (1+D)...(1+D) - 1 of the accepted visits of walker w.
+  Subroutine change_tile(w, f, smax, nfe, nw, nop, n1, n2, step, np, ps, ms, nt, tp, nm, dm, out, DT, km)
+    !$omp declare target
+    Integer, intent(in) :: w, f, smax, nfe, nw, nop, n1, n2, step, np(nop,nfe), ps(nop,nfe), ms(nop,nfe), nt, tp(nt), nm
+    Complex (dp), intent(in) :: dm(nm,nfe)
+    Real (dp), intent(in) :: out(N_OUT,nw,nop)
+    Complex (dp), intent(inout) :: DT(smax,smax,nfe,nw)
+    Integer, intent(inout) :: km(smax,nfe,nw)
+    Complex (dp) :: K(Q_SMALL,Q_SMALL)
+    Integer :: i, j, l, vi, vis, m, o, od
+#define TILE_ZERO
+#include "dev_tile.inc"
+    Do vis = 1, (n2-n1)/step+1
+       vi = n1+(vis-1)*step
+       m = np(vi,f)
+       If (m > 0 .and. out(OUT_ACCEPT,w,vi) > 0.d0) then
+          o = ps(vi,f)
+          od = ms(vi,f)*nw+(w-1)*m*m
+#define TILE_CHANGE
+#include "dev_tile.inc"
+       Endif
+    Enddo
+  End Subroutine change_tile
+
+  Subroutine pivot_thread(w, f, smax, nfe, nw, T, DT, kb, km, px, r, TA, TB, M_, X, Y)
+    Use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    !$omp declare target
+    Integer, intent(in) :: w, f, smax, nfe, nw
+    Complex (dp), intent(in) :: T(smax,smax,nfe,nw)
+    Complex (dp), intent(inout) :: DT(smax,smax,nfe,nw), TA(smax,smax,nfe,nw), TB(smax,smax,nfe,nw), M_(smax,smax,nfe,nw), &
+         &                         X(2*smax,smax,nfe,nw), Y(2*smax,smax,nfe,nw)
+    Integer, intent(inout) :: kb(smax,nfe,nw), km(smax,nfe,nw), px(smax,nfe,nw), r(nfe,nw)
+    Complex (dp) :: c0, c1
+    Real (dp) :: x0
+    Integer :: i, j, l, e, n_, u, me, team
+    me = omp_get_thread_num()
+    team = omp_get_num_threads()
+#define TILE_PIVOT
+#include "dev_tile.inc"
+  End Subroutine pivot_thread
 #undef TILE_DEVICE
+#undef TILE_FROM
+#define TILE_FROM(a) a
+#undef TILE_STEP
+#define TILE_STEP 1
 #undef TILE_DM
 #define TILE_DM(x) dm(x)
 #undef TILE_NEXT
@@ -319,7 +370,7 @@ Contains
     Integer, intent(inout) :: kb(smax,nfe,*), px(smax,nfe,*), r(nfe,*)
     Complex (dp) :: c0, c1
     Real (dp) :: x0
-    Integer :: i, j, l, e, n_
+    Integer :: i, j, l, e, n_, u
 #define TILE_PIVOT
 #include "dev_tile.inc"
   End Subroutine Tile_pivot_host

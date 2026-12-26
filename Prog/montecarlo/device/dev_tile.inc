@@ -22,19 +22,22 @@
    kb km px(smax,nfe,nw), r(nfe,nw), tp(*), the macros TILE_DM(x) = element x of the matrices D and TILE_NEXT(nc) = the copy of the
    diagonal that is written (on the device the other one: a thread may still read the present one); s, m, nr columns, nc the present
    diagonal, o (offset of p in tp), od (offset of D), z, x0, x1, C K(q,q), V(q), c0, c1, loop indices.
-   ifx 2025.3 takes a wrong trip count for a collapsed parallel loop inside a team whose bound is a private scalar: r(f,w) there.
+   TILE_FROM(a), TILE_STEP: the share of a thread in a loop, a+me and the number of threads (host: a and 1), with a barrier behind the
+   loop. No "omp do": amdflang (23.0) does not wait at its end in a called routine, and ifx 2025.3 takes a wrong trip count for a
+   collapsed loop inside a team whose bound is a private scalar.
 #endif
 #if defined(TILE_BEGIN)
-#ifdef TILE_DEVICE
-          !$omp do
-#endif
-          Do j = 1, smax
+          Do j = TILE_FROM(1), smax, TILE_STEP
              DG(j,1,f,w) = T(j,j,f,w)
              Do i = 1, smax
                 X(smax+i,j,f,w) = zero
                 Y(smax+i,j,f,w) = zero
              Enddo
           Enddo
+#ifdef TILE_DEVICE
+          OMP_FLUSH
+          !$omp barrier
+#endif
           nr = 0
           nc = 1
           x1 = 1.d0
@@ -139,9 +142,8 @@
           Enddo
 #ifdef TILE_DEVICE
           !$omp end master
-          !$omp do
 #endif
-          Do i = 1, s+nr+m
+          Do i = TILE_FROM(1), s+nr+m, TILE_STEP
              i2 = i
              If (i > s) i2 = smax+i-s
              Do j = 1, m
@@ -183,6 +185,10 @@
              Enddo
              If (i <= s) DG(i,TILE_NEXT(nc),f,w) = DG(i,nc,f,w)-c1
           Enddo
+#ifdef TILE_DEVICE
+          OMP_FLUSH
+          !$omp barrier
+#endif
           nr = nr+m
           nc = TILE_NEXT(nc)
 #undef TILE_APPLY
@@ -236,21 +242,22 @@
           !$omp end master
           !$omp barrier
 #endif
-#ifdef TILE_DEVICE
-          !$omp do collapse(2)
-#endif
-          Do j = 1, r(f,w)
-             Do i = 1, r(f,w)
-                c1 = zero
-                If (i == j) c1 = one
-                TB(i,j,f,w) = c1
-                c1 = c1+DT(px(i,f,w),px(j,f,w),f,w)
-                Do l = 1, n_
-                   c1 = c1-T(px(i,f,w),px(l,f,w),f,w)*DT(px(l,f,w),px(j,f,w),f,w)
-                Enddo
-                TA(i,j,f,w) = c1
+          Do u = TILE_FROM(0), n_*n_-1, TILE_STEP
+             j = u/n_+1
+             i = mod(u,n_)+1
+             c1 = zero
+             If (i == j) c1 = one
+             TB(i,j,f,w) = c1
+             c1 = c1+DT(px(i,f,w),px(j,f,w),f,w)
+             Do l = 1, n_
+                c1 = c1-T(px(i,f,w),px(l,f,w),f,w)*DT(px(l,f,w),px(j,f,w),f,w)
              Enddo
+             TA(i,j,f,w) = c1
           Enddo
+#ifdef TILE_DEVICE
+          OMP_FLUSH
+          !$omp barrier
+#endif
 #ifdef TILE_DEVICE
           !$omp master
 #endif
@@ -285,24 +292,22 @@
              Endif
              c0 = one/TA(i,l,f,w)
              e = i
-#ifdef TILE_DEVICE
-             !$omp do collapse(2)
-#endif
-             Do j = l+1, 2*r(f,w)
-                Do i = l+1, r(f,w)
-                   c1 = TA(kb(i,f,w),l,f,w)*c0
-                   If (j <= n_) then
-                      TA(kb(i,f,w),j,f,w) = TA(kb(i,f,w),j,f,w)-c1*TA(e,j,f,w)
-                   else
-                      TB(kb(i,f,w),j-n_,f,w) = TB(kb(i,f,w),j-n_,f,w)-c1*TB(e,j-n_,f,w)
-                   Endif
-                Enddo
+             Do u = TILE_FROM(0), (2*n_-l)*(n_-l)-1, TILE_STEP
+                j = l+1+u/(n_-l)
+                i = l+1+mod(u,n_-l)
+                c1 = TA(kb(i,f,w),l,f,w)*c0
+                If (j <= n_) then
+                   TA(kb(i,f,w),j,f,w) = TA(kb(i,f,w),j,f,w)-c1*TA(e,j,f,w)
+                else
+                   TB(kb(i,f,w),j-n_,f,w) = TB(kb(i,f,w),j-n_,f,w)-c1*TB(e,j-n_,f,w)
+                Endif
              Enddo
-          Enddo
 #ifdef TILE_DEVICE
-          !$omp do
+          OMP_FLUSH
+          !$omp barrier
 #endif
-          Do i = 1, n_
+          Enddo
+          Do i = TILE_FROM(1), n_, TILE_STEP
              Do j = 1, n_
                 c1 = DT(px(i,f,w),px(j,f,w),f,w)
                 Do l = 1, j-1
@@ -312,11 +317,12 @@
              Enddo
           Enddo
 #ifdef TILE_DEVICE
-          !$omp do collapse(2)
+          OMP_FLUSH
+          !$omp barrier
 #endif
-          Do j = 1, smax
+          Do j = TILE_FROM(1), smax, TILE_STEP
              Do i = 1, smax
-                If (i <= r(f,w) .and. j <= r(f,w)) then
+                If (i <= n_ .and. j <= n_) then
                    X(smax+i,j,f,w) = M_(i,j,f,w)
                    Y(smax+i,j,f,w) = TB(kb(j,f,w),i,f,w)
                 else
@@ -325,6 +331,10 @@
                 Endif
              Enddo
           Enddo
+#ifdef TILE_DEVICE
+          OMP_FLUSH
+          !$omp barrier
+#endif
 #undef TILE_PIVOT
 #else
 #error "dev_tile.inc: define the name of one section before the include"

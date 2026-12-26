@@ -458,84 +458,96 @@ Contains
     Complex (dp), intent(in) :: GA(nd,nd,nfl,nw), GB(nd,nd,nfl,nw), DI(nd,nfl,nw), DJ(nd,nfl,nw)
     Real (dp), intent(in) :: sg(nd)
     Complex (dp), intent(inout) :: P(nc,nblk,5,no,no,nw)
-    Integer :: w, p1, q1, b, d, c, i, j
-    Real (dp) :: ns, e, ar, ai, br, bi, cr, ci, er, ei, t, x, y, gr(5), gi(5)
-    Complex (dp) :: zi, zj
-    ns = dble(nsun)
-    !$omp target teams distribute parallel do collapse(5) map(OMP_DEV_ALLOC: tab,ic,GA,GB,DI,DJ,sg,P) OMP_TARGET_TL &
-    !$omp& private(c,i,j,e,ar,ai,br,bi,cr,ci,er,ei,t,x,y,gr,gi,zi,zj)
+    Integer :: w, p1, q1, b, d
+    !$omp target teams distribute parallel do collapse(5) map(OMP_DEV_ALLOC: tab,ic,GA,GB,DI,DJ,sg,P) OMP_TARGET_TL
     Do w = 1, nw
        Do q1 = 1, no
           Do p1 = 1, no
              Do b = 1, nblk
                 Do d = 1, nc
-                   Do c = 1, 5
-                      gr(c) = 0.d0
-                      gi(c) = 0.d0
-                   Enddo
-                   Do c = (b-1)*KO_CELLS+1, min(b*KO_CELLS, nc)
-                      i = tab(ic(c,d),p1)
-                      j = tab(c,q1)
-                      e = 0.d0
-                      If (equal .and. i == j) e = 1.d0
-                      ar = dble(GA(j,i,fc,w))-e          ! a = GA(j,i) - delta, b = GB(i,j) of flavour fc
-                      ai = aimag(GA(j,i,fc,w))
-                      br = dble(GB(i,j,fc,w))
-                      bi = aimag(GB(i,j,fc,w))
-                      x = ar*br-ai*bi
-                      y = ar*bi+ai*br
-                      zi = (1.d0,0.d0)-DI(i,1,w)
-                      zj = (1.d0,0.d0)-DJ(j,1,w)
-                      If (nfl == 1) then
-                         gr(1) = gr(1)+merge(ar, br, equal)
-                         gi(1) = gi(1)+merge(ai, bi, equal)
-                         gr(2) = gr(2)-x
-                         gi(2) = gi(2)-y
-                      else
-                         If (m == KR_NONE) then
-                            cr = dble(GA(j,i,fr,w))-e  ! c, e the same of flavour fr
-                            ci = aimag(GA(j,i,fr,w))
-                            er = dble(GB(i,j,fr,w))
-                            ei = aimag(GB(i,j,fr,w))
-                         elseif (m < KR_PH) then
-                            cr = ar
-                            ci = merge(-ai, ai, m > KR_COPY)
-                            er = br
-                            ei = merge(-bi, bi, m > KR_COPY)
-                         else                           ! G_2(j,i) - delta = -s_i s_j op(G_1(i,j)), G_2(i,j) = -s_i s_j op(G_1(j,i) - delta)
-                            t = -sg(i)*sg(j)
-                            cr = t*br
-                            ci = merge(-t, t, m > KR_PH)*bi
-                            er = t*ar
-                            ei = merge(-t, t, m > KR_PH)*ai
-                         Endif
-                         gr(1) = gr(1)+merge(ar+cr, br+er, equal)
-                         gi(1) = gi(1)+merge(ai+ci, bi+ei, equal)
-                         gr(4) = gr(4)-x-(cr*er-ci*ei)+dble((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
-                         gi(4) = gi(4)-y-(cr*ei+ci*er)+aimag((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
-                         gr(5) = gr(5)-(ar*er-ai*ei)-(cr*br-ci*bi)
-                         gi(5) = gi(5)-(ar*ei+ai*er)-(cr*bi+ci*br)
-                         x = x+cr*er-ci*ei
-                         y = y+cr*ei+ci*er
-                         zi = zi+(1.d0,0.d0)-DI(i,nfl,w)
-                         zj = zj+(1.d0,0.d0)-DJ(j,nfl,w)
-                      Endif
-                      gr(3) = gr(3)-x+ns*dble(zi*zj)
-                      gi(3) = gi(3)-y+ns*aimag(zi*zj)
-                   Enddo
-                   e = 1.d0/dble(nfl)
-                   If (equal) e = -ns
-                   P(d,b,1,p1,q1,w) = cmplx(e*gr(1), e*gi(1), dp)
-                   P(d,b,2,p1,q1,w) = cmplx(ns*gr(2), ns*gi(2), dp)
-                   P(d,b,3,p1,q1,w) = cmplx(ns*gr(3), ns*gi(3), dp)
-                   P(d,b,4,p1,q1,w) = cmplx(gr(4), gi(4), dp)
-                   P(d,b,5,p1,q1,w) = cmplx(gr(5), gi(5), dp)
+                   Call pair_block(w, q1, p1, b, d, equal, nc, no, tab, ic, nsun, nd, nfl, nw, GA, GB, DI, DJ, fc, fr, m, sg, nblk, P)
                 Enddo
              Enddo
           Enddo
        Enddo
     Enddo
   End Subroutine Ker_obs_pairs
+
+  !> One partial sum of Ker_obs_pairs; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  Subroutine pair_block(w, q1, p1, b, d, equal, nc, no, tab, ic, nsun, nd, nfl, nw, GA, GB, DI, DJ, fc, fr, m, sg, nblk, P)
+    !$omp declare target
+    Integer, intent(in) :: w, q1, p1, b, d
+    Logical, intent(in) :: equal
+    Integer, intent(in) :: nc, no, tab(nc,no), ic(nc,nc), nsun, nd, nfl, nw, fc, fr, m, nblk
+    Complex (dp), intent(in) :: GA(nd,nd,nfl,nw), GB(nd,nd,nfl,nw), DI(nd,nfl,nw), DJ(nd,nfl,nw)
+    Real (dp), intent(in) :: sg(nd)
+    Complex (dp), intent(inout) :: P(nc,nblk,5,no,no,nw)
+    Integer :: c, i, j
+    Real (dp) :: ns, e, ar, ai, br, bi, cr, ci, er, ei, t, x, y, gr(5), gi(5)
+    Complex (dp) :: zi, zj
+    ns = dble(nsun)
+    Do c = 1, 5
+       gr(c) = 0.d0
+       gi(c) = 0.d0
+    Enddo
+    Do c = (b-1)*KO_CELLS+1, min(b*KO_CELLS, nc)
+       i = tab(ic(c,d),p1)
+       j = tab(c,q1)
+       e = 0.d0
+       If (equal .and. i == j) e = 1.d0
+       ar = dble(GA(j,i,fc,w))-e          ! a = GA(j,i) - delta, b = GB(i,j) of flavour fc
+       ai = aimag(GA(j,i,fc,w))
+       br = dble(GB(i,j,fc,w))
+       bi = aimag(GB(i,j,fc,w))
+       x = ar*br-ai*bi
+       y = ar*bi+ai*br
+       zi = (1.d0,0.d0)-DI(i,1,w)
+       zj = (1.d0,0.d0)-DJ(j,1,w)
+       If (nfl == 1) then
+          gr(1) = gr(1)+merge(ar, br, equal)
+          gi(1) = gi(1)+merge(ai, bi, equal)
+          gr(2) = gr(2)-x
+          gi(2) = gi(2)-y
+       else
+          If (m == KR_NONE) then
+             cr = dble(GA(j,i,fr,w))-e  ! c, e the same of flavour fr
+             ci = aimag(GA(j,i,fr,w))
+             er = dble(GB(i,j,fr,w))
+             ei = aimag(GB(i,j,fr,w))
+          elseif (m < KR_PH) then
+             cr = ar
+             ci = merge(-ai, ai, m > KR_COPY)
+             er = br
+             ei = merge(-bi, bi, m > KR_COPY)
+          else                           ! G_2(j,i) - delta = -s_i s_j op(G_1(i,j)), G_2(i,j) = -s_i s_j op(G_1(j,i) - delta)
+             t = -sg(i)*sg(j)
+             cr = t*br
+             ci = merge(-t, t, m > KR_PH)*bi
+             er = t*ar
+             ei = merge(-t, t, m > KR_PH)*ai
+          Endif
+          gr(1) = gr(1)+merge(ar+cr, br+er, equal)
+          gi(1) = gi(1)+merge(ai+ci, bi+ei, equal)
+          gr(4) = gr(4)-x-(cr*er-ci*ei)+dble((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
+          gi(4) = gi(4)-y-(cr*ei+ci*er)+aimag((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
+          gr(5) = gr(5)-(ar*er-ai*ei)-(cr*br-ci*bi)
+          gi(5) = gi(5)-(ar*ei+ai*er)-(cr*bi+ci*br)
+          x = x+cr*er-ci*ei
+          y = y+cr*ei+ci*er
+          zi = zi+(1.d0,0.d0)-DI(i,nfl,w)
+          zj = zj+(1.d0,0.d0)-DJ(j,nfl,w)
+       Endif
+       gr(3) = gr(3)-x+ns*dble(zi*zj)
+       gi(3) = gi(3)-y+ns*aimag(zi*zj)
+    Enddo
+    e = 1.d0/dble(nfl)
+    If (equal) e = -ns
+    P(d,b,1,p1,q1,w) = cmplx(e*gr(1), e*gi(1), dp)
+    P(d,b,2,p1,q1,w) = cmplx(ns*gr(2), ns*gi(2), dp)
+    P(d,b,3,p1,q1,w) = cmplx(ns*gr(3), ns*gi(3), dp)
+    P(d,b,4,p1,q1,w) = cmplx(gr(4), gi(4), dp)
+    P(d,b,5,p1,q1,w) = cmplx(gr(5), gi(5), dp)
+  End Subroutine pair_block
 
   !> A(d,it,p,q,o,w) += Z(k,w) times the partial sums; k = ko(s), o = oo(s) for s = 1..5 and 6 = total spin (z + 2 xy)/3.
   Subroutine Ker_obs_collect(nc, no, nw, nblk, P, ko, oo, ls, Z, it, nt, nb, na, A)

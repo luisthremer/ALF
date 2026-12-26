@@ -90,6 +90,7 @@ module linalg_offload_mod
   integer(i8), parameter :: INFBITS = int(z'7FF0000000000000', i8)      !< bits of +Inf; |x| is NaN or Inf from here on
   integer(i8), parameter :: NANBITS = int(z'7FF8000000000000', i8)
   integer, parameter :: QR_BLOCK = 64        !< columns of one block of the QR and of the LU: rank of the trailing update
+  integer, parameter :: mb = 4, nb = 4       !< elements of C per iteration of gemm_core: 16 products share 8 loads
   integer, parameter :: PANEL = 8            !< columns one kernel factorises, QR and LU
   integer, parameter :: TEAM = TEAM_ROWS     !< threads of a team that share the rows of a panel; more stay idle
   integer, parameter :: FAN = 16             !< a team adds its partial sums in groups of FAN
@@ -350,10 +351,8 @@ contains
     complex(dp), intent(in) :: alpha, beta, a(la), b(lb)
     real(dp), intent(in) :: sga, sgb
     complex(dp), intent(inout) :: c(lc)
-    integer, parameter :: mb = 4, nb = 4              ! elements of C per iteration: 16 products share 8 loads
-    integer :: w, i, j, l, i0, j0
-    integer(i8) :: ia(mb), ib(nb), ic
-    real(dp) :: alr, ali, ber, bei, sr(mb,nb), si(mb,nb), ar(mb), ai(mb), br, bi, cr, ci
+    integer :: w, i0, j0
+    real(dp) :: alr, ali, ber, bei
     logical :: keep
     character(len=1) :: ta, tb
     if (min(count, m, n) <= 0) return
@@ -377,54 +376,69 @@ contains
     alr = dble(alpha); ali = aimag(alpha)
     ber = dble(beta); bei = aimag(beta)
     keep = ber /= 0.d0 .or. bei /= 0.d0
-    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b, c) &
-    !$omp& private(ia, ib, ic, sr, si, ar, ai, br, bi, cr, ci, i, j, l)
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b, c)
     do w = 0, count-1
       do j0 = 0, n-1, nb
         do i0 = 0, m-1, mb
-          ! a block at the border repeats its last row or column and does not write it twice
-          do i = 1, mb
-            ia(i) = oa + w*sa + min(i0+i-1, m-1)*ra
-          enddo
-          do j = 1, nb
-            ib(j) = ob + w*sb + min(j0+j-1, n-1)*cb
-            do i = 1, mb
-              sr(i,j) = 0.d0
-              si(i,j) = 0.d0
-            enddo
-          enddo
-          do l = 0, k-1
-            do i = 1, mb
-              ar(i) = dble(a(ia(i) + l*ca))
-              ai(i) = sga*aimag(a(ia(i) + l*ca))
-            enddo
-            do j = 1, nb
-              br = dble(b(ib(j) + l*rb))
-              bi = sgb*aimag(b(ib(j) + l*rb))
-              do i = 1, mb
-                sr(i,j) = sr(i,j) + ar(i)*br - ai(i)*bi
-                si(i,j) = si(i,j) + ar(i)*bi + ai(i)*br
-              enddo
-            enddo
-          enddo
-          do j = 1, min(nb, n-j0)
-            do i = 1, min(mb, m-i0)
-              ic = oc + w*sc + (i0+i-1)*rc + (j0+j-1)*cc
-              cr = alr*sr(i,j) - ali*si(i,j)
-              ci = alr*si(i,j) + ali*sr(i,j)
-              if (keep) then
-                br = dble(c(ic))
-                bi = aimag(c(ic))
-                cr = cr + ber*br - bei*bi
-                ci = ci + ber*bi + bei*br
-              endif
-              c(ic) = cmplx(cr, ci, dp)
-            enddo
-          enddo
+          call gemm_block(w, i0, j0, m, n, k, alr, ali, ber, bei, keep, a, la, oa, sa, ra, ca, sga, b, lb, ob, sb, rb, cb, sgb, &
+               &          c, lc, oc, sc, rc, cc)
         enddo
       enddo
     enddo
   end subroutine gemm_core
+
+  !> One iteration of gemm_core; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  subroutine gemm_block(w, i0, j0, m, n, k, alr, ali, ber, bei, keep, a, la, oa, sa, ra, ca, sga, b, lb, ob, sb, rb, cb, sgb, c, lc, oc, sc, rc, cc)
+    !$omp declare target
+    integer, intent(in) :: w, i0, j0, m, n, k
+    integer(i8), intent(in) :: la, oa, sa, ra, ca, lb, ob, sb, rb, cb, lc, oc, sc, rc, cc
+    real(dp), intent(in) :: alr, ali, ber, bei, sga, sgb
+    logical, intent(in) :: keep
+    complex(dp), intent(in) :: a(la), b(lb)
+    complex(dp), intent(inout) :: c(lc)
+    integer :: i, j, l
+    integer(i8) :: ia(mb), ib(nb), ic
+    real(dp) :: sr(mb,nb), si(mb,nb), ar(mb), ai(mb), br, bi, cr, ci
+    ! a block at the border repeats its last row or column and does not write it twice
+    do i = 1, mb
+      ia(i) = oa + w*sa + min(i0+i-1, m-1)*ra
+    enddo
+    do j = 1, nb
+      ib(j) = ob + w*sb + min(j0+j-1, n-1)*cb
+      do i = 1, mb
+        sr(i,j) = 0.d0
+        si(i,j) = 0.d0
+      enddo
+    enddo
+    do l = 0, k-1
+      do i = 1, mb
+        ar(i) = dble(a(ia(i) + l*ca))
+        ai(i) = sga*aimag(a(ia(i) + l*ca))
+      enddo
+      do j = 1, nb
+        br = dble(b(ib(j) + l*rb))
+        bi = sgb*aimag(b(ib(j) + l*rb))
+        do i = 1, mb
+          sr(i,j) = sr(i,j) + ar(i)*br - ai(i)*bi
+          si(i,j) = si(i,j) + ar(i)*bi + ai(i)*br
+        enddo
+      enddo
+    enddo
+    do j = 1, min(nb, n-j0)
+      do i = 1, min(mb, m-i0)
+        ic = oc + w*sc + (i0+i-1)*rc + (j0+j-1)*cc
+        cr = alr*sr(i,j) - ali*si(i,j)
+        ci = alr*si(i,j) + ali*sr(i,j)
+        if (keep) then
+          br = dble(c(ic))
+          bi = aimag(c(ic))
+          cr = cr + ber*br - bei*bi
+          ci = ci + ber*bi + bei*br
+        endif
+        c(ic) = cmplx(cr, ci, dp)
+      enddo
+    enddo
+  end subroutine gemm_block
 
   !> op(A) op(B) with the arguments of the BLAS and a distance per operand
   !> The library name of op(X) with x rows and k columns from its two strides: 'N' plain, 'T' transposed, 'C' adjoint,
@@ -994,50 +1008,63 @@ contains
     integer(i8), intent(in) :: lg, lt, st, lw, sw, dq, dc
     complex(dp), intent(in) :: g(lg), tau(lt)
     complex(dp), intent(inout) :: w(lw)
-    integer :: iw, c, p, q, s
-    integer(i8) :: o, og
-    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), sg, gr, gi, yr, yi
+    integer :: iw, c
+    real(dp) :: sg
     sg = merge(-1.d0, 1.d0, conjugate)
-    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: g, tau, w) &
-    !$omp& private(p, q, s, o, og, xr, xi, gr, gi, yr, yi)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: g, tau, w)
     do iw = 0, count-1
       do c = 0, nc-1
-        o = 1 + iw*sw + c*dc
-        og = 1 + iw*int(QR_BLOCK*QR_BLOCK,i8)
-        do p = 0, jb-1
-          xr(p) = dble(w(o + p*dq))
-          xi(p) = aimag(w(o + p*dq))
-        enddo
-        do s = 0, jb-1
-          p = merge(s, jb-1-s, forward)
-          yr = xr(p)
-          yi = xi(p)
-          if (forward) then
-            do q = 0, p-1
-              gr = dble(g(og + q + p*QR_BLOCK))
-              gi = sg*aimag(g(og + q + p*QR_BLOCK))
-              yr = yr - (gr*xr(q) - gi*xi(q))
-              yi = yi - (gr*xi(q) + gi*xr(q))
-            enddo
-          else
-            do q = p+1, jb-1
-              gr = dble(g(og + p + q*QR_BLOCK))
-              gi = sg*aimag(g(og + p + q*QR_BLOCK))
-              yr = yr - (gr*xr(q) - gi*xi(q))
-              yi = yi - (gr*xi(q) + gi*xr(q))
-            enddo
-          endif
-          gr = dble(tau(1 + iw*st + j0 + p))
-          gi = sg*aimag(tau(1 + iw*st + j0 + p))
-          xr(p) = gr*yr - gi*yi
-          xi(p) = gr*yi + gi*yr
-        enddo
-        do p = 0, jb-1
-          w(o + p*dq) = cmplx(xr(p), xi(p), dp)
-        enddo
+        call apply_t_one(iw, c, jb, forward, sg, g, lg, tau, lt, st, j0, w, lw, sw, dq, dc)
       enddo
     enddo
   end subroutine apply_t
+
+  !> One iteration of apply_t; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  subroutine apply_t_one(iw, c, jb, forward, sg, g, lg, tau, lt, st, j0, w, lw, sw, dq, dc)
+    !$omp declare target
+    integer, intent(in) :: iw, c, jb, j0
+    logical, intent(in) :: forward
+    real(dp), intent(in) :: sg
+    integer(i8), intent(in) :: lg, lt, st, lw, sw, dq, dc
+    complex(dp), intent(in) :: g(lg), tau(lt)
+    complex(dp), intent(inout) :: w(lw)
+    integer :: p, q, s
+    integer(i8) :: o, og
+    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), gr, gi, yr, yi
+    o = 1 + iw*sw + c*dc
+    og = 1 + iw*int(QR_BLOCK*QR_BLOCK,i8)
+    do p = 0, jb-1
+      xr(p) = dble(w(o + p*dq))
+      xi(p) = aimag(w(o + p*dq))
+    enddo
+    do s = 0, jb-1
+      p = merge(s, jb-1-s, forward)
+      yr = xr(p)
+      yi = xi(p)
+      if (forward) then
+        do q = 0, p-1
+          gr = dble(g(og + q + p*QR_BLOCK))
+          gi = sg*aimag(g(og + q + p*QR_BLOCK))
+          yr = yr - (gr*xr(q) - gi*xi(q))
+          yi = yi - (gr*xi(q) + gi*xr(q))
+        enddo
+      else
+        do q = p+1, jb-1
+          gr = dble(g(og + p + q*QR_BLOCK))
+          gi = sg*aimag(g(og + p + q*QR_BLOCK))
+          yr = yr - (gr*xr(q) - gi*xi(q))
+          yi = yi - (gr*xi(q) + gi*xr(q))
+        enddo
+      endif
+      gr = dble(tau(1 + iw*st + j0 + p))
+      gi = sg*aimag(tau(1 + iw*st + j0 + p))
+      xr(p) = gr*yr - gi*yi
+      xi(p) = gr*yi + gi*yr
+    enddo
+    do p = 0, jb-1
+      w(o + p*dq) = cmplx(xr(p), xi(p), dp)
+    enddo
+  end subroutine apply_t_one
 
   !> The first n columns of Q = H_1 ... H_k of qr_factor_core (m x n, k = n) in q: blocks from the last to the first, each on
   !> the rows and columns that are not yet unit.
@@ -1432,56 +1459,66 @@ contains
     integer(i8), intent(in) :: la, lda, sa
     complex(dp), intent(inout) :: a(la)
     integer, intent(in) :: ipiv(np,count)
-    integer :: w, c, p, q, i, nl, nc
-    integer(i8) :: o, ol
-    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), tr, ti, yr, yi
+    integer :: w, c, nl, nc
     nl = k - c1
     nc = nl + max(c3-c2, 0)
     if (nc <= 0) return
-    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv) &
-    !$omp& private(p, q, i, o, ol, xr, xi, tr, ti, yr, yi)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv)
     do w = 0, count-1
       do c = 0, nc-1
-        o = 1 + w*sa + merge(c1 + c, c2 + c - nl, c < nl)*lda
-        do q = 0, kb-1
-          xr(q) = dble(a(o + k + q))
-          xi(q) = aimag(a(o + k + q))
-        enddo
-        do q = 0, kb-1
-          p = ipiv(k+q+1,w+1) - 1
-          if (p > k+q) then
-            yr = xr(q)
-            yi = xi(q)
-            i = p - k
-            if (i < kb) then
-              xr(q) = xr(i)
-              xi(q) = xi(i)
-              xr(i) = yr
-              xi(i) = yi
-            else
-              xr(q) = dble(a(o + p))
-              xi(q) = aimag(a(o + p))
-              a(o + p) = cmplx(yr, yi, dp)
-            endif
-          endif
-        enddo
-        if (c >= nl) then
-          ol = 1 + w*sa + k
-          do q = 1, kb-1
-            do i = 0, q-1
-              tr = dble(a(ol + q + (k+i)*lda))
-              ti = aimag(a(ol + q + (k+i)*lda))
-              xr(q) = xr(q) - (tr*xr(i) - ti*xi(i))
-              xi(q) = xi(q) - (tr*xi(i) + ti*xr(i))
-            enddo
-          enddo
-        endif
-        do q = 0, kb-1
-          a(o + k + q) = cmplx(xr(q), xi(q), dp)
-        enddo
+        call lu_rows_one(w, c, nl, k, kb, c1, c2, a, la, lda, sa, ipiv, np)
       enddo
     enddo
   end subroutine lu_rows
+
+  !> One iteration of lu_rows; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
+  subroutine lu_rows_one(w, c, nl, k, kb, c1, c2, a, la, lda, sa, ipiv, np)
+    !$omp declare target
+    integer, intent(in) :: w, c, nl, k, kb, c1, c2, np
+    integer(i8), intent(in) :: la, lda, sa
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(in) :: ipiv(np,*)
+    integer :: p, q, i
+    integer(i8) :: o, ol
+    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), tr, ti, yr, yi
+    o = 1 + w*sa + merge(c1 + c, c2 + c - nl, c < nl)*lda
+    do q = 0, kb-1
+      xr(q) = dble(a(o + k + q))
+      xi(q) = aimag(a(o + k + q))
+    enddo
+    do q = 0, kb-1
+      p = ipiv(k+q+1,w+1) - 1
+      if (p > k+q) then
+        yr = xr(q)
+        yi = xi(q)
+        i = p - k
+        if (i < kb) then
+          xr(q) = xr(i)
+          xi(q) = xi(i)
+          xr(i) = yr
+          xi(i) = yi
+        else
+          xr(q) = dble(a(o + p))
+          xi(q) = aimag(a(o + p))
+          a(o + p) = cmplx(yr, yi, dp)
+        endif
+      endif
+    enddo
+    if (c >= nl) then
+      ol = 1 + w*sa + k
+      do q = 1, kb-1
+        do i = 0, q-1
+          tr = dble(a(ol + q + (k+i)*lda))
+          ti = aimag(a(ol + q + (k+i)*lda))
+          xr(q) = xr(q) - (tr*xr(i) - ti*xi(i))
+          xi(q) = xi(q) - (tr*xi(i) + ti*xr(i))
+        enddo
+      enddo
+    endif
+    do q = 0, kb-1
+      a(o + k + q) = cmplx(xr(q), xi(q), dp)
+    enddo
+  end subroutine lu_rows_one
 
   !> The order perm of the rows after the exchanges ipiv of an LU; stat = the first zero diagonal element of U, else 0.
   subroutine lu_row_order(count, n, a, la, lda, sa, ipiv, perm, stat)

@@ -74,6 +74,7 @@ Module dev_hop_mod
      Integer :: nps = 0, ntile = 0, nblk = 0, nsite = 0, nrm = 0, ncm = 0
   End Type hop_plan_t
 
+  Integer, parameter :: B = 4                          !< lines and rows of a tile of Ker_lines
 Contains
 
   Subroutine Hop_plan_begin(p, n, nfe, nhop, lt)
@@ -724,24 +725,58 @@ Contains
     Complex (dp), intent(in) :: cm(ncm)
     Complex (dp), intent(in) :: X(d1,d2,1+(nw-1)*sx), dv(n,nw)
     Complex (dp), intent(inout) :: Y(d1,d2,1+(nw-1)*sy)
-    Integer, parameter :: B = 4
-    Integer :: w, j0, k, i, j, l, q, o, m, r, e
-    Real (dp) :: sr(B,B), si(B,B), xr(B), xi(B), ar, ai
-    Complex (dp) :: f
+    Integer :: w, j0, k
     If (left .and. is_real) then
-#define HOP_LEFT
-#define HOP_REAL
-#include "dev_hop.inc"
+       !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: tile,blk,site,rm,dv,X,Y)
+       Do w = 1, nw
+          Do j0 = 0, nc-1, B
+             Do k = t1+1, t1+nt
+                Call tile_left_real(scaled, d1, d2, n, nc, nw, sx, sy, w, j0, k, ntile, tile, nblk, blk, nsite, site, m0, nrm, rm, dv, X, Y)
+             Enddo
+          Enddo
+       Enddo
     elseif (left) then
-#define HOP_LEFT
-#include "dev_hop.inc"
+       !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: tile,blk,site,cm,dv,X,Y)
+       Do w = 1, nw
+          Do j0 = 0, nc-1, B
+             Do k = t1+1, t1+nt
+                Call tile_left(scaled, d1, d2, n, nc, nw, sx, sy, w, j0, k, ntile, tile, nblk, blk, nsite, site, m0, ncm, cm, dv, X, Y)
+             Enddo
+          Enddo
+       Enddo
     elseif (is_real) then
-#define HOP_REAL
-#include "dev_hop.inc"
+       !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: tile,blk,site,rm,dv,X,Y)
+       Do w = 1, nw
+          Do j0 = 0, nc-1, B
+             Do k = t1+1, t1+nt
+                Call tile_right_real(scaled, d1, d2, n, nc, nw, sx, sy, w, j0, k, ntile, tile, nblk, blk, nsite, site, m0, nrm, rm, dv, X, Y)
+             Enddo
+          Enddo
+       Enddo
     else
-#include "dev_hop.inc"
+       !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: tile,blk,site,cm,dv,X,Y)
+       Do w = 1, nw
+          Do j0 = 0, nc-1, B
+             Do k = t1+1, t1+nt
+                Call tile_right(scaled, d1, d2, n, nc, nw, sx, sy, w, j0, k, ntile, tile, nblk, blk, nsite, site, m0, ncm, cm, dv, X, Y)
+             Enddo
+          Enddo
+       Enddo
     Endif
   End Subroutine Ker_lines
+
+#define HOP_TILE tile_left_real
+#define HOP_LEFT
+#define HOP_REAL
+#include "dev_hop.inc"
+#define HOP_TILE tile_left
+#define HOP_LEFT
+#include "dev_hop.inc"
+#define HOP_TILE tile_right_real
+#define HOP_REAL
+#include "dev_hop.inc"
+#define HOP_TILE tile_right
+#include "dev_hop.inc"
 
 End Module dev_hop_mod
 #endif
