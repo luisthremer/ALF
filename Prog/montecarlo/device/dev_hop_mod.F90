@@ -312,6 +312,7 @@ Contains
          M(i,i) = one
       Enddo
       Do k = k1, k2
+         If (np(k) == 0) cycle                              ! an inactive factor has no site
          If (num(top(root, sites(ps(k)+1))) /= b) cycle
          m0 = np(k)
          o = ms(k)+(merge(HOP, kd, kd == HOP_ADJ)-1)*m0*m0+merge((t-1)*step(k), 0, step(k) > 0)
