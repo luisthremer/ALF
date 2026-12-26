@@ -619,7 +619,7 @@ contains
   end subroutine check_nw
 
   !> RUN: the sign table X of reconstruction step k must be the one recorded with the plan (the device keeps that copy;
-!> X must be constant over the run). A difference stops the run.
+  !> X must be constant over the run). A difference in its first column or row stops the run.
   subroutine check_x(k, X)
     integer, intent(in) :: k
     real(kind=kind(0.d0)), intent(in), optional :: X(:,:)
@@ -633,7 +633,8 @@ contains
       if (size(X, 1) /= s%n .or. m /= s%n*s%n) then
          call sequence_error(trim(s%what)//': sign table of another size than the recorded one')
       endif
-      if (any(reshape(X, [m]) /= obs_tx(s%x0+1:s%x0+m))) then
+      ! every measurement of every walker comes here: one column and one row, not the n^2 entries
+      if (any(X(:,1) /= obs_tx(s%x0+1:s%x0+s%n)) .or. any(X(1,:) /= obs_tx(s%x0+1:s%x0+m:s%n))) then
          call sequence_error(trim(s%what)//': sign table X changed since the plan was recorded (it must be constant)')
       endif
     end associate

@@ -505,7 +505,7 @@ Contains
                  d%ko(5:6,p) = k
                  d%oo(5:6,p) = d%slot(2:3,k)
               Endif
-           case (OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_RECON, OBS_STEP_TRECON)
+           case (OBS_STEP_GRC, OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_RECON, OBS_STEP_TRECON)
               Cycle
            case default
               all_derive = .false.
