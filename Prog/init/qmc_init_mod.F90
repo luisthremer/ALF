@@ -73,6 +73,9 @@ module qmc_init_mod
        &                   Write_info_start, Write_info_end, Setup_accel
   Use comm_mod, only: is_root, comm_world, comm_world_rank, comm_world_size, comm_size, comm_split, comm_init, comm_finalize, &
        &              comm_abort, mpi_enabled, comm_rank, comm_barrier, comm_allreduce_sum_i4
+  Use auto_tune_mod, only: Tune_check
+  Use Hamiltonian_main, only: Ndim, N_FL
+  Use QMC_runtime_var, only: get_ham_name
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_assert_ready
 
   Implicit none
@@ -118,6 +121,7 @@ contains
     NBin_eff = get_NBin()
 
     Call Setup_model(N_op)
+    Call Tune_check(get_ham_name(), Ndim, N_FL, Ltrot)
     ! CPU_MAX > 0: run until the time limit (NBin is set very large)
     Call apply_CPU_MAX_policy()
 
