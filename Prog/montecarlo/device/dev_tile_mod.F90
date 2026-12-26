@@ -97,15 +97,15 @@ Contains
     limit = min(COLS, max(SITES, model%n/8))
     Do k = 1, 2
        Call cut(cuts(k), merge(+1, -1, k == 1))
-       Call Dev_map_i(.true., size(cuts(k)%ns), cuts(k)%ns)
-       Call Dev_map_i(.true., size(cuts(k)%st), cuts(k)%st)
-       Call Dev_map_i(.true., size(cuts(k)%tp), cuts(k)%tp)
+       Call Dev_map_i(.true., size(cuts(k)%ns,kind=int64), cuts(k)%ns)
+       Call Dev_map_i(.true., size(cuts(k)%st,kind=int64), cuts(k)%st)
+       Call Dev_map_i(.true., size(cuts(k)%tp,kind=int64), cuts(k)%tp)
     Enddo
     Allocate (src(model%nfl))
     chain_ok = S0_slice_local .and. model%qmax <= Q_SMALL .and. model%nfe <= 8 .and. model%nop > 0
     If (chain_ok) chain_ok = flavours_known(sigma)
     If (.not. chain_ok) src = 0
-    Call Dev_map_i(.true., size(src), src)
+    Call Dev_map_i(.true., size(src,kind=int64), src)
     ready = .true.
   End Subroutine Dev_tile_setup
 
@@ -113,12 +113,12 @@ Contains
     Integer :: k
     If (.not. ready) Return
     Do k = 1, 2
-       Call Dev_map_i(.false., size(cuts(k)%ns), cuts(k)%ns)
-       Call Dev_map_i(.false., size(cuts(k)%st), cuts(k)%st)
-       Call Dev_map_i(.false., size(cuts(k)%tp), cuts(k)%tp)
+       Call Dev_map_i(.false., size(cuts(k)%ns,kind=int64), cuts(k)%ns)
+       Call Dev_map_i(.false., size(cuts(k)%st,kind=int64), cuts(k)%st)
+       Call Dev_map_i(.false., size(cuts(k)%tp,kind=int64), cuts(k)%tp)
        cuts(k) = cut_t()
     Enddo
-    Call Dev_map_i(.false., size(src), src)
+    Call Dev_map_i(.false., size(src,kind=int64), src)
     Deallocate (src)
     ready = .false.
   End Subroutine Dev_tile_free
@@ -281,36 +281,36 @@ Contains
   Subroutine map(t, enter)
     Type (dev_tile_t), intent(inout) :: t
     Logical, intent(in) :: enter
-    Call Dev_map_d(enter, size(t%inp), t%inp)
-    Call Dev_map_d(enter, size(t%out), t%out)
-    Call Dev_map_d(enter, size(t%mv), t%mv)
-    Call Dev_map_i(enter, size(t%first), t%first)
-    Call Dev_map_d(enter, size(t%ph), t%ph)
-    Call Dev_map_z(enter, size(t%dm), t%dm)
-    Call Dev_map_z(enter, size(t%ex), t%ex)
-    Call Dev_map_z(enter, size(t%T), t%T)
-    Call Dev_map_z(enter, size(t%X), t%X)
-    Call Dev_map_z(enter, size(t%Y), t%Y)
-    Call Dev_map_z(enter, size(t%DG), t%DG)
-    Call Dev_map_z(enter, size(t%RX), t%RX)
-    Call Dev_map_z(enter, size(t%RY), t%RY)
-    Call Dev_map_z(enter, size(t%DT), t%DT)
-    Call Dev_map_z(enter, size(t%TA), t%TA)
-    Call Dev_map_z(enter, size(t%TB), t%TB)
-    Call Dev_map_z(enter, size(t%M), t%M)
-    Call Dev_map_i(enter, size(t%kb), t%kb)
-    Call Dev_map_i(enter, size(t%km), t%km)
-    Call Dev_map_i(enter, size(t%px), t%px)
-    Call Dev_map_i(enter, size(t%r), t%r)
-    Call Dev_map_i(enter, size(t%off), t%off)
-    Call Dev_map_z(enter, size(t%U), t%U)
-    Call Dev_map_z(enter, size(t%W), t%W)
-    Call Dev_map_z(enter, size(t%XC), t%XC)
-    Call Dev_map_z(enter, size(t%XM), t%XM)
-    Call Dev_map_z(enter, size(t%YR), t%YR)
-    Call Dev_map_z(enter, size(t%YM), t%YM)
-    Call Dev_map_z(enter, size(t%Us), t%Us)
-    Call Dev_map_z(enter, size(t%Ws), t%Ws)
+    Call Dev_map_d(enter, size(t%inp,kind=int64), t%inp)
+    Call Dev_map_d(enter, size(t%out,kind=int64), t%out)
+    Call Dev_map_d(enter, size(t%mv,kind=int64), t%mv)
+    Call Dev_map_i(enter, size(t%first,kind=int64), t%first)
+    Call Dev_map_d(enter, size(t%ph,kind=int64), t%ph)
+    Call Dev_map_z(enter, size(t%dm,kind=int64), t%dm)
+    Call Dev_map_z(enter, size(t%ex,kind=int64), t%ex)
+    Call Dev_map_z(enter, size(t%T,kind=int64), t%T)
+    Call Dev_map_z(enter, size(t%X,kind=int64), t%X)
+    Call Dev_map_z(enter, size(t%Y,kind=int64), t%Y)
+    Call Dev_map_z(enter, size(t%DG,kind=int64), t%DG)
+    Call Dev_map_z(enter, size(t%RX,kind=int64), t%RX)
+    Call Dev_map_z(enter, size(t%RY,kind=int64), t%RY)
+    Call Dev_map_z(enter, size(t%DT,kind=int64), t%DT)
+    Call Dev_map_z(enter, size(t%TA,kind=int64), t%TA)
+    Call Dev_map_z(enter, size(t%TB,kind=int64), t%TB)
+    Call Dev_map_z(enter, size(t%M,kind=int64), t%M)
+    Call Dev_map_i(enter, size(t%kb,kind=int64), t%kb)
+    Call Dev_map_i(enter, size(t%km,kind=int64), t%km)
+    Call Dev_map_i(enter, size(t%px,kind=int64), t%px)
+    Call Dev_map_i(enter, size(t%r,kind=int64), t%r)
+    Call Dev_map_i(enter, size(t%off,kind=int64), t%off)
+    Call Dev_map_z(enter, size(t%U,kind=int64), t%U)
+    Call Dev_map_z(enter, size(t%W,kind=int64), t%W)
+    Call Dev_map_z(enter, size(t%XC,kind=int64), t%XC)
+    Call Dev_map_z(enter, size(t%XM,kind=int64), t%XM)
+    Call Dev_map_z(enter, size(t%YR,kind=int64), t%YR)
+    Call Dev_map_z(enter, size(t%YM,kind=int64), t%YM)
+    Call Dev_map_z(enter, size(t%Us,kind=int64), t%Us)
+    Call Dev_map_z(enter, size(t%Ws,kind=int64), t%Ws)
   End Subroutine map
 
   Subroutine Dev_tile_group_free(d)

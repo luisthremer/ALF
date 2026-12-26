@@ -48,7 +48,7 @@ Module dev_group_mod
   Use field_state_mod, only: field_view_t
   Use Fields_mod, only: Fields
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
-  Use device_memory_mod, only: Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i
+  Use device_memory_mod, only: Dev_new_z, Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, &
        &                     Ker_site_factors, Ker_copy_out     ! no kernel in this module: nvfortran loses the device symbols of a module with internal procedures
   Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, Ker_blocks, Hop_by_products, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
@@ -312,14 +312,14 @@ Contains
        Enddo
        Do side = SL, SR
           Do fe = 1, k%nfe
-             Call Dev_map_z(.true., k%n*maxval(k%npart), k%trial(1,1,fe,side))
+             Call Dev_map_z(.true., int(k%n,int64)*maxval(k%npart), k%trial(1,1,fe,side))
           Enddo
        Enddo
     Endif
-    Call Dev_map_i(.true., size(k%sites), k%sites)
-    Call Dev_map_z(.true., size(k%umat), k%umat)
-    Call Dev_map_z(.true., size(k%omat), k%omat)
-    Call Dev_map_d(.true., size(k%eval), k%eval)
+    Call Dev_map_i(.true., size(k%sites,kind=int64), k%sites)
+    Call Dev_map_z(.true., size(k%umat,kind=int64), k%umat)
+    Call Dev_map_z(.true., size(k%omat,kind=int64), k%omat)
+    Call Dev_map_d(.true., size(k%eval,kind=int64), k%eval)
     Call map_tables(.true.)
     k%ready = .true.
     End Associate
@@ -330,22 +330,22 @@ Contains
   !> OpenMP forbids. They are constant after the set-up.
   Subroutine map_tables(enter)
     Logical, intent(in) :: enter
-    Call Dev_map_i(enter, size(model%fl), model%fl)
+    Call Dev_map_i(enter, size(model%fl,kind=int64), model%fl)
     If (model%nhop > 0) then
-       Call Dev_map_i(enter, size(model%hops%tile), model%hops%tile)
-       Call Dev_map_i(enter, size(model%hops%blk), model%hops%blk)
-       Call Dev_map_i(enter, size(model%hops%site), model%hops%site)
-       Call Dev_map_d(enter, size(model%hops%rm), model%hops%rm)
-       Call Dev_map_z(enter, size(model%hops%cm), model%hops%cm)
+       Call Dev_map_i(enter, size(model%hops%tile,kind=int64), model%hops%tile)
+       Call Dev_map_i(enter, size(model%hops%blk,kind=int64), model%hops%blk)
+       Call Dev_map_i(enter, size(model%hops%site,kind=int64), model%hops%site)
+       Call Dev_map_d(enter, size(model%hops%rm,kind=int64), model%hops%rm)
+       Call Dev_map_z(enter, size(model%hops%cm,kind=int64), model%hops%cm)
     Endif
     If (model%nop > 0) then
-       Call Dev_map_i(enter, size(model%vnp), model%vnp)
-       Call Dev_map_i(enter, size(model%vps), model%vps)
-       Call Dev_map_i(enter, size(model%vus), model%vus)
-       Call Dev_map_i(enter, size(model%ves), model%ves)
-       Call Dev_map_i(enter, size(model%vms), model%vms)
-       Call Dev_map_z(enter, size(model%vg), model%vg)
-       Call Dev_map_z(enter, size(model%val), model%val)
+       Call Dev_map_i(enter, size(model%vnp,kind=int64), model%vnp)
+       Call Dev_map_i(enter, size(model%vps,kind=int64), model%vps)
+       Call Dev_map_i(enter, size(model%vus,kind=int64), model%vus)
+       Call Dev_map_i(enter, size(model%ves,kind=int64), model%ves)
+       Call Dev_map_i(enter, size(model%vms,kind=int64), model%vms)
+       Call Dev_map_z(enter, size(model%vg,kind=int64), model%vg)
+       Call Dev_map_z(enter, size(model%val,kind=int64), model%val)
     Endif
   End Subroutine map_tables
 
@@ -401,15 +401,15 @@ Contains
     Type (dev_model_t) :: fresh
     If (.not. model%ready) Return
     Associate (k => model)
-    Call Dev_map_i(.false., size(k%sites), k%sites)
-    Call Dev_map_z(.false., size(k%umat), k%umat)
-    Call Dev_map_z(.false., size(k%omat), k%omat)
-    Call Dev_map_d(.false., size(k%eval), k%eval)
+    Call Dev_map_i(.false., size(k%sites,kind=int64), k%sites)
+    Call Dev_map_z(.false., size(k%umat,kind=int64), k%umat)
+    Call Dev_map_z(.false., size(k%omat,kind=int64), k%omat)
+    Call Dev_map_d(.false., size(k%eval,kind=int64), k%eval)
     Call map_tables(.false.)
     If (allocated(k%trial)) then
        Do side = SL, SR
           Do fe = 1, k%nfe
-             Call Dev_map_z(.false., k%n*maxval(k%npart), k%trial(1,1,fe,side))
+             Call Dev_map_z(.false., int(k%n,int64)*maxval(k%npart), k%trial(1,1,fe,side))
           Enddo
        Enddo
     Endif
@@ -452,60 +452,71 @@ Contains
     Allocate (d%norm(n,nw), d%logdet(nw), d%bad(nw), d%col(4,n,nw), d%check(4,nw), d%perm(n,nw), d%ipiv(n,nw))
     Allocate (d%K(q,q,nfe,nw), d%W(q,q,nfe,nw), d%C2(q,q,nfe,nw), d%D2(q,nfe,nw), d%X(n,q,nfe,nw), d%Y(q,n,nfe,nw), &
          & d%vdet(nfe,nw), d%force(nfe,nw))
-    d%U = 0.d0; d%V = 0.d0; d%L = 0.d0; d%det = 1.d0; d%SU = 0.d0; d%SV = 0.d0; d%SL = 0.d0; d%Sdet = 1.d0
-    d%dv = 0.d0; d%phi = 0.d0; d%vm = 0.d0; d%a = 0.d0; d%b = 0.d0; d%c = 0.d0; d%d = 0.d0; d%tau = 0.d0; d%phase = 0.d0
+    d%L = 0.d0; d%det = 1.d0; d%SL = 0.d0; d%Sdet = 1.d0
+    d%dv = 0.d0; d%phi = 0.d0; d%vm = 0.d0; d%tau = 0.d0; d%phase = 0.d0
     d%norm = 0.d0; d%logdet = 0.d0; d%bad = 0.d0; d%col = 0.d0; d%check = 0.d0; d%perm = 1; d%ipiv = 1
     d%K = 0.d0; d%W = 0.d0; d%C2 = 0.d0; d%D2 = 0.d0; d%X = 0.d0; d%Y = 0.d0; d%vdet = 0.d0; d%force = 0.d0
     G = 0.d0
-    Call Dev_map_z(.true., size(G), G)
+    Call Dev_map_z(.true., size(G,kind=int64), G)
     If (with_tau) then
        Allocate (d%GT0(n,n,d%nfl,nw), d%G0T(n,n,d%nfl,nw), d%G00(n,n,d%nfl,nw), d%GTT(n,n,d%nfl,nw))
-       d%GT0 = 0.d0; d%G0T = 0.d0; d%G00 = 0.d0; d%GTT = 0.d0
     Endif
     End Associate
     Call map_group(groups(n_groups), .true.)
   End Subroutine Dev_group_setup
 
+  !> The large arrays: they live on the device only.
+  Subroutine map_new(enter, n, x)
+    Logical, intent(in) :: enter
+    Integer(int64), intent(in) :: n
+    Complex (dp), intent(inout) :: x(n)
+    If (enter) then
+       Call Dev_new_z(n, x)
+    else
+       Call Dev_map_z(.false., n, x)
+    Endif
+  End Subroutine map_new
+
   Subroutine map_group(d, enter)
     Type (dev_group_t), intent(inout) :: d
     Logical, intent(in) :: enter
-    Call Dev_map_z(enter, size(d%U), d%U)
-    Call Dev_map_z(enter, size(d%V), d%V)
-    Call Dev_map_d(enter, size(d%L), d%L)
-    Call Dev_map_z(enter, size(d%det), d%det)
-    Call Dev_map_z(enter, size(d%SU), d%SU)
-    Call Dev_map_z(enter, size(d%SV), d%SV)
-    Call Dev_map_d(enter, size(d%SL), d%SL)
-    Call Dev_map_z(enter, size(d%Sdet), d%Sdet)
-    Call Dev_map_z(enter, size(d%phi), d%phi)
-    Call Dev_map_z(enter, size(d%dv), d%dv)
-    Call Dev_map_z(enter, size(d%vm), d%vm)
-    Call Dev_map_z(enter, size(d%a), d%a)
-    Call Dev_map_z(enter, size(d%b), d%b)
-    Call Dev_map_z(enter, size(d%c), d%c)
-    Call Dev_map_z(enter, size(d%d), d%d)
-    Call Dev_map_z(enter, size(d%tau), d%tau)
-    Call Dev_map_z(enter, size(d%phase), d%phase)
-    Call Dev_map_d(enter, size(d%norm), d%norm)
-    Call Dev_map_d(enter, size(d%logdet), d%logdet)
-    Call Dev_map_d(enter, size(d%bad), d%bad)
-    Call Dev_map_d(enter, size(d%col), d%col)
-    Call Dev_map_d(enter, size(d%check), d%check)
-    Call Dev_map_i(enter, size(d%perm), d%perm)
-    Call Dev_map_i(enter, size(d%ipiv), d%ipiv)
-    Call Dev_map_z(enter, size(d%K), d%K)
-    Call Dev_map_z(enter, size(d%W), d%W)
-    Call Dev_map_z(enter, size(d%C2), d%C2)
-    Call Dev_map_z(enter, size(d%D2), d%D2)
-    Call Dev_map_z(enter, size(d%X), d%X)
-    Call Dev_map_z(enter, size(d%Y), d%Y)
-    Call Dev_map_z(enter, size(d%vdet), d%vdet)
-    Call Dev_map_z(enter, size(d%force), d%force)
+    Call map_new(enter, size(d%U,kind=int64), d%U)
+    Call map_new(enter, size(d%V,kind=int64), d%V)
+    Call Dev_map_d(enter, size(d%L,kind=int64), d%L)
+    Call Dev_map_z(enter, size(d%det,kind=int64), d%det)
+    Call map_new(enter, size(d%SU,kind=int64), d%SU)
+    Call map_new(enter, size(d%SV,kind=int64), d%SV)
+    Call Dev_map_d(enter, size(d%SL,kind=int64), d%SL)
+    Call Dev_map_z(enter, size(d%Sdet,kind=int64), d%Sdet)
+    Call Dev_map_z(enter, size(d%phi,kind=int64), d%phi)
+    Call Dev_map_z(enter, size(d%dv,kind=int64), d%dv)
+    Call Dev_map_z(enter, size(d%vm,kind=int64), d%vm)
+    Call map_new(enter, size(d%a,kind=int64), d%a)
+    Call map_new(enter, size(d%b,kind=int64), d%b)
+    Call map_new(enter, size(d%c,kind=int64), d%c)
+    Call map_new(enter, size(d%d,kind=int64), d%d)
+    Call Dev_map_z(enter, size(d%tau,kind=int64), d%tau)
+    Call Dev_map_z(enter, size(d%phase,kind=int64), d%phase)
+    Call Dev_map_d(enter, size(d%norm,kind=int64), d%norm)
+    Call Dev_map_d(enter, size(d%logdet,kind=int64), d%logdet)
+    Call Dev_map_d(enter, size(d%bad,kind=int64), d%bad)
+    Call Dev_map_d(enter, size(d%col,kind=int64), d%col)
+    Call Dev_map_d(enter, size(d%check,kind=int64), d%check)
+    Call Dev_map_i(enter, size(d%perm,kind=int64), d%perm)
+    Call Dev_map_i(enter, size(d%ipiv,kind=int64), d%ipiv)
+    Call Dev_map_z(enter, size(d%K,kind=int64), d%K)
+    Call Dev_map_z(enter, size(d%W,kind=int64), d%W)
+    Call Dev_map_z(enter, size(d%C2,kind=int64), d%C2)
+    Call Dev_map_z(enter, size(d%D2,kind=int64), d%D2)
+    Call Dev_map_z(enter, size(d%X,kind=int64), d%X)
+    Call Dev_map_z(enter, size(d%Y,kind=int64), d%Y)
+    Call Dev_map_z(enter, size(d%vdet,kind=int64), d%vdet)
+    Call Dev_map_z(enter, size(d%force,kind=int64), d%force)
     If (allocated(d%GT0)) then
-       Call Dev_map_z(enter, size(d%GT0), d%GT0)
-       Call Dev_map_z(enter, size(d%G0T), d%G0T)
-       Call Dev_map_z(enter, size(d%G00), d%G00)
-       Call Dev_map_z(enter, size(d%GTT), d%GTT)
+       Call map_new(enter, size(d%GT0,kind=int64), d%GT0)
+       Call map_new(enter, size(d%G0T,kind=int64), d%G0T)
+       Call map_new(enter, size(d%G00,kind=int64), d%G00)
+       Call map_new(enter, size(d%GTT,kind=int64), d%GTT)
     Endif
   End Subroutine map_group
 
@@ -514,14 +525,14 @@ Contains
     Complex (dp), contiguous, intent(inout) :: G(:,:,:,:)
     If (d%nw == 0) Return
     Call map_group(d, .false.)
-    Call Dev_map_z(.false., size(G), G)
+    Call Dev_map_z(.false., size(G,kind=int64), G)
     If (allocated(d%GT0)) Deallocate (d%GT0, d%G0T, d%G00, d%GTT)
     If (allocated(d%Gst)) then
-       Call Dev_map_z(.false., size(d%Gst), d%Gst)
+       Call Dev_map_z(.false., size(d%Gst,kind=int64), d%Gst)
        Deallocate (d%Gst)
     Endif
     If (allocated(d%Gsym)) then
-       Call Dev_map_z(.false., size(d%Gsym), d%Gsym)
+       Call Dev_map_z(.false., size(d%Gsym,kind=int64), d%Gsym)
        Deallocate (d%Gsym)
     Endif
     d%nw = 0
@@ -751,13 +762,11 @@ Contains
     case ('store')
        If (allocated(d%Gst)) Return
        Allocate (d%Gst(d%n,d%n,d%nfl,d%nw))
-       d%Gst = 0.d0
-       Call Dev_map_z(.true., size(d%Gst), d%Gst)
+       Call map_new(.true., size(d%Gst,kind=int64), d%Gst)
     case ('symm')
        If (allocated(d%Gsym)) Return
        Allocate (d%Gsym(d%n,d%n,d%nfl,d%nw,merge(4,1,allocated(d%GT0))))
-       d%Gsym = 0.d0
-       Call Dev_map_z(.true., size(d%Gsym), d%Gsym)
+       Call map_new(.true., size(d%Gsym,kind=int64), d%Gsym)
     case default
        Call Dev_error('unknown array '//what)
     End select

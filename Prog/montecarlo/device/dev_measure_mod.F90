@@ -42,6 +42,7 @@
 !> A model with formulas of its own on G (plan%ok false) gets the Green functions of the group, once per measured slice.
 #ifdef ALF_GPU
 Module dev_measure_mod
+  Use, intrinsic :: iso_fortran_env, only: int64
   Use model_turn_mod, only: Model_enter, Model_leave
   Use Hamiltonian_main, only: Ltrot, ham, reconstruction_needed, Observable_destination
   Use Observables, only: observable_set
@@ -100,17 +101,17 @@ Contains
     Type (dev_group_t), intent(inout) :: d
     Logical, intent(in) :: enter
     Associate (o => d%obs)
-      Call Dev_map_z(enter, size(o%S), o%S)
-      Call Dev_map_z(enter, size(o%Z), o%Z)
-      Call Dev_map_d(enter, size(o%x), o%x)
-      Call Dev_map_z(enter, size(o%V), o%V)
-      Call Dev_map_z(enter, size(o%A), o%A)
-      Call Dev_map_z(enter, size(o%B), o%B)
-      Call Dev_map_z(enter, size(o%TA), o%TA)
-      Call Dev_map_z(enter, size(o%TB), o%TB)
-      Call Dev_map_z(enter, size(o%P), o%P)
-      Call Dev_map_z(enter, size(o%D), o%D)
-      Call Dev_map_z(enter, size(o%R), o%R)
+      Call Dev_map_z(enter, size(o%S,kind=int64), o%S)
+      Call Dev_map_z(enter, size(o%Z,kind=int64), o%Z)
+      Call Dev_map_d(enter, size(o%x,kind=int64), o%x)
+      Call Dev_map_z(enter, size(o%V,kind=int64), o%V)
+      Call Dev_map_z(enter, size(o%A,kind=int64), o%A)
+      Call Dev_map_z(enter, size(o%B,kind=int64), o%B)
+      Call Dev_map_z(enter, size(o%TA,kind=int64), o%TA)
+      Call Dev_map_z(enter, size(o%TB,kind=int64), o%TB)
+      Call Dev_map_z(enter, size(o%P,kind=int64), o%P)
+      Call Dev_map_z(enter, size(o%D,kind=int64), o%D)
+      Call Dev_map_z(enter, size(o%R,kind=int64), o%R)
     End associate
   End Subroutine map_obs
 

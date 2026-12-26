@@ -539,16 +539,16 @@ Contains
 
   Subroutine map_tables(enter)
     Logical, intent(in) :: enter
-    Call Dev_map_i(enter, size(plan%jc), plan%jc)
-    Call Dev_map_i(enter, size(plan%ti), plan%ti)
-    Call Dev_map_i(enter, size(plan%te), plan%te)
-    Call Dev_map_i(enter, size(plan%tg), plan%tg)
-    Call Dev_map_z(enter, size(plan%tc), plan%tc)
-    Call Dev_map_d(enter, size(plan%tx), plan%tx)
-    Call Dev_map_i(enter, size(plan%ic), plan%ic)
-    Call Dev_map_i(enter, size(plan%rf), plan%rf)
-    Call Dev_map_i(enter, size(plan%rm), plan%rm)
-    Call Dev_map_d(enter, size(plan%sg), plan%sg)
+    Call Dev_map_i(enter, size(plan%jc,kind=int64), plan%jc)
+    Call Dev_map_i(enter, size(plan%ti,kind=int64), plan%ti)
+    Call Dev_map_i(enter, size(plan%te,kind=int64), plan%te)
+    Call Dev_map_i(enter, size(plan%tg,kind=int64), plan%tg)
+    Call Dev_map_z(enter, size(plan%tc,kind=int64), plan%tc)
+    Call Dev_map_d(enter, size(plan%tx,kind=int64), plan%tx)
+    Call Dev_map_i(enter, size(plan%ic,kind=int64), plan%ic)
+    Call Dev_map_i(enter, size(plan%rf,kind=int64), plan%rf)
+    Call Dev_map_i(enter, size(plan%rm,kind=int64), plan%rm)
+    Call Dev_map_d(enter, size(plan%sg,kind=int64), plan%sg)
   End Subroutine map_tables
 
   Subroutine Plan_free()
