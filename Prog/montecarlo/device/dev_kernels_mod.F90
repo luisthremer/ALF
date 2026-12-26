@@ -44,7 +44,7 @@ Module dev_kernels_mod
   Implicit none
   Private
   Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_unit, Ker_trial
-  Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_reflectors, Ker_reflector_solve_init, Ker_q_finish, Ker_det_u
+  Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_det_u
   Public :: Ker_core, Ker_lu_det, Ker_scale_core, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
   Public :: Ker_copy_flavours, Ker_shift_diagonal, Ker_site_factors, Ker_copy_out, Ker_copy_real
@@ -411,66 +411,6 @@ Contains
        Enddo
     Enddo
   End Subroutine Ker_new_v
-
-  !> The unit lower Householder vectors of a QR; a column with tau = 0 vanishes.
-  Subroutine Ker_reflectors(n, nw, A, tau, V)
-    Integer, intent(in) :: n, nw
-    Complex (dp), intent(in) :: A(n,n,nw), tau(n,nw)
-    Complex (dp), intent(inout) :: V(n,n,nw)
-    Integer :: i, j, w
-    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: A,tau,V) OMP_TARGET_TL
-    Do w = 1, nw
-       Do j = 1, n
-          Do i = 1, n
-             V(i,j,w) = zero
-             If (tau(j,w) /= zero) then
-                If (i == j) V(i,j,w) = one
-                If (i > j) V(i,j,w) = A(i,j,w)
-             Endif
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_reflectors
-
-  !> S = V^H V on entry; its diagonal becomes 1/tau (Q = 1 - V S^-1 V^H, S upper triangular), Y = V^H.
-  Subroutine Ker_reflector_solve_init(n, nw, tau, V, S, Y)
-    Integer, intent(in) :: n, nw
-    Complex (dp), intent(in) :: tau(n,nw), V(n,n,nw)
-    Complex (dp), intent(inout) :: S(n,n,nw), Y(n,n,nw)
-    Integer :: i, j, w
-    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: tau,V,S,Y) OMP_TARGET_TL
-    Do w = 1, nw
-       Do j = 1, n
-          Do i = 1, n
-             Y(i,j,w) = conjg(V(j,i,w))
-             If (i == j) then
-                S(j,j,w) = one
-                If (tau(j,w) /= zero) S(j,j,w) = one/tau(j,w)
-             Endif
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_reflector_solve_init
-
-  !> U = first m columns of 1 - W.
-  Subroutine Ker_q_finish(n, m, lm, nw, W_, U)
-    Integer, intent(in) :: n, m, lm, nw
-    Complex (dp), intent(in) :: W_(n,n,nw)
-    Complex (dp), intent(inout) :: U(n,lm,nw)
-    Integer :: i, j, w
-    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: W_,U) OMP_TARGET_TL
-    Do w = 1, nw
-       Do j = 1, m
-          Do i = 1, n
-             If (i == j) then
-                U(i,j,w) = one-W_(i,j,w)
-             else
-                U(i,j,w) = -W_(i,j,w)
-             Endif
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_q_finish
 
   !> det Q of the QR: a reflector has the determinant -tau/conjg(tau).
   Subroutine Ker_det_u(n, nw, tau, det)

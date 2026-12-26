@@ -89,12 +89,16 @@ module linalg_offload_mod
   integer, parameter :: dp = kind(0.d0), i8 = int64
   integer(i8), parameter :: INFBITS = int(z'7FF0000000000000', i8)      !< bits of +Inf; |x| is NaN or Inf from here on
   integer(i8), parameter :: NANBITS = int(z'7FF8000000000000', i8)
-  integer, parameter :: QR_BLOCK = 32        !< columns of one QR panel
-  integer, parameter :: TRSM_BLOCK = 32      !< order of one diagonal block of the triangular solve
+  integer, parameter :: QR_BLOCK = 64        !< columns of one block of the QR and of the LU: rank of the trailing update
+  integer, parameter :: PANEL = 8            !< columns one kernel factorises, QR and LU
+  integer, parameter :: TEAM = TEAM_ROWS     !< threads of a team that share the rows of a panel; more stay idle
+  integer, parameter :: FAN = 16             !< a team adds its partial sums in groups of FAN
+  integer, parameter :: SLOTS = TEAM + TEAM/FAN + 1   !< partial sums, sums of the groups, total
+  integer, parameter :: TRSM_BLOCK = 64      !< order of one diagonal block of the triangular solve
   logical, save :: host_run = .false.
   ! device work space
   type :: work_t
-    complex(dp), allocatable :: v(:), w(:), x(:), t(:), g(:), copy(:)
+    complex(dp), allocatable :: v(:), w(:), t(:), g(:), copy(:)
     real(dp), allocatable :: norm(:)
     integer, allocatable :: stat(:), perm(:)
   end type work_t
@@ -116,6 +120,7 @@ contains
     t%batch_gemm => of_gemm_batch
     t%batch_trsm => of_trsm_batch
     t%batch_geqrf => of_geqrf_batch
+    t%batch_ungqr => of_ungqr_batch
     t%batch_getrf => of_getrf_batch
     t%batch_getri => of_getri_batch
     t%batch_workspace => of_batch_workspace
@@ -263,7 +268,6 @@ contains
     integer, intent(in) :: m, nc, count
     call grow_c(wrk(me())%v, int(m,i8)*QR_BLOCK*count)
     call grow_c(wrk(me())%w, int(nc,i8)*QR_BLOCK*count)
-    call grow_c(wrk(me())%x, int(nc,i8)*QR_BLOCK*count)
     call grow_c(wrk(me())%t, int(QR_BLOCK,i8)*QR_BLOCK*count)
     call grow_c(wrk(me())%g, int(QR_BLOCK,i8)*QR_BLOCK*count)
   end subroutine reserve_reflector
@@ -275,7 +279,7 @@ contains
     logical, optional, intent(in) :: doubled_qr
     integer(i8) :: nn
     nn = batch_order(n, doubled_qr)
-    bytes = count*(16*(3*nn*QR_BLOCK + 2*int(QR_BLOCK,i8)*QR_BLOCK) + 4*nn + 4)
+    bytes = count*(16*(2*nn*QR_BLOCK + 2*int(QR_BLOCK,i8)*QR_BLOCK) + 4*nn + 4)
   end function of_batch_workspace
 
   integer(i8) function batch_order(n, doubled_qr)
@@ -307,7 +311,7 @@ contains
   subroutine of_finalize()
     integer :: i
     do i = 0, ubound(wrk,1)
-      call free_c(wrk(i)%v); call free_c(wrk(i)%w); call free_c(wrk(i)%x)
+      call free_c(wrk(i)%v); call free_c(wrk(i)%w)
       call free_c(wrk(i)%t); call free_c(wrk(i)%g); call free_c(wrk(i)%copy)
       call free_i(wrk(i)%stat); call free_i(wrk(i)%perm); call free_r(wrk(i)%norm)
     enddo
@@ -640,29 +644,9 @@ contains
           enddo
         enddo
       enddo
-      if (r2 >= r1) then
-        !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b) &
-        !$omp& private(q, ia, ib, xr, xi, tr, ti, yr, yi)
-        do w = 0, count-1
-          do r = 0, nr-1
-            do p = r1, r2
-              ia = 1 + w*sa + p*tp
-              ib = 1 + w*sb + r*br
-              xr = dble(b(ib + p*bp))
-              xi = aimag(b(ib + p*bp))
-              do q = lo, hi
-                tr = dble(a(ia + q*tq))
-                ti = sg*aimag(a(ia + q*tq))
-                yr = dble(b(ib + q*bp))
-                yi = aimag(b(ib + q*bp))
-                xr = xr - (tr*yr - ti*yi)
-                xi = xi - (tr*yi + ti*yr)
-              enddo
-              b(ib + p*bp) = cmplx(xr, xi, dp)
-            enddo
-          enddo
-        enddo
-      endif
+      ! the block off the other rows
+      if (r2 >= r1) call gemm_core(count, r2-r1+1, nr, nblk, (-1.d0,0.d0), a, la, 1+r1*tp+lo*tq, sa, tp, tq, sg, &
+           &                       b, lb, 1+lo*bp, sb, bp, br, 1.d0, (1.d0,0.d0), b, lb, 1+r1*bp, sb, bp, br)
       done = done + nblk
     enddo
   end subroutine trsm_core
@@ -761,134 +745,177 @@ contains
 
   ! ---------------------------------------------------------------- QR
 
-  !> A = Q R for count m x n matrices: reflectors below the diagonal, R above, tau(1 + w*st + j), as ZGEQRF
+  !> A = Q R for count m x n matrices: reflectors below the diagonal, R above, tau(1 + w*st + j), as ZGEQRF.
+  !> Blocks of QR_BLOCK columns; in a block one kernel factorises PANEL columns and three products take them off the rest.
   subroutine qr_factor_core(count, m, n, a, la, lda, sa, tau, lt, st)
     integer, intent(in) :: count, m, n, lda
     integer(i8), intent(in) :: la, sa, lt, st
     complex(dp), intent(inout) :: a(la), tau(lt)
-    integer :: j, j0, jb, k, nc
+    integer :: j0, jb, i0, ib, k
+    integer(i8) :: d, nv
     k = min(m, n)
+    d = lda
     call reserve_reflector(m, n, count)
+    call grow_r(wrk(me())%norm, int(n,i8)*count)
+    call scale_columns(count, m, n, a, la, d, sa, .true., wrk(me())%norm)
     do j0 = 0, k-1, QR_BLOCK
       jb = min(QR_BLOCK, k - j0)
-      do j = j0, j0+jb-1
-        call reflector(count, m, j, a, la, int(lda,i8), sa, tau, lt, st)
-        call reflect_panel(count, m, j, j0+jb-1, a, la, int(lda,i8), sa, tau, lt, st)
+      nv = m - j0
+      do i0 = j0, j0+jb-1, PANEL
+        ib = min(PANEL, j0+jb - i0)
+        call qr_panel(count, m, j0, i0, ib, a, la, d, sa, tau, lt, st, wrk(me())%v, size(wrk(me())%v,kind=i8), nv, nv*jb, &
+             &        wrk(me())%t, size(wrk(me())%t,kind=i8))
+        call apply_block(count, .true., .true., m-i0, j0+jb-i0-ib, ib, 1 + (i0-j0)*(nv+1), nv, nv*jb, wrk(me())%t, &
+             &           tau, lt, st, i0, a, la, 1 + i0 + (i0+ib)*d, d, sa)
       enddo
-      nc = n - j0 - jb
-      if (nc <= 0) cycle
-      call block_reflector(count, m, j0, jb, a, la, int(lda,i8), sa, tau, lt, st)
-      call apply_block(count, .true., .true., m-j0, nc, jb, a, la, 1 + j0 + int(j0+jb,i8)*lda, int(lda,i8), sa)
+      if (j0 + jb >= n) cycle
+      call reflector_products(count, m-j0, jb)
+      call apply_block(count, .true., .true., m-j0, n-j0-jb, jb, 1_i8, nv, nv*jb, wrk(me())%g, tau, lt, st, j0, &
+           &           a, la, 1 + j0 + (j0+jb)*d, d, sa)
     enddo
+    call scale_columns(count, m, n, a, la, d, sa, .false., wrk(me())%norm)
   end subroutine qr_factor_core
 
-  !> Reflector H = I - tau v v^H of column j (from 0) with H^H a(j:,j) = (beta, 0, ...), beta real (ZLARFG). All sizes are
-  !> scaled with the largest entry, so entries of any size are safe.
-  subroutine reflector(count, m, j, a, la, lda, sa, tau, lt, st)
-    integer, intent(in) :: count, m, j
-    integer(i8), intent(in) :: la, lda, sa, lt, st
-    complex(dp), intent(inout) :: a(la), tau(lt)
-    integer :: w, i
-    integer(i8) :: ia, rest, bits
-    real(dp) :: ar, ai, big, s, x, beta, er, ei, den, pr, pi, xr, xi
-    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, tau) &
-    !$omp& private(i, ia, ar, ai, big, rest, bits, s, x, beta, er, ei, den, pr, pi, xr, xi)
-    do w = 0, count-1
-      ia = 1 + w*sa + j*lda
-      ar = dble(a(ia + j))
-      ai = aimag(a(ia + j))
-      rest = 0
-      do i = j+1, m-1
-        rest = max(rest, transfer(abs(dble(a(ia + i))), 0_i8), transfer(abs(aimag(a(ia + i))), 0_i8))
-      enddo
-      if (rest > 0 .or. transfer(abs(ai), 0_i8) > 0) then
-        bits = max(rest, transfer(abs(ar), 0_i8), transfer(abs(ai), 0_i8))
-        big = transfer(bits, 0.d0)
-        s = (ar/big)**2 + (ai/big)**2
-        do i = j+1, m-1
-          x = dble(a(ia + i))/big
-          s = s + x*x
-          x = aimag(a(ia + i))/big
-          s = s + x*x
-        enddo
-        beta = sqrt(s)                         ! in units of big, from here to the end of the branch
-        ar = ar/big
-        ai = ai/big
-        beta = -sign(beta, ar)
-        tau(1 + w*st + j) = cmplx((beta - ar)/beta, -ai/beta, dp)
-        er = ar - beta
-        ei = ai
-        den = er*er + ei*ei
-        pr = er/den
-        pi = -ei/den
-        do i = j+1, m-1
-          xr = dble(a(ia + i))/big
-          xi = aimag(a(ia + i))/big
-          a(ia + i) = cmplx(xr*pr - xi*pi, xr*pi + xi*pr, dp)
-        enddo
-        a(ia + j) = cmplx(beta*big, 0.d0, dp)
-      else
-        tau(1 + w*st + j) = cmplx(0.d0, 0.d0, dp)
-      endif
-    enddo
-  end subroutine reflector
-
-  !> H_j^H applied to the columns j+1..jlast of the panel, one thread per column
-  subroutine reflect_panel(count, m, j, jlast, a, la, lda, sa, tau, lt, st)
-    integer, intent(in) :: count, m, j, jlast
-    integer(i8), intent(in) :: la, lda, sa, lt, st
+  !> The squares in qr_panel need entries far from the ends of the number range. first: a column whose largest entry is
+  !> outside 1E-100 ... 1E100 is multiplied with a power of two; otherwise: its part of R gets the inverse factor. The
+  !> reflectors do not depend on it. The factors stay in f between the two calls.
+  subroutine scale_columns(count, m, n, a, la, lda, sa, first, f)
+    integer, intent(in) :: count, m, n
+    integer(i8), intent(in) :: la, lda, sa
+    logical, intent(in) :: first
     complex(dp), intent(inout) :: a(la)
-    complex(dp), intent(in) :: tau(lt)
-    integer :: w, l, i
-    integer(i8) :: iv, ic
-    real(dp) :: sr, si, vr, vi, xr, xi, tr, ti
-    if (jlast <= j) return
-    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, tau) &
-    !$omp& private(i, iv, ic, sr, si, vr, vi, xr, xi, tr, ti)
+    real(dp), intent(inout) :: f(int(n,i8)*count)
+    integer :: w, j, i
+    integer(i8) :: o, bits, e
+    real(dp) :: x
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, f) private(i, o, bits, e, x)
     do w = 0, count-1
-      do l = j+1, jlast
-        iv = 1 + w*sa + j*lda
-        ic = 1 + w*sa + l*lda
-        sr = dble(a(ic + j))                   ! v^H a, v(j) = 1
-        si = aimag(a(ic + j))
-        do i = j+1, m-1
-          vr = dble(a(iv + i))
-          vi = aimag(a(iv + i))
-          xr = dble(a(ic + i))
-          xi = aimag(a(ic + i))
-          sr = sr + vr*xr + vi*xi
-          si = si + vr*xi - vi*xr
-        enddo
-        tr = dble(tau(1 + w*st + j))           ! times conj(tau)
-        ti = -aimag(tau(1 + w*st + j))
-        xr = tr*sr - ti*si
-        xi = tr*si + ti*sr
-        a(ic + j) = cmplx(dble(a(ic + j)) - xr, aimag(a(ic + j)) - xi, dp)
-        do i = j+1, m-1
-          vr = dble(a(iv + i))
-          vi = aimag(a(iv + i))
-          a(ic + i) = cmplx(dble(a(ic + i)) - (vr*xr - vi*xi), aimag(a(ic + i)) - (vr*xi + vi*xr), dp)
-        enddo
+      do j = 0, n-1
+        o = 1 + w*sa + j*lda
+        if (first) then
+          bits = 0
+          do i = 0, m-1
+            bits = max(bits, transfer(abs(dble(a(o + i))), 0_i8), transfer(abs(aimag(a(o + i))), 0_i8))
+          enddo
+          e = 1023
+          if (bits > 0 .and. bits < INFBITS) then
+            x = transfer(bits, 0.d0)
+            if (x < 1.d-100 .or. x > 1.d100) e = min(max(2046 - ishft(bits, -52), 1_i8), 2045_i8)
+          endif
+          x = transfer(ishft(e, 52), 0.d0)
+          f(1 + j + w*int(n,i8)) = x
+          if (e /= 1023) then
+            do i = 0, m-1
+              a(o + i) = cmplx(dble(a(o + i))*x, aimag(a(o + i))*x, dp)
+            enddo
+          endif
+        else
+          x = f(1 + j + w*int(n,i8))
+          if (x < 1.d0 .or. x > 1.d0) then
+            do i = 0, min(j, m-1)
+              a(o + i) = cmplx(dble(a(o + i))/x, aimag(a(o + i))/x, dp)
+            enddo
+          endif
+        endif
       enddo
     enddo
-  end subroutine reflect_panel
+  end subroutine scale_columns
 
-  !> Compact WY form of the reflectors j0..j0+jb-1: H_j0 ... = I - V T V^H. V ((m-j0) x jb, unit diagonal and zeros written
-  !> out) in wrk(me())%v, T (upper, QR_BLOCK x QR_BLOCK storage) in wrk(me())%t
-  subroutine block_reflector(count, m, j0, jb, a, la, lda, sa, tau, lt, st)
+  !> Householder QR of the columns i0..i0+ib-1 from row i0 on, ib <= PANEL, one team per member, its threads share the rows.
+  !> H_j = I - tau v v^H with H_j^H a_j = (beta, 0, ...), beta real (ZLARFG). The loop over the rows that applies H_j also adds
+  !> up what column j+1 needs: a_(j+1)^H a_l to its right, v_l^H a_(j+1) to its left. Written out besides A and tau: the
+  !> reflectors with unit diagonal and zeros in v (row and column 0 are j0, leading dimension nv, distance sv) and the
+  !> products v_r^H v_j, r < j, in g(1 + r + QR_BLOCK*j + w*QR_BLOCK**2).
+  subroutine qr_panel(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg)
+    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    integer, intent(in) :: count, m, j0, i0, ib
+    integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
+    complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
+    integer :: w, i, l, k, d, id, nt, q
+    integer(i8) :: o, og, ov
+    real(dp) :: tp(0:2*SLOTS*PANEL-1)          ! of the team: partial sums
+    real(dp) :: zr(0:PANEL-1), zi(0:PANEL-1), fr(0:PANEL-1), fi(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1)
+    real(dp) :: ar, ai, beta, tr, ti, er, den, pr, pi, xr, xi, yr, yi
+    !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, tau, v, g) private(tp)
+    do w = 0, count-1
+      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, q, o, og, ov, zr, zi, fr, fi, rr, ri, ar, ai, beta, tr, ti, er, den, pr, pi, &
+      !$omp& xr, xi, yr, yi)
+      nt = min(omp_get_num_threads(), TEAM)
+      id = omp_get_thread_num()
+      o = 1 + w*sa + i0*lda
+      og = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
+      ov = 1 + w*sv + (i0-j0)*nv - j0
+      do l = 0, PANEL-1
+        zr(l) = 0.d0
+        zi(l) = 0.d0
+      enddo
+      if (id < nt) then
+        do i = i0+1+id, m-1, nt
+          yr = dble(a(o + i))
+          yi = aimag(a(o + i))
+          do l = 0, PANEL-1
+            if (l < ib) then
+              xr = dble(a(o + i + l*lda))
+              xi = aimag(a(o + i + l*lda))
+              zr(l) = zr(l) + yr*xr + yi*xi
+              zi(l) = zi(l) + yr*xi - yi*xr
+            endif
+          enddo
+        enddo
+      endif
+#define J_ 0
+#include "qr_step.inc"
+#define J_ 1
+#include "qr_step.inc"
+#define J_ 2
+#include "qr_step.inc"
+#define J_ 3
+#include "qr_step.inc"
+#define J_ 4
+#include "qr_step.inc"
+#define J_ 5
+#include "qr_step.inc"
+#define J_ 6
+#include "qr_step.inc"
+#define J_ 7
+#include "qr_step.inc"
+      OMP_FLUSH
+      !$omp barrier
+      if (id < nt) then
+        do i = j0+id, m-1, nt
+          do l = 0, ib-1
+            if (i > i0+l) then
+              v(ov + i + l*nv) = a(o + i + l*lda)
+            elseif (i == i0+l) then
+              v(ov + i + l*nv) = cmplx(1.d0, 0.d0, dp)
+            else
+              v(ov + i + l*nv) = cmplx(0.d0, 0.d0, dp)
+            endif
+          enddo
+        enddo
+      endif
+      !$omp end parallel
+    enddo
+  end subroutine qr_panel
+
+  !> The reflectors j0..j0+jb-1 of A with unit diagonal and zeros ((m-j0) x jb) in wrk(me())%v, their products in wrk(me())%g
+  subroutine block_reflector(count, m, j0, jb, a, la, lda, sa)
     integer, intent(in) :: count, m, j0, jb
-    integer(i8), intent(in) :: la, lda, sa, lt, st
-    complex(dp), intent(in) :: a(la), tau(lt)
-    integer(i8) :: nv, sv, st2
-    nv = m - j0
-    sv = nv*jb
-    st2 = QR_BLOCK*QR_BLOCK
-    call copy_reflectors(count, m-j0, jb, a, la, 1 + j0 + j0*lda, lda, sa, wrk(me())%v, size(wrk(me())%v,kind=i8), sv)
-    call gemm_core(count, jb, jb, m-j0, (1.d0,0.d0), wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, sv, nv, 1_i8, -1.d0, &
-         &         wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, sv, 1_i8, nv, 1.d0, (0.d0,0.d0), &
-         &         wrk(me())%g, size(wrk(me())%g,kind=i8), 1_i8, st2, 1_i8, int(QR_BLOCK,i8))
-    call triangular_factor(count, j0, jb, tau, lt, st, wrk(me())%g, wrk(me())%t, count*st2)
+    integer(i8), intent(in) :: la, lda, sa
+    complex(dp), intent(in) :: a(la)
+    call copy_reflectors(count, m-j0, jb, a, la, 1 + j0 + j0*lda, lda, sa, wrk(me())%v, size(wrk(me())%v,kind=i8), int(m-j0,i8)*jb)
+    call reflector_products(count, m-j0, jb)
   end subroutine block_reflector
+
+  !> G = V^H V of the nv x jb reflectors in wrk(me())%v
+  subroutine reflector_products(count, nv, jb)
+    integer, intent(in) :: count, nv, jb
+    integer(i8) :: d
+    d = nv
+    call gemm_core(count, jb, jb, nv, (1.d0,0.d0), wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, d*jb, d, 1_i8, -1.d0, &
+         &         wrk(me())%v, size(wrk(me())%v,kind=i8), 1_i8, d*jb, 1_i8, d, 1.d0, (0.d0,0.d0), &
+         &         wrk(me())%g, size(wrk(me())%g,kind=i8), 1_i8, int(QR_BLOCK*QR_BLOCK,i8), 1_i8, int(QR_BLOCK,i8))
+  end subroutine reflector_products
 
   subroutine copy_reflectors(count, nv, jb, a, la, oa, lda, sa, v, lv, sv)
     integer, intent(in) :: count, nv, jb
@@ -914,77 +941,119 @@ contains
     enddo
   end subroutine copy_reflectors
 
-  !> T from g = V^H V: T(p,p) = tau_p, T(q,p) = -tau_p sum_r T(q,r) g(r,p), q <= r < p (ZLARFT). One thread per member.
-  subroutine triangular_factor(count, j0, jb, tau, lt, st, g, t, ls)
-    integer, intent(in) :: count, j0, jb
-    integer(i8), intent(in) :: lt, st, ls
-    complex(dp), intent(in) :: tau(lt), g(ls)
-    complex(dp), intent(inout) :: t(ls)
-    integer :: w, p, q, r
-    integer(i8) :: o
-    real(dp) :: tr, ti, sr, si, xr, xi, gr, gi
-    !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: tau, g, t) &
-    !$omp& private(p, q, r, o, tr, ti, sr, si, xr, xi, gr, gi)
-    do w = 0, count-1
-      o = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
-      do p = 0, jb-1
-        tr = dble(tau(1 + w*st + j0 + p))
-        ti = aimag(tau(1 + w*st + j0 + p))
-        do q = 0, p-1
-          sr = 0.d0
-          si = 0.d0
-          do r = q, p-1
-            xr = dble(t(o + q + r*QR_BLOCK))
-            xi = aimag(t(o + q + r*QR_BLOCK))
-            gr = dble(g(o + r + p*QR_BLOCK))
-            gi = aimag(g(o + r + p*QR_BLOCK))
-            sr = sr + xr*gr - xi*gi
-            si = si + xr*gi + xi*gr
-          enddo
-          t(o + q + p*QR_BLOCK) = cmplx(-(tr*sr - ti*si), -(tr*si + ti*sr), dp)
-        enddo
-        t(o + p + p*QR_BLOCK) = cmplx(tr, ti, dp)
-        do q = p+1, jb-1
-          t(o + q + p*QR_BLOCK) = cmplx(0.d0, 0.d0, dp)
-        enddo
-      enddo
-    enddo
-  end subroutine triangular_factor
-
   !> C <- (I - V op(T) V^H) C (left; C is nv x nc) or C (I - V op(T) V^H) (right; C is nc x nv), op(T) = T^H if adj.
-  !> V and T from block_reflector; C starts at element oc.
-  subroutine apply_block(count, left, adj, nv, nc, jb, c, lc, oc, ldc, sc)
-    integer, intent(in) :: count, nv, nc, jb
+  !> H_j0 ... H_(j0+jb-1) = I - V T V^H; V starts at element ov of wrk(me())%v (leading dimension dv, distance sv), T is given by
+  !> its inverse: 1/tau on the diagonal, the products g = V^H V above it. C starts at element oc.
+  subroutine apply_block(count, left, adj, nv, nc, jb, ov, dv, sv, g, tau, lt, st, j0, c, lc, oc, ldc, sc)
+    integer, intent(in) :: count, nv, nc, jb, j0
     logical, intent(in) :: left, adj
-    integer(i8), intent(in) :: lc, oc, ldc, sc
+    integer(i8), intent(in) :: ov, dv, sv, lt, st, lc, oc, ldc, sc
+    complex(dp), intent(in) :: g(int(count,i8)*QR_BLOCK*QR_BLOCK), tau(lt)
     complex(dp), intent(inout) :: c(lc)
     complex(dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
-    integer(i8), parameter :: u = 1, nt = QR_BLOCK
-    integer(i8) :: lv, lw, lt, v, sv, sw, rt, ct, k
-    real(dp) :: sg
-    lv = size(wrk(me())%v,kind=i8); lw = size(wrk(me())%w,kind=i8); lt = size(wrk(me())%t,kind=i8)
-    v = nv
-    k = jb
-    sv = v*jb
+    integer(i8), parameter :: u = 1
+    integer(i8) :: lv, lw, sw, k
+    if (nc <= 0) return
+    lv = size(wrk(me())%v,kind=i8)
+    lw = size(wrk(me())%w,kind=i8)
     sw = int(nc,i8)*jb
-    call op_steps(merge('C', 'N', adj), QR_BLOCK, sg, rt, ct)
-    if (left) then                             ! W (jb x nc) = V^H C, X = op(T) W, C = C - V X
-      call gemm_core(count, jb, nc, nv, one, wrk(me())%v, lv, u, sv, v, u, -1.d0, c, lc, oc, sc, u, ldc, 1.d0, zero, &
+    if (left) then                             ! W (jb x nc) = V^H C, W = op(T) W, C = C - V W
+      k = jb
+      call gemm_core(count, jb, nc, nv, one, wrk(me())%v, lv, ov, sv, dv, u, -1.d0, c, lc, oc, sc, u, ldc, 1.d0, zero, &
            &         wrk(me())%w, lw, u, sw, u, k)
-      call gemm_core(count, jb, nc, jb, one, wrk(me())%t, lt, u, nt*nt, rt, ct, sg, wrk(me())%w, lw, u, sw, u, k, 1.d0, zero, &
-           &         wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k)
-      call gemm_core(count, nv, nc, jb, -one, wrk(me())%v, lv, u, sv, u, v, 1.d0, wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k, 1.d0, &
+      call apply_t(count, nc, jb, adj, adj, g, size(g,kind=i8), tau, lt, st, j0, wrk(me())%w, lw, sw, u, k)
+      call gemm_core(count, nv, nc, jb, -one, wrk(me())%v, lv, ov, sv, u, dv, 1.d0, wrk(me())%w, lw, u, sw, u, k, 1.d0, &
            &         one, c, lc, oc, sc, u, ldc)
-    else                                       ! W (nc x jb) = C V, X = W op(T), C = C - X V^H
+    else                                       ! W (nc x jb) = C V, W = W op(T), C = C - W V^H
       k = nc
-      call gemm_core(count, nc, jb, nv, one, c, lc, oc, sc, u, ldc, 1.d0, wrk(me())%v, lv, u, sv, u, v, 1.d0, zero, &
+      call gemm_core(count, nc, jb, nv, one, c, lc, oc, sc, u, ldc, 1.d0, wrk(me())%v, lv, ov, sv, u, dv, 1.d0, zero, &
            &         wrk(me())%w, lw, u, sw, u, k)
-      call gemm_core(count, nc, jb, jb, one, wrk(me())%w, lw, u, sw, u, k, 1.d0, wrk(me())%t, lt, u, nt*nt, rt, ct, sg, zero, &
-           &         wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k)
-      call gemm_core(count, nc, nv, jb, -one, wrk(me())%x, size(wrk(me())%x,kind=i8), u, sw, u, k, 1.d0, wrk(me())%v, lv, u, sv, v, u, -1.d0, &
+      call apply_t(count, nc, jb, .not. adj, adj, g, size(g,kind=i8), tau, lt, st, j0, wrk(me())%w, lw, sw, k, u)
+      call gemm_core(count, nc, nv, jb, -one, wrk(me())%w, lw, u, sw, u, k, 1.d0, wrk(me())%v, lv, ov, sv, dv, u, -1.d0, &
            &         one, c, lc, oc, sc, u, ldc)
     endif
   end subroutine apply_block
+
+  !> Each of the nc vectors x(p) = w(1 + .. + c*dc + p*dp) of jb elements becomes op(T) x or x T by substitution with T^-1; one
+  !> thread per vector. forward: from the first element on; conjugate: with conjugated numbers.
+  subroutine apply_t(count, nc, jb, forward, conjugate, g, lg, tau, lt, st, j0, w, lw, sw, dq, dc)
+    integer, intent(in) :: count, nc, jb, j0
+    logical, intent(in) :: forward, conjugate
+    integer(i8), intent(in) :: lg, lt, st, lw, sw, dq, dc
+    complex(dp), intent(in) :: g(lg), tau(lt)
+    complex(dp), intent(inout) :: w(lw)
+    integer :: iw, c, p, q, s
+    integer(i8) :: o, og
+    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), sg, gr, gi, yr, yi
+    sg = merge(-1.d0, 1.d0, conjugate)
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: g, tau, w) &
+    !$omp& private(p, q, s, o, og, xr, xi, gr, gi, yr, yi)
+    do iw = 0, count-1
+      do c = 0, nc-1
+        o = 1 + iw*sw + c*dc
+        og = 1 + iw*int(QR_BLOCK*QR_BLOCK,i8)
+        do p = 0, jb-1
+          xr(p) = dble(w(o + p*dq))
+          xi(p) = aimag(w(o + p*dq))
+        enddo
+        do s = 0, jb-1
+          p = merge(s, jb-1-s, forward)
+          yr = xr(p)
+          yi = xi(p)
+          if (forward) then
+            do q = 0, p-1
+              gr = dble(g(og + q + p*QR_BLOCK))
+              gi = sg*aimag(g(og + q + p*QR_BLOCK))
+              yr = yr - (gr*xr(q) - gi*xi(q))
+              yi = yi - (gr*xi(q) + gi*xr(q))
+            enddo
+          else
+            do q = p+1, jb-1
+              gr = dble(g(og + p + q*QR_BLOCK))
+              gi = sg*aimag(g(og + p + q*QR_BLOCK))
+              yr = yr - (gr*xr(q) - gi*xi(q))
+              yi = yi - (gr*xi(q) + gi*xr(q))
+            enddo
+          endif
+          gr = dble(tau(1 + iw*st + j0 + p))
+          gi = sg*aimag(tau(1 + iw*st + j0 + p))
+          xr(p) = gr*yr - gi*yi
+          xi(p) = gr*yi + gi*yr
+        enddo
+        do p = 0, jb-1
+          w(o + p*dq) = cmplx(xr(p), xi(p), dp)
+        enddo
+      enddo
+    enddo
+  end subroutine apply_t
+
+  !> The first n columns of Q = H_1 ... H_k of qr_factor_core (m x n, k = n) in q: blocks from the last to the first, each on
+  !> the rows and columns that are not yet unit.
+  subroutine qr_form_core(count, m, n, a, la, lda, sa, tau, lt, st, q, lq, ldq, sq)
+    integer, intent(in) :: count, m, n, lda, ldq
+    integer(i8), intent(in) :: la, sa, lt, st, lq, sq
+    complex(dp), intent(in) :: a(la), tau(lt)
+    complex(dp), intent(inout) :: q(lq)
+    integer :: w, i, j, j0, jb
+    integer(i8) :: d, nv
+    d = ldq
+    call reserve_reflector(m, n, count)
+    !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: q)
+    do w = 0, count-1
+      do j = 0, n-1
+        do i = 0, m-1
+          q(1 + w*sq + j*d + i) = cmplx(merge(1.d0, 0.d0, i == j), 0.d0, dp)
+        enddo
+      enddo
+    enddo
+    do j0 = ((n-1)/QR_BLOCK)*QR_BLOCK, 0, -QR_BLOCK
+      jb = min(QR_BLOCK, n - j0)
+      nv = m - j0
+      call block_reflector(count, m, j0, jb, a, la, int(lda,i8), sa)
+      call apply_block(count, .true., .false., m-j0, n-j0, jb, 1_i8, nv, nv*jb, wrk(me())%g, tau, lt, st, j0, &
+           &           q, lq, 1 + j0*(d+1), d, sq)
+    enddo
+  end subroutine qr_form_core
 
   !> C <- op(Q) C (left) or C op(Q) (right), Q = H_1 ... H_k from qr_factor_core, C is m x n
   subroutine qr_apply_core(count, left, adj, m, n, k, a, la, lda, sa, tau, lt, st, c, lc, ldc, sc)
@@ -1003,13 +1072,14 @@ contains
       j0 = b*QR_BLOCK                          ! Q^H C and C Q: first block first
       if (left .neqv. adj) j0 = (nblk-1-b)*QR_BLOCK
       jb = min(QR_BLOCK, k - j0)
-      call block_reflector(count, nq, j0, jb, a, la, int(lda,i8), sa, tau, lt, st)
+      call block_reflector(count, nq, j0, jb, a, la, int(lda,i8), sa)
       if (left) then
         oc = 1 + j0
       else
         oc = 1 + int(j0,i8)*ldc
       endif
-      call apply_block(count, left, adj, nq-j0, nc, jb, c, lc, oc, int(ldc,i8), sc)
+      call apply_block(count, left, adj, nq-j0, nc, jb, 1_i8, int(nq-j0,i8), int(nq-j0,i8)*jb, wrk(me())%g, tau, lt, st, j0, &
+           &           c, lc, oc, int(ldc,i8), sc)
     enddo
   end subroutine qr_apply_core
 
@@ -1040,19 +1110,42 @@ contains
   end subroutine geqrf_checked
 
   !> @brief la_zgeqrf_batch on the device. A zero column gives tau = 0 and a zero diagonal, as in LAPACK.
-  subroutine of_geqrf_batch(n, a, lda, sa, tau, st, count, info, method)
+  subroutine of_geqrf_batch(n, a, lda, sa, tau, st, count, info, method, columns)
     integer, intent(in) :: n, lda, count
     integer(i8), intent(in) :: sa, st
     complex(dp), target, intent(inout) :: a(*), tau(*)
     integer, intent(out) :: info(*), method
+    integer, optional, intent(in) :: columns
+    integer :: nc
     logical :: done
+    nc = n
+    if (present(columns)) nc = columns
     call need_device('QR')
-    call geqrf_checked(n, n, a, lda, sa, tau, st, count, done)
+    call geqrf_checked(n, nc, a, lda, sa, tau, st, count, done)
     method = LA_BATCH_UNAVAILABLE
     if (.not. done) return
     info(1:count) = 0
     method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_geqrf_batch
+
+  !> @brief la_zungqr_batch on the device: the first n columns of Q, out of place.
+  subroutine of_ungqr_batch(m, n, a, lda, sa, tau, st, q, ldq, sq, count, method)
+    integer, intent(in) :: m, n, lda, ldq, count
+    integer(i8), intent(in) :: sa, st, sq
+    complex(dp), target, intent(in) :: a(*), tau(*)
+    complex(dp), target, intent(inout) :: q(*)
+    integer, intent(out) :: method
+    integer(i8) :: la, lt, lq
+    method = LA_BATCH_UNAVAILABLE
+    call need_device('Q')
+    if (.not. all_mapped('Q', [c_loc(a(1)), c_loc(tau(1)), c_loc(q(1))])) return
+    la = last(m, n, lda, sa, count)
+    lt = (count-1)*st + n
+    lq = last(m, n, ldq, sq, count)
+    if (.not. span('Q', count, [c_loc(a(la)), c_loc(tau(lt)), c_loc(q(lq))])) return
+    call qr_form_core(count, m, n, a, la, lda, sa, tau, lt, st, q, lq, ldq, sq)
+    method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
+  end subroutine of_ungqr_batch
 
   !> @brief la_zunmqr on the device: both sides, op N or C.
   logical function of_zunmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork, info)
@@ -1221,91 +1314,148 @@ contains
 
   ! ---------------------------------------------------------------- LU and inverse
 
-  !> P A = L U for count m x n matrices; ipiv(k,w) and stat(w) as IPIV and INFO of ZGETRF
+  !> P A = L U for count m x n matrices; ipiv(k,w) and stat(w) as IPIV and INFO of ZGETRF. Blocks as in the QR.
   subroutine lu_core(count, m, n, a, la, lda, sa, ipiv, np, stat)
     integer, intent(in) :: count, m, n, lda, np
     integer(i8), intent(in) :: la, sa
     complex(dp), intent(inout) :: a(la)
     integer, intent(inout) :: ipiv(np,count), stat(count)
-    integer :: k, w, i, j, p
-    integer(i8) :: o, d, big, x
-    real(dp) :: xr, xi, yr, yi, den, s
+    integer :: j0, jb, i0, ib, w
+    integer(i8) :: d
     d = lda
     !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: stat)
     do w = 1, count
       stat(w) = 0
     enddo
-    do k = 1, min(m, n)
-      ! pivot of column k
-      !$omp target teams distribute parallel do OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv, stat) private(i, p, o, big, x)
-      do w = 1, count
-        o = (w-1)*sa + (k-1)*d
-        p = k
-        big = transfer(abs(dble(a(o + k))) + abs(aimag(a(o + k))), 0_i8)
-        do i = k+1, m
-          x = transfer(abs(dble(a(o + i))) + abs(aimag(a(o + i))), 0_i8)
-          if (x > big) then
-            big = x
-            p = i
+    do j0 = 0, np-1, QR_BLOCK
+      jb = min(QR_BLOCK, np - j0)
+      do i0 = j0, j0+jb-1, PANEL
+        ib = min(PANEL, j0+jb - i0)
+        call lu_panel(count, m, i0, ib, a, la, d, sa, ipiv, np, stat)
+        call lu_rows(count, i0, ib, j0, i0+ib, j0+jb, a, la, d, sa, ipiv, np)
+        call eliminate(i0, ib, j0+jb)
+      enddo
+      call lu_rows(count, j0, jb, 0, j0+jb, n, a, la, d, sa, ipiv, np)
+      call eliminate(j0, jb, n)
+    enddo
+  contains
+    !> A22 <- A22 - L21 U12 for the columns k+kb..nend-1
+    subroutine eliminate(k, kb, nend)
+      integer, intent(in) :: k, kb, nend
+      if (min(m, nend) <= k+kb) return
+      call gemm_core(count, m-k-kb, nend-k-kb, kb, (-1.d0,0.d0), a, la, 1+k+kb+k*d, sa, 1_i8, d, 1.d0, &
+           &         a, la, 1+k+(k+kb)*d, sa, 1_i8, d, 1.d0, (1.d0,0.d0), a, la, 1+k+kb+(k+kb)*d, sa, 1_i8, d)
+    end subroutine eliminate
+  end subroutine lu_core
+
+  !> LU of the columns i0..i0+ib-1 from row i0 on, ib <= PANEL, with row exchange inside the panel; one team per member, its
+  !> threads share the rows. The loop over the rows that eliminates column j also looks for the pivot of column j+1: the largest
+  !> |re| + |im|, of equal ones the first.
+  subroutine lu_panel(count, m, i0, ib, a, la, lda, sa, ipiv, np, stat)
+    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    integer, intent(in) :: count, m, i0, ib, np
+    integer(i8), intent(in) :: la, lda, sa
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(inout) :: ipiv(np,count), stat(count)
+    integer :: w, i, l, k, d, id, nt, p, at
+    integer(i8) :: o
+    real(dp) :: tp(0:TEAM+TEAM/FAN-1)          ! of the team: largest entry found by a thread, by a group
+    integer :: tq(0:TEAM+TEAM/FAN-1)           ! and its row
+    real(dp) :: ur(0:PANEL-1), ui(0:PANEL-1), rr(0:PANEL-1), ri(0:PANEL-1), xr(0:PANEL-1), xi(0:PANEL-1)
+    real(dp) :: big, s, yr, yi, den, tr, ti
+    !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, ipiv, stat) private(tp, tq)
+    do w = 0, count-1
+      !$omp parallel OMP_TEAM_THREADS private(i, l, k, d, id, nt, p, o, ur, ui, rr, ri, xr, xi, big, at, s, yr, yi, den, tr, ti)
+      nt = min(omp_get_num_threads(), TEAM)
+      id = omp_get_thread_num()
+      o = 1 + w*sa + i0*lda
+      big = -1.d0
+      at = 0
+      if (id < nt) then
+        do i = i0+id, m-1, nt
+          s = abs(dble(a(o + i))) + abs(aimag(a(o + i)))
+          if (s > big) then
+            big = s
+            at = i
           endif
         enddo
-        ipiv(k,w) = p
-        if (big == 0 .and. stat(w) == 0) stat(w) = k
-      enddo
-      ! exchange of the rows k and p
-      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv) &
-      !$omp& private(o, p, xr, xi)
-      do w = 1, count
-        do j = 1, n
-          p = ipiv(k,w)
-          if (p /= k) then
-            o = (w-1)*sa + (j-1)*d
-            xr = dble(a(o + k))
-            xi = aimag(a(o + k))
-            a(o + k) = a(o + p)
-            a(o + p) = cmplx(xr, xi, dp)
+      endif
+#define J_ 0
+#include "lu_step.inc"
+#define J_ 1
+#include "lu_step.inc"
+#define J_ 2
+#include "lu_step.inc"
+#define J_ 3
+#include "lu_step.inc"
+#define J_ 4
+#include "lu_step.inc"
+#define J_ 5
+#include "lu_step.inc"
+#define J_ 6
+#include "lu_step.inc"
+#define J_ 7
+#include "lu_step.inc"
+      !$omp end parallel
+    enddo
+  end subroutine lu_panel
+
+  !> The row exchanges k..k+kb-1 in the columns c1..k-1 and c2..c3-1; of the latter also U12 = L11^-1 A12. One thread per column.
+  subroutine lu_rows(count, k, kb, c1, c2, c3, a, la, lda, sa, ipiv, np)
+    integer, intent(in) :: count, k, kb, c1, c2, c3, np
+    integer(i8), intent(in) :: la, lda, sa
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(in) :: ipiv(np,count)
+    integer :: w, c, p, q, i, nl, nc
+    integer(i8) :: o, ol
+    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), tr, ti, yr, yi
+    nl = k - c1
+    nc = nl + max(c3-c2, 0)
+    if (nc <= 0) return
+    !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, ipiv) &
+    !$omp& private(p, q, i, o, ol, xr, xi, tr, ti, yr, yi)
+    do w = 0, count-1
+      do c = 0, nc-1
+        o = 1 + w*sa + merge(c1 + c, c2 + c - nl, c < nl)*lda
+        do q = 0, kb-1
+          xr(q) = dble(a(o + k + q))
+          xi(q) = aimag(a(o + k + q))
+        enddo
+        do q = 0, kb-1
+          p = ipiv(k+q+1,w+1) - 1
+          if (p > k+q) then
+            yr = xr(q)
+            yi = xi(q)
+            i = p - k
+            if (i < kb) then
+              xr(q) = xr(i)
+              xi(q) = xi(i)
+              xr(i) = yr
+              xi(i) = yi
+            else
+              xr(q) = dble(a(o + p))
+              xi(q) = aimag(a(o + p))
+              a(o + p) = cmplx(yr, yi, dp)
+            endif
           endif
         enddo
-      enddo
-      if (k == m) cycle
-      ! column k of L
-      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a) &
-      !$omp& private(o, x, s, xr, xi, yr, yi, den)
-      do w = 1, count
-        do i = k+1, m
-          o = (w-1)*sa + (k-1)*d
-          yr = dble(a(o + k))
-          yi = aimag(a(o + k))
-          x = max(transfer(abs(yr), 0_i8), transfer(abs(yi), 0_i8))
-          if (x > 0) then
-            s = transfer(x, 0.d0)
-            yr = yr/s
-            yi = yi/s
-            den = yr*yr + yi*yi
-            xr = dble(a(o + i))
-            xi = aimag(a(o + i))
-            a(o + i) = cmplx(((xr*yr + xi*yi)/den)/s, ((xi*yr - xr*yi)/den)/s, dp)
-          endif
-        enddo
-      enddo
-      if (k == n) cycle
-      ! the rest of the matrix
-      !$omp target teams distribute parallel do collapse(3) OMP_TARGET_TL map(OMP_DEV_ALLOC: a) private(o, xr, xi, yr, yi)
-      do w = 1, count
-        do j = k+1, n
-          do i = k+1, m
-            o = (w-1)*sa
-            xr = dble(a(o + i + (k-1)*d))
-            xi = aimag(a(o + i + (k-1)*d))
-            yr = dble(a(o + k + (j-1)*d))
-            yi = aimag(a(o + k + (j-1)*d))
-            a(o + i + (j-1)*d) = cmplx(dble(a(o + i + (j-1)*d)) - (xr*yr - xi*yi), &
-                 &                     aimag(a(o + i + (j-1)*d)) - (xr*yi + xi*yr), dp)
+        if (c >= nl) then
+          ol = 1 + w*sa + k
+          do q = 1, kb-1
+            do i = 0, q-1
+              tr = dble(a(ol + q + (k+i)*lda))
+              ti = aimag(a(ol + q + (k+i)*lda))
+              xr(q) = xr(q) - (tr*xr(i) - ti*xi(i))
+              xi(q) = xi(q) - (tr*xi(i) + ti*xr(i))
+            enddo
           enddo
+        endif
+        do q = 0, kb-1
+          a(o + k + q) = cmplx(xr(q), xi(q), dp)
         enddo
       enddo
     enddo
-  end subroutine lu_core
+  end subroutine lu_rows
 
   !> C = A^-1 from the factors of lu_core; stat(w) = first zero diagonal element of U (C is then not usable), else 0
   subroutine inverse_core(count, n, a, la, lda, sa, ipiv, c, lc, ldc, sc, perm, stat)

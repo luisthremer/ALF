@@ -48,7 +48,7 @@ Module dev_stack_mod
   Use dev_group_mod
   Use dev_kernels_mod
   Use field_state_mod, only: field_view_t
-  Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch, LA_BATCH_GROUP, &
+  Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch, LA_BATCH_GROUP, &
        & LA_BATCH_HOST, LA_BATCH_SINGLE
   Implicit none
   Private
@@ -204,7 +204,7 @@ Contains
     Call Dev_stage(dd, AT_QR)
     Call Ker_pivot(n, m, mmax, nw, U, L, norm, perm)
     Call Ker_permute(n, m, mmax, nw, U, perm, A)
-    Call la_zgeqrf_batch(n, A, n, nn, tau, int(n,int64), nw, info, method)
+    Call la_zgeqrf_batch(n, A, n, nn, tau, int(n,int64), nw, info, method, columns=m)
     Call check_method(method, 'geqrf')
     If (any(info /= 0)) Call Dev_error('QR failed')
     Call Dev_stage(dd, AT_RV)
@@ -226,15 +226,9 @@ Contains
        If (bad(w) > 0.d0) Call Dev_error('a scale of the stack is zero or not finite')
     Enddo
     Call Ker_copy_real(mmax*nw, norm, L)
-    ! Q = 1 - V S^-1 V^H
     Call Dev_stage(dd, AT_QR)
-    Call Ker_reflectors(n, nw, A, tau, B)
-    Call Dev_gemm(dd, 'C', 'N', n, n, n, one, B, n, nn, B, n, nn, zero, S, n, nn, nw)
-    Call Ker_reflector_solve_init(n, nw, tau, B, S, C)
-    Call la_ztrsm_batch('L', 'N', n, S, n, nn, C, n, nn, nw, method)
-    Call check_method(method, 'trsm')
-    Call Dev_gemm(dd, 'N', 'N', n, n, n, one, B, n, nn, C, n, nn, zero, A, n, nn, nw)
-    Call Ker_q_finish(n, m, mmax, nw, A, U)
+    Call la_zungqr_batch(n, m, A, n, nn, tau, int(n,int64), U, n, int(n,int64)*mmax, nw, method)
+    Call check_method(method, 'ungqr')
     dd%launches = dd%launches+10
   End Subroutine decompose
 

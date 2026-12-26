@@ -68,7 +68,7 @@ module linalg_mod
   public :: la_dev_zgemm_if, la_dev_zgemm_cr_if, la_dev_ztrsm_if, la_dev_zgetrf_if, la_dev_zgetri_if, la_dev_zgeqrf_if, &
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
-  public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zgetrf_batch, la_zgetri_batch
+  public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch
   public :: la_batch_workspace, la_batch_reserve, la_batch_available, la_decompose_q_members
   integer, parameter, public :: LA_BATCH_INVALID=-2, LA_BATCH_UNAVAILABLE=-1, LA_BATCH_EMPTY=0
   integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
@@ -103,12 +103,21 @@ module linalg_mod
       complex(kind=kind(0.d0)), target, intent(inout) :: b(*)
       integer, intent(out) :: method
     end subroutine
-    subroutine batch_geqrf_if(n,a,lda,sa,tau,st,count,info,method)
+    subroutine batch_geqrf_if(n,a,lda,sa,tau,st,count,info,method,columns)
       import :: int64
       integer, intent(in) :: n,lda,count
       integer(int64), intent(in) :: sa,st
       complex(kind=kind(0.d0)), target, intent(inout) :: a(*),tau(*)
       integer, intent(out) :: info(*),method
+      integer, optional, intent(in) :: columns
+    end subroutine
+    subroutine batch_ungqr_if(m,n,a,lda,sa,tau,st,q,ldq,sq,count,method)
+      import :: int64
+      integer, intent(in) :: m,n,lda,ldq,count
+      integer(int64), intent(in) :: sa,st,sq
+      complex(kind=kind(0.d0)), target, intent(in) :: a(*),tau(*)
+      complex(kind=kind(0.d0)), target, intent(inout) :: q(*)
+      integer, intent(out) :: method
     end subroutine
     subroutine batch_getrf_if(n,a,lda,sa,ipiv,count,info,method)
       import :: int64
@@ -213,6 +222,7 @@ module linalg_mod
     procedure(batch_gemm_if), pointer, nopass :: batch_gemm => null()
     procedure(batch_trsm_if), pointer, nopass :: batch_trsm => null()
     procedure(batch_geqrf_if), pointer, nopass :: batch_geqrf => null()
+    procedure(batch_ungqr_if), pointer, nopass :: batch_ungqr => null()     ! optional
     procedure(batch_getrf_if), pointer, nopass :: batch_getrf => null()
     procedure(batch_getri_if), pointer, nopass :: batch_getri => null()
     procedure(batch_workspace_if), pointer, nopass :: batch_workspace => null()
@@ -224,6 +234,7 @@ module linalg_mod
   procedure(batch_gemm_if), pointer :: dev_batch_gemm => null()
   procedure(batch_trsm_if), pointer :: dev_batch_trsm => null()
   procedure(batch_geqrf_if), pointer :: dev_batch_geqrf => null()
+  procedure(batch_ungqr_if), pointer :: dev_batch_ungqr => null()
   procedure(batch_getrf_if), pointer :: dev_batch_getrf => null()
   procedure(batch_getri_if), pointer :: dev_batch_getri => null()
   procedure(batch_workspace_if), pointer :: dev_batch_workspace => null()
@@ -284,6 +295,7 @@ contains
     dev_batch_gemm => table%batch_gemm
     dev_batch_trsm => table%batch_trsm
     dev_batch_geqrf => table%batch_geqrf
+    dev_batch_ungqr => table%batch_ungqr
     dev_batch_getrf => table%batch_getrf
     dev_batch_getri => table%batch_getri
     dev_batch_workspace => table%batch_workspace
@@ -652,45 +664,100 @@ contains
   !> @brief Householder QR of independent square matrices.
   !> @details A already has the desired column order. TAU contains n values per
   !> member. As in GEQRF, a zero diagonal is checked by the consumer of R.
-  subroutine la_zgeqrf_batch(n,a,lda,sa,tau,st,count,info,method)
+  !> @param columns  factorise only so many columns of A (<= n); the others are not touched
+  subroutine la_zgeqrf_batch(n,a,lda,sa,tau,st,count,info,method,columns)
     integer, intent(in) :: n,lda,count
     integer(int64), intent(in) :: sa,st
     complex(kind=kind(0.d0)), intent(inout) :: a(:,:,:),tau(:,:)
     integer, intent(out) :: info(:),method
+    integer, optional, intent(in) :: columns
+    integer :: nc
     method=LA_BATCH_INVALID
     if (min(n,count)<0) return
-    if (min(n,count)==0) then
+    nc=n
+    if (present(columns)) nc=columns
+    if (nc<0 .or. nc>n) return
+    if (min(nc,count)==0) then
        method=LA_BATCH_EMPTY
        return
     endif
-    if (.not.fits(n,n,lda,sa,count,size(a,kind=int64))) return
-    if (.not.fits(n,1,n,st,count,size(tau,kind=int64))) return
+    if (.not.fits(n,nc,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(nc,1,nc,st,count,size(tau,kind=int64))) return
     if (size(info,kind=int64)<count) return
     if (.not.is_contiguous(tau) .or. .not.is_contiguous(info) .or. .not.is_contiguous(a)) return
     if (partial_batch) then
        method=LA_BATCH_UNAVAILABLE
        return
     endif
-    call geqrf_flat(n,a,lda,sa,tau,st,count,info,method)
+    call geqrf_flat(n,nc,a,lda,sa,tau,st,count,info,method)
   end subroutine
 
-  subroutine geqrf_flat(n,a,lda,sa,tau,st,count,info,method)
-    integer, intent(in) :: n,lda,count
+  subroutine geqrf_flat(n,nc,a,lda,sa,tau,st,count,info,method)
+    integer, intent(in) :: n,nc,lda,count
     integer(int64), intent(in) :: sa,st
     complex(kind=kind(0.d0)), intent(inout) :: a(*),tau(*)
     integer, intent(out) :: info(*),method
     integer :: i
     if (associated(dev_batch_geqrf)) then
-       call dev_batch_geqrf(n,a(1),lda,sa,tau(1),st,count,info(1),method)
+       call dev_batch_geqrf(n,a(1),lda,sa,tau(1),st,count,info(1),method,nc)
     else
        block
-         complex(kind=kind(0.d0)) :: work(n)
+         complex(kind=kind(0.d0)) :: work(nc)
          do i=0,count-1
-            call la_zgeqrf(n,n,a(1+i*sa),lda,tau(1+i*st),work,n,info(i+1))
+            call la_zgeqrf(n,nc,a(1+i*sa),lda,tau(1+i*st),work,nc,info(i+1))
          enddo
        end block
        method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
     endif
+  end subroutine
+
+  !> @brief The first n columns of Q (m x n) from the reflectors of la_zgeqrf_batch, out of place.
+  subroutine la_zungqr_batch(m,n,a,lda,sa,tau,st,q,ldq,sq,count,method)
+    integer, intent(in) :: m,n,lda,ldq,count
+    integer(int64), intent(in) :: sa,st,sq
+    complex(kind=kind(0.d0)), intent(in) :: a(:,:,:),tau(:,:)
+    complex(kind=kind(0.d0)), intent(inout) :: q(:,:,:)
+    integer, intent(out) :: method
+    method=LA_BATCH_INVALID
+    if (min(n,count)<0 .or. m<n) return
+    if (min(n,count)==0) then
+       method=LA_BATCH_EMPTY
+       return
+    endif
+    if (.not.fits(m,n,lda,sa,count,size(a,kind=int64))) return
+    if (.not.fits(m,n,ldq,sq,count,size(q,kind=int64))) return
+    if (.not.fits(n,1,n,st,count,size(tau,kind=int64))) return
+    if (.not.is_contiguous(tau) .or. .not.is_contiguous(a) .or. .not.is_contiguous(q)) return
+    if (partial_batch) then
+       method=LA_BATCH_UNAVAILABLE
+       return
+    endif
+    call ungqr_flat(m,n,a,lda,sa,tau,st,q,ldq,sq,count,method)
+  end subroutine
+
+  subroutine ungqr_flat(m,n,a,lda,sa,tau,st,q,ldq,sq,count,method)
+    integer, intent(in) :: m,n,lda,ldq,count
+    integer(int64), intent(in) :: sa,st,sq
+    complex(kind=kind(0.d0)), intent(in) :: a(*),tau(*)
+    complex(kind=kind(0.d0)), intent(inout) :: q(*)
+    integer, intent(out) :: method
+    complex(kind=kind(0.d0)), allocatable :: work(:)
+    integer :: i,j,info
+    external :: zungqr
+    if (associated(dev_batch_ungqr)) then
+       call dev_batch_ungqr(m,n,a(1),lda,sa,tau(1),st,q(1),ldq,sq,count,method)
+       return
+    endif
+    method=LA_BATCH_UNAVAILABLE
+    if (associated(dev_batch_geqrf)) return        ! the reflectors are on the device
+    allocate(work(64*n))
+    do i=0,count-1
+       do j=0,n-1
+          q(1+i*sq+j*int(ldq,int64):m+i*sq+j*int(ldq,int64))=a(1+i*sa+j*int(lda,int64):m+i*sa+j*int(lda,int64))
+       enddo
+       call zungqr(m,n,n,q(1+i*sq),ldq,tau(1+i*st),work,64*n,info)
+    enddo
+    method=merge(LA_BATCH_SINGLE,LA_BATCH_HOST,count==1)
   end subroutine
 
   !> @brief Pivoted LU with one completed INFO per matrix.

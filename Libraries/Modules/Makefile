@@ -124,6 +124,7 @@ restart_text_mod.o: ALF_FLAGS_MODULES := $(filter-out -no-wrap-margin,$(ALF_FLAG
 
 # nor included files: the rules of the local update
 vertex_rules_mod.o: vertex_rules.inc
+linalg_offload_mod.o: qr_step.inc lu_step.inc
 
 %.o: %.F90
 	$(ALF_FC) -c $(ALF_FLAGS_MODULES) -o $@ $<

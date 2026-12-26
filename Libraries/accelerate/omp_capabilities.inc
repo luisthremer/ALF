@@ -25,3 +25,22 @@
 #else
 #define OMP_TARGET_TL
 #endif
+!
+! Kernels in which one team works on one matrix and its threads share the rows (panels of the QR and of the LU, decisions of a
+!   tile): OMP_TEAM_LIMIT on the target teams directive, OMP_TEAM_THREADS on the parallel directive in it. Without the
+!   numbers ifx takes 64 threads. TEAM_ROWS is also the size of the arrays of a team.
+#define TEAM_ROWS 256
+#ifdef ALF_OMP_SERIAL_TARGET
+#define OMP_TEAM_LIMIT thread_limit(1)
+#define OMP_TEAM_THREADS
+#else
+#define OMP_TEAM_LIMIT thread_limit(TEAM_ROWS)
+#define OMP_TEAM_THREADS num_threads(TEAM_ROWS)
+#endif
+! OMP_FLUSH, a line of its own before a barrier: ifx shows data that a thread wrote to global memory to the others of the team
+!   only after it. nvfortran refuses the directive in a target region and does not need it.
+#ifdef __NVCOMPILER
+#define OMP_FLUSH
+#else
+#define OMP_FLUSH !$omp flush
+#endif
