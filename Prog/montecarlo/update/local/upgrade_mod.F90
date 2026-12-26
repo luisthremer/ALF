@@ -221,8 +221,9 @@ module upgrade_mod
         Complex (Kind=Kind(0.d0)), INTENT(INOUT) :: Phase(nw)
         Integer :: v, w
 
-        Do v = 1, size(vert)
-           Do w = 1, nw
+        !$omp parallel do private(v) schedule(static) if(nw > 1)
+        Do w = 1, nw
+           Do v = 1, size(vert)
               If (.not. s%active(w,v)) then
                  Call Control_upgrade_eff(lanes(w)%report%stats, .false.)
                  cycle
@@ -240,6 +241,7 @@ module upgrade_mod
               Call Control_upgrade_eff(lanes(w)%report%stats, s%accept(w,v))
            Enddo
         Enddo
+        !$omp end parallel do
         Do w = 1, nw
            If (associated(lanes(w)%updates)) lanes(w)%updates%decision_phase = Phase(w)
         Enddo

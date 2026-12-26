@@ -39,7 +39,7 @@ Module slice_stabilise_mod
   !--------------------------------------------------------------------
 
   Use qmc_group_mod, only: walker_group_t, Group_begin, Group_end
-  Use Hamiltonian_main, only: N_FL
+  Use Hamiltonian_main, only: N_FL, host_parallel_safe
   Use weight_phase_mod, only: g_check_t
   Use stabilisation_mod, only: stab_op_t, Stab_run, Stab_step_ops, Stab_begin_ops, Stabilise_finish, host_workers
   Use device_path_mod, only: Slot_timer_start, Slot_timer_stop, ST_BEGIN, ST_STAB
@@ -81,9 +81,11 @@ Module slice_stabilise_mod
       Enddo
       ops = Stab_step_ops(group%walkers(1)%Stab_nt, nst, dir)
       Call Stab_run(group, ops, chk)
+      !$omp parallel do schedule(static) if(host_parallel_safe .and. size(group%walkers) > 1)
       Do iw = 1, size(group%walkers)
          Call Stabilise_finish(group%walkers(iw), chk(:,iw))
       Enddo
+      !$omp end parallel do
       Call Group_end(group, updated=.false.)
       Call Slot_timer_stop(ST_STAB)
     end Subroutine Stabilise_group
