@@ -93,6 +93,8 @@ module linalg_offload_mod
   integer, parameter :: QR_BLOCK = 64        !< columns of one block of the QR and of the LU: rank of the trailing update
   integer, parameter :: mb = 4, nb = 4       !< elements of C per iteration of gemm_core: 16 products share 8 loads
   integer, parameter :: PANEL = 8            !< columns one kernel factorises, QR and LU
+  integer, parameter :: ONE_LAUNCH = 640     !< up to this many rows one kernel factorises all QR_BLOCK columns: above it the
+                                             !< products off the panel gain more from the whole device than the launches cost
   integer, parameter :: TEAM = TEAM_ROWS     !< threads of a team that share the rows of a panel; more stay idle
   integer, parameter :: FAN = 16             !< a team adds its partial sums in groups of FAN
   integer, parameter :: SLOTS = TEAM + TEAM/FAN + 1   !< partial sums, sums of the groups, total
@@ -794,12 +796,12 @@ contains
   ! ---------------------------------------------------------------- QR
 
   !> A = Q R for count m x n matrices: reflectors below the diagonal, R above, tau(1 + w*st + j), as ZGEQRF.
-  !> Blocks of QR_BLOCK columns; in a block one kernel factorises PANEL columns and three products take them off the rest.
+  !> Blocks of QR_BLOCK columns, one kernel each; three products and the products of its reflectors take a block off the rest.
   subroutine qr_factor_core(count, m, n, a, la, lda, sa, tau, lt, st)
     integer, intent(in) :: count, m, n, lda
     integer(i8), intent(in) :: la, sa, lt, st
     complex(dp), intent(inout) :: a(la), tau(lt)
-    integer :: j0, jb, i0, ib, k
+    integer :: j0, jb, i0, nb, k
     integer(i8) :: d, nv
     k = min(m, n)
     d = lda
@@ -809,12 +811,12 @@ contains
     do j0 = 0, k-1, QR_BLOCK
       jb = min(QR_BLOCK, k - j0)
       nv = m - j0
-      do i0 = j0, j0+jb-1, PANEL
-        ib = min(PANEL, j0+jb - i0)
-        call qr_panel(count, m, j0, i0, ib, a, la, d, sa, tau, lt, st, wrk(me())%v, size(wrk(me())%v,kind=i8), nv, nv*jb, &
-             &        wrk(me())%t, size(wrk(me())%t,kind=i8))
-        call apply_block(count, .true., .true., m-i0, j0+jb-i0-ib, ib, 1 + (i0-j0)*(nv+1), nv, nv*jb, wrk(me())%t, &
-             &           tau, lt, st, i0, a, la, 1 + i0 + (i0+ib)*d, d, sa)
+      nb = merge(jb, PANEL, nv <= ONE_LAUNCH)
+      do i0 = j0, j0+jb-1, nb
+        call qr_columns(count, m, j0, i0, min(nb, j0+jb-i0), a, la, d, sa, tau, lt, st, wrk(me())%v, size(wrk(me())%v,kind=i8), &
+             &          nv, nv*jb, wrk(me())%t, size(wrk(me())%t,kind=i8))
+        if (i0+nb < j0+jb) call apply_block(count, .true., .true., m-i0, j0+jb-i0-nb, nb, 1 + (i0-j0)*(nv+1), nv, nv*jb, &
+             &                              wrk(me())%t, tau, lt, st, i0, a, la, 1 + i0 + (i0+nb)*d, d, sa)
       enddo
       if (j0 + jb >= n) cycle
       call reflector_products(count, m-j0, jb)
@@ -824,7 +826,7 @@ contains
     call scale_columns(count, m, n, a, la, d, sa, .false., wrk(me())%norm)
   end subroutine qr_factor_core
 
-  !> The squares in qr_panel need entries far from the ends of the number range. first: a column whose largest entry is
+  !> The squares in qr_thread need entries far from the ends of the number range. first: a column whose largest entry is
   !> outside 1E-100 ... 1E100 is multiplied with a power of two; otherwise: its part of R gets the inverse factor. The
   !> reflectors do not depend on it. The factors stay in f between the two calls.
   subroutine scale_columns(count, m, n, a, la, lda, sa, first, f)
@@ -869,13 +871,15 @@ contains
     enddo
   end subroutine scale_columns
 
-  !> Householder QR of the columns i0..i0+ib-1 from row i0 on, ib <= PANEL, one team per member, its threads share the rows.
+  !> Householder QR of the nb columns from i0 on in one launch, part of the block that starts at j0, one team per member: PANEL
+  !> columns at a time (qr_thread), each panel then taken off the other ones of the nb columns (qr_rest).
+  !> A panel is the columns i0..i0+ib-1 from row i0 on, the threads of the team share its rows.
   !> H_j = I - tau v v^H with H_j^H a_j = (beta, 0, ...), beta real (ZLARFG). The loop over the rows that applies H_j also adds
   !> up what column j+1 needs: a_(j+1)^H a_l to its right, v_l^H a_(j+1) to its left. Written out besides A and tau: the
   !> reflectors with unit diagonal and zeros in v (row and column 0 are j0, leading dimension nv, distance sv) and the
   !> products v_r^H v_j, r < j, in g(1 + r + QR_BLOCK*j + w*QR_BLOCK**2).
-  subroutine qr_panel(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg)
-    integer, intent(in) :: count, m, j0, i0, ib
+  subroutine qr_columns(count, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg)
+    integer, intent(in) :: count, m, j0, i0, nb
     integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
     complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
 #ifndef OMP_FLAT_TEAMS
@@ -884,21 +888,22 @@ contains
 #endif
 #ifdef OMP_FLAT_TEAMS
     call grow_r(wrk(me())%sums, int(count,i8)*2*SLOTS*PANEL)
-    call qr_flat(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, size(wrk(me())%sums,kind=i8), wrk(me())%sums)
+    call qr_flat(count, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, size(wrk(me())%sums,kind=i8), &
+         &       wrk(me())%sums)
 #else
     !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, tau, v, g) private(tp)
     do w = 0, count-1
       !$omp parallel OMP_TEAM_THREADS
-      call qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+      call qr_team(w, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
       !$omp end parallel
     enddo
 #endif
-  end subroutine qr_panel
+  end subroutine qr_columns
 
 #ifdef OMP_FLAT_TEAMS
-  !> qr_panel with one iteration per thread, see OMP_FLAT_TEAMS
-  subroutine qr_flat(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, ls, sums)
-    integer, intent(in) :: count, m, j0, i0, ib
+  !> qr_columns with one iteration per thread, see OMP_FLAT_TEAMS
+  subroutine qr_flat(count, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, ls, sums)
+    integer, intent(in) :: count, m, j0, i0, nb
     integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg, ls
     complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
     real(dp), intent(inout) :: sums(ls)
@@ -906,13 +911,117 @@ contains
     !$omp target teams distribute parallel do collapse(2) OMP_FLAT_TEAMS(count) map(OMP_DEV_ALLOC: a, tau, v, g, sums)
     do w = 0, count-1
       do id = 0, TEAM-1
-        call qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, sums(1 + w*int(2*SLOTS*PANEL,i8)))
+        call qr_team(w, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, sums(1 + w*int(2*SLOTS*PANEL,i8)))
       enddo
     enddo
   end subroutine qr_flat
 #endif
 
-  !> What one thread of a team does in qr_panel for member w. A routine of its own: amdflang gives wrong values for private arrays
+  !> What one thread of a team does in qr_columns for member w.
+  subroutine qr_team(w, m, j0, i0, nb, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+    !$omp declare target
+    integer, intent(in) :: w, m, j0, i0, nb
+    integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
+    complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
+    real(dp), intent(inout) :: tp(0:2*SLOTS*PANEL-1)
+    integer :: p
+    do p = i0, i0+nb-1, PANEL
+      call qr_thread(w, m, j0, p, min(PANEL, i0+nb-p), a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+      if (p+PANEL < i0+nb) call qr_rest(w, m, j0, p, i0+nb-p-PANEL, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+    enddo
+  end subroutine qr_team
+
+  !> C <- (I - V T^H V^H) C for the nc < TEAM columns behind the panel of PANEL columns at i0, T given as in apply_block. A
+  !> thread has a piece of a column: with more threads than columns the rows are cut into parts. The totals of a column are added
+  !> up by all its threads. The loops over the reflectors have constant bounds for the registers, see qr_step.inc.
+  subroutine qr_rest(w, m, j0, i0, nc, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
+    use omp_lib, only: omp_get_num_threads, omp_get_thread_num
+    !$omp declare target
+    integer, intent(in) :: w, m, j0, i0, nc
+    integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
+    complex(dp), intent(inout) :: a(la)
+    complex(dp), intent(in) :: tau(lt), v(lv), g(lg)
+    real(dp), intent(inout) :: tp(0:2*SLOTS*PANEL-1)
+    integer :: id, nt, parts, length, it, c, i, l, q, first, end_
+    integer(i8) :: oc, og, ov
+    real(dp) :: zr(0:PANEL-1), zi(0:PANEL-1), dr(0:PANEL-1), di(0:PANEL-1)
+    real(dp) :: xr, xi, yr, yi
+    nt = min(omp_get_num_threads(), TEAM)
+    id = omp_get_thread_num()
+    parts = max(1, nt/nc)
+    length = (m-i0+parts-1)/parts
+    og = 1 + w*int(QR_BLOCK*QR_BLOCK,i8)
+    ov = 1 + w*sv + (i0-j0)*nv - j0
+    OMP_FLUSH
+    !$omp barrier
+    if (id < nt) then
+      do it = id, nc*parts-1, nt                 ! V^H C, part by part
+        c = mod(it, nc)
+        oc = 1 + w*sa + (i0+PANEL+c)*lda
+        first = i0 + (it/nc)*length
+        end_ = min(first+length, m) - 1
+        do l = 0, PANEL-1
+          zr(l) = 0.d0
+          zi(l) = 0.d0
+        enddo
+        do i = first, end_
+          yr = dble(a(oc + i))
+          yi = aimag(a(oc + i))
+          do l = 0, PANEL-1
+            xr = dble(v(ov + i + l*nv))
+            xi = aimag(v(ov + i + l*nv))
+            zr(l) = zr(l) + xr*yr + xi*yi
+            zi(l) = zi(l) + xr*yi - xi*yr
+          enddo
+        enddo
+        do l = 0, PANEL-1
+          tp(2*(l + PANEL*it)) = zr(l)
+          tp(2*(l + PANEL*it)+1) = zi(l)
+        enddo
+      enddo
+    endif
+    OMP_FLUSH
+    !$omp barrier
+    if (id < nt) then
+      do it = id, nc*parts-1, nt
+        c = mod(it, nc)
+        oc = 1 + w*sa + (i0+PANEL+c)*lda
+        first = i0 + (it/nc)*length
+        end_ = min(first+length, m) - 1
+        do l = 0, PANEL-1
+          zr(l) = 0.d0
+          zi(l) = 0.d0
+        enddo
+        do q = 0, parts-1
+          do l = 0, PANEL-1
+            zr(l) = zr(l) + tp(2*(l + PANEL*(c + q*nc)))
+            zi(l) = zi(l) + tp(2*(l + PANEL*(c + q*nc))+1)
+          enddo
+        enddo
+        do l = 0, PANEL-1
+          dr(l) = dble(tau(1 + w*st + i0+l))
+          di(l) = -aimag(tau(1 + w*st + i0+l))
+        enddo
+        ! T^H by substitution with its inverse
+        call solve_eight(0, PANEL, g, lg, og, int(QR_BLOCK,i8), 1_i8, -1.d0, dr, di, g, lg, 1_i8, 0_i8, zr, zi)
+        do i = first, end_
+          yr = dble(a(oc + i))
+          yi = aimag(a(oc + i))
+          do l = 0, PANEL-1
+            xr = dble(v(ov + i + l*nv))
+            xi = aimag(v(ov + i + l*nv))
+            yr = yr - (xr*zr(l) - xi*zi(l))
+            yi = yi - (xr*zi(l) + xi*zr(l))
+          enddo
+          a(oc + i) = cmplx(yr, yi, dp)
+        enddo
+      enddo
+    endif
+    OMP_FLUSH
+    !$omp barrier
+  end subroutine qr_rest
+
+  !> What one thread of a team does for the panel at i0. A routine of its own: amdflang gives wrong values for private arrays
   !> of a parallel region (tested with 23.0), local arrays of a routine are right.
   subroutine qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
     use omp_lib, only: omp_get_num_threads, omp_get_thread_num
@@ -1108,20 +1217,22 @@ contains
         enddo
       enddo
     enddo
-    do j = 0, 7
-      ur = dr(j)*yr(j) - di(j)*yi(j)
-      ui = dr(j)*yi(j) + di(j)*yr(j)
-      yr(j) = ur
-      yi(j) = ui
-      do i = j+1, 7
-        tr(i) = dble(a(r(i) + min(b+j, n-1)*sq))
-        ti(i) = sg*aimag(a(r(i) + min(b+j, n-1)*sq))
-      enddo
-      do i = j+1, 7
-        yr(i) = yr(i) - (tr(i)*ur - ti(i)*ui)
-        yi(i) = yi(i) - (tr(i)*ui + ti(i)*ur)
-      enddo
-    enddo
+#define J_ 0
+#include "solve_step.inc"
+#define J_ 1
+#include "solve_step.inc"
+#define J_ 2
+#include "solve_step.inc"
+#define J_ 3
+#include "solve_step.inc"
+#define J_ 4
+#include "solve_step.inc"
+#define J_ 5
+#include "solve_step.inc"
+#define J_ 6
+#include "solve_step.inc"
+#define J_ 7
+#include "solve_step.inc"
   end subroutine solve_eight
 
   !> One iteration of apply_t; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.

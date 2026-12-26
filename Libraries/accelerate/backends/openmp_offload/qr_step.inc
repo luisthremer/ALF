@@ -1,4 +1,5 @@
-! Column J_ of the panel of qr_panel: totals, reflector, rows. J_ is a constant and every loop over the columns has constant
+! Copyright (C) 2026 The ALF project. GPL v3 or later, see LICENSE.
+! Column J_ of the panel of qr_thread: totals, reflector, rows. J_ is a constant and every loop over the columns has constant
 ! bounds, so that the compiler keeps the small arrays in registers; with a variable index they are in memory and the kernel is
 ! ten times slower. In a panel of ib < PANEL columns the columns behind the last repeat it, min(l,ib-1), without a branch; they are
 ! written in falling order, so that the last one keeps its own value. "flush" before a barrier: ifx does not make data in global memory visible to the other threads without it.
