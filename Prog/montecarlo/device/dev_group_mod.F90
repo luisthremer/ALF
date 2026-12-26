@@ -417,7 +417,7 @@ Contains
     Integer, intent(in) :: ids(:), stab_nt(0:)
     Complex (dp), contiguous, intent(inout) :: G(:,:,:,:)        !< the Green functions of the group: mapped here, used by every slot
     Logical, intent(in) :: with_tau
-    Integer :: n, m, nw, nfe, q
+    Integer :: n, m, nw, nfe, q, ns
 
     Call Dev_model_setup()
     If (n_groups == MAXG) Call Dev_error('too many walker groups')
@@ -438,7 +438,8 @@ Contains
     d%ids = ids
     Allocate (d%stab_nt(0:d%nstm))
     d%stab_nt = stab_nt
-    Allocate (d%U(n,m,nw,nfe,3), d%V(n,n,nw,nfe,3), d%L(m,nw,nfe,3), d%det(nw,nfe,3))
+    ns = merge(ST, SR, with_tau)                      ! the side ST belongs to the time-displaced walk
+    Allocate (d%U(n,m,nw,nfe,ns), d%V(n,n,nw,nfe,ns), d%L(m,nw,nfe,ns), d%det(nw,nfe,ns))
     Allocate (d%SU(n,m,nw,nfe,d%nstm), d%SV(n,merge(1,n,model%projector),nw,nfe,d%nstm), d%SL(m,nw,nfe,d%nstm), d%Sdet(nw,nfe,d%nstm))
     Allocate (d%dv(d%n,nw), d%phi(max(model%nop,1),nw), d%vm(max(model%vsize*nw,q*q*nfe*nw)))
     Allocate (d%a(n,n,nw), d%b(n,n,nw), d%c(n,n,nw), d%d(n,n,nw), d%tau(n,nw), d%phase(nw))
