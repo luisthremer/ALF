@@ -51,7 +51,7 @@ Module dev_measure_mod
   Use slot_measure_mod, only: Measure_workspace
   Use measure_mod, only: Observe_eq, Observe_tau
   Use Predefined_Obs_device, only: OBS_PARITY, OBS_PLAN_EQ, OBS_PLAN_TAU, OBS_RC_PH, OBS_STEP_CORR, OBS_STEP_DIMER, OBS_STEP_RECON, &
-       &                   OBS_STEP_TBOND, OBS_STEP_TRECON, OBS_STEP_VEC, OBS_STEP_WCORR, Obs_dev_install, Obs_dev_run_begin, &
+       &                   OBS_STEP_TBOND, OBS_STEP_TRECON, OBS_STEP_VEC, OBS_STEP_WCORR, Obs_dev_install, Obs_dev_new_bin, Obs_dev_run_begin, &
        &                   Obs_dev_run_end, obs_nfield, obs_nref, obs_nstep, obs_ntarget, obs_plan_hi, obs_plan_lo, obs_refs, obs_steps, &
        &                   obs_tg
   Use dev_kernels_mod, only: Ker_copy_flavours
@@ -131,13 +131,16 @@ Contains
   Subroutine Dev_measure_flush()
     Type (observable_set), pointer :: dest
     Integer :: ig, w, r, g, k, p, q
+    Call Obs_dev_new_bin()
     Do ig = 1, n_groups
        If (.not. groups(ig)%obs%filled) cycle
        Associate (o => groups(ig)%obs)
          Call Dev_get_z(size(o%V), o%V)
          Call Dev_get_z(size(o%A), o%A)
          Call Dev_get_z(size(o%B), o%B)
-         Call Dev_get_z(size(o%TA), o%TA)
+         Do w = 1, groups(ig)%nw                              ! by walker: all of them may be more than 2^31 numbers
+            Call Dev_get_z(size(o%TA)/groups(ig)%nw, o%TA(1,1,1,1,1,w))
+         Enddo
          Call Dev_get_z(size(o%TB), o%TB)
          Do w = 1, groups(ig)%nw
             dest => Observable_destination(groups(ig)%ids(w))
@@ -170,7 +173,9 @@ Contains
          Call Dev_put_z(size(o%V), o%V)
          Call Dev_put_z(size(o%A), o%A)
          Call Dev_put_z(size(o%B), o%B)
-         Call Dev_put_z(size(o%TA), o%TA)
+         Do w = 1, groups(ig)%nw
+            Call Dev_put_z(size(o%TA)/groups(ig)%nw, o%TA(1,1,1,1,1,w))
+         Enddo
          Call Dev_put_z(size(o%TB), o%TB)
          o%filled = .false.
        End associate
@@ -423,6 +428,8 @@ Contains
           Endif
        case (OBS_STEP_TRECON)
           Call reconstruct_pair(d, k, n, nfl, nw, GT0, G0T)
+       case default
+          Cycle
        End select
     Enddo
     Associate (o => d%obs, ls => obs_nstep)

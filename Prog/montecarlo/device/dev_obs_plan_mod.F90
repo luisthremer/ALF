@@ -328,6 +328,10 @@ Contains
             If (s%sub == OBS_RC_PH .and. (s%n < 1 .or. s%n > s%ndim)) Call refuse(p, 'sign table larger than G')
          case (OBS_STEP_HOST)
             Call refuse(p, 'helper without a device form: '//trim(s%what))
+         case (OBS_STEP_GRC)
+            Continue                                   ! rho = 1 - G^T: always possible
+         case default
+            Call refuse(p, 'a step of a kind that the device does not know: '//trim(s%what))
          End select
        End associate
     Enddo

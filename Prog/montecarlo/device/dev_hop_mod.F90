@@ -48,6 +48,7 @@
 Module dev_hop_mod
   Use iso_fortran_env, only: int64
   Use linalg_mod, only: la_zgemm_grid, la_grid_min
+  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Implicit none
   Private
   Public :: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Hop_plan_text, Ker_lines, Ker_blocks, Hop_by_products, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
@@ -479,7 +480,7 @@ Contains
        Enddo
        If (x%one) st = 0
        If (x%one) n1 = 1
-       If (.not. x%one .and. x%sites == AS_STEPS) x%sites = 0
+       If (.not. x%one) x%sites = 0                    ! the products of different matrices would write interleaved members, which a library need not allow
     Endif
     lm = merge(n1*q*q, sz, x%line > 0)
     ne = lm*nk*nt
@@ -841,24 +842,21 @@ Contains
     Complex (dp), intent(in) :: cm(*), dv(n,nw), A(*)
     Complex (dp), intent(inout) :: Y(*)
     Integer :: q, nb, o
-    Integer (int64) :: ma, my, st, i8
+    Integer (int64) :: ma, my, i8
     i8 = 1
     q = x%line
     nb = x%nb
     o = x%vz+m0+1
-    st = merge(0, q*q, x%one)
     ma = i8*n*nc*sx                                    ! from walker to walker
     my = i8*n*nc*sy
-    If (left .and. x%sites == AS_RUNS .and. x%one) then
+    If (left .and. x%sites == AS_RUNS) then
        Call la_zgemm_grid('N', 'N', q, nc*nb, q, cm(o), q, 0*i8, 0*i8, A, q, ma, 0*i8, Y, q, my, 0*i8, nw, 1)
-    elseif (left .and. x%sites == AS_RUNS) then
-       Call la_zgemm_grid('N', 'N', q, nc, q, cm(o), q, st, 0*i8, A, n, q*i8, ma, Y, n, q*i8, my, nb, nw)
     elseif (left .and. sx == 1 .and. sy == 1) then     ! a column is a matrix (nb,q)
        Call la_zgemm_grid('N', 'T', nb, q, q, A, nb, n*i8, 0*i8, cm(o), q, 0*i8, 0*i8, Y, nb, n*i8, 0*i8, nc*nw, 1)
     elseif (left) then
        Call la_zgemm_grid('N', 'T', nb, q, q, A, nb, n*i8, ma, cm(o), q, 0*i8, 0*i8, Y, nb, n*i8, my, nc, nw)
     elseif (x%sites == AS_RUNS) then
-       Call la_zgemm_grid('N', 'N', nc, q, q, A, nc, i8*nc*q, ma, cm(o), q, st, 0*i8, Y, nc, i8*nc*q, my, nb, nw)
+       Call la_zgemm_grid('N', 'N', nc, q, q, A, nc, i8*nc*q, ma, cm(o), q, 0*i8, 0*i8, Y, nc, i8*nc*q, my, nb, nw)
     else
        Call la_zgemm_grid('N', 'N', nc*nb, q, q, A, nc*nb, ma, 0*i8, cm(o), q, 0*i8, 0*i8, Y, nc*nb, my, 0*i8, nw, 1)
     Endif
@@ -978,6 +976,8 @@ Contains
        Call blocks_44(HOP_ARGS)
     case (48)
        Call blocks_48(HOP_ARGS)
+    case default
+       Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     End Select
   End Subroutine Ker_blocks
 

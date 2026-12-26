@@ -162,7 +162,6 @@
              out(OUT_PHASE,w,vi) = q1
              out(OUT_PHASE+1,w,vi) = q2
              out(OUT_ACCEPT,w,vi) = merge(1.d0, 0.d0, accept)
-             out(OUT_LOST,w,vi) = merge(0.d0, 1.d0, ok)
              If (accept) then
                 !$omp atomic update
                 first(turn,w) = min(first(turn,w), vis)

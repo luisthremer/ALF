@@ -45,7 +45,7 @@ Module dev_kernels_mod
   Private
   Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_unit, Ker_trial
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_det_u
-  Public :: Ker_core, Ker_lu_det, Ker_core_rhs, Ker_scale_rows, Ker_compare, Ker_store_green, Ker_add_green, Ker_scale_v, Ker_one_minus
+  Public :: Ker_core, Ker_lu_det, Ker_core_rhs, Ker_scale_rows, Ker_compare, Ker_store_green, Ker_add_green, Ker_one_minus
   Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
   Public :: Ker_copy_flavours, Ker_shift_diagonal, Ker_site_factors, Ker_copy_out, Ker_copy_real
   Integer, parameter :: dp = kind(0.d0)
@@ -576,22 +576,6 @@ Contains
        Enddo
     Enddo
   End Subroutine Ker_scale_rows
-
-  Subroutine Ker_scale_v(n, nw, V, LR, B)          !< B = D_R< V: not used by the solve with one LU, kept for the projector
-    Integer, intent(in) :: n, nw
-    Complex (dp), intent(in) :: V(n,n,nw)
-    Real (dp), intent(in) :: LR(n,nw)
-    Complex (dp), intent(inout) :: B(n,n,nw)
-    Integer :: i, j, w
-    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: V,LR,B) OMP_TARGET_TL
-    Do w = 1, nw
-       Do j = 1, n
-          Do i = 1, n
-             B(i,j,w) = V(i,j,w)*exp(min(LR(i,w),0.d0))
-          Enddo
-       Enddo
-    Enddo
-  End Subroutine Ker_scale_v
 
   Subroutine Ker_one_minus(n, nw, A)               !< A <- 1 - A
     Integer, intent(in) :: n, nw

@@ -61,7 +61,7 @@ module Predefined_Obs_device
   implicit none
   private
   public :: Predefined_Obs_set_helpers_only, Obs_dev_resolve_channels
-  public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset
+  public :: Obs_dev_record_begin, Obs_dev_record_end, Obs_dev_run_begin, Obs_dev_run_end, Obs_dev_install, Obs_dev_reset, Obs_dev_new_bin
   public :: Obs_dev_scal, Obs_dev_vec, Obs_dev_term, Obs_dev_const, Obs_dev_target, Obs_dev_grc, Obs_dev_host_only
   public :: Obs_dev_corr, Obs_dev_tcorr, Obs_dev_dimer
   public :: Obs_dev_tbond, Obs_dev_wsum, Obs_dev_wcorr, Obs_dev_recon, Obs_dev_trecon
@@ -129,6 +129,7 @@ module Predefined_Obs_device
   integer, allocatable, public, protected :: obs_imj(:,:)       !< Latt%imj of the first correlation step
   integer, public, protected :: obs_plan_lo(2) = 1, obs_plan_hi(2) = 0
   integer :: cur = 0, cur_plan = 0
+  logical, allocatable :: x_seen(:)                            !< the sign table of step k was compared in this bin
 
   abstract interface
      !> scalar sum step k with weights w of the bosonic fields, which the model forms during the call: Z = sum on the device
@@ -211,6 +212,12 @@ contains
     cur = obs_plan_lo(p) - 1
     run_scal => scal; run_weight => weight; run_field => field; run_G => G
   end subroutine Obs_dev_run_begin
+
+!> @brief A new bin begins: the sign tables of the model are compared with the recorded ones again.
+  subroutine Obs_dev_new_bin()
+    if (allocated(x_seen)) deallocate(x_seen)
+    allocate(x_seen(obs_nstep), source=.false.)
+  end subroutine Obs_dev_new_bin
 
 !> @brief Back to the host; stops if the measurement did not take every step of the plan.
   subroutine Obs_dev_run_end()
@@ -619,11 +626,13 @@ contains
   end subroutine check_nw
 
   !> RUN: the sign table X of reconstruction step k must be the one recorded with the plan (the device keeps that copy;
-  !> X must be constant over the run). A difference in its first column or row stops the run.
+  !> X must be constant over the run). A difference stops the run. Every measurement of every walker comes here: the n^2 entries
+  !> are compared once a bin, else the first column and the first row.
   subroutine check_x(k, X)
     integer, intent(in) :: k
     real(kind=kind(0.d0)), intent(in), optional :: X(:,:)
-    integer :: m
+    integer :: m, j
+    logical :: full
     associate (s => obs_steps(k))
       if (present(X) .neqv. (s%sub == OBS_RC_PH)) then
          call sequence_error(trim(s%what)//': sign table given / not given unlike the recorded plan')
@@ -633,7 +642,23 @@ contains
       if (size(X, 1) /= s%n .or. m /= s%n*s%n) then
          call sequence_error(trim(s%what)//': sign table of another size than the recorded one')
       endif
-      ! every measurement of every walker comes here: one column and one row, not the n^2 entries
+      full = .true.
+      if (allocated(x_seen)) then
+         !$omp atomic read
+         full = x_seen(k)
+         full = .not. full
+      endif
+      if (full) then
+         do j = 1, s%n
+            if (any(X(:,j) /= obs_tx(s%x0+(j-1)*s%n+1:s%x0+j*s%n))) then
+               call sequence_error(trim(s%what)//': sign table X changed since the plan was recorded (it must be constant)')
+            endif
+         enddo
+         if (allocated(x_seen)) then
+            !$omp atomic write
+            x_seen(k) = .true.
+         endif
+      endif
       if (any(X(:,1) /= obs_tx(s%x0+1:s%x0+s%n)) .or. any(X(1,:) /= obs_tx(s%x0+1:s%x0+m:s%n))) then
          call sequence_error(trim(s%what)//': sign table X changed since the plan was recorded (it must be constant)')
       endif

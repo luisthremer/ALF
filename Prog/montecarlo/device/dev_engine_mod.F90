@@ -62,6 +62,7 @@ Module dev_engine_mod
   Use dev_tau_mod, only: Dev_tau_begin, Dev_tau_open, Dev_tau_slice, Dev_tau_stab, Dev_tau_end
   Use dev_measure_mod, only: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
   Use dev_obs_plan_mod, only: plan
+  Use debug_config_mod, only: Debug_is
   Implicit none
   Private
   Public :: Engine_declare, Engine_start, Engine_bin, Engine_finish, Engine_launches
@@ -97,6 +98,8 @@ Contains
     Type (walker_group_t), intent(inout) :: host_groups(:)
     Character (len=*), intent(in) :: file_info
     Integer :: ig
+    If (Debug_is('cgr_phase_check', '.true.') .or. Debug_is('cgr_fault', 'det')) &
+         & Call Dev_error('cgr_phase_check and cgr_fault test the Green function of the host variant: use a CPU build')
     Do ig = 1, size(host_groups)
        Associate (g => host_groups(ig))
          Call Dev_group_setup(g%ctx%lanes(:)%logical_id, g%walkers(1)%Stab_nt, g%ctx%G, get_Ltau() == 1)
@@ -143,7 +146,7 @@ Contains
     If (is_root(Group_Comm)) then
        Open (newunit=unit, file=file_info, status='unknown', position='append')
        Associate (g => groups(1:n_groups))
-         Write (unit,'(11(A,I0))') ' Device engine: slices=', sum(g%slices), ' groups=', n_groups, ' stabs=', sum(g%stabs), &
+         Write (unit,'(12(A,I0))') ' Device engine: slices=', sum(g%slices), ' groups=', n_groups, ' stabs=', sum(g%stabs), &
               & ' visits=', sum(g%visits), ' blocks=', sum(g%blocks), ' pivots=', sum(g%pivots), ' taus=', sum(g%taus), ' measures=', sum(g%measures), &
               & ' rebuilds=', sum(g%rebuilds), ' launches=', sum(g%launches), &
               & ' at_once=', most_in_flight, ' shared=', sum(g%shared)

@@ -51,7 +51,7 @@ Module dev_stack_mod
   Use dev_kernels_mod, only: Ker_compare, Ker_copy, Ker_copy_real, Ker_core, Ker_core_rhs, Ker_det_u, Ker_det_v, Ker_lu_det, Ker_new_v, &
        &                   Ker_one_minus, Ker_permute, Ker_pivot, Ker_scale_rows, Ker_scales, Ker_store_green, Ker_trial, Ker_unit
   Use field_state_mod, only: field_view_t
-  Use linalg_mod, only: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetrs_batch, LA_BATCH_GROUP, &
+  Use linalg_mod, only: la_zgemm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetrs_batch, LA_BATCH_GROUP, &
        & LA_BATCH_HOST, LA_BATCH_SINGLE
   Implicit none
   Private
@@ -457,6 +457,8 @@ Contains
              Call finish(d%GT0(1,1,1,w0))
           case (4)
              Call finish(d%G0T(1,1,1,w0))
+          case default
+             Call Dev_error('a displaced Green function that does not exist')
           End select
        Enddo
     Enddo

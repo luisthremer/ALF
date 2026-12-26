@@ -50,7 +50,7 @@ Module dev_tile_kernels_mod
   !> rows of the table of proposals: change of Phi, Gama new and old, S0, T0, the number of the decision, 1 if active, new Phi
   Integer, parameter, public :: IN_DPHI = 1, IN_GAMA = 3, IN_S0 = 5, IN_T0 = 6, IN_DRAW = 7, IN_ACTIVE = 8, IN_PHI = 9, N_IN = 10
   !> rows of the table of decisions: ratio, weight, phase behind the visit, 1 if accepted, 1 if the phase is lost
-  Integer, parameter, public :: OUT_RATIO = 1, OUT_WEIGHT = 3, OUT_PHASE = 4, OUT_ACCEPT = 6, OUT_LOST = 7, N_OUT = 7
+  Integer, parameter, public :: OUT_RATIO = 1, OUT_WEIGHT = 3, OUT_PHASE = 4, OUT_ACCEPT = 6, N_OUT = 6
   Integer, parameter :: MV_C = 1, MV_PIVOT = 3, MV_SITE = 4
   Integer, parameter, public :: N_MV = 4
   Real (dp), parameter, public :: SMALL_PIVOT = 1.d-2  !< below it the factors of a tile come from the factorisation with row exchange
@@ -342,7 +342,7 @@ Contains
     Complex (dp), intent(in) :: G(n,n,1+(nw-1)*sg)
     Complex (dp), intent(inout) :: XC(n,smax,nw), YR(smax,n,nw)
     Integer :: w, i, j, p
-    !$omp target teams distribute parallel do collapse(3) private(p) map(OMP_DEV_ALLOC: G,st,px,r,XC) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: G,st,px,r,XC) OMP_TARGET_TL
     Do w = 1, nw
        Do j = 1, rmax
           Do i = 1, n
