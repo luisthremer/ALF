@@ -112,8 +112,8 @@ Program Main
   Use Fields_mod, only: Fields_out
 
   Use QMC_runtime_var, only: get_cpu_max, get_global_mala_moves, get_global_moves, get_global_tau_moves, get_ltau, &
-       &                     get_nbin, get_nsweep, get_sequential, get_HMC, get_Langevin
-  Use Hamiltonian_main, only: ham, Group_Comm
+       &                     get_nbin, get_nsweep, get_sequential, get_HMC, get_Langevin, get_Tune_trial
+  Use Hamiltonian_main, only: ham, Group_Comm, Ndim, N_FL, Ltrot
   Use Natural_Constants, only: Eps_small
   Use Control, only: Control_init, make_truncation
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
@@ -167,6 +167,8 @@ Program Main
         Call Step_record_begin(walkers(iw)%logical_id, walkers(iw)%Langevin_HMC%get_Delta_t_running())
      Enddo
   Endif
+
+  If (get_Tune_trial()) Call Trial_sweeps()      ! a trial of Auto_tune ends here
 
   bin_lost = .false.
   DO NBC = 1, get_NBin()
@@ -239,6 +241,30 @@ Program Main
   Call Groups_free(groups)
 
 contains
+
+  !> @brief A trial of Auto_tune: one sweep to warm up, then whole sweeps for at least one second.
+  !> If the first sweep is long (Tune_long_sweep), its time counts and there is no second one. Writes no bin and no configuration.
+  Subroutine Trial_sweeps()
+    Use auto_tune_mod, only: Tune_clock, Tune_trial_done, Tune_long_sweep
+    Use QMC_runtime_var, only: get_ham_name
+    Real (Kind=Kind(0.d0)) :: t0
+    Integer :: n
+    Call ham%Init_obs(get_Ltau())
+    Call Tempering_init_obs()
+    t0 = Tune_clock()
+    Call Schedule_groups(groups, 1, 1, .true., Advance_group)
+    Call Flush_diagnostics(walkers)                ! waits for the device
+    If (Tune_clock()-t0 > Tune_long_sweep()) Call Tune_trial_done(Tune_clock()-t0, get_ham_name(), Ndim, N_FL, Ltrot)
+    t0 = Tune_clock()
+    n = 0
+    Do
+       n = n+1
+       Call Schedule_groups(groups, 1, 1, .true., Advance_group)
+       If (Tune_clock()-t0 >= 1.d0) exit
+    Enddo
+    Call Flush_diagnostics(walkers)
+    Call Tune_trial_done((Tune_clock()-t0)/n, get_ham_name(), Ndim, N_FL, Ltrot)
+  End Subroutine Trial_sweeps
 
   !> @brief One step of a walker group: exchange, collective moves, local sweeps.
   Subroutine Advance_group(group, NSW)

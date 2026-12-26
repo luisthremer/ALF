@@ -59,6 +59,7 @@ Module QMC_runtime_var
         !  Acceleration file (ADR 0004): the update scheme, N_delay and later every other choice of method; '' = built-in
         !  defaults. Relative to the folder of the parameters file. Read and checked by accel_config_mod.
         Character (len=256) :: Accel_file
+        Logical            :: Auto_tune, Tune_trial   ! auto_tune_mod; Tune_trial is set by the program itself
 
         !  Debug namelist (ADR 0004, ticket #17): fault injection, self-tests, traces; '' = none. Only a debug build takes
         !  one (any other build stops on a non-empty value). Relative to the folder of the parameters file.
@@ -95,7 +96,8 @@ Module QMC_runtime_var
               &               Global_MALA_moves, Sequential_MALA, N_Global_MALA_sweeps, N_Global_tau_MALA, Global_tau_MALA_moves, &
               &               MAX_Force_MALA_global, Max_Force_MALA_global_tau, Max_Force_MALA_sequential, &
               &               Delta_t_MALA_sequential, Delta_t_MALA_global_tau, Delta_t_MALA_global, &
-              &               Accel_file, Debug_file, N_walkers, Unstable_threshold, Restart_import_configuration
+              &               Accel_file, Debug_file, N_walkers, Unstable_threshold, Restart_import_configuration, &
+              &               Auto_tune, Tune_trial
        
         NAMELIST /VAR_HAM_NAME/ ham_name
 
@@ -147,6 +149,7 @@ Module QMC_runtime_var
     public :: get_Global_MALA_moves, set_Global_MALA_moves
     public :: get_Sequential_MALA,    set_Sequential_MALA
     public :: get_Restart_import_configuration
+    public :: get_Tune_trial
     public :: get_Accel_file, get_Debug_file, get_Unstable_threshold
     public :: get_N_walkers,          set_N_walkers
     public :: get_N_Global_MALA_sweeps,      set_N_Global_MALA_sweeps
@@ -237,6 +240,7 @@ Module QMC_runtime_var
             Max_Force_MALA_global_tau = 1.d0; Global_MALA_moves = .false.; N_Global_MALA_sweeps = 1
             Delta_t_MALA_global = 0.1d0; Max_Force_MALA_global = 1.d0
             Accel_file = ""
+            Auto_tune = .false.; Tune_trial = .false.
             Debug_file = ""
             N_walkers = 1
             Unstable_threshold = 10.d0
@@ -892,6 +896,10 @@ Module QMC_runtime_var
             val = Debug_file
         end function get_Debug_file
 
+        logical function get_Tune_trial() result(val)
+            val = Tune_trial
+        end function get_Tune_trial
+
         integer function get_N_walkers() result(val)
             val = N_walkers
         end function get_N_walkers
@@ -1039,6 +1047,8 @@ Module QMC_runtime_var
             call comm_bcast(Global_MALA_moves, MPI_COMM_i)
             call comm_bcast(Sequential_MALA, MPI_COMM_i)
             call comm_bcast(Accel_file, MPI_COMM_i)
+            call comm_bcast(Auto_tune, MPI_COMM_i)
+            call comm_bcast(Tune_trial, MPI_COMM_i)
             call comm_bcast(Debug_file, MPI_COMM_i)
             call comm_bcast(N_walkers, MPI_COMM_i)
             call comm_bcast(Unstable_threshold, MPI_COMM_i)
@@ -1064,6 +1074,7 @@ Module QMC_runtime_var
           use runtime_error_mod, only: Terminate_on_error, ERROR_FILE_NOT_FOUND, Check_finite_parameter, Check_namelist_read
           use accel_config_mod, only: Accel_read_file, Accel_load
           use debug_config_mod, only: Debug_read_file, Debug_load
+          use auto_tune_mod, only: Tune_apply
 
           implicit none
 
@@ -1127,6 +1138,11 @@ Module QMC_runtime_var
              Else
                 accel_text = ''
              Endif
+             If (Auto_tune .and. parallel_params_enabled) then
+                write(error_unit,*) 'Error: Auto_tune does not support PARALLEL_PARAMS yet.'
+                CALL Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
+             Endif
+             If (Auto_tune) Call Tune_apply(comm_world_size() > 1, N_walkers, accel_text, Accel_file)
              n_text = len(accel_text)
              ! The debug namelist, likewise (a build without ALF_DEBUG stops here on any Debug_file)
              If (len_trim(Debug_file) > 0 .and. Debug_file(1:1) /= '/') then
