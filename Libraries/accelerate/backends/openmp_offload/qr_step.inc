@@ -15,8 +15,8 @@
         do q = id, 2*PANEL*(TEAM/FAN)-1, nt     ! no "omp do": in a called routine amdflang does not wait at its end
           k = mod(q, TEAM/FAN)
           xr = 0.d0
-          do i = k*FAN, min(k*FAN + FAN, nt) - 1
-            xr = xr + tp(i + (q/(TEAM/FAN))*SLOTS)
+          do i = 0, FAN-1                       ! constant bounds: the loads overlap
+            xr = xr + merge(tp(k*FAN + i + (q/(TEAM/FAN))*SLOTS), 0.d0, k*FAN + i < nt)
           enddo
           tp(TEAM + k + (q/(TEAM/FAN))*SLOTS) = xr
         enddo
@@ -24,7 +24,7 @@
         !$omp barrier
         do q = id, 2*PANEL-1, nt
           xr = 0.d0
-          do k = 0, (nt-1)/FAN
+          do k = 0, TEAM/FAN-1
             xr = xr + tp(TEAM + k + q*SLOTS)
           enddo
           tp(SLOTS-1 + q*SLOTS) = xr

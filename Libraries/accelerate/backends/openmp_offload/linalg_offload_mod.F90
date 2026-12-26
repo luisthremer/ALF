@@ -95,12 +95,12 @@ module linalg_offload_mod
   integer, parameter :: TEAM = TEAM_ROWS     !< threads of a team that share the rows of a panel; more stay idle
   integer, parameter :: FAN = 16             !< a team adds its partial sums in groups of FAN
   integer, parameter :: SLOTS = TEAM + TEAM/FAN + 1   !< partial sums, sums of the groups, total
-  integer, parameter :: TRSM_BLOCK = 64      !< order of one diagonal block of the triangular solve
+  integer, parameter :: TRSM_BLOCK = QR_BLOCK      !< order of one diagonal block of the triangular solve
   logical, save :: host_run = .false.
   ! device work space
   type :: work_t
     complex(dp), allocatable :: v(:), w(:), t(:), g(:), copy(:)
-    real(dp), allocatable :: norm(:)
+    real(dp), allocatable :: norm(:), sums(:)
     integer, allocatable :: stat(:), perm(:)
   end type work_t
   type(work_t), save :: wrk(0:255)           !< one per host thread: walker groups call this module at the same time
@@ -315,7 +315,7 @@ contains
     do i = 0, ubound(wrk,1)
       call free_c(wrk(i)%v); call free_c(wrk(i)%w)
       call free_c(wrk(i)%t); call free_c(wrk(i)%g); call free_c(wrk(i)%copy)
-      call free_i(wrk(i)%stat); call free_i(wrk(i)%perm); call free_r(wrk(i)%norm)
+      call free_i(wrk(i)%stat); call free_i(wrk(i)%perm); call free_r(wrk(i)%norm); call free_r(wrk(i)%sums)
     enddo
   end subroutine of_finalize
 
@@ -594,9 +594,7 @@ contains
     complex(dp), intent(in) :: a(la)
     real(dp), intent(in) :: sg
     complex(dp), intent(inout) :: b(lb)
-    integer :: w, r, p, q, s, lo, hi, q1, q2, r1, r2, done, nblk
-    integer(i8) :: ia, ib, bits
-    real(dp) :: xr, xi, tr, ti, yr, yi, big, den
+    integer :: w, r, lo, hi, r1, r2, done, nblk
     done = 0
     do while (done < nt)
       nblk = min(TRSM_BLOCK, nt - done)
@@ -611,52 +609,10 @@ contains
         r1 = hi + 1
         r2 = nt - 1
       endif
-      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b) &
-      !$omp& private(s, p, q, q1, q2, ia, ib, xr, xi, tr, ti, yr, yi, big, den, bits)
+      !$omp target teams distribute parallel do collapse(2) OMP_TARGET_TL map(OMP_DEV_ALLOC: a, b)
       do w = 0, count-1
         do r = 0, nr-1
-          ib = 1 + w*sb + r*br
-          do s = 0, nblk-1
-            if (upper) then
-              p = hi - s
-              q1 = p + 1
-              q2 = hi
-            else
-              p = lo + s
-              q1 = lo
-              q2 = p - 1
-            endif
-            ia = 1 + w*sa + p*tp
-            xr = dble(b(ib + p*bp))
-            xi = aimag(b(ib + p*bp))
-            do q = q1, q2
-              tr = dble(a(ia + q*tq))
-              ti = sg*aimag(a(ia + q*tq))
-              yr = dble(b(ib + q*bp))
-              yi = aimag(b(ib + q*bp))
-              xr = xr - (tr*yr - ti*yi)
-              xi = xi - (tr*yi + ti*yr)
-            enddo
-            if (.not. unit) then
-              tr = dble(a(ia + p*tq))
-              ti = sg*aimag(a(ia + p*tq))
-              bits = max(transfer(abs(tr), 0_i8), transfer(abs(ti), 0_i8))
-              if (bits > 0) then
-                big = transfer(bits, 0.d0)
-                tr = tr/big
-                ti = ti/big
-                den = tr*tr + ti*ti
-                yr = (xr*tr + xi*ti)/den
-                yi = (xi*tr - xr*ti)/den
-                xr = yr/big
-                xi = yi/big
-              else                             ! zero diagonal: NaN, as 0/0, without the division (no trap)
-                xr = transfer(NANBITS, 0.d0)
-                xi = xr
-              endif
-            endif
-            b(ib + p*bp) = cmplx(xr, xi, dp)
-          enddo
+          call trsm_one(nblk, upper, unit, merge(hi, lo, upper), a, la, 1 + w*sa, tp, tq, sg, b, lb, 1 + w*sb + r*br, bp)
         enddo
       enddo
       ! the block off the other rows
@@ -665,6 +621,51 @@ contains
       done = done + nblk
     enddo
   end subroutine trsm_core
+
+  !> One right-hand side of a diagonal block of trsm_core, rows p0, p0+1, ... (upper: p0, p0-1, ...)
+  subroutine trsm_one(n, upper, unit, p0, a, la, oa, tp, tq, sg, b, lb, ob, bp)
+    !$omp declare target
+    integer, intent(in) :: n, p0
+    logical, intent(in) :: upper, unit
+    integer(i8), intent(in) :: la, oa, tp, tq, lb, ob, bp
+    complex(dp), intent(in) :: a(la)
+    real(dp), intent(in) :: sg
+    complex(dp), intent(inout) :: b(lb)
+    integer :: i, k
+    integer(i8) :: up, bits, ox, od
+    real(dp) :: yr(0:7), yi(0:7), dr(0:7), di(0:7), tr, ti, big, den
+    up = merge(-1, 1, upper)
+    ox = ob + p0*bp
+    od = oa + p0*(tp + tq)
+    do k = 0, n-1, 8
+      do i = 0, 7
+        yr(i) = dble(b(ox + min(k+i, n-1)*up*bp))
+        yi(i) = aimag(b(ox + min(k+i, n-1)*up*bp))
+        tr = 1.d0
+        ti = 0.d0
+        if (.not. unit) then
+          tr = dble(a(od + min(k+i, n-1)*up*(tp + tq)))
+          ti = sg*aimag(a(od + min(k+i, n-1)*up*(tp + tq)))
+        endif
+        bits = max(transfer(abs(tr), 0_i8), transfer(abs(ti), 0_i8))
+        if (bits > 0) then
+          big = transfer(bits, 0.d0)
+          tr = tr/big
+          ti = ti/big
+          den = (tr*tr + ti*ti)*big
+          dr(i) = tr/den
+          di(i) = -ti/den
+        else                                   ! zero diagonal: NaN, as 0/0, without the division (no trap)
+          dr(i) = transfer(NANBITS, 0.d0)
+          di(i) = dr(i)
+        endif
+      enddo
+      call solve_eight(k, n, a, la, od, up*tp, up*tq, sg, dr, di, b, lb, ox, up*bp, yr, yi)
+      do i = 0, 7
+        if (k+i < n) b(ox + (k+i)*up*bp) = cmplx(yr(i), yi(i), dp)
+      enddo
+    enddo
+  end subroutine trsm_one
 
   !> op(A) X = B (left) or X op(A) = B (right, solved as op(A)^T X^T = B^T), B is m x n
   subroutine trsm_op(count, side, uplo, trans, diag, m, n, a, lda, sa, b, ldb, sb)
@@ -845,15 +846,39 @@ contains
     integer, intent(in) :: count, m, j0, i0, ib
     integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg
     complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
+#ifndef OMP_FLAT_TEAMS
     integer :: w
     real(dp) :: tp(0:2*SLOTS*PANEL-1)          ! of the team: partial sums
+#endif
+#ifdef OMP_FLAT_TEAMS
+    call grow_r(wrk(me())%sums, int(count,i8)*2*SLOTS*PANEL)
+    call qr_flat(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, size(wrk(me())%sums,kind=i8), wrk(me())%sums)
+#else
     !$omp target teams distribute OMP_TEAM_LIMIT map(OMP_DEV_ALLOC: a, tau, v, g) private(tp)
     do w = 0, count-1
       !$omp parallel OMP_TEAM_THREADS
       call qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, tp)
       !$omp end parallel
     enddo
+#endif
   end subroutine qr_panel
+
+#ifdef OMP_FLAT_TEAMS
+  !> qr_panel with one iteration per thread, see OMP_FLAT_TEAMS
+  subroutine qr_flat(count, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, ls, sums)
+    integer, intent(in) :: count, m, j0, i0, ib
+    integer(i8), intent(in) :: la, lda, sa, lt, st, lv, nv, sv, lg, ls
+    complex(dp), intent(inout) :: a(la), tau(lt), v(lv), g(lg)
+    real(dp), intent(inout) :: sums(ls)
+    integer :: w, id
+    !$omp target teams distribute parallel do collapse(2) OMP_FLAT_TEAMS(count) map(OMP_DEV_ALLOC: a, tau, v, g, sums)
+    do w = 0, count-1
+      do id = 0, TEAM-1
+        call qr_thread(w, m, j0, i0, ib, a, la, lda, sa, tau, lt, st, v, lv, nv, sv, g, lg, sums(1 + w*int(2*SLOTS*PANEL,i8)))
+      enddo
+    enddo
+  end subroutine qr_flat
+#endif
 
   !> What one thread of a team does in qr_panel for member w. A routine of its own: amdflang gives wrong values for private arrays
   !> of a parallel region (tested with 23.0), local arrays of a routine are right.
@@ -1019,6 +1044,54 @@ contains
     enddo
   end subroutine apply_t
 
+  !> Rows b..b+7 of L x = y for a lower triangular L of order n: element (s,q) is a(o + s*sp + q*sq), sg the sign of its imaginary
+  !> part, d the inverses of its diagonal. The rows before b are done, x(ox + s*dx); y goes in and x comes out in yr, yi.
+  !> Eight rows at a time with constant loop bounds: the loads overlap, where a loop over single elements waits for each, and
+  !> no array of a thread is longer than eight. (A thread with more than 600 bytes of its own memory costs 0.2 ms per launch on
+  !> the MI210: its runtime then allocates that memory for every launch.)
+  subroutine solve_eight(b, n, a, la, o, sp, sq, sg, dr, di, x, lx, ox, dx, yr, yi)
+    !$omp declare target
+    integer, intent(in) :: b, n
+    integer(i8), intent(in) :: la, o, sp, sq, lx, ox, dx
+    complex(dp), intent(in) :: a(la), x(lx)
+    real(dp), intent(in) :: sg, dr(0:7), di(0:7)
+    real(dp), intent(inout) :: yr(0:7), yi(0:7)
+    integer :: c, i, j
+    integer(i8) :: r(0:7)
+    real(dp) :: tr(0:7), ti(0:7), ur, ui
+    do i = 0, 7                                ! rows behind the last one repeat it and are not used
+      r(i) = o + min(b+i, n-1)*sp
+    enddo
+    do c = 0, b-1, 4
+      do j = 0, 3
+        ur = dble(x(ox + (c+j)*dx))
+        ui = aimag(x(ox + (c+j)*dx))
+        do i = 0, 7
+          tr(i) = dble(a(r(i) + (c+j)*sq))
+          ti(i) = sg*aimag(a(r(i) + (c+j)*sq))
+        enddo
+        do i = 0, 7
+          yr(i) = yr(i) - (tr(i)*ur - ti(i)*ui)
+          yi(i) = yi(i) - (tr(i)*ui + ti(i)*ur)
+        enddo
+      enddo
+    enddo
+    do j = 0, 7
+      ur = dr(j)*yr(j) - di(j)*yi(j)
+      ui = dr(j)*yi(j) + di(j)*yr(j)
+      yr(j) = ur
+      yi(j) = ui
+      do i = j+1, 7
+        tr(i) = dble(a(r(i) + min(b+j, n-1)*sq))
+        ti(i) = sg*aimag(a(r(i) + min(b+j, n-1)*sq))
+      enddo
+      do i = j+1, 7
+        yr(i) = yr(i) - (tr(i)*ur - ti(i)*ui)
+        yi(i) = yi(i) - (tr(i)*ui + ti(i)*ur)
+      enddo
+    enddo
+  end subroutine solve_eight
+
   !> One iteration of apply_t; a routine because amdflang (23.0) gives wrong values for private arrays of a target region.
   subroutine apply_t_one(iw, c, jb, forward, sg, g, lg, tau, lt, st, j0, w, lw, sw, dq, dc)
     !$omp declare target
@@ -1028,41 +1101,27 @@ contains
     integer(i8), intent(in) :: lg, lt, st, lw, sw, dq, dc
     complex(dp), intent(in) :: g(lg), tau(lt)
     complex(dp), intent(inout) :: w(lw)
-    integer :: p, q, s
-    integer(i8) :: o, og
-    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), gr, gi, yr, yi
-    o = 1 + iw*sw + c*dc
-    og = 1 + iw*int(QR_BLOCK*QR_BLOCK,i8)
-    do p = 0, jb-1
-      xr(p) = dble(w(o + p*dq))
-      xi(p) = aimag(w(o + p*dq))
-    enddo
-    do s = 0, jb-1
-      p = merge(s, jb-1-s, forward)
-      yr = xr(p)
-      yi = xi(p)
-      if (forward) then
-        do q = 0, p-1
-          gr = dble(g(og + q + p*QR_BLOCK))
-          gi = sg*aimag(g(og + q + p*QR_BLOCK))
-          yr = yr - (gr*xr(q) - gi*xi(q))
-          yi = yi - (gr*xi(q) + gi*xr(q))
-        enddo
-      else
-        do q = p+1, jb-1
-          gr = dble(g(og + p + q*QR_BLOCK))
-          gi = sg*aimag(g(og + p + q*QR_BLOCK))
-          yr = yr - (gr*xr(q) - gi*xi(q))
-          yi = yi - (gr*xi(q) + gi*xr(q))
-        enddo
-      endif
-      gr = dble(tau(1 + iw*st + j0 + p))
-      gi = sg*aimag(tau(1 + iw*st + j0 + p))
-      xr(p) = gr*yr - gi*yi
-      xi(p) = gr*yi + gi*yr
-    enddo
-    do p = 0, jb-1
-      w(o + p*dq) = cmplx(xr(p), xi(p), dp)
+    integer :: b, i, p0, up
+    integer(i8) :: ow, og, sp, sq, k
+    real(dp) :: yr(0:7), yi(0:7), dr(0:7), di(0:7)
+    up = merge(1, -1, forward)                 ! backward: the rows in reversed order
+    p0 = merge(0, jb-1, forward)
+    ow = 1 + iw*sw + c*dc + p0*dq
+    og = 1 + iw*int(QR_BLOCK*QR_BLOCK,i8) + p0*int(QR_BLOCK+1,i8)
+    sp = merge(QR_BLOCK, -1, forward)
+    sq = merge(1, -QR_BLOCK, forward)
+    k = 1 + iw*st + j0 + p0
+    do b = 0, jb-1, 8
+      do i = 0, 7
+        yr(i) = dble(w(ow + min(b+i, jb-1)*up*dq))
+        yi(i) = aimag(w(ow + min(b+i, jb-1)*up*dq))
+        dr(i) = dble(tau(k + min(b+i, jb-1)*up))
+        di(i) = sg*aimag(tau(k + min(b+i, jb-1)*up))
+      enddo
+      call solve_eight(b, jb, g, lg, og, sp, sq, sg, dr, di, w, lw, ow, up*dq, yr, yi)
+      do i = 0, 7
+        if (b+i < jb) w(ow + (b+i)*up*dq) = cmplx(yr(i), yi(i), dp)
+      enddo
     enddo
   end subroutine apply_t_one
 
@@ -1395,6 +1454,10 @@ contains
     integer(i8), intent(in) :: la, lda, sa
     complex(dp), intent(inout) :: a(la)
     integer, intent(inout) :: ipiv(np,count), stat(count)
+#ifdef OMP_FLAT_TEAMS
+    call grow_r(wrk(me())%sums, int(count,i8)*2*(TEAM+TEAM/FAN))
+    call lu_flat(count, m, i0, ib, a, la, lda, sa, ipiv, np, stat, size(wrk(me())%sums,kind=i8), wrk(me())%sums)
+#else
     integer :: w
     ! of the team: largest entry found by a thread, by a group; behind them the rows
     real(dp) :: tp(0:2*(TEAM+TEAM/FAN)-1)
@@ -1404,7 +1467,26 @@ contains
       call lu_thread(w, m, i0, ib, a, la, lda, sa, ipiv(1,w+1), np, stat(w+1), tp)
       !$omp end parallel
     enddo
+#endif
   end subroutine lu_panel
+
+#ifdef OMP_FLAT_TEAMS
+  !> lu_panel with one iteration per thread, see OMP_FLAT_TEAMS
+  subroutine lu_flat(count, m, i0, ib, a, la, lda, sa, ipiv, np, stat, ls, sums)
+    integer, intent(in) :: count, m, i0, ib, np
+    integer(i8), intent(in) :: la, lda, sa, ls
+    complex(dp), intent(inout) :: a(la)
+    integer, intent(inout) :: ipiv(np,count), stat(count)
+    real(dp), intent(inout) :: sums(ls)
+    integer :: w, id
+    !$omp target teams distribute parallel do collapse(2) OMP_FLAT_TEAMS(count) map(OMP_DEV_ALLOC: a, ipiv, stat, sums)
+    do w = 0, count-1
+      do id = 0, TEAM-1
+        call lu_thread(w, m, i0, ib, a, la, lda, sa, ipiv(1,w+1), np, stat(w+1), sums(1 + w*int(2*(TEAM+TEAM/FAN),i8)))
+      enddo
+    enddo
+  end subroutine lu_flat
+#endif
 
   !> What one thread of a team does in lu_panel for member w; see qr_thread.
   subroutine lu_thread(w, m, i0, ib, a, la, lda, sa, ipiv, np, stat, tp)
@@ -1478,45 +1560,46 @@ contains
     integer(i8), intent(in) :: la, lda, sa
     complex(dp), intent(inout) :: a(la)
     integer, intent(in) :: ipiv(np,*)
-    integer :: p, q, i
-    integer(i8) :: o, ol
-    real(dp) :: xr(0:QR_BLOCK-1), xi(0:QR_BLOCK-1), tr, ti, yr, yi
-    o = 1 + w*sa + merge(c1 + c, c2 + c - nl, c < nl)*lda
-    do q = 0, kb-1
-      xr(q) = dble(a(o + k + q))
-      xi(q) = aimag(a(o + k + q))
+    integer :: b, i, j, p
+    integer(i8) :: o
+    real(dp) :: yr(0:7), yi(0:7), dr(0:7), di(0:7), tr, ti
+    o = 1 + w*sa + merge(c1 + c, c2 + c - nl, c < nl)*lda + k
+    do i = 0, 7
+      dr(i) = 1.d0
+      di(i) = 0.d0
     enddo
-    do q = 0, kb-1
-      p = ipiv(k+q+1,w+1) - 1
-      if (p > k+q) then
-        yr = xr(q)
-        yi = xi(q)
-        i = p - k
-        if (i < kb) then
-          xr(q) = xr(i)
-          xi(q) = xi(i)
-          xr(i) = yr
-          xi(i) = yi
-        else
-          xr(q) = dble(a(o + p))
-          xi(q) = aimag(a(o + p))
-          a(o + p) = cmplx(yr, yi, dp)
-        endif
-      endif
-    enddo
-    if (c >= nl) then
-      ol = 1 + w*sa + k
-      do q = 1, kb-1
-        do i = 0, q-1
-          tr = dble(a(ol + q + (k+i)*lda))
-          ti = aimag(a(ol + q + (k+i)*lda))
-          xr(q) = xr(q) - (tr*xr(i) - ti*xi(i))
-          xi(q) = xi(q) - (tr*xi(i) + ti*xr(i))
-        enddo
+    do b = 0, kb-1, 8
+      do i = 0, 7
+        yr(i) = dble(a(o + min(b+i, kb-1)))
+        yi(i) = aimag(a(o + min(b+i, kb-1)))
       enddo
-    endif
-    do q = 0, kb-1
-      a(o + k + q) = cmplx(xr(q), xi(q), dp)
+      do j = 0, 7                              ! the exchanges of these rows; no variable index into yr, yi: they are registers
+        if (b+j < kb) then
+          p = ipiv(k+b+j+1,w+1) - 1 - k - b
+          if (p > 7 .or. p > kb-1-b) then
+            tr = dble(a(o + b + p))
+            ti = aimag(a(o + b + p))
+            a(o + b + p) = cmplx(yr(j), yi(j), dp)
+            yr(j) = tr
+            yi(j) = ti
+          else
+            do i = j+1, 7
+              if (i == p) then
+                tr = yr(i)
+                ti = yi(i)
+                yr(i) = yr(j)
+                yi(i) = yi(j)
+                yr(j) = tr
+                yi(j) = ti
+              endif
+            enddo
+          endif
+        endif
+      enddo
+      if (c >= nl) call solve_eight(b, kb, a, la, 1 + w*sa + k + k*lda, 1_i8, lda, 1.d0, dr, di, a, la, o, 1_i8, yr, yi)
+      do i = 0, 7
+        if (b+i < kb) a(o + b + i) = cmplx(yr(i), yi(i), dp)
+      enddo
     enddo
   end subroutine lu_rows_one
 

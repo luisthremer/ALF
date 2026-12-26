@@ -843,7 +843,7 @@ case "$GPU_TARGET" in
       ;;
       AMDFLANG)
         _alf_drop='s/ -static / /g'
-        _alf_omp="--offload-arch=${ALF_AMD_ARCH:-gfx90a}"
+        _alf_omp="--offload-arch=${ALF_AMD_ARCH:-gfx90a} -DALF_OMP_FLAT_TEAMS"
         # the device linker of amdflang needs more than 20 minutes for one analysis of the panel kernels without this limit
         ALF_LIB="${ALF_LIB} -Xoffload-linker -mllvm=-openmp-opt-max-iterations=32"
         # A thread whose stack the linker cannot bound gets too little of it by default (memory faults in kernels with local arrays,

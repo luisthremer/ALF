@@ -37,6 +37,12 @@
 #define OMP_TEAM_LIMIT thread_limit(TEAM_ROWS)
 #define OMP_TEAM_THREADS num_threads(TEAM_ROWS)
 #endif
+! ALF_OMP_FLAT_TEAMS: the compiler runs "teams distribute" with a parallel region inside in a mode in which barriers are loops
+!   in software (amdflang 23.0: a panel takes 500 instead of 50 us). Then such a kernel is one "teams distribute parallel do" with one
+!   iteration for each thread of each team, OMP_FLAT_TEAMS(number of teams), and what a team shares is in device memory.
+#ifdef ALF_OMP_FLAT_TEAMS
+#define OMP_FLAT_TEAMS(n) num_teams(n) thread_limit(TEAM_ROWS)
+#endif
 ! OMP_FLUSH, a line of its own before a barrier: ifx shows data that a thread wrote to global memory to the others of the team
 !   only after it. nvfortran refuses the directive in a target region and does not need it.
 #ifdef __NVCOMPILER
