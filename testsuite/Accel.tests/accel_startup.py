@@ -188,12 +188,10 @@ GPU_CASES = [
     ("coverage-strict-global-moves", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
      r"(?s)DEVICE COVERAGE.*Host variants: 0"),
 ]
-# GPU builds with the host QR (STABLOG, STAB3): host-assisted on every backend (ADR 0011), listed, strict does not stop
+# GPU builds with STABLOG or STAB3: the device engine has one stabilisation, no column-pivoted QR of the host; a strict run passes
 STAB_CASES = [
-    ("coverage-stab-host-qr-reported", ACCEL, '&ACCEL\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*host-assisted\s+la_zgeqp3 \(CGR\).*Host variants: 0"),
-    ("coverage-strict-stab-host-qr", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
-     r"(?s)coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*host-assisted\s+la_zgeqp3 \(CGR\).*Host variants: 0"),
+    ("coverage-strict-stab", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
+     r"(?s)\A(?!.*(host-assisted|la_zgeqp3)).*coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*Host variants: 0"),
 ]
 # ... and of a build without GPU
 CPU_CASES = [
@@ -338,7 +336,7 @@ def main():
     ap.add_argument("--mpiexec", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--debug-build", action="store_true", help="the binary is a debug build (configure.sh DEBUG)")
-    ap.add_argument("--stab-host-qr", action="store_true", help="the build is STABLOG or STAB3 (host ZGEQP3 in the stabilisation)")
+    ap.add_argument("--stab-build", action="store_true", help="the build is STABLOG or STAB3")
     ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, no DEBUG)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
     a = ap.parse_args()
@@ -357,7 +355,7 @@ def main():
             machine.append((name, ACCEL, text, "stop", r"unknown setting " + dev[0]))
     failed_self = machine_selfcheck()
     gpu_cases = GPU_CASES
-    if a.stab_host_qr:
+    if a.stab_build:
         # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
         # same check with the entry listed
         gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES

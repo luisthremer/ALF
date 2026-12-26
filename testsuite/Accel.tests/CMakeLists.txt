@@ -185,7 +185,7 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   endif()
   set(ACCEL_STAB_ARG "")
   if("${FLAG_LIST}" MATCHES "-DSTAB(LOG|3)")
-    set(ACCEL_STAB_ARG --stab-host-qr)
+    set(ACCEL_STAB_ARG --stab-build)
   endif()
   add_test(NAME accel-startup
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/accel_startup.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
