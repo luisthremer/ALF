@@ -33,7 +33,13 @@ def git(root, *args):
 
 
 def repo_root(start):
-    return git(start, "rev-parse", "--show-toplevel") or start
+    top = git(start, "rev-parse", "--show-toplevel")
+    here = os.path.abspath(start)
+    while not top and os.path.dirname(here) != here:      # an archive without .git: the folder with AGENTS.md
+        if os.path.isfile(os.path.join(here, "AGENTS.md")):
+            top = here
+        here = os.path.dirname(here)
+    return top or start
 
 
 def deny_new_doc(path, root):

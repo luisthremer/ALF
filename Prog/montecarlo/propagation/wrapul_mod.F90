@@ -109,6 +109,7 @@ module wrapul_mod
               CALL UDV_WRAP_Pivot(TMP1(:,1:UDVL(nf_eff)%N_part),udvl(nf_eff)%U,udvl(nf_eff)%D, &
                    &              V1(1:UDVL(nf_eff)%N_part,1:UDVL(nf_eff)%N_part),NCON,Ndim,UDVL(nf_eff)%N_part)
            endif
+           udvl(nf_eff)%det_ok = .false.                   ! det_U belongs to the old U
            ! Test if scales in D are appraoching the limit of double precision.
            CALL UDVL(nf_eff)%testscale
         ENDDO
