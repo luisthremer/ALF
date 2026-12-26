@@ -802,40 +802,77 @@ Contains
 #include "dev_hop.inc"
 
   !> The same in place, for a pass whose blocks b1+1 ... b1+nb have q sites, q = 4, 8, ..., LONGEST.
+#define HOP_ARGS left, is_real, scaled, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X
   Subroutine Ker_blocks(left, is_real, scaled, q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X)
     Logical, intent(in) :: left, is_real, scaled
     Integer, intent(in) :: q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk(3,nblk), nsite, site(nsite), m0, nrm, ncm
     Real (dp), intent(in) :: rm(nrm)
     Complex (dp), intent(in) :: cm(ncm), dv(n,nw)
     Complex (dp), intent(inout) :: X(d1,d2,1+(nw-1)*sx)
-    Integer :: w, j, k
     Select case (q)
-#define HOP_Q 4
-#include "dev_hop_kernel.inc"
-#define HOP_Q 8
-#include "dev_hop_kernel.inc"
-#define HOP_Q 12
-#include "dev_hop_kernel.inc"
-#define HOP_Q 16
-#include "dev_hop_kernel.inc"
-#define HOP_Q 20
-#include "dev_hop_kernel.inc"
-#define HOP_Q 24
-#include "dev_hop_kernel.inc"
-#define HOP_Q 28
-#include "dev_hop_kernel.inc"
-#define HOP_Q 32
-#include "dev_hop_kernel.inc"
-#define HOP_Q 36
-#include "dev_hop_kernel.inc"
-#define HOP_Q 40
-#include "dev_hop_kernel.inc"
-#define HOP_Q 44
-#include "dev_hop_kernel.inc"
-#define HOP_Q 48
-#include "dev_hop_kernel.inc"
+    case (4)
+       Call blocks_4(HOP_ARGS)
+    case (8)
+       Call blocks_8(HOP_ARGS)
+    case (12)
+       Call blocks_12(HOP_ARGS)
+    case (16)
+       Call blocks_16(HOP_ARGS)
+    case (20)
+       Call blocks_20(HOP_ARGS)
+    case (24)
+       Call blocks_24(HOP_ARGS)
+    case (28)
+       Call blocks_28(HOP_ARGS)
+    case (32)
+       Call blocks_32(HOP_ARGS)
+    case (36)
+       Call blocks_36(HOP_ARGS)
+    case (40)
+       Call blocks_40(HOP_ARGS)
+    case (44)
+       Call blocks_44(HOP_ARGS)
+    case (48)
+       Call blocks_48(HOP_ARGS)
     End Select
   End Subroutine Ker_blocks
+
+#define HOP_KERNEL blocks_4
+#define HOP_Q 4
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_8
+#define HOP_Q 8
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_12
+#define HOP_Q 12
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_16
+#define HOP_Q 16
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_20
+#define HOP_Q 20
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_24
+#define HOP_Q 24
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_28
+#define HOP_Q 28
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_32
+#define HOP_Q 32
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_36
+#define HOP_Q 36
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_40
+#define HOP_Q 40
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_44
+#define HOP_Q 44
+#include "dev_hop_kernel.inc"
+#define HOP_KERNEL blocks_48
+#define HOP_Q 48
+#include "dev_hop_kernel.inc"
 
 #define HOP_LINE line_left_real
 #define HOP_LEFT

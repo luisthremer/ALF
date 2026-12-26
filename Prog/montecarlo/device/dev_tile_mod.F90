@@ -491,7 +491,7 @@ Contains
           If (c%run(ip) /= ir) exit
           Call load(d, G, c, ip)
           Call Dev_stage(d, AT_CHAIN)
-          Call Ker_tile_chain(smax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
+          Call Ker_tile_chain(model%qmax, smax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
                & model%vnp, model%vps, model%vms, size(c%tp), c%tp, t%inp, max(model%vsize,1)*nw, t%dm, t%ex, t%ph, t%T, t%DG, t%X, t%Y, &
                & t%RX, t%RY, t%px, t%r, t%out)
           Call Dev_get_i(size(t%r), t%r)
