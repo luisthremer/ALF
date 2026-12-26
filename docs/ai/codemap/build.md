@@ -64,36 +64,20 @@ Verified 2026-11-25 by reading files; "unverified" marks anything not run.
 - `Devel`: GNU adds `-Wconversion -fcheck=all -g -fbacktrace -fmax-errors=10 -pedantic -Werror -Wno-error=cpp`.
 - `ALF_FLAGS_EXT`: extra flags appended everywhere (export before sourcing).
 - GNU opt flags: `-cpp -O3 -ffree-line-length-none -ffast-math -fopenmp`; `-std=f2008` for Prog/Analysis.
-- `configure.sh ... GPU=none|host` (GPU line `Code-modularity-GPU`, P2.4 step 1a): `GPU=host` builds the OpenMP device path (the device variants of the slots, `codemap/accelerate.md`) running on the host; `GPU=none` (default) gives the CPU code unchanged. `GPU=intel` (OpenMP offload + SYCL/oneMKL), `GPU=nvidia` (OpenMP offload + CUDA libraries) and `GPU=amd` (HIP; see below) build for real devices. Run `GPU=host` tests with `OMP_NUM_THREADS=1`.
+- `configure.sh ... GPU=none|host|intel|nvidia|amd|offload`: `GPU=host` builds the device path (the device engine, `codemap/accelerate.md`) with its target regions on the host; `GPU=none` (default) gives the CPU code. `GPU=offload` builds for a device without a vendor library; `intel`, `nvidia` and `amd` are the same code with the large matrix products of oneMKL, cuBLAS or rocBLAS. Run `GPU=host` tests with `OMP_NUM_THREADS=1`.
 - GPU e2e tolerance (CI job `gpu_host`, ctest `gpu-state-e2e`, P2.4 step 3): one rule `max(1e-11, 100 x Precision Green mean, 30 x null)` with null = a CPU-only pair of the same case (Nwrap halved), run inside `gpu_e2e.py`; no per-case floors. Details and the 396-cell evidence: docs/gpu-tolerance-rule.md.
-- Backend hooks (P2.4 step 3): common GPU code calls only `la_device_sync()` / `la_device_finalize()` of `linalg_mod` (CUDA: stream wait + cuSOLVER info check / handles freed; oneMKL: queue and scratch freed; HIP, host, none: no-op); no `ALF_LA_*` conditional around a sync or finalize in the device modules.
 - Backend of the build (ticket #19): `Libraries/Modules/Makefile` compiles one `accel_backend_<technology>_mod.F90` (host for
-  `GPU=none|host`, openmp_offload, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its device
-  variants of the `la_*` routines, sync and finalize in `linalg_mod`'s device table. `linalg_mod` has no `#if`. The analysis
+  `GPU=none|host`, openmp_offload, cuda, sycl_onemkl, hip); `Accel_init` (`accelerate_mod`, called by `Setup_accel`) installs its
+  device table of `la_*` routines in `linalg_mod`. `linalg_mod` has no `#if`. The analysis
   programs link with `ALF_LIB_ANA` (configure.sh: `ALF_LIB` without any GPU SDK library, plus the compiler's offload runtime).
-- `GPU=offload` (M5.07): a device without a vendor library. `configure.sh` takes the offload flags of the MACHINE's compiler: ifx
-  (`IntelLLVM`, `IntelX`, `SuperMUCNG2`), nvfortran (`PGI`, `HELMAGPU`), amdflang (`AMDFLANG`, serial only), gfortran amdgcn (`GNU`,
-  `AMDGPU`, KNOWN_ISSUES R2). nvfortran and gfortran amdgcn builds of the whole program are not shown.
-  Refusals of this target name #495. Without a device a run stops at the start (test `offload-no-device`); `gpu_disable = .true.`
-  runs the host variants. `omp_target_is_present` is called only in builds with offload flags (`ALF_OMP_OFFLOAD`, Makefile). `la_*` come from `backends/openmp_offload/`; no vertex-block kernel. Slower than the vendor
-  targets: `testsuite/GPU.tests/92-linalg-bench.F90` times each operation of any GPU build. Tests: `linalg-offload` (against
-  BLAS/LAPACK), `offload-target` (flags, no vendor library on the link line).
-- `GPU=amd` (P2.4 step 2), **experimental: KNOWN_ISSUES R2 open** (OpenMP target kernels unreliable on gfortran-14 amdgcn;
-  the HIP replacements are mandatory). On the amd machine (MI210): `source configure.sh AMDGPU noMPI GPU=amd NO-INTERACTIVE && make`
-  (MACHINE `AMDGPU` = GNU plus the toolchain under `ALF_AMD_HOME`, default `~/amd`: `env.sh` with the gcc 14 offload compiler,
-  the patched libgomp plugin as `ALF_GOMP`, ROCm `/opt/rocm/core-7.14` with dev headers; it lists missing pieces and stops).
-  Elsewhere MACHINE GNU with gfortran >= 14 built with amdgcn offload, ROCm (hipcc, hipBLAS, hipSOLVER,
-  rocSOLVER); env `ALF_AMD_ARCH` (default gfx90a), `ROCM_PATH`, `ROCM_INC`. Flags `-foffload=amdgcn-amdhsa -DALF_GPU
-  -DALF_LA_HIP`, no `-static`, no `-ffast-math`. The HIP code is `Libraries/accelerate/backends/hip/linalg_hip_mod.F90` (device path of
-  `linalg_mod`, presence dispatch), `alf_hipk_mod.F90` + `alf_hip_kernels.hip.cpp` (HIP kernels replacing hot OpenMP kernels
-  of `gpu_*_mod` inside `#if defined(ALF_LA_HIP)`), `alf_hip_qr.hip.cpp` (own QR, m <= 2304), `alf_la_hip_shim.cpp`.
-  Settings: `hip_qr = .false.` in the acceleration file (hipSOLVER QR only), `hip_omp_kernels = .true.` in the debug namelist (the OpenMP kernels instead of the HIP ones;
-  debug build only, warned in the info file; R2), `hip_async = .false.` in the acceleration file (synchronise after every HIP call; both declared by the HIP backend's `Backend_install`). Recommended: `GCN_NUM_THREADS=4`,
-  `OMP_TARGET_OFFLOAD=MANDATORY`, and gpu-port's patched libgomp GCN plugin (tag `archive/gpu-port-unified`, path `docs/gpu/platforms/amd_mi210/*.patch`: pooled launches, presync hook for the deferred synchronisation; without it every HIP call synchronises).
-  Device tests: `testsuite/GPU.tests/55-linalg-hip` (wrappers vs host), `56-hipk-stab` (HIP vs OpenMP stab kernels),
-  registered only for `-DALF_LA_HIP`. CI does not build GPU=amd (no ROCm/amdgcn there): check on the MI210 (`ssh amd`).
-  Known: KNOWN_ISSUES R1 (rocSOLVER zgeqrf NaN, guarded), R2 (open; the CGR-phase LU of `cgr_phase = "lu"` in the
-  acceleration file and of `cgr_phase_check` in the debug namelist runs on host LAPACK on GPU=amd).
+- `GPU=offload`: `configure.sh` takes the offload flags of the MACHINE's compiler: ifx
+  (`IntelLLVM`, `IntelX`, `SUPERMUCNG2`), nvfortran (`PGI`, `HELMAGPU`), amdflang (`AMDFLANG`), gfortran amdgcn (`GNU`,
+  `AMDGPU`, KNOWN_ISSUES R2). Without a device a run stops at the start (test `offload-no-device`). `omp_target_is_present` is
+  called only in builds with offload flags (`ALF_OMP_OFFLOAD`). `la_*` come from `backends/openmp_offload/`. Tests:
+  `linalg-offload` (against BLAS/LAPACK), `offload-target` (flags, no vendor library on the link line);
+  `testsuite/GPU.tests/92-linalg-bench.F90` times each operation of any GPU build.
+- `GPU=intel` needs `IntelLLVM`, `IntelX` or `SUPERMUCNG2`, `GPU=nvidia` needs `PGI` or `HELMAGPU`, `GPU=amd` needs
+  `AMDFLANG`. CI does not build `GPU=amd`.
 - Exports: `ALF_DIR ALF_FC ALF_LIB ALF_FLAGS_QRREF ALF_FLAGS_MODULES ALF_FLAGS_ANA ALF_FLAGS_PROG`.
 - Preprocessor macros actually used in Prog/ + Libraries/Modules: MPI (178 #if lines), HDF5, TEMPERING,
   PARALLEL_PARAMS, HDF5_ZLIB, STAB1/2/3, STABLOG (cgr1, wrapur, udv_state…), OLDNAG, `__PGI`/`__NVCOMPILER`.
@@ -147,43 +131,6 @@ OMP_NUM_THREADS=1 ctest --test-dir testsuite/tests -R exact --output-on-failure
   and MPI with STAB1, STAB2, STAB3, LOG, each followed by ctest; HDF5 builds for HDF5 steps.
 - Valgrind (CI): `. ./configure.sh GNU devel noMPI; make program; cd Scripts_and_Parameters_files/test_valgrind;
   valgrind --leak-check=full --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=1 ../../Prog/ALF.out`.
-
-### Checking resident walker groups
-
-Use a clean serial text build with the default UDV layout. Run from the repository root in one shell.
-The following local check uses the initial OpenMP device. It must report zero offload width.
-
-```bash
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-source configure.sh GNU noMPI REPLAY GPU=host NO-INTERACTIVE
-make -j8 all
-b=testsuite/tests
-cmake -S testsuite -B "$b"
-cmake --build "$b" -j8
-ctest --test-dir "$b" -j1 --no-tests=error --output-on-failure -R '^gpu-resident-(execution|natural|exact)$'
-ctest --test-dir "$b" -j1 --no-tests=error --output-on-failure -R '^gpu-resident-replay$'
-```
-
-- `gpu-resident-execution` checks the schedule, counters and transfers. `gpu-resident-natural`
-  compares two bins with separate walkers and tests a restart from width two to four.
-  `gpu-resident-exact` uses free fermions. `gpu-resident-replay` needs REPLAY or DEBUG.
-  It forces each ID's recorded decisions and checks the unforced weights too.
-- For hardware evidence use the device's build settings, the machine lock and
-  `OMP_TARGET_OFFLOAD=MANDATORY`. Verify actual grouped launches with a separate trace.
-  Keep a clean production build for statistics and timings. Use a fresh CMake build directory
-  when changing options and clean the make build between configurations.
-- To include the interacting ring test, configure CMake with `-DALF_EXACT_TESTS=ON`.
-  Run `gpu-resident-exact-statistics` once per planned sample and retain the bins on failure.
-  Investigate a failed statistical test before any further measurement.
-- `-DALF_RESIDENT_BENCHMARKS=ON` adds four long tests to CTest. Select one size at a time,
-  for example `ctest --test-dir "$b" -j1 -V --no-tests=error -R '^gpu-resident-benchmark-L12$'`.
-  Each case starts from the same four warmed checkpoints at every width, with four balanced
-  orders and a separate half-wrap host control. A failed comparison suppresses the case's
-  speed summary. Both `rings-*` and `bench-L*-*` directories remain under
-  `$b/GPU.tests/resident_runs/`. Archive them before cleaning.
-
-See [resident settings and coverage](accelerate.md#resident-walker-groups) and the
-[host-derived tolerance](../../gpu-tolerance-rule.md).
 
 ### testsuite/ contents
 - `testsuite/AUDIT.md`: per test directory what it compares against, backend, strength (independent reference /
@@ -282,7 +229,7 @@ the generated GitLab pipeline.
 | tests.yml `exact_numerics` | push | trixie, GNU noMPI, `optimized`, `debug`, `LOG`, `STAB3`; `-DALF_EXACT_TESTS=ON`, `ctest -R exact` (~20-40 s per job) |
 | tests.yml `gpu_host` | push | GNU serial, `GPU=host`, {optimized, debug} x {default, LOG, STAB3}: build, ctest incl. the GPU unit tests, e2e and replay (S2 on host) |
 | tests.yml `debug_build` | push | `GPU=host DEBUG`: the debug-only tests (fault injection, self-tests, CGR phase, replay) |
-| tests.yml `gpu_host_tempering` | push | `GPU=host` with TEMPERING, 2 replicas on 2 ranks, device path vs `gpu_disable` |
+| tests.yml `gpu_host_tempering` | push | `GPU=host` with TEMPERING, 2 replicas on 2 ranks |
 | tests.yml `gpu_intel_compile`, `gpu_nvidia_build` | push | compile only: `GPU=intel` (oneAPI), `GPU=nvidia` (PGI); no device in CI (`GPU=amd` is checked on the MI210) |
 | tests.yml `strict_s1` | push | parent commit and HEAD built with `-fno-fast-math -ffp-contract=off`, outputs byte for byte (`strict_s1.py`, ADR 0009); `[results change]` in the SUBJECT line of the commit under test allows a change (body and other commits do not count; the commits using it are printed); `DIFF info` on a merge commit that adds info lines (slot additions) is not a change of numbers |
 | tests.yml `valgrind_gnu_trixie` | push | GNU devel noMPI, valgrind on `test_valgrind` run, fails on leaks |
@@ -329,7 +276,7 @@ Facts to know:
    (Convention, not CI-checked.)
 7. Walker state and reusable workspaces belong to `qmc_walker_t` (`Prog/montecarlo/qmc_walker_mod.F90`).
    Allocate solver, measurement and tau scratch in `Walker_alloc`. Prepare group buffers before
-   the slice loop and reserve each participating walker until scatter. See [engine ownership](engine.md#3-where-data-lives).
+   the slice loop and reserve each participating walker until the call ends. See [engine ownership](engine.md#3-where-data-lives).
 8. QMC core calls BLAS/LAPACK only through `la_*` wrappers in `Libraries/linalg/linalg_mod.F90`
    (same argument list as the reference routine), with whole arrays, not element addresses. — 6G.A*, 6G.B1
    `d2a3bb64`, 6G.C1–C9, CI since 6G.C10 `618674ac`.

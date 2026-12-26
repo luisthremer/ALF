@@ -35,9 +35,9 @@ combinations and how to start new statistics from saved fields. The import switc
 `&VAR_QMC`. There is no format setting. See [ADR 0014](../../../docs/adr/0014-random-stream-continuity.md).
 
 Ready-made files per machine (machine files) sit next to the job scripts in `Scripts_and_Parameters_files/`
-(`Accel_<machine>`: `Accel_SuperMUC-NG-Phase2` (Max 1550: QR without the vendor routine, vertex chain of tV and Kondo on a host core), `Accel_A30`, `Accel_Helma`). Each setting in them cites its measurement; the speed settings that were slower on a machine stay off there, and `gpu_meas_symm_fact` is a commented line in both GPU files (ticket #58). The test `accel-startup` reads every machine file and checks that each of its settings is listed with source (file) in the GPU INFO box. The run stops at start-up on an unknown name, a value of the wrong type or out of range, a
-setting the chosen variant does not use, a name set twice, and an experimental variant without
-`allow_experimental = .true.`. Tests: `testsuite/Accel.tests/` (ctest `accel-startup`, `accel-config-*`).
+(`Accel_<machine>`: `Accel_SuperMUC-NG-Phase2`, `Accel_A30`, `Accel_Helma`). The run stops at start-up on an unknown name, a
+value of the wrong type or out of range, a setting the chosen variant does not use, a name set twice, and an experimental
+variant without `allow_experimental = .true.`. Tests: `testsuite/Accel.tests/` (ctest `accel-startup`, `accel-config-*`).
 
 ## The debug namelist
 
@@ -48,8 +48,8 @@ settings; any other build stops on a `Debug_file` ("this is not a debug build"),
 
 ```
 &DEBUG
-gpu_fault = "upd"      ! names: see `key_name` in debug_config_mod.F90 and Scripts_and_Parameters_files/Debug_default
-replay    = "record"
+cgr_phase_check = .true.   ! names: see `key_name` in debug_config_mod.F90
+replay          = "record"
 /
 ```
 The environment variables that these settings replaced (`ALF_REPLAY`, `ALF_GPU_FAULT*`, `ALF_GPU_SELFTEST`, `ALF_CGR_FAULT`,
@@ -68,10 +68,9 @@ is declared `ACCEL_EXPERIMENTAL`.
 
 ## Settings that were environment variables (ticket #18)
 
-The tuning switches of the former separate GPU route (`gpu_*`, `sycl_*`) went with it; their variables stop the run as removed.
 `ALF_UNSTABLE_THRESHOLD` is `Unstable_threshold` in `&VAR_QMC` (default 10).
-Every old variable stops the run with the name of its new place (`Debug_check_env`). The "GPU INFO" box of `ALF.out` lists each
-setting with its source (file or untuned default) and "experimental".
+Every old variable stops the run, with the name of its new place or as removed (`Debug_check_env`). The "GPU INFO" box of
+`ALF.out` lists each setting with its source (file or untuned default) and "experimental".
 
 ## Environment variables
 

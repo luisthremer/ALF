@@ -15,9 +15,9 @@ backend folder per technology (folders are named after technologies, never after
 | `backends/host/` | host reference (`GPU=none`, `GPU=host`): installs nothing; the CPU MKL helper |
 | `backends/shared/` | the rules of a local update for C++ (tests only) |
 | `backends/openmp_offload/` | vendor-free `la_*` variants in OpenMP offload directives (`GPU=offload`) |
-| `backends/cuda/` | cuBLAS/cuSOLVER `la_*` variants (`GPU=nvidia`) |
-| `backends/hip/` | hipBLAS/hipSOLVER `la_*` variants, four small HIP kernels, QR (`GPU=amd`) |
-| `backends/sycl_onemkl/` | oneMKL `la_*` variants (`GPU=intel`) |
+| `backends/cuda/` | the `openmp_offload` table with the matrix product of cuBLAS (`GPU=nvidia`) |
+| `backends/hip/` | the `openmp_offload` table with the matrix product of rocBLAS (`GPU=amd`) |
+| `backends/sycl_onemkl/` | the `openmp_offload` table with the matrix product of oneMKL (`GPU=intel`) |
 
 ## Backends and dispatch
 
@@ -28,15 +28,15 @@ backend's device variants of the `la_*` building blocks in the device table of `
 `la_*` routine asks its device variant first; the variant returns `.true.` when it ran on the device (operands mapped
 there), else `linalg_mod` makes the host call. A new device variant of a `la_*` routine: an adapter function in the
 backend's `accel_backend_<technology>_mod.F90` with the interface `la_dev_<name>_if` of `linalg_mod`, set in its
-`Backend_install`. A backend's own settings (HIP: `hip_qr`, `hip_async`) are declared in its `Backend_install` too, so
-`Accel_init` comes before `Accel_check` and no `#if` on the technology is needed in `Prog/`. In a GPU build `Accel_init` also
+`Backend_install`. A backend's own settings would be declared there too, so `Accel_init` comes before `Accel_check` and no
+`#if` on the technology is needed in `Prog/`. In an offload build `Accel_init` also
 installs the test `Accel_mapped` in `linalg_mod`: a routine of the table without an installed variant then stops on mapped
 operands instead of using the host copy.
 
 ## Kernels
 
 Every device kernel of the sweep is one generic OpenMP target region in `Prog/montecarlo/device/`. A backend replaces only the
-`la_*` routines. `Accel_start` stops an offload build whose target regions would run on the host. A backend states its limits
+`la_*` routines. `Accel_start` stops an offload build whose target regions would run on the host. A backend states a limit
 with `Accel_declare_limit` and its name with `Accel_set_backend_label`; `Prog/` asks `Accel_limit` and `Accel_backend_tag`.
 
 ## Slots
@@ -45,8 +45,8 @@ The algorithm reaches the hardware through one slot per algorithm step (ADR 0001
 an abstract interface in `slots/slot_<step>_mod.F90`, re-exported by `accelerate_mod`; the algorithm calls it (one
 indirect call). Each variant offers itself with `<Slot>_add(name, proc, status, on_device)` from the declare routine of
 the module that holds its code (called by `Setup_accel`); `Accel_declare_slots` declares every slot and its variants,
-`Accel_check` checks the acceleration file, `Accel_dispatch` fills every slot with the chosen variant (default: the
-build's device variant, else host). Slots today:
+`Accel_check` checks the acceleration file, `Accel_dispatch` fills the slots of `accelerate_mod` with the chosen variant
+(default: the build's device variant, else host); the Prog-type slots are picked by their own `*_pick`. Slots today:
 
 | Slot (acceleration file key) | Step | Host variant |
 |---|---|---|

@@ -13,10 +13,8 @@ Fortran 2008. A run reads `parameters` (what is simulated: model, lattice, coupl
 bins; `Analysis/` turns bins into means and errors.
 
 **ALF Warp** is the GPU release of ALF: the same algorithm, with every algorithm step behind a slot whose variant can run
-on a GPU. For the seven supported models (Hubbard, Hubbard_Plain_Vanilla, Kondo, tV, Spin_Peierls, Z2_Matter, LRC), at
-finite temperature with sequential updates and Ltau 0 or 1, the algorithm steps and observables run on the device; what
-does not on a given backend is listed in the DEVICE COVERAGE box of the info file (ADR 0011). The projector code,
-Langevin/HMC, global updates and tempering run partly on the host (see `docs/KNOWN_ISSUES.md`).
+on a GPU. A GPU build fills every slot with the device engine (`Prog/montecarlo/device/`); what runs with a share on the
+host is listed in the DEVICE COVERAGE box of the info file (ADR 0011).
 
 ## Map of the folders
 
@@ -24,12 +22,12 @@ Langevin/HMC, global updates and tempering run partly on the host (see `docs/KNO
 |---|---|
 | `Prog/main.F90` | the whole Monte Carlo loop (bins, sweeps), calls only |
 | `Prog/init/` | start and end of a run, set-up, run-time parameters (`&VAR_QMC`) |
-| `Prog/montecarlo/` | walker state, sweeps, propagation, local updates, stabilisation, time-displaced step, tempering, the device path |
+| `Prog/montecarlo/` | walker state, sweeps, propagation, local updates, stabilisation, time-displaced step, tempering, the device engine (`device/`) |
 | `Prog/model/`, `Prog/Hamiltonians/` | model state, operators, predefined lattices, hoppings and observables (`Prog/model/predefined_obs/`); the models (`Hamiltonian_<Name>_smod.F90`, list in `Prog/Hamiltonians.list`) |
-| `Prog/observables/` | the measurement step, host and device |
-| `Prog/debug/` | traces, profiling, replay of accept/reject decisions |
+| `Prog/observables/` | observable storage and the host variant of the measurement |
+| `Prog/debug/` | traces, replay of accept/reject decisions |
 | `Libraries/common`, `parallel`, `io`, `lattice`, `linalg` | helpers, MPI (`comm_mod`), HDF5 (`io_adapter_mod`), lattices, BLAS/LAPACK (`linalg_mod`) |
-| `Libraries/accelerate/` | slots, device memory, kernel table, settings (`config/`), backends per technology (`backends/<technology>/`) |
+| `Libraries/accelerate/` | slots, group context, device memory, settings (`config/`), backends per technology (`backends/<technology>/`) |
 | `Analysis/` | error analysis (`jackknife/`) and analytic continuation (`maxent/`) |
 | `testsuite/` | unit, structure, exact and GPU tests (CMake/ctest) |
 | `Scripts_and_Parameters_files/` | example inputs (`Start/`), job scripts and machine files (`Accel_<machine>`), `Debug_default` |
@@ -40,8 +38,8 @@ Every folder under `Prog/` and `Libraries/` has a README with one line per file:
 
 | Part | File | Covers |
 |---|---|---|
-| QMC engine | [`codemap/engine.md`](codemap/engine.md) | `main`, `qmc_walker/sweep/driver/setup_mod`, `Wrapgr_mod`, `upgrade_mod`, wraps, CGR, UDV, `tau_m/tau_p`, global moves, Langevin/HMC/MALA, `control_mod`; call graph of one run; who owns which data; where a local-update scheme plugs in |
-| Accelerate layer, slots, device path | [`codemap/accelerate.md`](codemap/accelerate.md) | the slots and their variants (host and device), `Libraries/accelerate` (`accelerate_mod`, `slots/`, `device_memory_mod`, `config/`, `backends/<technology>/`), `device_path_mod`, `walker_sync`, settings and debug switches, the CI checks that guard the layer |
+| QMC engine | [`codemap/engine.md`](codemap/engine.md) | `main`, `qmc_walker/driver/setup_mod`, the sweep modules, `upgrade_mod`, wraps, CGR, UDV, `tau_m/tau_p`, global moves, Langevin/HMC/MALA, `control_mod`; call graph of one run; who owns which data; where a local-update scheme plugs in |
+| Accelerate layer, slots, device engine | [`codemap/accelerate.md`](codemap/accelerate.md) | the slots and their variants (host and device), `Libraries/accelerate` (`accelerate_mod`, `slots/`, `group_ctx_mod`, `device_memory_mod`, `config/`, `backends/<technology>/`), `device_path_mod`, the device engine, settings and debug switches, the CI checks that guard the layer |
 | Models and libraries | [`codemap/model.md`](codemap/model.md) | `Hamiltonian_main` (protected state, `ham_base` bindings), the Hamiltonian submodules and their build glue, `Operator`, `Fields`, hopping types, `Predefined_*`, observables, `QMC_runtime_var`, `Libraries/Modules` (`comm_mod`, `linalg_mod`, …); how to add a model or a run-time parameter |
 | Build, tests, CI | [`codemap/build.md`](codemap/build.md) | `configure.sh` switches, make targets, ctest, the "bitwise identical" procedure, every CI job, the coding conventions with their commit evidence, commit style |
 
@@ -50,16 +48,16 @@ Every folder under `Prog/` and `Libraries/` has a README with one line per file:
 ```
 main.F90
  ├─ QMC_init (qmc_init_mod): MPI, groups, info file; Setup_model / Setup_walker_fields / Setup_update_schemes (qmc_setup_mod)
- ├─ Walker_alloc, Walker_init_stack, Walker_init_GR     (qmc_walker_mod) G and UDV stacks at slice 0
- └─ loop bins → loop sweeps
+ ├─ Groups_build, Walker_alloc, Engine_begin, Walker_init_GR (main): walker groups, G and UDV stacks at slice 0
+ └─ loop bins → loop sweeps (Schedule_groups: Advance_group for every walker group)
      ├─ Sweep_up   (qmc_sweep_mod): for ntau = 0..Ltrot-1
-     │    WRAPGRUP (Wrapgr_mod): hopping wrap, then per vertex n: Local_wrap, propose,
-     │             Upgrade2 (slot local_update: standard/delayed/submatrix; device variants in GPU builds), Local_wrap; then global-τ moves
-     │    (every algorithm step above is a call through a slot: codemap/accelerate.md; GPU builds: device_path_mod)
-     │    at stabilisation slices: Stabilise (stabilisation_mod: slot of the stab_scheme; householder_qr host variant
+     │    Wrap_slice (slice_update_mod): slot propagate_slice, then per vertex: Local_wrap, propose (visit_mod),
+     │             Upgrade2 (slot local_update), Local_wrap; then global-τ moves
+     │    (every algorithm step above is a call through a slot: codemap/accelerate.md; GPU builds: the device engine)
+     │    at stabilisation slices: Stabilise_group (slot of the stab_scheme; host variant householder_qr
      │             = WRAPUR + storage swap + CGR), then the precision guard and the phase
      │    equal-time measurements (ham%Obser)
-     ├─ Sweep_down (qmc_sweep_mod): ntau = Ltrot..1, WRAPGRDO, WRAPUL, time-displaced (TAU_M/Tau_p)
+     ├─ Sweep_down (qmc_sweep_mod): ntau = Ltrot..1, Wrap_slice, Stabilise_group, time-displaced (tau_walk_mod)
      └─ Langevin / HMC / MALA (qmc_driver_mod), global moves and tempering (Global_mod)
 ```
 
@@ -76,7 +74,7 @@ Not useful: `ctags` on macOS (no Fortran parser); GitHub code search (does not i
 ## Not covered here
 
 - `Analysis/` (`jackknife/`, `maxent/`, `scripts/`; binaries `ana.out` etc. stay in `Analysis/`; see `Analysis/README.md`) — read its sources when needed.
-- Vendor kernel sources (CUDA, HIP, SYCL) — listed per backend in `Libraries/accelerate/backends/*/README.md`; their call interfaces are in [`codemap/accelerate.md`](codemap/accelerate.md).
+- The vendor libraries behind the backends — see `Libraries/accelerate/backends/*/README.md`.
 
 ## How to refresh
 

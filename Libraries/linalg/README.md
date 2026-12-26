@@ -12,16 +12,15 @@ switch (CI check), so it and the analysis programs build and link without any GP
 
 ## Grouped numerical calls
 
-The five `la_z*_batch` entry points accept contiguous complex matrix storage with
+The `la_z*_batch` entry points (product, triangular solve, QR, application of Q, LU, inverse, LU solve) accept contiguous complex matrix storage with
 three dimensions, column-major leading dimensions and 64-bit strides in elements.
 Supply one contiguous mapping covering each operand. A group can start at an
 interior matrix, provided the section extends through its last used element. Each
 reflector and pivot array has two dimensions. Pivots are packed n per matrix.
 
-`la_batch_workspace` gives the backend reservation in bytes. Include it once in the
-resident plan and call `la_batch_reserve` before using lists of addresses. The backend
-owns these lists and status storage until `la_device_finalize`. The caller owns all
-matrix, pivot and Householder storage, checks the returned method on every call and
+`la_batch_workspace` gives the reservation of a backend in bytes; call
+`la_batch_reserve` before using lists of addresses. The backend owns these lists and status
+storage until `la_device_finalize`. The caller owns all matrix, pivot and Householder storage, checks the returned method on every call and
 synchronises before reading the results on the host. A negative method indicates
 invalid input or an unavailable backend. Zero indicates no work. Only
 `LA_BATCH_GROUP` identifies grouped device work. The host implementation calls the

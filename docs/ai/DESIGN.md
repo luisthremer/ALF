@@ -15,16 +15,13 @@ Terms follow the [glossary](../GLOSSARY.md). Ideas for later live in
    reaches the hardware through a **slot**: one procedure pointer per operation of the step, filled at start-up by the dispatcher with one
    of the step's **variants**. A fused kernel may fuse work only inside one slot.
    Every slot takes a walker group of $N \ge 1$ walkers and has a CPU default and a generic OpenMP-offload default.
-   Vendor kernels are optional replacements of numerical work (target of ADR 0018; state in
-   [#407](https://github.com/luisthremer/ALF/issues/407)).
+   Vendor libraries are optional replacements of numerical work (ADR 0018).
 2. **Backends are named after technologies**, not vendors or machines (ADR 0002): `Libraries/accelerate/backends/`
-   `host`, `cuda`, `hip`, `sycl_onemkl`, and `shared` for source that several of them compile. One build compiles one
-   backend. The device modules in `Prog/` contain generic OpenMP offload code, but no build runs on a GPU with that code
-   alone: `configure.sh` offers `GPU=none`, `host`, `intel`, `nvidia` and `amd`, `GPU=host` is a CPU test build of the
-   device path, and the other three take dense linear algebra from a vendor library. A build with the generic default
-   and vendor-free linear algebra is being built in M5 (target of ADR 0018; state in #407). Vendor,
-   machine and library names and technology `#if` appear only there (CI: `check_vendor_names.py`). A backend can replace
-   single device routines through the **kernel table** (`accel_kernels_mod.F90`); an empty entry runs the generic body.
+   `host`, `openmp_offload`, `cuda`, `hip`, `sycl_onemkl`, and `shared` for source that several of them compile. One build
+   compiles one backend. The device engine (`Prog/montecarlo/device/`) is generic OpenMP offload code and calls dense
+   linear algebra through `la_*`: `GPU=offload` takes it from the vendor-free code of `openmp_offload`, `GPU=intel`,
+   `nvidia` and `amd` replace its matrix product by the vendor library's, and `GPU=host` is a CPU test build of the device
+   path. Vendor, machine and library names and technology `#if` appear only in the backends (CI: `check_vendor_names.py`).
 3. **Settings in one acceleration file** (ADR 0004): `parameters` says what is simulated, the acceleration file
    (`Accel_file` in `&VAR_QMC`) says how it is computed: update scheme, variant per slot, device switches, walker group
    size. Each variant declares its own settings next to its code; an unknown name, a value out of range or a setting the
@@ -39,44 +36,36 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
 - Files keep their historical names; they are grouped by role into folders, each with a one-line-per-file README (ADR 0006).
 - `#if` is confined by class (ADR 0007): platform switches (MPI, HDF5, GPU technology) only in `Libraries/` adapters;
   program variants (TEMPERING, PARALLEL_PARAMS) only in their one module; the device path `ALF_GPU` only in
-  `device_path_mod.F90` and the device modules (list `DEVICE_MODULES` in `check_vendor_names.py`); numerical variants (STAB1/2/3, STABLOG) where they were; compiler capabilities as macros in
+  `device_path_mod.F90` and the device engine (list `DEVICE_MODULES` in `check_vendor_names.py`); numerical variants (STAB1/2/3, STABLOG) where they were; compiler capabilities as macros in
   `Libraries/accelerate/omp_capabilities.inc`. None in `main.F90`.
 - Algorithm steps take a **walker group**; a single walker is a group of one (ADR 0005). Data that may differ per walker
-  is reached through the walker. Outside a slot, no step refuses a width or loops over walkers; special handling of width
-  one is allowed only inside a slot (target of ADR 0018; state in #407).
+  is reached through the walker. Special handling of width one is allowed only inside a slot (ADR 0018). The collective
+  moves (global, Langevin, HMC, MALA, tempering) and the moves on one time slice still take the walkers of a group one
+  after the other (#521).
 - GPU code names no model and knows only what the host engine knows (CI: `check_gpu_model_free.py`). A model that needs
   special treatment declares a property instead, for example `S0_slice_local` (ADR 0010). The sweep and the slots work
   from properties derived from `Op_T` and `Op_V` and from optional declarations; every declaration has a default that is
-  correct and may be slow (target of ADR 0018; state in #407). One exception exists today: the setting `gpu_vxb_host`
-  is a list of model names. It is to be removed in M5.
+  correct and may be slow (ADR 0018).
 
 ## The device path
 
-- **Device residency:** walker data (Green function, UDV stacks, fields) stays on the device between algorithm steps.
-  Copies happen only at named **synchronisation points** (slot `walker_sync`, `Sync_to_device` / `Sync_to_host` in
-  `device_memory_mod.F90`); every device array is declared there. Bytes per sweep are counted; a test fails if they grow
-  (`testsuite/GPU.tests/sync_bytes.json`).
+- **One engine:** a GPU build fills every slot with the device engine (`Prog/montecarlo/device/`), generic OpenMP target
+  code. A walker group owns its device arrays (`dev_group_t`); the tables of the model are shared and read only.
+  Walker groups of a process can advance at the same time, one host thread each (`independent_groups`).
+- **Device residency:** Green functions, UDV stacks and fields of a group stay on the device between algorithm steps.
+  Copies go through `device_memory_mod.F90`.
 - **Local update on the device:** the **vertex-block update** visits vertices in the same order as the sequential update
   (same Markov chain) but keeps exact only the Green function on a block's sites and applies the rest at the end of the
-  block. It needs a slice-local bare action; models without one (Z2_Matter, LRC) use the **per-vertex update** (ADR 0010).
-  `Sequential_scheme = "auto"` picks submatrix when every vertex is diagonal (Hubbard-like) and the standard update
-  otherwise (Kondo, tV, Spin_Peierls); the info file prints the choice.
-- **Device coverage** (ADR 0011): at start-up the info file gets a DEVICE COVERAGE box that lists per slot and per
-  observable whether it runs on the device, is **host-assisted** (on the device with a share on the host: a vendor routine,
-  the accept decision, a host switch the user turned on) or runs as a **host variant**, with the reason. With
-  `coverage_strict = .true.` a device run that would use a host variant stops at start-up; host-assisted entries never
-  stop it. The report is built from what the code registers (`Coverage_add`), not from a list of names.
+  block. It serves every model: the decisions of a block are made on the device if the model declares a slice-local bare
+  action (ADR 0010) and the flavours that are not computed follow from computed ones, else on the host from the block's
+  tile. The names of `Sequential_scheme` all stand for this update.
+- **Device coverage** (ADR 0011): at start-up the info file of a GPU build gets a DEVICE COVERAGE box that lists per slot
+  and per observable whether it runs on the device or is **host-assisted** (on the device with a share on the host), with
+  the reason. With `coverage_strict = .true.` a device run that would use a host variant stops at start-up; host-assisted
+  entries never stop it. The report is built from what the code registers (`Coverage_add`), not from a list of names.
 - **Measurement:** models call the `Predefined_Obs_*` helpers; on the device the measurement records a plan of helper
-  calls once and replays it per measurement. An observable computed in a model's own loop is a host variant.
-
-True today and replaced in M5 (ADR 0018, #407):
-
-- One walker and a group of several walkers take two different device implementations. The one-walker route refuses a
-  group, and the group route needs at least two walkers. Replaced in M5 (ADR 0018).
-- The vertex-block kernel has its own copy of the acceptance decision, in C++. Replaced in M5 (ADR 0018).
-- Observables from a model's own loop are host variants, and device groups refuse them. Replaced in M5 (ADR 0018).
-- The group route makes three blocking host transfers per vertex and group: factors, ratios and decisions. Replaced in
-  M5 (ADR 0018).
+  calls once and replays it per measurement. A model that reads G outside the helpers is evaluated on the host with the
+  Green functions copied once per measured slice (host-assisted).
 
 ## Correctness
 
@@ -95,7 +84,7 @@ True today and replaced in M5 (ADR 0018, #407):
   `GPU=host`); the **replay test** (`testsuite/GPU.tests/gpu_replay.py`): a host run records its accept/reject decisions,
   the device run replays them from the same configuration, compared sweep by sweep under the tolerance rule; and a
   statistical comparison of device and host runs (means within errors, never bin by bin).
-- Every check is shown to fail on a planted defect (fault injection through the debug namelist, `gpu_fault = ...`).
+- Every check is shown to fail on a planted defect (a negative control).
 - **Mutation tests** (target of ADR 0018; state in #407): test builds break the acceptance rule, the visit order and the
   visibility of a pending update, one at a time. Each must fail on CPU and GPU, at widths 1 and 4. The runs are not
   forced, because a forced replay hides a wrong acceptance. They are compared with a stored decision record of the
@@ -116,9 +105,7 @@ The worked example is `noop`, an experimental variant of `propagate_slice` in `P
 that calls the host variant, with its cases in `58-slot-propagate.F90` and `accel_startup.py`.
 
 A new slot: copy `slot_propagate_mod.F90`, add it to `Libraries/Modules/Makefile`, the READMEs and the declare/dispatch
-lists of `accelerate_mod`. Today the default variant is the first one offered `on_device` in a device build, else the
-first. The target is an explicit kind per variant: CPU default, generic offload default or vendor replacement (target of
-ADR 0018; state in #407).
+lists of `accelerate_mod`. The default variant is the first one offered `on_device`, else the first one offered.
 
 # Part 2: the rules
 
@@ -150,7 +137,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 ## Rules: No duplicate code
 
 10. An algorithm's control flow exists exactly once, in `Prog/`. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
-11. Code shared by several routines goes into one helper (for example `Predefined_Obs_helper_mod`), not into copies.
+11. Code shared by several routines goes into one helper (for example `predefined_obs/Predefined_Obs_Common_mod.F90`), not into copies.
 12. A fused kernel exists once per slot; backends wrap it, they do not copy it.
 
 ## Rules: Acceleration
@@ -161,8 +148,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
     machine files. ([0002](../adr/0002-backends-by-technology.md))
 15. The algorithm and the GPU code know about a model only what the host engine knows: no model names, no
     observable layouts. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
-16. Walker data stays on the device between algorithm steps; every copy happens at a named synchronisation point,
-    and bytes moved per sweep are counted and printed. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
+16. Walker data stays on the device between algorithm steps; every copy goes through `device_memory_mod`. ([0001](../adr/0001-algorithm-written-once-behind-slots.md))
 17. Algorithm steps take a walker group; a single walker is a group of size one. Model data that may differ per
     walker is reached through the walker. ([0005](../adr/0005-walker-groups.md)) (tightened by rule 25)
 18. Every variant passes the same test against the host variant before it can be selected. New variants and schemes
@@ -189,8 +175,7 @@ The rule numbers are fixed: other files cite them ("rule 13"). A new rule gets t
 
 ## Rules: One sweep
 
-New code follows these rules. Existing code that breaks them is brought into line in M5
-([#407](https://github.com/luisthremer/ALF/issues/407)).
+Code follows these rules.
 
 24. One shell holds the order of all steps. It contains no test on width, hardware, vendor or model.
     ([0018](../adr/0018-one-universal-sweep.md))
@@ -395,40 +380,12 @@ against the cursor. Restore both as recorded. The next word depends on `K,C,p` a
 - The acceleration setting `rng` accepts `auto`, `fortran` and `philox`. Fresh `auto` uses Fortran on
   every backend. Continuation uses the saved generator and complete state. Fail on conflict or
   incompatible inventories before advancing any owner. A generator request never implies an import.
-  For Philox, `Philox_check` checks the field types, model description, update scheme and
-  backend. CPU builds and individual walkers with `GPU=host` support types 1 to 4, MPI,
-  tempering and parallel parameter sets, projector, Propose_S0, sequential, global and
-  global-tau moves, Langevin, HMC and global MALA. Sequential and global-tau MALA use
-  host sweeps, so strict device coverage still refuses them. For Philox with
-  sequential sweeps and device forces, HMC or global MALA rebuilds the stack at the first
-  sweep of each bin so restart and uninterrupted proposals see the same inputs.
-  Resident groups and the `GPU=nvidia` device path require a serial build and plain
-  sequential sweeps at finite temperature. See
-  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. A backend states what its
-  checks cover as limits that `Philox_check` reads: `philox` (no Philox), `philox_builds` (only
-  builds without tempering, parallel parameter sets, HDF5, STAB1/2/3 and LOG) and
-  `philox_individual` (on the device path, individual walkers only with plain sequential sweeps in serial
-  builds; fields of type 4, continuous fields and MALA not even with `gpu_disable`).
-  `GPU=intel` declares `philox_builds`: single walkers run as with `GPU=host`, in serial and MPI
-  builds. On the Intel Max 1550 (#421) a build with `Devel` gives wrong results on the device with
-  either generator (ifx run-time checks in offloaded code; jobs 580743 and 580863), so the device
-  evidence has to come from `DEBUG` and production builds. That evidence is the whole-run cases
-  `restart-philox-device` registers for this backend (Hubbard and Spin_Peierls; sequential sweeps,
-  projector, `Propose_S0`, global moves, Langevin, HMC and the MALA kinds; fresh start and restart;
-  serial and 2 ranks), device against the host variant: job 580879 in the production build, job
-  580878 in the `DEBUG` build with the host decisions replayed, after job 580863 (three cases). The
-  limit sees the build options, not the model or the kind of start, so it is wider than what ran:
-  other models, `Sequential_scheme = "auto"`, an import or a changed `Nwrap` with anything but
-  Hubbard Mz sequential sweeps, more than 2 ranks, a `REPLAY` build with one walker, a build that
-  is not compiled ahead of time for the card and other Intel cards are open without a run; no
-  NVIDIA card was run.
-  Several walkers per process follow the same pattern in `gpu_state_mod`: the limits `walkers` (none),
-  `walkers_builds` (only serial builds with plain files and the default stabilisation) and
-  `walkers_plain` (without resident groups only plain sequential sweeps at finite temperature with the
-  scheme `standard` and discrete fields on single sites, `plain_sweeps`; the resident route refuses everything
-  else itself). Every start asks them in `Setup_walker_fields`, before the generator is selected and the
-  start is accepted, and the device set-up asks again. `GPU=intel` declares the last two (#402),
-  run on the Max 1550 with `DEBUG` and `REPLAY` builds and the Hubbard model (Mz and SU(2)) only.
+  For Philox, `Philox_check` checks the field types, the model description and, in a GPU build, the limits of the
+  backend: `philox` (no Philox) and `philox_builds` (only builds without tempering, parallel parameter sets, HDF5,
+  STAB1/2/3 and LOG); no backend declares either. With Philox, sequential sweeps and device forces, HMC or global MALA
+  rebuild the stack at the first sweep of each bin so restart and uninterrupted proposals see the same inputs. See
+  `testsuite/Prog.tests/restart_philox.py` for the whole-run checks. On the Intel Max 1550 (#421) a build with `Devel`
+  gives wrong results on the device with either generator (ifx run-time checks in offloaded code, KNOWN_ISSUES MG16).
   An import into Philox refuses only the key of its direct source; no list of ancestors is stored. The user
   must not return to seeds used earlier in the chain; equal source and equal new seeds give equal runs.
 - Bind this payload to validated fields, caches and identity, with separate file format,

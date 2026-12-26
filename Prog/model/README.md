@@ -17,4 +17,6 @@ The physical model and the data types it is made of.
 - `Predefined_Obs_mod.F90`: Predefined observables; only re-exports the modules in `predefined_obs/` (models keep `Use Predefined_Obs`).
 - `predefined_obs/`: one module per physical observable (Green, SpinSUN, SpinMz, Den, Int, Entanglement, Dimer), see its README.
 - `Predefined_Trial_mod.F90`: Predefined trial wave functions.
+- `flavour_symmetry_mod.F90`: flavours that follow exactly from another one, found from the operators of the model.
+- `model_turn_mod.F90`: turns for the procedures of a model when several walker groups advance at the same time.
 - `Mat_subroutines_mod.F90`: Operator matrix routines (`ZSLGEMM`, ...), moved here from `Libraries/Modules/`.

@@ -52,11 +52,9 @@ Consecutive vertices of one time slice whose sites fit into one small set of sit
 **Vertex-block update**:
 The local update that visits the vertices one by one, as the sequential update does, but keeps only the part of the Green
 function on a vertex block's sites exact and applies the rest at the end of the block. It is the same Markov chain as the
-sequential update and needs a slice-local bare action.
+sequential update. The device engine makes the decisions of a block on the device if the model has a slice-local bare
+action, else on the host.
 _Avoid_: slice update, global update, parallel flips
-
-**Per-vertex update**:
-The device local update without vertex blocks, for models whose bare action is not slice-local.
 
 **Lattice routine**:
 A predefined observable that fills a correlation function on the lattice.
@@ -68,8 +66,8 @@ The interface of one algorithm step through which the algorithm reaches the hard
 _Avoid_: hook, seam, kernel
 
 **Variant**:
-One implementation of a slot (for example oneMKL QR, a custom device QR, a batched QR). Every variant passes the
-same test against the host variant.
+One implementation of a slot (for example the host variant, a low-rank local update, the device engine). Every variant
+passes the same test against the host variant.
 
 **Backend**:
 The implementations written in one technology (host, OpenMP offload, SYCL/oneMKL, CUDA, HIP, ...). A backend is
@@ -98,14 +96,9 @@ A variant that does several small operations of one slot in one device launch, s
 host building blocks. It exists once per slot.
 
 **Kernel**:
-A replaceable device routine inside a device variant (scale columns, a phase product, the correlation sum, ...). The
-device variant has a generic OpenMP body for it; a backend may install its own form. A slot is an algorithm step, chosen
-per run among variants; a kernel is a piece of one device variant, chosen by the backend of the build.
+One device routine inside the device engine (an OpenMP target region: scale columns, a phase product, the correlation
+sum, ...). A slot is an algorithm step, chosen per run among variants; a kernel is a piece of one variant.
 _Avoid_: slot, hook (for this)
-
-**Kernel table**:
-The table of kernels a backend installs (`accel_kernels_mod`, `Kernels_install`); an empty entry means the generic body
-runs. The debug key `generic_kernels = .true.` keeps every backend from filling the replaceable entries.
 
 **Experimental**:
 The status of a variant or stabilisation scheme that is being tried: it lives at its final place but can only be
@@ -116,7 +109,7 @@ _Avoid_: experimental folder, prototype
 The rule that walker data stays in device memory between algorithm steps.
 
 **Synchronisation point**:
-A named place in the algorithm where data is copied between host and device; on the host backend it does nothing.
+A place in the algorithm where data is copied between host and device; on the host backend it does nothing.
 _Avoid_: implicit copy, transfer
 
 **Batching level**:
