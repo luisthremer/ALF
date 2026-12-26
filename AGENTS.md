@@ -53,7 +53,7 @@ your task needs, not all of them.
 | A speed setting (how it is computed) | declared next to its variant (`Accel_declare_*`), read with `Accel_get_*`; never a `&VAR_QMC` key or an environment variable |
 | A debug switch | `Libraries/accelerate/config/debug_config_mod.F90` and `Scripts_and_Parameters_files/Debug_default` |
 | A model | `Prog/Hamiltonians/Hamiltonian_<Name>_smod.F90` and a line in `Prog/Hamiltonians.list`; model state is written only by Hamiltonian submodules |
-| A device variant | next to the host code of its slot; vendor code only in `Libraries/accelerate/backends/<technology>/` |
+| A device variant | the device engine, `Prog/montecarlo/device/` (one line per file in its README); vendor code only in `Libraries/accelerate/backends/<technology>/` |
 | Device arrays and copies | `Libraries/accelerate/device_memory_mod.F90`; never `!$omp target update` or `enter/exit data` in `Prog/` |
 | BLAS/LAPACK, MPI, HDF5 | `linalg_mod` (`la_z*`), `comm_mod`, `io_adapter_mod`; add a wrapper there if one is missing |
 | A new source file | the role folder, the file name in `SRCS` of `Prog/Makefile` or `Libraries/Modules/Makefile`, one line in the folder's README |
