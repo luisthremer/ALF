@@ -77,7 +77,7 @@ Program progress_count
      lanes(i)%report => reports(i)
   Enddo
   g = 0.d0; phase = 1.d0
-  Call Measure_add('probe', Probe_eq, Probe_tau, 1, .false., .true.)
+  Call Measure_add('probe', Probe_eq, Probe_tau, 1, .false.)
   Call Measure_pick('probe')
   Call Measure_eq(measure, lanes, g, 1, 1, 2, phase, 1, 1.d0)
   Call Measure_eq(measure, lanes(2:2), g(:,:,:,2:2), 1, 1, 1, phase(2:2), 1, 1.d0)

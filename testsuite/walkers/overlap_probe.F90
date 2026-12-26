@@ -37,8 +37,8 @@ Module overlap_probe
   Use qmc_walker_mod, only: qmc_walker_t
   Use qmc_group_mod, only: walker_group_t
   Use weight_phase_mod, only: g_check_t
-  Use stabilisation_mod, only: stab_op_t, STAB_ADVANCE, STAB_GREEN, Stab_pick, Stab_variant_add, Stab_apply_add, Stab_each_walker
-  Use householder_qr_mod, only: Householder_qr_begin_host, Householder_qr_step_host, Householder_qr_walker
+  Use stabilisation_mod, only: stab_op_t, STAB_ADVANCE, STAB_GREEN, Stab_pick, Stab_variant_add, Stab_each_walker
+  Use householder_qr_mod, only: Householder_qr_walker
   Use Hamiltonian_main, only: Calc_Fl_map, N_FL_eff, Obs_scal, Obs_local, Obs_eq, Obs_tau
   Use Observables, only: Obser_Vec, Obser_Latt_local, Obser_Latt
   Implicit none
@@ -58,8 +58,7 @@ Contains
     If (.not.enabled) return
     Allocate(trace(8,2*nstm*nbins,0:nwalkers-1), calls(0:nwalkers-1))
     calls = 0
-    Call Stab_variant_add('householder_qr', 'observed', Householder_qr_begin_host, Householder_qr_step_host, .false.)
-    Call Stab_apply_add('householder_qr', 'observed', Observed_apply)
+    Call Stab_variant_add('householder_qr', 'observed', Observed_apply, .false.)
     Call Stab_pick('householder_qr', 'observed')
   End Subroutine Observe_start
 

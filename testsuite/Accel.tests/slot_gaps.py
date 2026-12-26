@@ -4,8 +4,8 @@
 One short run of ALF.out writes the SLOT KINDS box (every slot with the kinds it has variants of). Rules:
   1. every slot of SLOTS is in the box, and no other; exactly the slots of SELECTIONS select a method (no host/device
      meaning, nothing to miss); both lists are written here, independent of the program;
-  2. every other slot has a CPU default and, in a GPU build, a generic offload default (a vendor kernel alone is not
-     one), or a line of slot_gaps.txt that applies to this build lists the gap with its issue number;
+  2. every other slot has, in a build without GPU, a CPU default and, in a GPU build (no host variants), a generic offload
+     default (a vendor kernel alone is not one), or a line of slot_gaps.txt that applies to this build lists the gap with its issue number;
   3. a line that applies to this build and whose gap has closed fails;
   4. every Accel_declare_limit of a backend (a refusal) names "issue #n" in its text.
 The test cannot ask GitHub: whether the issues are open is checked by hand. The rules are first run on planted
@@ -24,7 +24,7 @@ import sys
 from coverage_matrix import prepare
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SLOTS = ("propagate_slice", "measure", "Sequential_scheme", "walker_sync", "langevin_forces", "time_displaced",
+SLOTS = ("propagate_slice", "measure", "Sequential_scheme", "langevin_forces", "time_displaced",
          "stab_scheme", "cgr_phase")
 SELECTIONS = ("cgr_phase",)
 
@@ -68,7 +68,7 @@ def parse_box(info):
 
 def slot_errors(header, slots, gaps, flags):
     gpu = header.startswith("GPU build")
-    listed = {(s, k) for s, k, _, builds in gaps if applies(builds, flags) and (gpu or k == "cpu")}
+    listed = {(s, k) for s, k, _, builds in gaps if applies(builds, flags) and k == ("offload" if gpu else "cpu")}
     errors = ["slot %s is not in the report" % s for s in SLOTS if s not in slots]
     errors += ["slot %s is new: add it to SLOTS" % s for s in slots if s not in SLOTS]
     for slot, kinds in slots.items():
@@ -77,7 +77,7 @@ def slot_errors(header, slots, gaps, flags):
         if kinds is None:
             errors += ["slot %s selects a method: remove its %s line" % (s, k) for s, k in listed if s == slot]
             continue
-        for kind in ("cpu", "offload") if gpu else ("cpu",):
+        for kind in ("offload",) if gpu else ("cpu",):
             if kind not in kinds and (slot, kind) not in listed:
                 errors.append("slot %s has no %s default and no line in slot_gaps.txt" % (slot, kind))
             if kind in kinds and (slot, kind) in listed:
@@ -106,7 +106,7 @@ def planted_errors():
     head = "GPU build, backend X"
     line = [("measure", "offload", "#1", "STAB1,STAB2")]
     plants = {
-        "no CPU default": slot_errors(head, dict(full, measure={"offload"}), [], ""),
+        "no CPU default": slot_errors("Host build", dict(full, measure={"offload"}), [], ""),
         "lost offload default": slot_errors(head, dict(full, measure={"cpu"}), [], ""),
         "vendor kernel only": slot_errors(head, dict(full, measure={"cpu", "vendor"}), [], ""),
         "line of another build": slot_errors(head, dict(full, measure={"cpu"}), line, "-DSTAB3"),
@@ -137,9 +137,7 @@ def main():
     errors += bad
     sources = {os.path.basename(os.path.dirname(f)): open(f).read()
                for f in glob.glob(os.path.join(a.alf, "Libraries", "accelerate", "backends", "*", "accel_backend_*.F90"))}
-    found = refusals_of(sources)
-    if not found:
-        errors.append("no Accel_declare_limit found in the backends")
+    found = refusals_of(sources)         # no backend refuses anything today; rule 4 still holds for a new refusal
     errors += refusal_errors(found)
 
     d = os.path.abspath(a.work)

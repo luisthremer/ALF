@@ -19,7 +19,7 @@ def configure(args):
     with tempfile.TemporaryDirectory() as d:
         log = os.path.join(d, "calls")
         flags = os.path.join(d, "flags")
-        for fc in ("gfortran", "mpifort", "pgfortran", "gcc", "g++"):
+        for fc in ("gfortran", "mpifort", "pgfortran", "amdflang", "gcc", "g++"):
             # writes a program that prints PASS, as the check programs of configure.sh do
             with open(os.path.join(d, fc), "w") as f:
                 f.write('#!/bin/sh\necho "%s" >> "$CALLS"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done\n'
@@ -61,7 +61,7 @@ for args in ("IntelLLVM noMPI GPU=intel", "IntelLLVM noMPI DEBUG GPU=intel", "Su
 # (c) Devel with every other target: configures as before, with the development flags of the compiler
 for args, flag in (("GNU noMPI Devel", "-fcheck=all"), ("GNU noMPI GPU=none Devel", "-fcheck=all"),
                    ("GNU noMPI GPU=host Devel", "-fcheck=all"), ("Development GPU=host GNU noMPI", "-fcheck=all"),
-                   ("GNU noMPI GPU=amd Devel", "-fcheck=all"), ("PGI noMPI GPU=nvidia Devel", "-C -g -traceback")):
+                   ("AMDFLANG noMPI GPU=amd Devel", "-DALF_GPU"), ("PGI noMPI GPU=nvidia Devel", "-C -g -traceback")):
     rc, out, err, calls, flags = configure(args)
     check("configures: " + args, rc == 0 and flag in flags and "Error" not in err,
           "rc %d, flags %r, stderr %r" % (rc, flags, err[-200:]))

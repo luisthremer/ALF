@@ -26,7 +26,7 @@ ACCEL = 'Accel_file = "accel"'
 # (name, VAR_QMC line(s) to add or None, acceleration file text or None, "stop"/"run", regex in stdout+stderr or info)
 CASES = [
     ("unknown-name", ACCEL, '&ACCEL\nN_dalay = 4\n/\n', "stop",
-     r"unknown setting N_dalay \(known: allow_experimental, (\w+, )*Sequential_scheme, N_delay, cgr_phase"),  # backend settings may come between
+     r"unknown setting N_dalay \(known: allow_experimental, (\w+, )*Sequential_scheme, N_delay, (\w+, )*cgr_phase"),  # backend settings may come between
     ("out-of-range", ACCEL, '&ACCEL\nSequential_scheme = "delayed"\nN_delay = -3\n/\n', "stop",
      r"N_delay = -3 is out of range -1 \.\."),
     ("unused-by-variant", ACCEL, '&ACCEL\nN_delay = 8\n/\n', "stop",
@@ -86,39 +86,22 @@ CASES = [
     # Even at the default group width, reject empty walker arrays before setup uses walker 1.
     ("walkers-zero", "N_walkers = 0", None, "stop", r"Error: N_walkers must be >= 1, got\s+0\b"),
     ("walkers-negative", "N_walkers = -1", None, "stop", r"Error: N_walkers must be >= 1, got\s+-1\b"),
-    # walker groups (ticket #31): walker_group_size must divide N_walkers. Default: all walkers of the
-    # process on the host (cpu-walker-group-default), 1 in a GPU build (walker-group-gpu-default) until #517
+    # walker groups (ticket #31): walker_group_size must divide N_walkers. Default: all walkers of the process
+    # (cpu-walker-group-default, walker-group-gpu-default)
     ("walker-group-default", None, None, "run", r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
     ("walker-group-not-divisor", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 3\n/\n', "stop",
      r"walker_group_size = +3 \(acceleration file\) must divide N_walkers = +2"),
 ]
 
-# Walker setup (ticket #380) must report the capability refusal before force setup reads unallocated fields.
+# every update runs with walker groups (universal sweep): the walker and force setup of a group must not stop or read unallocated fields
 for _update, _sequential in (("HMC", ".F."), ("Langevin", ".F."), ("Global_MALA_moves", ".F."),
                              ("Sequential_MALA", ".T."), ("Global_tau_MALA_moves", ".T.")):
     CASES.append(("walkers-" + _update.lower().replace("_", "-"),
                   ACCEL + "\nN_walkers = 4\nContinuous = .T.\nSequential = %s\n%s = .T." % (_sequential, _update),
-                  '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
-                  r"Error: N_walkers > 1 is not supported \(yet\) with Langevin, HMC or MALA updates\."))
+                  '&ACCEL\nwalker_group_size = 2\n/\n', "run", r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"))
 
 DEBUG = 'Debug_file = "debug"'
 
-# cases of a GPU build that is a debug build: (name, VAR_QMC line, acceleration file, debug file, "stop"/"run", regex)
-# ALF_GPU_FAULT=ownloop (gpu_fault = ownloop): the probe sees the first scalar observable read G in a loop of its own
-DEBUG_GPU_CASES = [
-    ("coverage-ownloop-strict-stops", ACCEL + "\n" + DEBUG, '&ACCEL\ncoverage_strict = .true.\n/\n', '&DEBUG\ngpu_fault = ownloop\n/\n', "stop",
-     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+observable Kin\s+own loop: reads G outside"),
-    ("coverage-ownloop-runs-without-strict", ACCEL + "\n" + DEBUG, '&ACCEL\n/\n', '&DEBUG\ngpu_fault = ownloop\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+observable Kin\s+own loop: reads G outside.*Host variants: [1-9]"),
-]
-for _f, _item in (("mala-seq", "sequential MALA sweeps"), ("mala-tau", "global tau MALA sweeps"),
-                  ("hmc", "fermion determinants of HMC / global MALA")):
-    # the registration of the host-by-construction updates (the fault makes the report behave as if the run used the update)
-    DEBUG_GPU_CASES.append(("coverage-%s-reported" % _f, ACCEL + "\n" + DEBUG, '&ACCEL\n/\n', '&DEBUG\ngpu_fault = %s\n/\n' % _f, "run",
-                            r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+%s.*Host variants: [1-9]" % _item))
-    DEBUG_GPU_CASES.append(("coverage-strict-%s" % _f, ACCEL + "\n" + DEBUG, '&ACCEL\ncoverage_strict = .true.\n/\n',
-                            '&DEBUG\ngpu_fault = %s\n/\n' % _f, "stop",
-                            r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+%s" % _item))
 RED = r"\x1b\[1;31m"
 
 # debug namelist cases: (name, build "debug"/"prod"/"any", VAR_QMC line, debug file text, environment, "stop"/"run",
@@ -129,26 +112,27 @@ DEBUG_CASES = [
     # replay build (configure.sh REPLAY, macro ALF_REPLAY_BUILD, ticket #52): reads the debug namelist, but only its key replay
     ("replay-build-takes-replay", "replay", DEBUG, '&DEBUG\nreplay = "record"\n/\n', {}, "run", "info",
      r"(?s)REPLAY BUILD.*Debug namelist\s*: debug.*replay\s*= record"),
-    ("replay-build-refuses-other-key", "replay", DEBUG, '&DEBUG\ngpu_fault = "upd"\n/\n', {}, "stop", "all",
-     r"gpu_fault is a debug setting: this REPLAY build reads only replay"),
+    ("replay-build-refuses-other-key", "replay", DEBUG, '&DEBUG\ncgr_fault = "det"\n/\n', {}, "stop", "all",
+     r"cgr_fault is a debug setting: this REPLAY build reads only replay"),
     ("replay-build-bad-value", "replay", DEBUG, '&DEBUG\nreplay = bogus\n/\n', {}, "stop", "all",
      r"replay = bogus is invalid \(record or replay\)"),
-    ("replay-build-no-banner", "replay", None, None, {}, "run", "stdout", r"(?s)\A(?!.*1;31m).*GPU build"),
+    ("replay-build-no-banner", "replay", None, None, {}, "run", "stdout", r"(?s)\A(?!.*1;31m).*ALF Copyright"),
     ("production-quiet", "prod", None, None, {}, "run", "all", r"(?s)\A(?!.*DEBUG BUILD).*GPU INFO"),
     ("debug-banner-terminal", "debug", None, None, {}, "run", "stdout", RED + r".*DEBUG BUILD"),
     ("debug-banner-info", "debug", None, None, {}, "run", "info", r"DEBUG BUILD"),
-    ("debug-listing", "debug", DEBUG, '&DEBUG ! comment\n  GPU_Fault = "upd",\n/\n', {}, "run", "info",
-     r"(?s)DEBUG BUILD.*Debug namelist\s*: debug.*gpu_fault\s*= upd"),
+    ("debug-listing", "debug", DEBUG, '&DEBUG ! comment\n  CGR_Phase_Check = .true.,\n/\n', {}, "run", "info",
+     r"(?s)DEBUG BUILD.*Debug namelist\s*: debug.*cgr_phase_check\s*= \.true\."),
     ("debug-default-file", "debug", DEBUG, "@Debug_default", {}, "run", "info", r"(?s)DEBUG BUILD.*Debug namelist\s*: debug"),
     ("debug-unknown-name", "debug", DEBUG, '&DEBUG\ngpu_fualt = upd\n/\n', {}, "stop", "all",
-     r"debug namelist debug, line 2: unknown setting gpu_fualt \(known: .*gpu_fault"),
+     r"debug namelist debug, line 2: unknown setting gpu_fualt \(known: .*cgr_fault"),
     ("debug-bad-value", "debug", DEBUG, '&DEBUG\nreplay = bogus\n/\n', {}, "stop", "all",
      r"replay = bogus is invalid \(record or replay\)"),
     # CR2-1 for the debug namelist (ticket #181): both files share one reader, a line over 256 characters stops the run
     ("debug-long-line", "debug", DEBUG, '&DEBUG\nreplay = "record" ! ' + 'x' * 300 + '\n/\n', {}, "stop", "all",
      r"debug namelist debug, line 2: line longer than 256 characters"),
-    ("debug-line-at-limit", "debug", DEBUG, '&DEBUG\nreplay = "record" ! ' + 'x' * 236 + '\n/\n', {}, "run", "info",
-     r"(?s)DEBUG BUILD.*replay\s*= record"),
+    # not replay = record: a GPU build refuses to record the decisions of the device
+    ("debug-line-at-limit", "debug", DEBUG, '&DEBUG\ncgr_phase_check = .false. ! ' + 'x' * 228 + '\n/\n', {}, "run", "info",
+     r"(?s)DEBUG BUILD.*cgr_phase_check\s*= \.false\."),
     ("debug-no-group", "debug", DEBUG, 'replay = record\n', {}, "stop", "all", r"must start with &DEBUG"),
     ("debug-missing-file", "debug", 'Debug_file = "no_such_file"', None, {}, "stop", "all",
      r"cannot open the debug namelist no_such_file"),
@@ -159,7 +143,7 @@ DEBUG_CASES = [
     ("env-gpu-debug-removed", "any", None, None, {"ALF_GPU_DEBUG": "1"}, "stop", "all",
      r"ALF_GPU_DEBUG was removed: configure a debug build"),
     ("env-count-moved", "any", None, None, {"ALFSB_COUNT": "1"}, "stop", "all",
-     r"ALFSB_COUNT moved to the debug namelist: set queue_count = \.true\. there"),
+     r"ALFSB_COUNT was removed"),
     # a value longer than the read buffer (64 characters) still stops the run
     ("env-long-value-moved", "any", None, None, {"ALF_CGR_FAULT": "det" + "x" * 80}, "stop", "all",
      r"ALF_CGR_FAULT moved to the debug namelist"),
@@ -167,98 +151,42 @@ DEBUG_CASES = [
 
 # variables that moved into the acceleration file, the parameters file or the debug namelist stop the run in every build
 # (the variables of a backend's own settings stop the run in that backend's builds only: Debug_declare_env, ticket #35)
-ENV_MOVED = [("ALF_GPU_DISABLE", "1", "acceleration file: set gpu_disable"), ("ALF_GPU_TL", "8", "acceleration file: set gpu_tl"),
-             ("ALF_GPU_VXB_NAT", "0", "acceleration file: set gpu_vxb_nat"),
-             ("ALF_CGR_LU", "1", "acceleration file: set cgr_phase"),
+ENV_MOVED = [("ALF_CGR_LU", "1", "acceleration file: set cgr_phase"),
              ("ALF_GPU_CGR_LU", "0", "acceleration file: set cgr_phase"),
              ("ALF_SHM_CHUNK_SIZE_GB", "1", "acceleration file: set shm_chunk_gb"),
              ("ALF_UNSTABLE_THRESHOLD", "5", "parameters file: set Unstable_threshold in &VAR_QMC")]
 DEBUG_CASES += [("env-%s-moved" % n.lower(), "any", None, None, {n: v}, "stop", "all", r"%s moved to the %s" % (n, msg))
                 for n, v, msg in ENV_MOVED]
+# ... and the switches of the deleted GPU route have no successor: they still stop the run
+DEBUG_CASES += [("env-%s-removed" % n.lower(), "any", None, None, {n: v}, "stop", "all", r"%s was removed" % n)
+                for n, v in (("ALF_GPU_DISABLE", "1"), ("ALF_GPU_TL", "8"), ("ALF_GPU_VXB_NAT", "0"))]
 
-# cases of a GPU build (GPU=host included): the settings of the device path; a build without GPU does not know them
+# cases of a GPU build (GPU=host included): the device variant of every slot, no host variant in the real program
 GPU_CASES = [
-    ("gpu-tl-experimental", ACCEL, '&ACCEL\ngpu_tl = 4\n/\n', "stop",
-     r"gpu_tl is experimental; set allow_experimental = \.true\. in the acceleration file"),
-    ("gpu-tl-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_tl = 4\n/\n', "run",
-     r"(?s)GPU INFO.*gpu_tl\s*= 4\s+\(file\)\s+experimental.*gpu_tr\s*= 2\s+\(untuned default\)\s+experimental"),
-    ("gpu-tl-range", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_tl = 0\n/\n', "stop", r"gpu_tl = 0 is out of range 1 \.\."),
-    ("gpu-vxb-nat-range", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_vxb_nat = 2\n/\n', "stop",
-     r"gpu_vxb_nat = 2 is out of range -1 \.\. +1"),
-    ("gpu-hostft-stable", ACCEL, '&ACCEL\ngpu_hostft = .true.\n/\n', "run", r"(?s)GPU INFO.*gpu_hostft\s*= \.true\.\s+\(file\)\s*\n"),
-    ("gpu-disable", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "run",
-     r"(?s)gpu_disable\s*= \.true\.\s+\(file\).*INACTIVE, reason: disabled by gpu_disable = \.true\."),
-    # slot propagate_slice (ticket #20): the device variant by default; the host variant only with the GPU path off
     ("propagate-default-gpu", None, None, "run", r"(?s)GPU INFO.*propagate_slice\s*= openmp_offload\s+\(untuned default\)"),
-    ("propagate-host-gpu-on", ACCEL, '&ACCEL\npropagate_slice = "host"\n/\n', "stop",
-     r"propagate_slice = host needs the GPU path off \(gpu_disable = \.true\.\)"),
-    ("propagate-host-gpu-off", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "host"\n/\n', "run",
-     r"(?s)GPU INFO.*propagate_slice\s*= host\s+\(file\)"),
-    # slots langevin_forces and walker_sync (ticket #29): the device variant by default; host only with the GPU path off
-    ("forces-default-gpu", None, None, "run",
-     r"(?s)GPU INFO.*langevin_forces\s*= openmp_offload\s+\(untuned default\).*walker_sync\s*= openmp_offload\s+\(untuned default\)"),
-    ("forces-host-gpu-on", ACCEL, '&ACCEL\nlangevin_forces = "host"\n/\n', "stop",
-     r"langevin_forces = host needs the GPU path off \(gpu_disable = \.true\.\)"),
-    ("sync-host-gpu-on", ACCEL, '&ACCEL\nwalker_sync = "host"\n/\n', "stop",
-     r"walker_sync = host needs the GPU path off \(gpu_disable = \.true\.\)"),
-    ("forces-host-gpu-off", ACCEL, '&ACCEL\ngpu_disable = .true.\nlangevin_forces = "host"\nwalker_sync = "host"\n/\n', "run",
-     r"(?s)GPU INFO.*langevin_forces\s*= host\s+\(file\).*walker_sync\s*= host\s+\(file\)"),
-    # example experimental variant of the experiment protocol (ticket #32): not selectable without permission
-    ("propagate-noop-experimental", ACCEL, '&ACCEL\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n', "stop",
-     r"propagate_slice = noop is experimental; set allow_experimental = \.true\. in the acceleration file"),
-    ("propagate-noop-allowed", ACCEL, '&ACCEL\nallow_experimental = .true.\ngpu_disable = .true.\npropagate_slice = "noop"\n/\n',
-     "run", r"(?s)GPU INFO.*propagate_slice\s*= noop\s+\(file\)\s+experimental"),
-    # slot measure (ticket #27): the device variant by default since #28; the host variant keeps the GPU path, observables on the host
+    ("forces-default-gpu", None, None, "run", r"(?s)GPU INFO.*langevin_forces\s*= openmp_offload\s+\(untuned default\)"),
     ("measure-default-gpu", None, None, "run", r"(?s)GPU INFO.*measure\s*= openmp_offload\s+\(untuned default\)"),
-    ("measure-host-gpu-on", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run",
-     r"(?s)GPU INFO.*measure\s*= host\s+\(file\).*GPU observables \(step 1e\): HOST, reason: measure = host"),
-    # slot time_displaced (ticket #26): the device variant by default (it hands over to the host variant when the device
-    # tau pass is off); the host variant may be chosen with the GPU path on (TAU_M then reads G on the host)
     ("time-displaced-default-gpu", None, None, "run", r"(?s)GPU INFO.*time_displaced\s*= openmp_offload\s+\(untuned default\)"),
-    ("time-displaced-host-gpu", ACCEL, '&ACCEL\ntime_displaced = "host"\n/\n', "run",
-     r"(?s)GPU INFO.*time_displaced\s*= host\s+\(file\)"),
-    # walker groups (ticket #31): a group of two needs the resident schedule or the device path off
-    ("walker-group-gpu-on", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "stop",
-     r"walker_group_size > 1 requires experimental gpu_resident or gpu_disable = \.true\.|N_walkers > 1 is not supported \(yet\) in GPU"),
-    ("walker-group-gpu-default", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\n/\n', "run",
-     r"(?s)GPU INFO.*walker_group_size\s*= 1\s+\(untuned default\)"),
-    ("walker-group-gpu-off", ACCEL + "\nN_walkers = 2", '&ACCEL\ngpu_disable = .true.\nwalker_group_size = 2\n/\n', "run",
+    ("propagate-no-host-variant", ACCEL, '&ACCEL\npropagate_slice = "host"\n/\n', "stop",
+     r'propagate_slice = "host" is not a variant; choose one of: openmp_offload'),
+    ("forces-no-host-variant", ACCEL, '&ACCEL\nlangevin_forces = "host"\n/\n', "stop",
+     r'langevin_forces = "host" is not a variant; choose one of: openmp_offload'),
+    ("measure-no-host-variant", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "stop",
+     r'measure = "host" is not a variant; choose one of: openmp_offload'),
+    ("time-displaced-no-host-variant", ACCEL, '&ACCEL\ntime_displaced = "host"\n/\n', "stop",
+     r'time_displaced = "host" is not a variant; choose one of: openmp_offload'),
+    # walker groups (ticket #31): the default is one group of all walkers of the process
+    ("walker-group-gpu-on", ACCEL + "\nN_walkers = 2", '&ACCEL\nwalker_group_size = 2\n/\n', "run",
      r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(file\)"),
-    # device coverage (ticket #40, ADR 0011): the report is in the info file; the strict setting stops a device run that has a host variant
+    ("walker-group-gpu-default", ACCEL + "\nN_walkers = 2", '&ACCEL\n/\n', "run",
+     r"(?s)GPU INFO.*walker_group_size\s*= 2\s+\(untuned default\)"),
+    # device coverage (ticket #40, ADR 0011): the report is in the info file and lists no host variant
     ("coverage-report-gpu", None, None, "run",
-     r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+device.*device\s+observable Green.*Host variants: 0"),
-    ("coverage-gpu-disable-rows", ACCEL, '&ACCEL\ngpu_disable = .true.\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+host variant: the device path is inactive.*HOST VARIANT\s+every step and observable"),
+     r"(?s)DEVICE COVERAGE.*measure\s+openmp_offload\s+device.*device\s+equal-time observables.*Host variants: 0"),
     ("coverage-strict-clean", ACCEL, '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
      r"(?s)coverage_strict\s*= \.true\.\s+\(file\).*DEVICE COVERAGE.*Host variants: 0"),
-    ("coverage-host-measure-reported", ACCEL, '&ACCEL\nmeasure = "host"\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*measure\s+host\s+host variant.*HOST VARIANT\s+observable Kin\s+measure = host.*Host variants: [1-9]"),
-    ("coverage-strict-host-measure", ACCEL, '&ACCEL\ncoverage_strict = .true.\nmeasure = "host"\n/\n', "stop",
-     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+observable Kin"),
-    ("coverage-global-moves-reported", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*HOST VARIANT\s+global moves \(Global_Updates\).*Host variants: [1-9]"),
-    ("coverage-strict-global-moves", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\ncoverage_strict = .true.\n/\n', "stop",
-     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+global moves \(Global_Updates\)"),
-    ("coverage-strict-time-displaced-host", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ntime_displaced = "host"\n/\n', "stop",
-     r"(?s)HOST VARIANT\s+observable Green \(time-displaced\)\s+the time-displaced pass is on the host: time_displaced = host"),
-    ("coverage-strict-hostft-assisted", ACCEL + "\nLtau = 1", '&ACCEL\ncoverage_strict = .true.\ngpu_hostft = .true.\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*host-assisted\s+Fourier transform of tau-resolved observables\s+optional host switch: gpu_hostft = \.true\..*Host variants: 0"),
-    # QR without the vendor routine (#55): the panel Cholesky runs on the host, so each kind is a host-assisted entry that names
-    # its setting; strict does not stop; with the settings off no such entry
-    ("coverage-qr-bgs-assisted", ACCEL, '&ACCEL\nallow_experimental = .true.\ncoverage_strict = .true.\ngpu_stab_bgs = .true.\n'
-     'gpu_stab_bgs_cgr = .true.\n/\n', "run",
-     r"(?s)DEVICE COVERAGE.*host-assisted\s+la_zpotrf \(decompose\)\s+[^\n]*gpu_stab_bgs = \.true\."
-     r".*host-assisted\s+la_zpotrf \(CGR\)\s+[^\n]*gpu_stab_bgs_cgr = \.true\..*Host variants: 0"),
-    ("coverage-qr-bgs-off", ACCEL, '&ACCEL\n/\n', "run",
-     r"(?s)DEVICE COVERAGE(?:(?!la_zpotrf).)*Host variants: 0"),
-    # gpu_vxb_host (#56): a stable setting, a list of models; Hubbard (Start) has no vertex blocks, so naming it is a no-op, said
-    # in the info file; naming another model leaves the chain on the device
-    ("vxb-host-no-effect", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_vxb_host = "Hubbard"\n/\n', "run",
-     r'(?s)gpu_vxb_host\s*= "Hubbard"\s+\(file\).*gpu_vxb_host = "Hubbard" has no effect.*DEVICE COVERAGE.*Host variants: 0'),
-    ("vxb-host-other-model", ACCEL, '&ACCEL\ngpu_vxb_host = "tV, Kondo"\n/\n', "run",
-     r'(?s)gpu_vxb_host = "tV, Kondo" does not name Hubbard'),
-    ("coverage-strict-gpu-disable", ACCEL, '&ACCEL\ncoverage_strict = .true.\ngpu_disable = .true.\n/\n', "stop",
-     r"(?s)coverage_strict = \.true\., but this run would use host variants.*HOST VARIANT\s+every step and observable\s+disabled by gpu_disable"),
+    ("coverage-strict-global-moves", ACCEL + "\nGlobal_moves = .T.", '&ACCEL\ncoverage_strict = .true.\n/\n', "run",
+     r"(?s)DEVICE COVERAGE.*Host variants: 0"),
 ]
 # GPU builds with the host QR (STABLOG, STAB3): host-assisted on every backend (ADR 0011), listed, strict does not stop
 STAB_CASES = [
@@ -274,7 +202,7 @@ CPU_CASES = [
     ("cpu-no-offload-variant", ACCEL, '&ACCEL\npropagate_slice = "openmp_offload"\n/\n', "stop",
      r'propagate_slice = "openmp_offload" is not a variant; choose one of: host'),
     ("cpu-forces-default", None, None, "run",
-     r"(?s)GPU INFO.*langevin_forces\s*= host\s+\(untuned default\).*walker_sync\s*= host\s+\(untuned default\)"),
+     r"(?s)GPU INFO.*langevin_forces\s*= host\s+\(untuned default\)"),
     ("cpu-forces-no-offload", ACCEL, '&ACCEL\nlangevin_forces = "openmp_offload"\n/\n', "stop",
      r'langevin_forces = "openmp_offload" is not a variant; choose one of: host'),
     ("cpu-propagate-noop-experimental", ACCEL, '&ACCEL\npropagate_slice = "noop"\n/\n', "stop",
@@ -347,41 +275,6 @@ def machine_selfcheck():
     return bad
 
 
-def check_machine_contents(alf):
-    """What each machine file must and must not switch on (ticket #58); the numbers are in the file's comments."""
-    d = os.path.join(alf, "Scripts_and_Parameters_files")
-    want = {
-        "Accel_SuperMUC-NG-Phase2": {"allow_experimental": ".true.", "gpu_stab_bgs": ".true.", "gpu_stab_bgs_cgr": ".true.",
-                                     "gpu_vxb_host": "tV, Kondo"},
-        "Accel_A30": {},
-    }
-    off = ("gpu_stab_bgs", "gpu_stab_bgs_cgr", "gpu_vxb_host", "gpu_meas_symm_fact")   # A30: slower or unproven; Symm OFF in both
-    bad = 0
-    for f, exp in want.items():
-        path = os.path.join(d, f)
-        ok, why = os.path.exists(path), "missing file"
-        if ok:
-            text = open(path).read()
-            st = dict(file_settings(text))
-            ok, why = True, ""
-            for k, v in exp.items():
-                if st.get(k) != v:
-                    ok, why = False, "%s should be %s, is %s" % (k, v, st.get(k))
-            if f == "Accel_A30":
-                for k in off:
-                    if k in st:
-                        ok, why = False, "%s must not be set in the A30 file" % k
-            if st.get("gpu_meas_symm_fact", ".false.") != ".false.":
-                ok, why = False, "Symm setting must stay off"
-            if not re.search(r"(?m)^\s*!\s*gpu_meas_symm_fact\s*=\s*\.true\.", text):
-                ok, why = False, "no commented gpu_meas_symm_fact = .true. line"
-            if not re.search(r"Nwrap 10", text):
-                ok, why = False, "no measurement cited (Nwrap 10)"
-        print("%-20s %s" % ("machine-content-" + f[len("Accel_"):], "ok" if ok else "FAIL (%s)" % why))
-        bad += not ok
-    return bad
-
-
 def parameters_text(alf, extra):
     with open(os.path.join(alf, "Scripts_and_Parameters_files", "Start", "parameters")) as f:
         text = f.read()
@@ -448,9 +341,6 @@ def main():
     ap.add_argument("--stab-host-qr", action="store_true", help="the build is STABLOG or STAB3 (host ZGEQP3 in the stabilisation)")
     ap.add_argument("--replay-build", action="store_true", help="the binary is a replay build (configure.sh REPLAY, no DEBUG)")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
-    ap.add_argument("--walkers-refused", action="store_true",
-                    help="the backend refuses N_walkers > 1 in this build, also with the device path off (GPU=amd; GPU=intel with MPI, "
-                         "HDF5, STAB or LOG: limits walkers, walkers_builds)")
     a = ap.parse_args()
     only = set(a.only.split(",")) if a.only else None
     kind = "debug" if a.debug_build else "replay" if a.replay_build else "prod"
@@ -470,13 +360,9 @@ def main():
     if a.stab_host_qr:
         # STABLOG / STAB3: the host QR of the CGR is a host-assisted entry on every backend; strict-clean is replaced by the
         # same check with the entry listed
-        # (the QR settings of #55 are ignored there: no la_zpotrf entry)
-        gpu_cases = [c for c in GPU_CASES if c[0] not in ("coverage-strict-clean", "coverage-qr-bgs-assisted")] + STAB_CASES
-    if a.walkers_refused:
-        gpu_cases = [c if c[0] != "walker-group-gpu-off" else c[:3] + ("stop", r"N_walkers > 1 is not supported \(yet\) in GPU=amd/intel builds")
-                     for c in gpu_cases]
+        gpu_cases = [c for c in GPU_CASES if c[0] != "coverage-strict-clean"] + STAB_CASES
     restrictions = []
-    if a.mpiexec or (a.gpu_build and not a.walkers_refused):
+    if a.mpiexec or a.gpu_build:
         reason = "a noMPI build" if a.mpiexec else "the standard host"
         restrictions.append(("walker-parallel-refused", ACCEL + "\nN_walkers = 2",
                              "&ACCEL\nallow_experimental = .true.\nwalker_parallel = .true.\nwalker_group_size = 2\n/\n",
@@ -485,15 +371,16 @@ def main():
              if only is None or c[0] in only]
     os.makedirs(a.work, exist_ok=True)
     alf, exe, mpi = os.path.abspath(a.alf), os.path.abspath(a.exe), shlex.split(a.mpiexec)
-    failed = failed_self + check_machine_contents(a.alf) + sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
+    failed = failed_self + sum(not run_case(alf, exe, a.work, mpi, c) for c in cases)
     for name, build, extra, dtext, env, expect, where, regex in DEBUG_CASES:
         if (only is not None and name not in only) or build not in ("any", kind):
             continue
+        if a.gpu_build and name == "replay-build-takes-replay":
+            # the key is read and listed, then the run stops: a GPU build takes the decisions on the device
+            expect, where = "stop", "all"
+            regex = (r"(?s)\A(?=.*REPLAY BUILD)(?=.*Debug namelist\s*: debug)(?=.*replay\s*= record)"
+                     r".*decisions are taken on the device here, record on the host")
         failed += not run_case(alf, exe, a.work, mpi, (name, extra, None, expect, regex), dtext, env, where)
-    if a.debug_build and a.gpu_build:
-        for name, extra, accel, dtext, expect, regex in DEBUG_GPU_CASES:
-            if only is None or name in only:
-                failed += not run_case(alf, exe, a.work, mpi, (name, extra, accel, expect, regex), dtext, None, "all")
     print("FAILED: %d" % failed)
     sys.exit(1 if failed else 0)
 

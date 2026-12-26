@@ -1,97 +1,81 @@
-! Owner of the device memory (ticket luisthremer/ALF#21): the counters of the synchronisation points, the round trip of an owner
-! array through them from a program unit whose target regions do not name it (the case of KNOWN_ISSUES G14), and the debug
-! switch sync_skip (debug builds).
-! On a device the round trip must bring back the uploaded values (a lost update leaves the host values, G14); a skipped upload
-! must leave the device copy stale. On the host backend host and device copy are the same memory: the host values stay.
-! Prints "device-memory test PASSED"; exits with code 1 otherwise.
+! Device memory helpers (device_memory_mod): the round trip of an array through map, copy in and copy out, from a program unit
+! whose target regions do not name it (the case of KNOWN_ISSUES G14), for complex, real and integer arrays, and the Sync_* copies.
+! On a device the copies must bring back the uploaded values (a lost update leaves the host values, G14) and a host value that
+! was not uploaded must not arrive on the device. On the host backend host and device copy are the same memory: the host values
+! stay. Prints "device-memory test PASSED"; exits with code 1 otherwise.
 Program Test_device_memory
-  Use device_memory_mod, only: dev_test, Dev_map_test, Dev_unmap_test, Sync_to_device, Sync_to_host, Sync_to_device_r, &
-       &                       Sync_to_host_i, Sync_sweep, Sync_reset, Sync_bytes, Sync_skipped, Sync_write_info, SYNC_SETUP, &
-       &                       SYNC_RUN, G_d, Dev_map_g, Dev_unmap_g, Dev_require_free_slot, G_mirror_t
-#ifdef ALF_DEBUG
-  Use debug_config_mod, only: Debug_load
-#endif
-  Use linalg_mod, only: la_device_t, la_set_device
+  Use device_memory_mod, only: Dev_new_z, Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, &
+       &                       Dev_get_i, Sync_to_host_r, Sync_to_host_i, Sync_to_device_i
+  Use, intrinsic :: iso_fortran_env, only: int64
   Use omp_lib, only: omp_is_initial_device
-  Use iso_fortran_env, only: int64, error_unit
   Implicit none
-  Integer :: n_fail, u, n_sync
+  Integer, parameter :: n = 10
+  Integer :: n_fail, k
   Logical :: on_device
-  Real (Kind=Kind(0.d0)) :: r(4)
-  Integer :: iv(3)
-  Character (len=200) :: line
-  Integer(int64) :: per
+  Complex (Kind=Kind(0.d0)) :: z(n), zup(n), zlo(n)
+  Real (Kind=Kind(0.d0)) :: r(n), rup(n), rlo(n)
+  Integer :: iv(n), iup(n), ilo(n)
 
   n_fail = 0
-#ifdef ALF_DEBUG
-  ! before the first synchronisation point: the owner reads the switch once
-  Call Debug_load('&DEBUG'//new_line('a')//'sync_skip = "skipped, on purpose"'//new_line('a')//'/'//new_line('a'), 'test')
-#endif
   on_device = .false.
   !$omp target map(tofrom: on_device)
   on_device = .not. omp_is_initial_device()
   !$omp end target
   Write(*,'(A,L1)') ' device: ', on_device
+  zup = [(cmplx(k, -k, kind(0.d0)), k = 1, n)]
+  rup = [(1.5d0*k, k = 1, n)]
+  iup = [(7*k, k = 1, n)]
 
-  ! round trip of an owner array (10 complex numbers)
-  Call Sync_reset()
-  Call Dev_map_test(5, 2)
-  dev_test = (7.d0, -7.d0)
-  Call Sync_to_device('upload', size(dev_test), dev_test)
-  dev_test = (0.d0, 0.d0)
-  Call Sync_to_host('download', size(dev_test), dev_test)
+  ! enter data copies the values in; a download brings them back
+  z = zup; r = rup; iv = iup
+  Call Dev_map_z(.true., int(n,int64), z)
+  Call Dev_map_d(.true., int(n,int64), r)
+  Call Dev_map_i(.true., int(n,int64), iv)
+  z = 0; r = 0; iv = 0
+  Call Dev_get_z(n, z)
+  Call Dev_get_d(n, r)
+  Call Dev_get_i(n, iv)
+  Call check(all(z == expected_z(zup)) .and. all(r == expected_d(rup)) .and. all(iv == expected_i(iup)), 'map and download (G14)')
+
+  ! upload, host overwritten without upload, download: the uploaded values, not the later host values
+  z = 2*zup; r = 2*rup; iv = 2*iup
+  Call Dev_put_z(n, z)
+  Call Dev_put_d(n, r)
+  Call Dev_put_i(n, iv)
+  zlo = -zup; rlo = -rup; ilo = -iup
+  z = zlo; r = rlo; iv = ilo
+  Call Dev_get_z(n, z)
+  Call Dev_get_d(n, r)
+  Call Dev_get_i(n, iv)
   If (on_device) then
-     Call check(all(dev_test == (7.d0, -7.d0)), 'round trip: the device copy did not come back (lost update, G14)')
+     Call check(all(z == 2*zup) .and. all(r == 2*rup) .and. all(iv == 2*iup), 'upload and download')
   Else
-     Call check(all(dev_test == (0.d0, 0.d0)), 'round trip on the host backend changed the host values')
+     Call check(all(z == zlo) .and. all(r == rlo) .and. all(iv == ilo), 'host backend changed the host values')
   Endif
-  Call check(Sync_bytes(SYNC_SETUP, '') == 320, 'set-up bytes: 2 x 10 x 16')
-  Call check(Sync_bytes(SYNC_RUN, '') == 0, 'no sweep bytes before the first sweep')
 
-  ! one sweep: a column, 4 reals, 3 integers
-  !$omp target enter data map(alloc: r, iv)
-  r = 1.d0; iv = 1
-  Call Sync_sweep()
-  Call Sync_to_host('download', 5, dev_test(1,2))
-  Call Sync_to_device_r('reals', 4, r)
-  Call Sync_to_host_i('integers', 3, iv)
-  Call check(Sync_bytes(SYNC_RUN, 'download') == 80, 'sweep bytes of one column: 5 x 16')
-  Call check(Sync_bytes(SYNC_RUN, 'reals') == 32, 'sweep bytes of 4 reals')
-  Call check(Sync_bytes(SYNC_RUN, 'integers') == 12, 'sweep bytes of 3 integers')
-  Call check(Sync_bytes(SYNC_SETUP, 'download') == 160, 'set-up bytes of download unchanged by the sweep')
-  !$omp target exit data map(delete: r, iv)
-
-  ! the box of the info file: bytes per sweep = 124
-  Open(newunit=u, status='scratch')
-  Call Sync_write_info(u)
-  Rewind(u)
-  per = -1
-  Do
-     Read(u, '(A)', end=10) line
-     If (index(line, 'Bytes per sweep') > 0) Read(line(index(line, ':')+1:), *) per
-  Enddo
-10 Close(u)
-  Call Sync_write_info(6)
-  Call check(per == 124, 'Bytes per sweep in the info box')
-
-#ifdef ALF_DEBUG
-  ! sync_skip: the upload of the point "skipped, on purpose" is counted, not copied
-  dev_test = (3.d0, 0.d0)
-  Call Sync_to_device('upload', size(dev_test), dev_test)
-  dev_test = (5.d0, 0.d0)
-  Call Sync_to_device('skipped, on purpose', size(dev_test), dev_test)
-  dev_test = (0.d0, 0.d0)
-  Call Sync_to_host('download', size(dev_test), dev_test)
+  ! the named copies of single arrays
+  iv = 3*iup
+  Call Sync_to_device_i(n, iv)
+  iv = 0; r = 0
+  Call Sync_to_host_i(n, iv)
+  Call Sync_to_host_r(n, r)
   If (on_device) then
-     Call check(all(dev_test == (3.d0, 0.d0)), 'sync_skip: the device copy is not stale')
+     Call check(all(iv == 3*iup) .and. all(r == 2*rup), 'Sync_to_device / Sync_to_host')
   Else
-     Call check(all(dev_test == (0.d0, 0.d0)), 'sync_skip on the host backend changed the host values')
+     Call check(all(iv == 0) .and. all(r == 0), 'host backend changed the host values (Sync_*)')
   Endif
-  Call check(Sync_skipped() == 1, 'sync_skip: one copy skipped')
-  Call check(Sync_bytes(SYNC_RUN, 'skipped, on purpose') == 160, 'sync_skip: the skipped copy is counted')
-#endif
-  Call Dev_unmap_test()
-  Call test_g_mirror()
+
+  Call Dev_map_z(.false., int(n,int64), z)
+  Call Dev_map_d(.false., int(n,int64), r)
+  Call Dev_map_i(.false., int(n,int64), iv)
+
+  ! an array of the device only: zero there, the host array not touched
+  z = zup
+  Call Dev_new_z(int(n,int64), z)
+  If (on_device) Call check(all(z == zup), 'Dev_new_z touched the host array')
+  Call Dev_get_z(n, z)
+  Call check(all(z == 0), 'Dev_new_z is not zero')
+  Call Dev_map_z(.false., int(n,int64), z)
 
   If (n_fail == 0) then
      Write(*,'(A)') 'device-memory test PASSED'
@@ -102,154 +86,34 @@ Program Test_device_memory
 
 Contains
 
-  ! Count completion through the backend interface, even on GPU=host.
-  Subroutine count_sync()
-    n_sync = n_sync + 1
-  End Subroutine count_sync
+  ! after the first download: the uploaded values on a device, the zeros written on the host on the host backend
+  function expected_z(a) result(e)
+    Complex (Kind=Kind(0.d0)), intent(in) :: a(n)
+    Complex (Kind=Kind(0.d0)) :: e(n)
+    e = 0
+    If (on_device) e = a
+  end function expected_z
 
-  ! One physical mapping, two distinguishable host Gs. Exercise the same
-  ! lazy single-flavour transfers and counts as g_in and gpu_g_host.
-  Subroutine test_g_mirror()
-    Type(G_mirror_t) :: mirror, old, other
-    Integer :: slot, old_slot, copies
-    Type(la_device_t) :: backend
-    Complex (Kind=Kind(0.d0)), target :: a(2,2,2), b(2,2,2)
-    Character (len=*), parameter :: up = 'G, before the device update', down = 'G, after the device update'
-    Character (len=32) :: mode
-    Logical :: copied
+  function expected_d(a) result(e)
+    Real (Kind=Kind(0.d0)), intent(in) :: a(n)
+    Real (Kind=Kind(0.d0)) :: e(n)
+    e = 0
+    If (on_device) e = a
+  end function expected_d
 
-    Call get_command_argument(1, mode)
-    n_sync = 0
-    backend%sync => count_sync
-    Call la_set_device(backend)
-    a(:,:,1) = (1.d0, 3.d0)
-    a(:,:,2) = (2.d0, 4.d0)
-    b = (-7.d0, 9.d0)
-    Allocate(G_d(2,2,2))
-    Call Dev_map_g(mirror)
-    Call Sync_reset()
-    Call Sync_sweep()
-    If (mode == 'map-twice') Call Dev_map_g(old)
-    If (mode == 'bad-layout') Call mirror%acquire(0, a(:,:,1:1))
-    Call mirror%acquire(0, a)
-    If (mode == 'skip-upload') Call mirror%to_device(0, 1, a, 'skipped, on purpose')
-    If (mode == 'bad-flavour') Call mirror%device_read(0, 3)
-    If (mode == 'wrong-host') Call mirror%to_device(0, 1, b, up)
-    If (mode == 'unmap') Call Dev_unmap_g(mirror)
-    Call mirror%to_device(0, 1, a, up, copied)
-    Call check(copied, 'first G upload')
-    Call mirror%to_device(0, 1, a, up, copied)
-    Call check(.not. copied, 'reused device G')
-    Call mirror%to_device(0, 2, a, up)
-    Call mirror%device_read(0, 1)
-    If (mode == 'early-release') Call mirror%release(0)
-    !$omp target
-    G_d(1,2,1) = G_d(1,2,1) + (10.d0, -1.d0)
-    !$omp end target
-    Call mirror%device_wrote(0, 1)
-    If (mode == 'rebind') Call mirror%acquire(1, b)
-    If (mode == 'skip-fetch') Call mirror%fetch(0,0,[1,2],a,'skipped, on purpose',copies)
-    If (mode == 'pending-fetch') Call mirror%fetch(0,1,[1,2],a,down,copies)
-    If (mode == 'early-download') Call mirror%to_host(0, 1, a, down)
-    If (mode == 'pending') Call mirror%complete(0, 1)
-    Call mirror%complete(0, 0)
-    Call check(n_sync == 1, 'one completion for both device accesses')
-    ! Park A with one device-only and one coherent flavour, as wk_c does.
-    ! B acquires the same physical storage without writing it in this test.
-    ! The production walker test also exercises the actual D2D copies.
-    slot = 1
-    If (mode == 'busy') Call other%acquire(1,b)
-    Call mirror%park(0,slot)
-    If (mode == 'copied-ticket' .or. mode == 'copied-retire') then
-       old=mirror
-       old_slot=slot
-    Endif
-    If (mode == 'parked') Call mirror%device_read(0,1)
-    Call other%acquire(1,b)
-    If (mode == 'busy-load') Call mirror%resume(0,a,slot)
-    If (mode == 'new-stale') Call other%device_read(1,1)
-    Call other%release(1)
-    If (mode == 'unmap-parked') Call Dev_unmap_g(other)
-    If (mode == 'wrong-slot') slot=slot+1
-    Call mirror%resume(0,a,slot)
-    Call Dev_require_free_slot(slot)
-    If (mode == 'stale-load') Call mirror%resume(0,a,slot)
-    If (mode == 'parked-host') Call mirror%host_read(0,1)
-    Call mirror%host_read(0,2)
-    Call check(mirror%device_valid(0,1) .and. mirror%device_valid(0,2), 'restored flavour validity')
-    If (mode == 'skip-download') Call mirror%to_host(0, 1, a, 'skipped, on purpose')
-    If (mode == 'stale-host') Call mirror%host_read(0, 1)
-    If (mode == 'discard') Call mirror%release(0)
-    Call mirror%host_read(0, 2)
-    Call mirror%to_host(0, 2, a, down, copied)
-    Call check(.not. copied, 'device write kept the other host flavour current')
-    Call mirror%to_host(0, 1, a, down)
-    Call mirror%host_read(0, 1)
-    Call check(same(a(1,2,1),(11.d0, 2.d0)) .and. same(a(2,1,1),(1.d0, 3.d0)), 'first G round trip')
-    Call check(all(same(a(:,:,2),(2.d0, 4.d0))), 'other flavour undisturbed')
-
-    a(:,:,2) = (-1.d0, 5.d0)
-    Call mirror%host_wrote(0, 2)
-    If (mode == 'stale-device') Call mirror%device_read(0, 2)
-    Call mirror%to_device(0, 1, a, up, copied)
-    Call check(.not. copied, 'host write kept the other device flavour current')
-    If (mode == 'old-context') old = mirror
-    Call mirror%release(0)
-    Call mirror%acquire(1, b)
-    If (mode == 'old-context') Call old%device_read(0, 1)
-    If (mode == 'wrong-owner') Call mirror%host_read(0, 1)
-    If (mode == 'stale-mirror') Call mirror%device_read(1, 1)
-    Call mirror%to_device(1, 1, b, up)
-    Call mirror%device_read(1, 1)
-    !$omp target
-    G_d(2,1,1) = -G_d(2,1,1)
-    !$omp end target
-    Call mirror%device_wrote(1, 1)
-    Call mirror%complete(1, 0)
-    Call mirror%to_host(1, 1, b, down)
-    Call check(same(b(2,1,1),(7.d0, -9.d0)) .and. same(a(1,2,1),(11.d0, 2.d0)), 'second walker used its own G')
-    Call check(Sync_bytes(SYNC_RUN, up) == 192 .and. Sync_bytes(SYNC_RUN, down) == 128, 'three G uploads and two downloads')
-    Call check(Sync_bytes(SYNC_RUN, '') == 320, 'no extra G copies')
-    Call mirror%release(1)
-    ! A deep copy of A's parked metadata and slot number must no longer work
-    ! after A resumed and B overwrote that physical device allocation.
-    If (mode == 'copied-retire') Call old%retire(0,0)
-    If (mode == 'copied-ticket') then
-       Call old%resume(0,a,old_slot)
-       Call old%device_read(0,1)
-       Call old%complete(0,0)
-       Call old%to_host(0,1,a,down)
-       Write(error_unit,*) 'NOT STOPPED: stale A(2,1,1) = ',a(2,1,1)
-    Endif
-    Call Dev_unmap_g(mirror)
-    Deallocate(G_d)
-
-    Allocate(G_d(2,2,1))
-    Call Dev_map_g(mirror)
-    Call mirror%acquire(0, a(:,:,1:1))
-    Call mirror%to_device(0, 1, a(:,:,1:1), up, copied)
-    Call check(copied, 'remapping discarded prior device validity')
-    Call mirror%release(0)
-    Call Dev_unmap_g(mirror)
-    Deallocate(G_d)
-    Call check(n_sync == 2, 'no extra wait for a synchronous transfer or unmap')
-    Call la_set_device(la_device_t())
-    If (len_trim(mode) > 0) Write(error_unit,'(2A)') 'NOT STOPPED: ', trim(mode)
-  End Subroutine test_g_mirror
-
-  ! Bitwise checks for exact sentinels, also under fast-math.
-  Elemental logical function same(value,want)
-    Complex(Kind=Kind(0.d0)), intent(in) :: value,want
-    same=all(transfer(value,[0_int64])==transfer(want,[0_int64]))
-  End function same
+  function expected_i(a) result(e)
+    Integer, intent(in) :: a(n)
+    Integer :: e(n)
+    e = 0
+    If (on_device) e = a
+  end function expected_i
 
   Subroutine check(ok, what)
     Logical, intent(in) :: ok
     Character (len=*), intent(in) :: what
-    If (.not. ok) then
-       n_fail = n_fail + 1
-       Write(error_unit,'(2A)') 'FAILED: ', what
-    Endif
-  end Subroutine check
+    If (ok) Return
+    n_fail = n_fail + 1
+    Write(*,'(2A)') ' FAIL: ', what
+  End Subroutine check
 
-end Program Test_device_memory
+End Program Test_device_memory

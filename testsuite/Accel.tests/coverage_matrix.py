@@ -4,12 +4,12 @@
 For each of the seven supported models (SUPPORTED, spec #37: written here, independent of the table), two short runs of the
 GPU build (GPU=host in CI: the device variants on the host) with Sequential_scheme = auto, one with Ltau = 1 and one with
 Ltau = 0; the DEVICE COVERAGE box of each info file is reduced to three cells: local update
-(slot Sequential_scheme and its entries), equal-time measurement (slot measure, its helpers and the observables that are not
-time-displaced), time-displaced measurement (slot time_displaced with the tau pass, the time-displaced observables and the
-Fourier transform; "n/a" with Ltau = 0 when the report has no tau pass and no time-displaced observable). The six cells
-must equal the expected table; a cell that is not "device" or "n/a" must carry a reason that points to spec #37 or the
-speed spec. The table and the run set-ups must have exactly the models of SUPPORTED. A missing box or a missing entry (no
-local-update form, no observable, no tau pass with Ltau = 1) fails.
+(slot Sequential_scheme), equal-time measurement (slot measure without the time-displaced observables), time-displaced
+measurement (slot time_displaced and the time-displaced observables of slot measure; "n/a" with Ltau = 0 when the report
+has no time-displaced observable). The six cells must equal the expected table; a cell that is not "device" or "n/a" must
+carry a reason that points to spec #37 or the speed spec. The table and the run set-ups must have exactly the models of
+SUPPORTED. A missing box or a missing entry (no
+local update, no observable, no time-displaced slot with Ltau = 1) fails.
 
 Usage: coverage_matrix.py ALF_DIR ALF_EXE WORK_DIR [--mpiexec "mpiexec -n 1"] [--table FILE] [--only Model,Model]
 Prints one line per model and "FAILED: <n>" at the end; exit status 1 if a model failed.
@@ -42,7 +42,7 @@ MODEL_EDITS = {
 SHORT = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 COLUMNS = ("local update", "equal-time", "time-displaced")
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\n/\n'
-TD = " (time-displaced)"
+EQ, TD = "equal-time observables", "time-displaced observables"   # the entries of the measure slot
 
 
 def read_table(path, host_pivot=False):
@@ -56,7 +56,7 @@ def read_table(path, host_pivot=False):
         if host_pivot:
             # All three offload backends order the columns on the host in
             # the individual tau solver. Only Ltau=1 calls that solver.
-            f[3] = f[3].replace("host-assisted (", "host-assisted (la_zqrpp, ", 1)
+            f[3] = "host-assisted (la_zqrpp)" if f[3] == "device" else f[3].replace("host-assisted (", "host-assisted (la_zqrpp, ", 1)
         rows[f[0]] = {1: tuple(f[1:4]), 0: tuple(f[4:7]), "why": f[7]}
     return rows
 
@@ -128,22 +128,17 @@ def cell(entries, need, notes=()):
 
 def cells(blocks, ltau):
     seq = blocks.get("Sequential_scheme", [])
-    form = [i for _, i, _ in seq if i.startswith("local update")]
-    notes = ["per-vertex"] if any("per-vertex" in i for i in form) else []
-    lu = cell([e for e in seq if not e[1].startswith("local update") or e[0] != "device"],
-              [] if form else ["local update form"], notes)
+    lu = cell(seq, [] if seq else ["local update"])
     meas = blocks.get("measure", [])
-    eq_e = [e for e in meas if not e[1].endswith(TD)]
-    td_e = ([e for e in meas if e[1].endswith(TD) or e[1].startswith("slot")] + blocks.get("time_displaced", [])
-            + blocks.get("observables", []))
-    eq = cell(eq_e, [] if any(i.startswith("observable") for _, i, _ in eq_e) else ["equal-time observables"])
-    has = [n for n, ok in (("tau pass", any(i.startswith("tau pass") for _, i, _ in td_e)),
-                           ("time-displaced observables", any(i.startswith("observable ") and i.endswith(TD)
-                                                               for _, i, _ in td_e))) if ok]
-    if ltau == 0 and not has:
+    eq_e = [e for e in meas if not e[1].startswith(TD)]
+    eq = cell(eq_e, [] if any(i.startswith(EQ) for _, i, _ in eq_e) else ["equal-time observables"])
+    td_e = [e for e in meas if e[1].startswith(TD)]
+    if ltau == 0 and not td_e:
         td = "n/a"
     else:
-        td = cell(td_e, [n for n in ("tau pass", "time-displaced observables") if n not in has])
+        need = [] if td_e else ["time-displaced observables"]
+        need += [] if blocks.get("time_displaced") else ["time-displaced slot"]
+        td = cell(td_e + blocks.get("time_displaced", []), need)
     return lu, eq, td
 
 
@@ -187,8 +182,7 @@ def main():
             if ltau:
                 # The host contribution to the weights must never stand in for
                 # a time-displaced observable in the coverage plan.
-                damaged = dict(blocks, measure=[e for e in blocks.get("measure", [])
-                                                 if not (e[1].startswith("observable ") and e[1].endswith(TD))])
+                damaged = dict(blocks, measure=[e for e in blocks.get("measure", []) if not e[1].startswith(TD)])
                 observed = cells(damaged, ltau)[2]
                 if "missing time-displaced observables" not in observed:
                     bad.append(("tau control", "missing time-displaced observables", observed))

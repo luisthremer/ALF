@@ -79,8 +79,10 @@ if("${FLAG_LIST}" MATCHES "-D(ALF_DEBUG|ALF_REPLAY_BUILD)")
     set_tests_properties(walker-events PROPERTIES TIMEOUT 60)
   endif()
 endif()
+# GPU builds: decision-trace (below) records the unforced runs; --trace mode records with the program it judges
+set(replay_recorder)
 if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-  list(APPEND replay_args device)
+  set(replay_recorder --recorder $<TARGET_FILE:decision-trace>)
 endif()
 if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP|-DALF_LA_ONEMKL")
   # these backends refuse the runs of the replay contract with several walkers (two walkers with global moves, two
@@ -148,14 +150,14 @@ if(Python3_FOUND)
     add_test(NAME walker-replay-contract
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/replay_contract.py
                      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
-                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${replay_args})
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start ${replay_args} ${replay_recorder})
     set_tests_properties(walker-replay-contract PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 180)
   elseif(LOWRANK_BUILD STREQUAL "mpi" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5" AND "enabled" IN_LIST replay_args)
     add_test(NAME walker-replay-ranks
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../walkers/replay_contract.py
                      ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
                      ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
-                     ${replay_args} --mpi ${LOWRANK_MPIRUN} -np 2)
+                     ${replay_args} ${replay_recorder} --mpi ${LOWRANK_MPIRUN} -np 2)
     set_tests_properties(walker-replay-ranks PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" PROCESSORS 2 TIMEOUT 180)
   endif()
   set(LOWRANK_COMPARE_MPI "")
@@ -169,10 +171,10 @@ if(Python3_FOUND)
   endif()
   set(LOWRANK_COMPARE_GPU "")
   if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-    set(LOWRANK_COMPARE_GPU --gpu-build)   # host low-rank schemes; the device path is compared by gpu_e2e.py (#93)
+    set(LOWRANK_COMPARE_GPU --gpu-build)
   endif()
   set(LOWRANK_COMPARE_COMMON ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemes.py
-      ${LOWRANK_COMPARE_MPI} ${LOWRANK_COMPARE_GPU}
+      ${LOWRANK_COMPARE_MPI}
       --exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
       --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start)
   # The quick set takes one bin of at most 8 sweeps per run (and, with MPI, only the automatic N_delay): the slow
@@ -183,8 +185,11 @@ if(Python3_FOUND)
   endif()
   add_test(NAME lowrank-compare-diagnostics
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemes_test.py)
-  add_test(NAME lowrank-compare-schemes
-           COMMAND ${LOWRANK_COMPARE_COMMON} ${LOWRANK_QUICK_OPTIONS} --work ${CMAKE_CURRENT_BINARY_DIR}/compare_schemes_runs)
+  # Delayed and submatrix are variants of the CPU local update; a GPU build has one local update for all names
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+    add_test(NAME lowrank-compare-schemes
+             COMMAND ${LOWRANK_COMPARE_COMMON} ${LOWRANK_QUICK_OPTIONS} --work ${CMAKE_CURRENT_BINARY_DIR}/compare_schemes_runs)
+  endif()
   # Global_tau_moves with a sequential range that leaves vertices out (KNOWN_ISSUES.md, H5), all three schemes.
   # One parameter set: not in the tempering / PARALLEL_PARAMS builds (they need an even number of replicas).
   if(LOWRANK_BUILD STREQUAL "serial" OR LOWRANK_BUILD STREQUAL "mpi")
@@ -200,12 +205,14 @@ if(Python3_FOUND)
     set_tests_properties(52-global-tau-range PROPERTIES PASS_REGULAR_EXPRESSION "PASS: global tau range" TIMEOUT 600)
     # Rank-r accept of delayed / submatrix in Upgrade2's grouping (KNOWN_ISSUES.md, G11): Spin_Peierls 12x12,
     # Precision Green mean of delayed and submatrix at most 2x that of standard (Woodbury form: ~25x).
+    if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_test(NAME 62-rank-r-precision
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rank_r_precision.py ${GLOBAL_TAU_RANGE_MPI}
                      --exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
                      --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
                      --work ${CMAKE_CURRENT_BINARY_DIR}/rank_r_precision_runs)
     set_tests_properties(62-rank-r-precision PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rank-r precision" TIMEOUT 900)
+    endif()
   endif()
   # A3. The executable links the real slot and Hamiltonian hooks. The raw
   # inspection takes place before the model prints and normalises its bin.
@@ -328,7 +335,7 @@ if(Python3_FOUND)
   if(LOWRANK_BUILD MATCHES "^(tempering|parallel_params)$" AND TARGET restart-seed)
     set(sets_device "")
     if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-      set(sets_device --device --host-target)
+      set(sets_device --device)
     endif()
     string(REPLACE ";" " " philox_mpirun "${LOWRANK_MPIRUN}")
     set(philox_h5tool "")
@@ -342,51 +349,8 @@ if(Python3_FOUND)
     set_tests_properties(restart-philox-sets PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1;OMPI_MCA_hwloc_base_binding_policy=none;PRTE_MCA_hwloc_default_binding_policy=none;I_MPI_PIN=0")
   endif()
-  # Whole runs on the initial device. Other backends keep their own capability limits.
+  # GPU builds: walker groups of different widths continue a Philox set (--device).
   if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND TARGET restart-seed AND LOWRANK_BUILD MATCHES "^(serial|mpi)$")
-    set(device_tests "")
-    set(device_only "")
-    if("${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET")
-      list(APPEND device_tests --host-target)
-    elseif("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
-           ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(HDF5|STAB)"))
-      list(APPEND device_tests --backend-refusal)   # the backend's limit philox, or philox_builds in this build
-    elseif("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
-      # #421: single walkers draw on the host. Exactly the cases checked on the device.
-      list(APPEND device_tests --individual --expect-backend ONEMKL)
-      set(device_only --only individual_delayed individual_submatrix strict_sequential_mala strict_global_tau_mala spare
-          split_host_langevin refused_non_sequential refused_global_only)
-      foreach(case sequential su2 projector propose_s0 global_tau global_moves continuous_sequential langevin
-              langevin_ltau0 hmc hmc_ltau0 hmc_sequential hmc_global mala mala_only hmc_mala projector_hmc
-              projector_langevin type_4 sequential_mala global_tau_mala mixed_mala hmc_seq_mala)
-        list(APPEND device_only compare_${case})
-      endforeach()
-      if(LOWRANK_BUILD STREQUAL "serial")
-        # #402: several walkers in the serial build, individual and in resident groups, with plain sweeps
-        list(APPEND device_only nwrap_sequential split_ltau0_width2)
-        foreach(case mz su2)
-          foreach(part width1 width2 width4 width_2_to_4 host_to_device device_to_host)
-            list(APPEND device_only split_${case}_${part})
-          endforeach()
-        endforeach()
-      endif()
-    endif()
-    if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
-      # Link a test-only copy of Random_Wrap ahead of the archive. Keep the module private.
-      set(trace_source ${CMAKE_CURRENT_BINARY_DIR}/philox_trace.F90)
-      set(instrument ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/philox_trace.py)
-      set(stream_source ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/common/random_wrap_mod.F90)
-      add_custom_command(OUTPUT ${trace_source}
-        COMMAND ${Python3_EXECUTABLE} ${instrument} ${stream_source} ${trace_source}
-        DEPENDS ${instrument} ${stream_source} VERBATIM)
-      add_executable(philox-trace ${trace_source})
-      set_target_properties(philox-trace PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/trace_mod")
-      target_compile_options(philox-trace PRIVATE ${FLAG_LIST})
-      target_include_directories(philox-trace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
-      target_link_libraries(philox-trace ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.o
-        ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
-      list(APPEND device_tests --trace $<TARGET_FILE:philox-trace>)
-    endif()
     set(device_launcher "")
     if(LOWRANK_BUILD STREQUAL "mpi")
       string(REPLACE ";" " " device_mpirun "${LOWRANK_MPIRUN}")
@@ -396,21 +360,11 @@ if(Python3_FOUND)
     if("${FLAG_LIST}" MATCHES "-DHDF5")
       set(device_h5tool --h5tool $<TARGET_FILE:restart-h5tool>)
     endif()
-    set(device_groups "")
-    if("${FLAG_LIST}" MATCHES "-D(STABLOG|STAB3)")
-      set(device_groups --no-groups)     # grouped stabilisation needs the default storage
-    endif()
     add_test(NAME restart-philox-device COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../Prog.tests/restart_philox.py
              ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out $<TARGET_FILE:restart-seed>
-             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool} ${device_groups} ${device_tests}
-             ${device_only})
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start/out_to_in.sh --device ${device_launcher} ${device_h5tool})
     set_tests_properties(restart-philox-device PROPERTIES PASS_REGULAR_EXPRESSION "PASS: restart philox" TIMEOUT 900
       ENVIRONMENT "OMP_NUM_THREADS=1")
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
-      # the split cases with resident groups ask the device for its free memory; about 200 runs on the device
-      set_property(TEST restart-philox-device APPEND PROPERTY ENVIRONMENT "ZES_ENABLE_SYSMAN=1")
-      set_tests_properties(restart-philox-device PROPERTIES TIMEOUT 3600)
-    endif()
   endif()
   # #373: a model that draws in Hamiltonian_set_nsigma gets the fresh run's numbers on a continuation.
   if(LOWRANK_BUILD MATCHES "^(serial|mpi)$" AND NOT "${FLAG_LIST}" MATCHES "-D(HDF5|ALF_GPU)")
@@ -429,12 +383,7 @@ if(Python3_FOUND)
   if(LOWRANK_BUILD STREQUAL "serial" AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     set(WALKER_GATE_GPU "")
     if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-      set(WALKER_GATE_GPU --gpu-build)   # walker groups (#31) run with the device path off
-    endif()
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
-       ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB)"))
-      # the backend refuses N_walkers > 1 (limit walkers, ticket #30; walkers_builds in this build, #402)
-      set(WALKER_GATE_GPU --refused-build)
+      set(WALKER_GATE_GPU --gpu-build)
     endif()
     # GPU=intel with the default stabilisation runs several walkers only as the device jobs did (limit walkers_plain):
     # the gate's lattices and schemes are neither refused as a whole nor all accepted there, so it is not registered.
@@ -454,17 +403,6 @@ if(Python3_FOUND)
       target_compile_options(walkers-seed-layout PRIVATE ${FLAG_LIST})
       set(seed_probe --seed-probe $<TARGET_FILE:walkers-seed-layout>)
       set(prog_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
-      # Width-one device execution with four live walkers. A real skipped
-      # device restore must fail the comparison to independent checkpoints.
-      # STAB1/STAB2 never activate the device path needed for the restore.
-      if("${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-DALF_DEBUG" AND
-         NOT "${FLAG_LIST}" MATCHES "-DSTAB[12]")
-        add_test(NAME walkers-mixed-restore
-                 COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_gate.py
-                         ${CMAKE_CURRENT_SOURCE_DIR}/../.. ${prog_dir}/ALF.out
-                         ${CMAKE_CURRENT_BINARY_DIR}/walkers_mixed_restore --mixed-restore ${seed_probe})
-        set_tests_properties(walkers-mixed-restore PROPERTIES TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1")
-      endif()
       add_test(NAME walkers-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/walker_controls.py)
       add_test(NAME walkers-probe-controls COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/probe_controls.py)
       add_test(NAME walkers-references
@@ -483,8 +421,11 @@ if(Python3_FOUND)
       target_compile_definitions(walker-probe PRIVATE ALF_TRACE_UPDATES)
       target_include_directories(walker-probe PRIVATE ${prog_dir} ${prog_dir}/../Libraries/Modules)
       target_link_libraries(walker-probe ${probe_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
-      add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
-               $<TARGET_FILE:walker-probe> ${WALKER_GATE_GPU} ${seed_probe})
+      # A GPU build has no host variant of the local update, which the probe traces.
+      if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
+        add_test(NAME walkers-probe COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/a1_probe.py
+                 $<TARGET_FILE:walker-probe> ${seed_probe})
+      endif()
       if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU" AND "${FLAG_LIST}" MATCHES "-fopenmp|-qopenmp|-fiopenmp|-mp($|;)")
         set(overlap_args --production ${prog_dir}/ALF.out)
         if("enabled" IN_LIST replay_args)
@@ -497,10 +438,13 @@ if(Python3_FOUND)
       if("enabled" IN_LIST replay_args)
         add_test(NAME walker-replay-trace COMMAND ${Python3_EXECUTABLE} ${walkers_dir}/replay_contract.py
                  $<TARGET_FILE:decision-trace> ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
-                 ${replay_args} --trace)
+                 ${replay_args} ${replay_recorder} --trace)
         set_tests_properties(walker-replay-trace PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" TIMEOUT 180)
       endif()
-      set_tests_properties(walkers-references walkers-probe PROPERTIES TIMEOUT 900)
+      set_tests_properties(walkers-references PROPERTIES TIMEOUT 900)
+      if(TEST walkers-probe)
+        set_tests_properties(walkers-probe PROPERTIES TIMEOUT 900)
+      endif()
     endif()
   endif()
   # CGR determinant phase: tracked det(U) against the LU, ALF_CGR_LU = 0/1, the debug-namelist comparison and fault det (cgr_phase_e2e.py).
@@ -512,14 +456,16 @@ if(Python3_FOUND)
   if("${FLAG_LIST}" MATCHES "-DALF_DEBUG")
     list(APPEND CGR_PHASE_OPTIONS --debug-build)   # mode 2 and the fault control are debug-namelist switches
   endif()
+  if(NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")       # it tests CGR, the host variant; a GPU build refuses its debug switches
   add_test(NAME cgr-phase-e2e
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cgr_phase_e2e.py ${LOWRANK_COMPARE_MPI}
                    --exe ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out
                    --start ${CMAKE_CURRENT_SOURCE_DIR}/../../Scripts_and_Parameters_files/Start
                    --work ${CMAKE_CURRENT_BINARY_DIR}/cgr_phase_runs ${CGR_PHASE_OPTIONS})
   set_tests_properties(cgr-phase-e2e PROPERTIES TIMEOUT 1200)
+  endif()
   option(ALF_LOWRANK_FULL_TESTS "Run every delayed/submatrix comparison scenario (about 30 minutes)" OFF)
-  if(ALF_LOWRANK_FULL_TESTS)
+  if(ALF_LOWRANK_FULL_TESTS AND NOT "${FLAG_LIST}" MATCHES "-DALF_GPU")
     add_test(NAME lowrank-compare-schemes-full
              COMMAND ${LOWRANK_COMPARE_COMMON} --max-bins 2 --work ${CMAKE_CURRENT_BINARY_DIR}/compare_schemes_runs_full)
     set_tests_properties(lowrank-compare-schemes-full PROPERTIES TIMEOUT 7200)
@@ -528,24 +474,50 @@ endif()
 
 # M5.02: the decisions of the unbroken CPU code, stored, against this build. decision-trace is ALF.out with the modules that
 # decide compiled with ALF_TRACE_UPDATES; the comparison with ALF.out itself shows that tracing changes no field and no draw.
-if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)" AND NOT LOWRANK_BUILD STREQUAL "parallel_params")
+if(NOT LOWRANK_BUILD STREQUAL "parallel_params")
   set(trace_prog ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog)
   set(trace_objects ${LOWRANK_UNIT_PROG_OBJS})
   list(FILTER trace_objects EXCLUDE REGEX
-       ".*/(upgrade_mod|gpu_vxblock_mod|Wrapgr_mod|Langevin_HMC_mod|Global_mod|tempering_mod)\\.o$")
+       ".*/(upgrade_mod|Wrapgr_mod|Langevin_HMC_mod|Global_mod|tempering_mod)\\.o$")
   set(trace_sources ${trace_prog}/main.F90 ${trace_prog}/montecarlo/update/local/upgrade_mod.F90
       ${trace_prog}/montecarlo/propagation/Wrapgr_mod.F90 ${trace_prog}/montecarlo/update/global/Global_mod.F90
       ${trace_prog}/montecarlo/update/continuous/Langevin_HMC_mod.F90 ${trace_prog}/montecarlo/tempering/tempering_mod.F90)
-  if("${FLAG_LIST}" MATCHES "-DALF_GPU")
-    list(APPEND trace_sources ${trace_prog}/montecarlo/update/local/gpu_vxblock_mod.F90)
-  endif()
-  add_executable(decision-trace ${trace_sources})
+  add_library(trace-sources OBJECT ${trace_sources})
+  # alf_traced(name extra_objects... SOURCES extra...): a traced ALF from the traced sources, the other objects of Prog
+  # and, for a mutant, one rebuilt source that takes the place of its object.
+  function(alf_traced name)
+    cmake_parse_arguments(t "" "" "SOURCES;DEFINES;DROP" ${ARGN})
+    set(objects ${trace_objects})
+    if(t_DROP)
+      list(FILTER objects EXCLUDE REGEX ".*/(${t_DROP})\\.o$")
+    endif()
+    add_executable(${name} ${t_SOURCES} $<TARGET_OBJECTS:trace-sources>)
+    set_target_properties(${name} PROPERTIES LINKER_LANGUAGE Fortran
+      Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-mod")
+    target_compile_options(${name} PRIVATE ${FLAG_LIST})
+    target_compile_definitions(${name} PRIVATE ${t_DEFINES})
+    target_include_directories(${name} PRIVATE ${trace_prog} ${trace_prog}/../Libraries/Modules)
+    target_link_libraries(${name} ${objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  endfunction()
   # Keep the instrumented .mod files out of the other tests' search path.
-  set_target_properties(decision-trace PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/trace-mod")
-  target_compile_options(decision-trace PRIVATE ${FLAG_LIST})
-  target_compile_definitions(decision-trace PRIVATE ALF_TRACE_UPDATES)
-  target_include_directories(decision-trace PRIVATE ${trace_prog} ${trace_prog}/../Libraries/Modules)
-  target_link_libraries(decision-trace ${trace_objects} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+  set_target_properties(trace-sources PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/trace-mod")
+  target_compile_options(trace-sources PRIVATE ${FLAG_LIST})
+  target_compile_definitions(trace-sources PRIVATE ALF_TRACE_UPDATES)
+  target_include_directories(trace-sources PRIVATE ${trace_prog} ${trace_prog}/../Libraries/Modules)
+  alf_traced(decision-trace)
+  # Planted faults (walkers/mutants.py): the acceptance rule broken in every build, the order of the visits of the device
+  # engine in a GPU build. The rebuilt library module is linked in front of the library, which then does not supply it.
+  set(mutants)
+  if(NOT LOWRANK_BUILD STREQUAL "tempering")   # its records hold the tempering case only
+    alf_traced(decision-trace-mutant-accept SOURCES ${trace_prog}/../Libraries/common/vertex_rules_mod.F90
+               DEFINES ALF_MUTATE_ACCEPT ALF_RULE_TEST_BUILD)
+    set(mutants decision-trace-mutant-accept)
+    if("${FLAG_LIST}" MATCHES "-DALF_GPU")
+      alf_traced(decision-trace-mutant-order SOURCES ${trace_prog}/montecarlo/device/dev_tile_mod.F90
+                 DEFINES ALF_MUTATE_ORDER ALF_RULE_TEST_BUILD DROP dev_tile_mod)
+      list(APPEND mutants decision-trace-mutant-order)
+    endif()
+  endif()
   if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DHDF5")
     set(records_dir ${CMAKE_CURRENT_SOURCE_DIR}/../walkers)
     set(record_args --build ${LOWRANK_BUILD} --production ${trace_prog}/ALF.out)
@@ -564,6 +536,19 @@ if(NOT "${FLAG_LIST}" MATCHES "-DALF_LA_(CUDA|HIP|ONEMKL)" AND NOT LOWRANK_BUILD
     add_test(NAME decision-records COMMAND ${Python3_EXECUTABLE} ${records_dir}/decision_records.py
              $<TARGET_FILE:decision-trace> ${record_args})
     set_tests_properties(decision-records PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+    if(mutants)
+      set(mutant_files)
+      foreach(mutant IN LISTS mutants)
+        list(APPEND mutant_files $<TARGET_FILE:${mutant}>)
+      endforeach()
+      set(mutant_args ${record_args})
+      list(FIND mutant_args --production at)   # no checkpoint comparison: it would stop the mutant before the records
+      list(REMOVE_AT mutant_args ${at})
+      list(REMOVE_AT mutant_args ${at})
+      add_test(NAME decision-records-mutants COMMAND ${Python3_EXECUTABLE} ${records_dir}/mutants.py
+               $<TARGET_FILE:decision-trace> ${mutant_files} -- ${mutant_args})
+      set_tests_properties(decision-records-mutants PROPERTIES TIMEOUT 600 ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
   endif()
 endif()
 

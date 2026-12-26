@@ -17,8 +17,9 @@
 ! slot's procedure pointer (CI PGI jobs, ticket #30).
 Module stab_dispatch_perturbed
   Use qmc_walker_mod, only: qmc_walker_t
-  Use stabilisation_mod, only: g_check_t
-  Use householder_qr_mod, only: Householder_qr_step_host
+  Use qmc_group_mod, only: walker_group_t
+  Use stabilisation_mod, only: g_check_t, stab_op_t, STAB_GREEN
+  Use householder_qr_mod, only: Householder_qr_apply_host
   Use Control, only: Control_G_deviation
   Implicit none
   Integer, parameter, private :: dp = Kind(0.d0)
@@ -27,15 +28,26 @@ Module stab_dispatch_perturbed
 contains
 
   !> Host variant of householder_qr, then G moved by perturb in one element (a scheme that breaks the accuracy).
-  Subroutine perturbed_step(w, nst, dir, chk)
-    Type (qmc_walker_t), intent(inout) :: w
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t), intent(inout) :: chk(:)
-    Call Householder_qr_step_host(w, nst, dir, chk)
+  Subroutine perturbed_apply(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    Type (qmc_walker_t), pointer :: w
+    Call Householder_qr_apply_host(group, ops, chk)
+    If (all(ops%what /= STAB_GREEN)) return
+    w => group%walkers(1)
     w%GR(2, 3, 1) = w%GR(2, 3, 1) + cmplx(perturb, 0.d0, dp)
-    Call Control_G_deviation(w%GR(:, :, 1), w%Test, size(w%GR, 1), chk(1)%xmax, chk(1)%xsum, chk(1)%n_bad_new, &
-         &                   chk(1)%n_bad_old)
-  end Subroutine perturbed_step
+    Call Control_G_deviation(w%GR(:, :, 1), w%Test, size(w%GR, 1), chk(1,1)%xmax, chk(1,1)%xsum, chk(1,1)%n_bad_new, &
+         &                   chk(1,1)%n_bad_old)
+  end Subroutine perturbed_apply
+
+  !> A variant of its own for the case many; never run.
+  Subroutine unused_apply(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    error stop 'unused_apply called'
+  end Subroutine unused_apply
 end Module stab_dispatch_perturbed
 
 Program Test_stab_dispatch
@@ -48,14 +60,18 @@ Program Test_stab_dispatch
   Use Fields_mod, only: Fields_init
   Use Predefined_Int, only: Predefined_Int_U_SUN
   Use Hop_mod, only: Hop_mod_init
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, &
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, &
        &                    Walker_init_GR, Walker_set_nwrap
+  Use qmc_group_mod, only: walker_group_t, Group_make, Group_free
+  Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group
+  Use Langevin_HMC_mod, only: Langevin_declare_settings
+  Use slot_forces_mod, only: Forces_pick
   Use UDV_State_mod, only: UDV_State
-  Use stabilisation_mod, only: g_check_t, Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, Stab_begin, &
-       &                       Stab_step, Stabilise, Stab_apply
-  Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
+  Use stabilisation_mod, only: g_check_t, stab_op_t, Stab_scheme_add, Stab_variant_add, Stab_declare, Stab_pick, &
+       &                       Stab_run, Stab_step_ops, Stab_apply
+  Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_apply_host
   Use Control, only: control_init, Control_Print
-  Use stab_dispatch_perturbed, only: perturb, perturbed_step
+  Use stab_dispatch_perturbed, only: perturb, perturbed_apply, unused_apply
   Use accel_config_mod, only: Accel_load, Accel_check, ACCEL_STABLE, Accel_variant_kind, VK_VENDOR
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
   Use iso_fortran_env, only: error_unit
@@ -64,8 +80,12 @@ Program Test_stab_dispatch
 
   Integer, parameter :: dp = Kind(0.d0), NS = 4, L = 12
   Real (Kind=dp), parameter :: dtau = 0.25d0, U = 4.d0, mu = 0.3d0, tt = 1.d0
-  Type (qmc_walker_t) :: a, b, c
-  Type (g_check_t) :: chk(1)
+  ! one walker per group; a released walker of a group cannot start again, so the restart with Nwrap 5 takes w(4)
+  Type (qmc_walker_t), target :: w(4)
+  Type (walker_group_t), target :: g(4)
+  Type (qmc_walker_t), pointer :: a, b, c
+  Type (g_check_t) :: chk(1,1)
+  Type (stab_op_t), allocatable :: ops(:)
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Character (len=32) :: mode
   Character (len=64) :: scheme_name
@@ -114,29 +134,33 @@ Program Test_stab_dispatch
   Enddo
 
   Call Householder_qr_declare_settings()
+  Call Langevin_declare_settings()    ! the host variant that builds the stack (Walker_init_GR)
+  Call Forces_pick('host')
+  a => w(1); b => w(2); c => w(3)
   Select Case (trim(mode))
   Case ('nwrap')
      Call Stab_pick('householder_qr', 'host')
-     Call start(a, 2)
+     Call start(1, 2)
      Call Walker_set_nwrap(a, L, 3)
-     Call start(b, 3)
+     Call start(2, 3)
      Call same(a, b, 'Nwrap 2 -> 3 against a start with Nwrap 3', .false.)
-     Call sweep(a); Call sweep(b)
+     Call sweep(g(1)); Call sweep(g(2))
      Call same(a, b, 'one sweep of stabilisation steps after the change', .true.)
      Call Walker_set_nwrap(b, L, 3)
      Call same(a, b, 'unchanged Nwrap changes nothing', .true.)
      Call Walker_set_nwrap(a, L, 5)
      Call Walker_dealloc(b)
-     Call start(b, 5)
+     b => w(4)
+     Call start(4, 5)
      Call same(a, b, 'Nwrap 3 -> 5 (last interval shorter) against a start with Nwrap 5', .false.)
      If (a%NSTM /= 3 .or. any(a%Stab_nt /= [0, 5, 10, 12])) Call fail('layout of Nwrap 5')
-     Call sweep(a); Call sweep(b)
+     Call sweep(g(1)); Call sweep(g(4))
      Call same(a, b, 'one sweep of stabilisation steps after the change', .true.)
      Call Walker_dealloc(a)
      Call Walker_dealloc(b)
   Case ('layout')
      Call Stab_scheme_add('test_other_layout', ACCEL_STABLE, 'NO_SUCH_LAYOUT')
-     Call Stab_variant_add('test_other_layout', 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+     Call Stab_variant_add('test_other_layout', 'host', Householder_qr_apply_host, .false.)
      Call Stab_declare()
      Call Accel_load('&ACCEL'//new_line('a')//'stab_scheme = "test_other_layout"'//new_line('a')//'/', 'accel')
      Call Accel_check()
@@ -146,42 +170,42 @@ Program Test_stab_dispatch
      Call Stab_scheme_add('householder_qr', ACCEL_STABLE, 'default')
      Call fail('a stabilisation scheme registered twice was accepted')
   Case ('dup-variant')
-     Call Stab_variant_add('householder_qr', 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+     Call Stab_variant_add('householder_qr', 'host', Householder_qr_apply_host, .false.)
      Call fail('a stabilisation variant registered twice was accepted')
   Case ('many')                                 ! the tables grow past their first size of 8
      Do n = 1, 12
         Write(many_name, '(A,I0)') 'test_many_', n
         Call Stab_scheme_add(trim(many_name), ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')
-        Call Stab_variant_add(trim(many_name), 'host', Householder_qr_begin_host, Householder_qr_step_host, .false.)
+        Call Stab_variant_add(trim(many_name), 'host', unused_apply, .false.)
      Enddo
      Call Stab_scheme_add('test_vendor', ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')    ! only declared, never picked
-     Call Stab_variant_add('test_vendor', 'kernel', Householder_qr_begin_host, Householder_qr_step_host, .true., &
-          & kind=VK_VENDOR)
+     Call Stab_variant_add('test_vendor', 'kernel', Householder_qr_apply_host, .true., kind=VK_VENDOR)
      Call Stab_declare()
      If (Accel_variant_kind('stab_scheme', 'test_vendor') /= VK_VENDOR) Call fail('kind of a vendor stabilisation variant')
-     Call Stab_pick('test_many_12')               ! offers whole steps only: no slot procedure left from another variant
-     If (associated(Stab_apply)) Call fail('Stab_apply of a variant that does not offer it')
-     Call Stab_pick('householder_qr', 'host')
-     If (.not. associated(Stab_apply)) Call fail('Stab_apply of the host variant')
      Call Stab_pick('test_many_12')
-     If (associated(Stab_apply)) Call fail('Stab_apply stays after another choice')
+     If (.not. associated(Stab_apply, unused_apply)) Call fail('Stab_apply of the picked variant')
+     Call Stab_pick('householder_qr', 'host')
+     If (.not. associated(Stab_apply, Householder_qr_apply_host)) Call fail('Stab_apply of the host variant')
+     Call Stab_pick('test_many_12')
+     If (.not. associated(Stab_apply, unused_apply)) Call fail('Stab_apply stays after another choice')
      Call Stab_pick('householder_qr', 'host')
   Case ('abort', 'warn', 'clean')
      If (trim(mode) == 'abort') perturb = 50.d0
      If (trim(mode) == 'warn') perturb = 1.d-2
      Call Stab_scheme_add('test_error', ACCEL_STABLE, 'default STAB1 STAB2 STAB3 LOG')
-     Call Stab_variant_add('test_error', 'host', Householder_qr_begin_host, perturbed_step, .false.)
-     Call start(a, 3)
-     Call start(c, 3)
+     Call Stab_variant_add('test_error', 'host', perturbed_apply, .false.)
+     Call start(1, 3)
+     Call start(3, 3)
      Call Stab_pick('householder_qr')
-     Call Stab_begin(a, +1)
-     Call Stab_begin(c, +1)
+     Call Stab_begin_group(g(1), +1)
+     Call Stab_begin_group(g(3), +1)
      Do n = 1, a%NSTM
         Call Stab_pick('householder_qr')
-        Call Stab_step(c, n, +1, chk)         ! c%GR: the exact G of slice Stab_nt(n) (no guard)
+        ops = Stab_step_ops(c%Stab_nt, n, +1)
+        Call Stab_run(g(3), ops, chk)         ! c%GR: the exact G of slice Stab_nt(n) (no guard)
         a%GR = c%GR
         Call Stab_pick('test_error')
-        Call Stabilise(a, n, +1)
+        Call Stabilise_group(g(1), n, +1)
      Enddo
      scheme_name = 'None'
      Call Control_Print(a%report%stats, group_comm, scheme_name, .false., .false., .false.)
@@ -191,6 +215,9 @@ Program Test_stab_dispatch
      Call fail('unknown case '//trim(mode))
   End Select
 
+  Do i = 1, size(g)
+     Call Group_free(g(i))
+  Enddo
   Call nsigma%clear()
   Call Clear_Ham_state()
   If (n_fail > 0) then
@@ -205,29 +232,33 @@ Program Test_stab_dispatch
 contains
 
   !> A walker as a run starts it: layout, storage from the fields, G on slice 0.
-  Subroutine start(w, nwrap)
-    Type (qmc_walker_t), intent(inout) :: w
-    Integer, intent(in) :: nwrap
-    w%sigma = nsigma
-    Call Walker_layout(w, L, nwrap)
-    Call Walker_alloc(w)
-    Call Walker_init_stack(w)
-    Call Walker_init_GR(w)
+  Subroutine start(k, nwrap)
+    Integer, intent(in) :: k, nwrap
+    Type (qmc_walker_t), pointer :: walkers(:)
+    walkers => w(k:k)
+    walkers(1)%sigma = nsigma
+    Call walkers(1)%rng%fresh(k, 0, 0)    ! a slot call wants a stream and report owner; nothing is drawn
+    walkers(1)%report%parameter_group = 0; walkers(1)%report%logical_id = 0
+    Call Group_make(g(k), 1, walkers)
+    Call Walker_layout(w(k), L, nwrap)
+    Call Walker_alloc(w(k))
+    Call Walker_init_GR(walkers(1))
   end Subroutine start
 
   !> The stabilisation steps of an upward and a downward sweep, through the slot (no local updates in between).
-  Subroutine sweep(w)
-    Type (qmc_walker_t), intent(inout) :: w
-    Integer :: nst
-    Call Stab_begin(w, +1)
-    Do nst = 1, w%NSTM
-       Call Stabilise(w, nst, +1)
+  Subroutine sweep(group)
+    Type (walker_group_t), intent(inout) :: group
+    Integer :: nst, nstm
+    nstm = group%walkers(1)%NSTM
+    Call Stab_begin_group(group, +1)
+    Do nst = 1, nstm
+       Call Stabilise_group(group, nst, +1)
     Enddo
-    Call Stab_begin(w, -1)
-    Do nst = w%NSTM - 1, 1, -1
-       Call Stabilise(w, nst, -1)
+    Call Stab_begin_group(group, -1)
+    Do nst = nstm - 1, 1, -1
+       Call Stabilise_group(group, nst, -1)
     Enddo
-    Call Stabilise(w, 0, -1)
+    Call Stabilise_group(group, 0, -1)
   end Subroutine sweep
 
   !> Layout, storage and current propagations of x and y bit for bit; with_g: also G and the phase.

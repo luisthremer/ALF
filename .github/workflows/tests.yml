@@ -355,11 +355,10 @@ jobs:
           make -j2 all
           cmake -S testsuite -B testsuite/tests
           cmake --build testsuite/tests -j2
-          ctest --test-dir testsuite/tests --output-on-failure -R "accel-startup|gpu-replay"
+          ctest --test-dir testsuite/tests --output-on-failure -R "accel-startup|walker-replay"
 
-  # GPU path with tempering (TEMPERING without PARALLEL_PARAMS, replica exchange; P2.6): 2 replicas on 2 ranks, GPU path vs
-  # gpu_disable = .true. (acceleration file) with the same seeds (testsuite/GPU.tests/tempering_cases.py), plus the negative control (stale fields: must fail);
-  # then the replay test with tempering (gpu_replay.py TEMPER_CASES)
+  # Device engine with tempering (TEMPERING without PARALLEL_PARAMS, replica exchange): 2 replicas on 2 ranks against exact
+  # enumeration (exact-tempering-*, with its control) and against the decisions of the CPU code (decision-records)
   gpu_host_tempering:
     name: GPU=host (GNU Tempering, 2 replicas)
     runs-on: ubuntu-latest
@@ -368,21 +367,18 @@ jobs:
       options: --shm-size=1g
     steps:
       - uses: actions/checkout@v6
-      - name: Build and run
+      - name: Build and test
         shell: bash
         env:
           OMP_NUM_THREADS: '1'
-          P25_MPIRUN: mpirun --allow-run-as-root --oversubscribe
+          OMPI_ALLOW_RUN_AS_ROOT: '1'
+          OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: '1'
         run: |
-          . ./configure.sh GNU Tempering GPU=host DEBUG
-          make -j2 lib program
-          python3 testsuite/GPU.tests/gpu_cases.py --build ci-np2 --exe "$PWD/Prog/ALF.out" \
-            --start Scripts_and_Parameters_files/Start --work /tmp/tp --mpi 2 --groups 2 \
-            --debug-build --only tp-mz-std,tp-mz-sub4,tp-neg-temper testsuite/GPU.tests/tempering_cases.py | tee /tmp/tp.tsv
-          { [ "$(wc -l < /tmp/tp.tsv)" -eq 3 ] && ! grep -q MISMATCH /tmp/tp.tsv; } || exit 1
-          # replay test (seam S2, ticket #16) with the tempering exchange: host decisions replayed on the GPU path, 2 replicas
-          python3 testsuite/GPU.tests/gpu_replay.py --exe "$PWD/Prog/ALF.out" --start Scripts_and_Parameters_files/Start \
-            --work /tmp/rp --groups 2 --debug-build --mpiexec "$P25_MPIRUN -np 2"
+          . ./configure.sh GNU Tempering GPU=host
+          make -j2 all
+          cmake -S testsuite -B testsuite/tests -DALF_EXACT_TESTS=ON
+          cmake --build testsuite/tests -j2
+          ctest --test-dir testsuite/tests --output-on-failure -R "exact-tempering|decision-records"
 
   # ======================
   # GPU=intel compile check (ifx + icpx + oneMKL, spir64 JIT; no device, nothing is run; P2.4 step 2)

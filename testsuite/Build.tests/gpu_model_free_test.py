@@ -57,8 +57,8 @@ class ModelFree(unittest.TestCase):
               "  Obs_scal(1)%Obs_vec(1) = Obs_scal(1)%Obs_vec(1) + G(1,2,1)\n"
               "  & probe%scal(1)%Obs_vec(1) = probe%scal(1)%Obs_vec(1) + G(1,2,1)\n")
         found = chk.findings(self.root)
-        self.assertEqual(len(found), 5)
-        for i in range(2, 7):
+        self.assertEqual(len(found), 6)
+        for i in range(2, 8):
             self.assertTrue(any(f"{path}:{i}: observable layout" in finding for finding in found))
 
     def test_type_bound_procedure_and_ham_name(self):

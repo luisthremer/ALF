@@ -5,7 +5,8 @@ and the fixed manifest. expected() has no access to any ALF output. The one comp
 "the saved spare has the same bits after export and restore"; it can only add a failure, the value itself is
 checked against the reference as well.
 
-Driver: philox_cases_mod.F90 (85-resident, mode `cases <manifest> <section> <width> <fault> <spare bits>`). Record lines start with "PC"; integers in decimal, binary64 as
+Driver: any program with the mode `cases <manifest> <section> <width> <fault> <spare bits>` (the device driver of the removed
+GPU route is gone; `host` and `selftest` are what the ctest runs). Record lines start with "PC"; integers in decimal, binary64 as
 16 hex digits. <i> = zero-based manifest line. Harness choices not fixed by the manifest:
   S1/S2: the case owner sits in lane w-1 if its ID > 2^31-1-(w-1), else lane 0; the other lanes are consecutive
          IDs with the same key and position and demand 0. S3/S4/H/X: IDs 0..3, parameter group 7.
@@ -455,7 +456,7 @@ TERMINATING = ("exhausted", "event-overflow", "pending-ticket")
 
 
 def drive(command, section, width, fault="none", device=False):
-    """Run the driver once and judge its records. command: how to start 85-resident."""
+    """Run the driver once and judge its records. command: how to start it."""
     with tempfile.TemporaryDirectory() as tmp:
         cases = Path(tmp) / "manifest.txt"
         cases.write_text(supplement.text() if section == "Q" else manifest.text())
@@ -709,7 +710,7 @@ def main():
     cli.add_argument("command", choices=("selftest", "run", "check", "control", "host", "manifest"))
     cli.add_argument("path", nargs="?", help="check/control: driver output; host: the scalar driver")
     launch = cli.add_mutually_exclusive_group()
-    launch.add_argument("--driver", nargs="+", help="run: how to start 85-resident (launcher and path)")
+    launch.add_argument("--driver", nargs="+", help="run: how to start the driver (launcher and path)")
     launch.add_argument("--launch", nargs=argparse.REMAINDER, help="run: launcher, flags and driver, last on command line")
     cli.add_argument("--device", action="store_true", help="run: require execution on the device")
     cli.add_argument("--section", choices=(*SECTIONS, "T"))

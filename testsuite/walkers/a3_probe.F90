@@ -113,6 +113,10 @@ Program a3_probe
   Use field_state_mod, only: field_view_t
   Use Hamiltonian_main, only: ham, ham_base, Group_Comm, Ltrot, Ndim, N_FL, N_SUN
   Use accelerate_mod, only: Measure_eq, Measure_tau
+#ifdef ALF_GPU
+  Use accelerate_mod, only: Measure_pick
+  Use measure_mod, only: Measure_declare_settings
+#endif
   Use comm_mod, only: comm_rank, comm_size
   Implicit none
   Type(qmc_walker_t), allocatable, target :: walkers(:)
@@ -123,6 +127,11 @@ Program a3_probe
   Logical :: reverse, perturb, empty_rank, cancellation
 
   Call QMC_init(walkers, nbins)
+#ifdef ALF_GPU
+  ! The program calls the measurement slot with lanes of its own, outside a walker group of the engine: the host variant.
+  Call Measure_declare_settings()
+  Call Measure_pick('host')
+#endif
   rank = comm_rank(Group_Comm)
   Write(filename,'(A,I0)') 'raw-', rank
   Open(newunit=out, file=filename, status='new')

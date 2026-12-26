@@ -17,9 +17,8 @@ commit, and every planted defect of REQUIRED_PLANTS was seen to fail with this v
             On a GPU machine (ticket #90): --gpu-lock FILE is taken without waiting; a held lock or a compute process
             on the GPU stops the run before the build with exit 3 (REFUSED). A device build (--gpu nvidia/intel/amd)
             gets REPLAY and, after the ctest, the device checks device-coverage, device-stats-<model> (--stats-models,
-            device path against a separate CPU build of the same source, ticket #96) and device-hostpath-<model> (against
-            the host path of the same binary) as test files of their own.
-            Tests outside the ctest (ticket #97): --debug (DEBUG build; GPU=host also gate-planted-44), --stab S (noMPI:
+            device path against a separate CPU build of the same source, ticket #96) as test files of their own.
+            Tests outside the ctest (ticket #97): --debug (DEBUG build), --stab S (noMPI:
             gate-compare-stab against a default-stabilisation build), --ed (gate-ed: test_vs_ed), --lowrank-full (test
             models and the ctest lowrank-compare-schemes-full).
   remote    --tar T --hosts H.json --try h1,h2 --results R -- <machine options>
@@ -77,7 +76,10 @@ EXACT_TESTS = ("exact-u0-free-fermions", "exact-u0-control-mu", "exact-u0-contro
                "exact-fock-vs-enum", "exact-hmc-vs-exact", "exact-hmc-control-U", "exact-z2-matter-s0-gauge",
                "exact-z2-matter-s0-matter", "exact-z2-matter-s0-control", "exact-bond-phonon-config",
                "exact-bond-phonon-config-control-field", "exact-bond-phonon-config-control-product",
-               "exact-bond-phonon-sampling", "exact-bond-phonon-control-lambda")
+               "exact-bond-phonon-sampling", "exact-bond-phonon-control-lambda",
+               "exact-projector-tau-samples", "exact-projector-tau-frozen", "exact-projector-tau-moving")
+# registered by tempering builds only, which are not a release configuration of the gate
+TEMPERING_EXACT = ("exact-tempering-vs-enum", "exact-tempering-control-mu")
 # exact tests that device builds (GPU=nvidia, intel, amd) do not register: global MALA is too slow on the device for its statistics (CI-2),
 # the test model Bond_Phonon has not been run there (Model.tests)
 HOST_ONLY_EXACT = ("exact-mala-global",) + tuple(n for n in EXACT_TESTS if n.startswith("exact-bond-phonon-"))
@@ -116,11 +118,11 @@ PLANTS = {
     "shift-coupling": ("stats", "the GPU run uses the model's coupling (COUPLING) x 1.1 while it records the nominal "
                        "parameters"),
     "stale-seeds": ("stats", "the GPU run takes the seeds of Scripts_and_Parameters_files/Start instead of fresh ones"),
-    "device-update": ("stats", "device local update: acceptance ratio x 1.1 in Gpu_local_ratio (gpu_update_mod.F90), "
-                      "wrong Markov chain on the device only"),
+    "device-update": ("stats", "device local update: acceptance ratio x 1.1 in the chain of the block update "
+                      "(dev_chain.inc), wrong Markov chain on the device only"),
     "gpu-build": ("stats", "Hubbard interaction x 1.1 under -DALF_GPU (Ham_V): wrong in both paths of a device build "
-                  "(device path and host path agree), right in a CPU build; seen only against the separate CPU build "
-                  "(machine gate device-stats-Hubbard, ticket #96)"),
+                  "(device engine and host procedures of the same binary agree), right in a CPU build; seen only against "
+                  "the separate CPU build (machine gate device-stats-Hubbard, ticket #96)"),
     "nompi-binary": ("stats", "a noMPI binary (build of the mpi label with a noMPI configure line) run with mpiexec "
                      "under the mpi label"),
     "ed-shift-U": ("ed", "the runs use ham_U x 1.1 while they record the nominal parameters"),
@@ -133,8 +135,10 @@ SOURCE_PLANTS = {
                     "Weight = 1.1d0 * S0_ratio * T0_proposal_ratio * abs(", 1)],
     "skip-test": [("testsuite/Release.tests/CMakeLists.txt", None,
                    "\nset_tests_properties(release-gate-selftest PROPERTIES SKIP_RETURN_CODE 0)   # planted defect\n", 0)],
-    "device-update": [("Prog/montecarlo/update/local/gpu_update_mod.F90", "ratio(1) = Ratiotot * prev(1)",
-                       "ratio(1) = 1.1d0 * Ratiotot * prev(1)", 1)],
+    "device-update": [("Prog/montecarlo/device/dev_chain.inc",
+                       "Call Rule_ratio_total(n_sun, g_new, g_old, 1.d0, 0.d0, rt_re, rt_im)",
+                       "Call Rule_ratio_total(n_sun, g_new, g_old, 1.d0, 0.d0, rt_re, rt_im)\n"
+                       "             rt_re = 1.1d0*rt_re\n             rt_im = 1.1d0*rt_im", 1)],
     "gpu-build": [("Prog/Hamiltonians/Hamiltonian_Hubbard_smod.F90", "Ham_U_vec = Ham_U_vec/real(N_SUN,kind(0.d0))",
                    "Ham_U_vec = Ham_U_vec/real(N_SUN,kind(0.d0))\n#ifdef ALF_GPU\n             Ham_U_vec = 1.1d0 * Ham_U_vec"
                    "   ! planted defect\n#endif", 1)],
@@ -160,7 +164,6 @@ STATS_PARAMS = {"L1": "4", "L2": "4", "Beta": "2.d0", "Dtau": "0.1d0", "Nwrap": 
                 "Ltau": "1"}
 COVERAGE_PARAMS = {"L1": "4", "L2": "4", "Beta": "1.d0", "NSweep": "1", "NBin": "1", "Accel_file": '"accel"'}
 ACCEL = '&ACCEL\nSequential_scheme = "auto"\ncoverage_strict = .true.\n/\n'
-ACCEL_HOST = '&ACCEL\ngpu_disable = .true.\n/\n'   # the host path of a GPU build (machine gate: the CPU side of the statistics)
 DEVICE_GPUS = ("nvidia", "intel", "amd")              # GPU= of configure.sh that builds a device backend
 # sign-free set-ups for the statistics (the Start values of tV and LRC have a sign problem: mean sign 0.02 and 0.34)
 # LRC: long autocorrelation, rare large bins: more sweeps per bin. Spin_Peierls: the Start phonon frequency 0.25 gives
@@ -602,9 +605,8 @@ def backend(info):
 
 
 def device_run(info):
-    """the run used the device: a device backend in the DEVICE COVERAGE box and the GPU path not INACTIVE (the host
-    path of a GPU build, gpu_disable, keeps its device backend line)"""
-    return backend(info)[0] == "device" and "GPU path (gpu_state): INACTIVE" not in info
+    """the run used the device: a device backend in the DEVICE COVERAGE box"""
+    return backend(info)[0] == "device"
 
 
 class BadData(Exception):
@@ -732,7 +734,7 @@ def quantities(d, model, nbin):
 def release_variant(label):
     """what a label of the release gate stands for: "" (a plain GPU build, a CPU build or a CPU measurement such as
     gnu-cpu-a30), "MPI", "STAB3" or "LOG" (<gpu>-mpi, -stab3, -log); None for a label the report does not require
-    (machine gate labels such as gnu-mpi-stab3-gpunvidia, -cpuref, -hostpath): those runs are not checked against it"""
+    (machine gate labels such as gnu-mpi-stab3-gpunvidia, -cpuref): those runs are not checked against it"""
     lab = label.split("/")[0]
     if lab in BUILDS or any(lab.startswith(b + "-") for b in CPU_BUILDS):
         return ""
@@ -1276,34 +1278,25 @@ def device_checks(a, exe, ref_exe):
     """machine gate on a GPU machine (tickets #90, #96): the device checks on the built ALF.out after the ctest, under the
     GPU lock of the run: coverage (7 models, Ltau 1 and 0) and, per model of --stats-models, the GPU against CPU
     statistics, fresh seeds on both sides: device-stats-<model> against the separate CPU build ref_exe (None: that build
-    failed), device-hostpath-<model> against the host path (gpu_disable) of the same binary. [(name, passed, seconds,
-    summary)]; a check that stops with an error is failed with the error as its summary. A planted source patch (a.plant,
+    failed). [(name, passed, seconds, summary)]; a check that stops with an error is failed with the error as its summary. A planted source patch (a.plant,
     check stats) marks the device-stats results as planted evidence."""
     out = []
     jobs = [("device-coverage", part_coverage, {})]
     for m in [x for x in a.stats_models.split(",") if x and x != "none"]:
-        jobs += [("device-stats-" + m, "cpuref", {"model": m}), ("device-hostpath-" + m, "hostpath", {"model": m})]
-    fg = {}
+        jobs += [("device-stats-" + m, "cpuref", {"model": m})]
     for name, fn, kw in jobs:
         t0 = time.time()
-        b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, rebin=4, skip=4, nbin=0, cpu=False, host_path=False,
-                                      **kw))
+        b = argparse.Namespace(**dict(vars(a), exe=exe, plant=None, rebin=4, skip=4, nbin=0, cpu=False, **kw))
         try:
             if callable(fn):
                 r = fn(b)
             else:
-                if b.model not in fg:   # one device measurement per model, compared with both CPU sides
-                    fg[b.model] = part_measure(b)
-                if fn == "cpuref":
-                    if not ref_exe:
-                        raise RuntimeError("the CPU reference build failed (build-%s-cpuref.json)" % a.label)
-                    fc = part_measure(argparse.Namespace(**dict(vars(b), exe=ref_exe, label=a.label + "-cpuref", cpu=True)))
-                    plant = a.plant if a.plant and PLANTS[a.plant][0] == "stats" else None
-                    r = part_compare(argparse.Namespace(gpu=fg[b.model], cpu=fc, results=a.results, plant=plant))
-                else:
-                    fh = part_measure(argparse.Namespace(**dict(vars(b), label=a.label + "-hostpath", host_path=True)))
-                    r = part_compare(argparse.Namespace(gpu=fg[b.model], cpu=fh, results=a.results, plant=None,
-                                                        check="stats-hostpath"))
+                fg = part_measure(b)
+                if not ref_exe:
+                    raise RuntimeError("the CPU reference build failed (build-%s-cpuref.json)" % a.label)
+                fc = part_measure(argparse.Namespace(**dict(vars(b), exe=ref_exe, label=a.label + "-cpuref", cpu=True)))
+                plant = a.plant if a.plant and PLANTS[a.plant][0] == "stats" else None
+                r = part_compare(argparse.Namespace(gpu=fg, cpu=fc, results=a.results, plant=plant))
             out.append((name, bool(r["passed"]), round(time.time() - t0, 1), r["summary"]))
         except (Exception, SystemExit) as e:   # noqa: BLE001  (a run that stops, times out, leaves no output: failed)
             out.append((name, False, round(time.time() - t0, 1), "%s: %s" % (type(e).__name__, e)))
@@ -1319,7 +1312,7 @@ STAB_CHAOTIC = ("HMC_1",)
 
 def gate_checks(a, d, exe):
     """the tests that run in no ctest (ticket #97), after the ctest of a machine gate, where the build fits them:
-    gate-planted-44 (--debug GPU=host: planted edits of gpu_measure_mod must fail 53-gpu-obs), gate-compare-stab (--stab,
+    gate-compare-stab (--stab,
     noMPI: the build against a default-stabilisation build of the same tree, same seeds), gate-ed (--ed: test_vs_ed,
     every test on a CPU build, the device scope on a device build). [(name, passed, seconds, summary)]"""
     out = []
@@ -1336,11 +1329,6 @@ def gate_checks(a, d, exe):
         out.append((name, ok, round(time.time() - t0, 1), (tail[-1] if tail else "no output")[:300]))
         print("%s: %s - %s" % (name, "PASSED" if ok else "FAILED", out[-1][3]), flush=True)
 
-    if a.debug and a.gpu == "host":
-        # the script rebuilds (make): in the environment of the build, as the ctest has it
-        script("gate-planted-44", ["bash", "-c", "%ssource ./configure.sh %s >/dev/null && %s %s --jobs %d" % (
-            a.setup + " && " if a.setup else "", a.config, shlex.quote(sys.executable),
-            shlex.quote(os.path.join(d, "testsuite", "GPU.tests", "planted_44.py")), a.jobs)], d)
     if a.stab and a.mode == "noMPI":
         ref = argparse.Namespace(**dict(vars(a), label=a.label + "-stabref", ctest=False, plant=None,
                                         config=a.config.replace(" " + a.stab + " ", " ", 1)))
@@ -1486,20 +1474,17 @@ def part_measure(a):
     nominal = nominal_params(a.model)
     if a.nbin:
         nominal["NBin"] = str(a.nbin)
-    host_path = getattr(a, "host_path", False)
-    if host_path:
-        a.cpu = True
-    edits = dict(nominal) if a.cpu and not host_path else dict(nominal, Accel_file='"accel"')   # a CPU build has no device settings
+    edits = dict(nominal) if a.cpu else dict(nominal, Accel_file='"accel"')   # a CPU build has no device settings
     if a.plant == "shift-coupling":
         text = set_params(open(os.path.join(a.src, "Scripts_and_Parameters_files", "Start", "parameters")).read(), nominal)
         for k in COUPLING[a.model]:
             edits[k] = "%rd0" % (get_param(text, k) * SHIFT)
-    seeds = prepare(a.src, d, edits, ACCEL_HOST if host_path else None if a.cpu else ACCEL,
+    seeds = prepare(a.src, d, edits, None if a.cpu else ACCEL,
                     "start" if a.plant == "stale-seeds" else "fresh")
     rc, info, sec = run_alf(a.exe, d, a.mpiexec, a.timeout)
     kind, line = backend(info)
     out = {"label": a.label, "model": a.model, "commit": commit, "gate_sha": gate_sha(), "planted": a.plant, "rc": rc,
-           "backend": line, "device": device_run(info), "cpu": a.cpu, "host_path": host_path, "params": nominal, "seconds": round(sec, 1),
+           "backend": line, "device": device_run(info), "cpu": a.cpu, "params": nominal, "seconds": round(sec, 1),
            "fresh": seeds["seeds_sha"] != seeds["start_seeds_sha"], **seeds, "machine": socket.gethostname(),
            "job": os.environ.get("SLURM_JOB_ID", ""), "options": {"skip": a.skip, "rebin": a.rebin, "nbin": a.nbin},
            "build": build_of(a.exe), "mpiexec": a.mpiexec, "ranks": ranks_of(a.mpiexec), **run_facts(info)}
@@ -1553,8 +1538,6 @@ def part_compare(a):
                                                                  math.sqrt(c["cov"][i][i])))
     summary = "T2 %.2f (dof %s, nu %s), p %.3g; z: %s%s" % (res.get("t2", float("nan")), res.get("dof"), res.get("nu"),
                                                             res["p"], zs, "; " + "; ".join(why) if why else "")
-    if c.get("host_path"):
-        summary += "; CPU side: host path (gpu_disable) of the same binary"
     go, co = g.get("options") or {}, c.get("options") or {}   # a measurement without options: recorded as None
     run = lambda x: {k: x.get(k) for k in ("label", "machine", "job", "mpiexec", "ranks", "info_ranks", "defines",
                                            "build", "backend", "seeds_sha")}   # noqa: E731
@@ -1758,7 +1741,7 @@ def main():
     p.add_argument("--cmake-args", default="")
     p.add_argument("--ctest-args", default="")
     p.add_argument("--jobs", type=int, default=4)
-    p.add_argument("--debug", action="store_true", help="DEBUG build: the debug-only tests; GPU=host also planted_44.py")
+    p.add_argument("--debug", action="store_true", help="DEBUG build: the debug-only tests")
     p.add_argument("--ed", action="store_true", help="test_vs_ed after the ctest (every test on a CPU build, device scope "
                    "on a device build; hours)")
     p.add_argument("--lowrank-full", action="store_true", help="test-only Hamiltonians (add_test_models.sh) and the "
@@ -1771,7 +1754,6 @@ def main():
     p.add_argument("--exe", required=True)
     p.add_argument("--model", required=True, choices=SUPPORTED)
     p.add_argument("--cpu", action="store_true", help="the CPU reference build: no acceleration file")
-    p.add_argument("--host-path", action="store_true", help="CPU side from a GPU build: gpu_disable = .true. (machine gate)")
     p.add_argument("--rebin", type=int, default=4)
     p.add_argument("--skip", type=int, default=4, help="warm-up bins dropped")
     p.add_argument("--nbin", type=int, default=0)

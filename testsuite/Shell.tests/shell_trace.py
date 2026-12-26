@@ -10,14 +10,12 @@ same bytes as Prog/ALF.out (--plain), so that tracing changes nothing.
 
 Not judged: whether a variant computes the right thing (a propagator that does nothing gives a perfect trace).
 
-Known differences are in GAPS, each with its issue; each one that occurs is printed. A gap that has closed needs no change
-here. A route that the shell does not cover writes a row `untraced <name> issue <n>`. Each case names the ones it switches
+A route that the shell does not cover writes a row `untraced <name> issue <n>`. Each case names the ones it switches
 on: one more or one less fails, and a pass says which they are.
 
-Routes: host (host variants; a GPU build runs them with its device path off), device (GPU builds, the default variants,
-one walker per group) and resident (GPU builds, a group kept on the device).
+Routes: host (CPU builds) and device (GPU builds, which have device variants only).
 
-usage: shell_trace.py <repo> <program> <workdir> [--case NAME] [--plain ALF.out] [--gpu-build] [--resident]
+usage: shell_trace.py <repo> <program> <workdir> [--case NAME] [--plain ALF.out] [--gpu-build]
                       [--launcher "mpirun ..."] [--tempering]
        shell_trace.py <repo> <program> <workdir> --fault planted-kind|planted-picked|planted-stab [--gpu-build] ...
        shell_trace.py --selftest
@@ -75,17 +73,6 @@ NO_SEQUENTIAL = ("Hubbard_sequential_MALA", "LRC")
 LAYOUTS = ((1, 1), (2, 2), (4, 4), (4, 2))  # walkers, group width
 COLUMNS = ("pass", "visit", "step", "slot", "slice", "walkers", "nw", "calls", "variant", "kind", "check")
 HEADER = ["# ALF shell trace 2", "# " + " ".join(COLUMNS)]
-NAMELESS = ("propagate_slice", "time_displaced")  # their calls do not name the walkers: #502 and #515
-GAPS = {  # (route, step) -> why its rows may be missing or stand outside a step
-    ("host", "sync"): "#505: one measurement call for the group has no synchronisation step of its own",
-    ("resident", "sync"): "#505: one measurement call for the group has no synchronisation step of its own",
-    ("resident", "stab_begin"): "#513: the resident route returns before the timer call",
-    ("resident", "stabilise"): "#513: the resident route returns before the timer call",
-    ("resident", "tau_m"): "#515: the resident route returns before the timer call",
-    ("all", "tau_p"): "#506: the projector walk propagates without a slot",
-}
-
-
 def runs(numbers):
     """1..4,9 for 1 2 3 4 9, as the trace writes them."""
     out, i = [], 0
@@ -98,7 +85,7 @@ def runs(numbers):
     return ",".join(out) or "-"
 
 
-def expected(par, groups, width, sequential=True):
+def expected(par, groups, width, sequential=True, gpu=False):
     """[(pass, visit, step, slot, slice, walkers)] of the whole run, from the parameters."""
     slices = round(par["Beta"] / par["Dtau"])
     projector = par.get("Projector", False)
@@ -109,7 +96,7 @@ def expected(par, groups, width, sequential=True):
     tau_p = max([0] + [s for s in stab if s <= theta + 1])
 
     def measured(visit, t):
-        return [(visit, "sync", "walker_sync", "-"), (visit, "measure", "measure", str(t))] if t in seen else []
+        return [(visit, "measure", "measure", str(t))] if t in seen else []
     up, down = [(0, "stab_begin", "stab_scheme", "-")], [(0, "stab_begin", "stab_scheme", "-")]
     for t in range(1, slices + 1):
         up += [(t, "wrap", "propagate_slice", str(t)), (t, "wrap", "Sequential_scheme", str(t))]
@@ -123,13 +110,13 @@ def expected(par, groups, width, sequential=True):
         if t in stab or t == 0:
             down.append((visit, "stabilise", "stab_scheme", str(t)))
         if par["Ltau"] == 1 and projector and t == tau_p:
-            # displacement 0 on slice theta+1 is measured first; the slot moves the functions to every later slice
-            down += [(visit, "tau_p", "measure", runs(list(range(theta + 1, slices - theta + 2)))),
-                     (visit, "tau_p", "time_displaced", runs(list(range(theta + 2, slices - theta + 2))))]
+            # the slot moves the functions from the start slice on; displacement 0 on slice theta+1 is measured first
+            down += [(visit, "tau_p", "time_displaced", runs(list(range(tau_p + 1, slices - theta + 2)))),
+                     (visit, "tau_p", "measure", runs(list(range(theta + 1, slices - theta + 2))))]
     if par["Ltau"] == 1 and not projector:
         down += [(slices, "tau_m", "time_displaced", runs(list(range(1, slices + 1)))),
                  (slices, "tau_m", "measure", runs(list(range(slices + 1))))]
-        if par.get("HMC"):  # the walk moves the Green function with the forces, through the slot
+        if par.get("HMC") and not gpu:  # with the forces: the host variant propagates through the slot, the device one not
             down.append((slices, "tau_m", "propagate_slice", runs(list(range(1, slices + 1)))))
     if not sequential:
         up, down = ([r for r in leg if r[2] != "Sequential_scheme"] for leg in (up, down))
@@ -139,7 +126,7 @@ def expected(par, groups, width, sequential=True):
             ids = runs(list(range(g * width, (g + 1) * width)))
             for leg in (up, down):
                 number += 1
-                rows += [(number,) + r + ("-" if r[2] in NAMELESS else ids,) for r in leg]
+                rows += [(number,) + r + (ids,) for r in leg]
     return rows
 
 
@@ -170,63 +157,18 @@ def key(r):
     return (int(r["pass"]), int(r["visit"]), r["step"], r["slot"], r["slice"], r["walkers"])
 
 
-def inside(rows, route, notes):
-    """The rows of slot calls outside a step, put where the gaps of the resident route say they belong."""
-    out, last = [], None
-    outside = "WRONG: slot call outside a step"
-    for r in rows:
-        r = dict(r)
-        if r["step"] == "-" and r["check"] == outside and route == "resident" and r["slot"] != "walker_sync":
-            step = "stab_begin" if r["slice"] == "-" else "stabilise"
-            if r["slot"] != "stab_scheme":
-                step = "tau_m"
-            r.update(step=step, check="ok")
-            notes.add("%s outside its step (%s)" % (step, GAPS[route, step]))
-            if step == "tau_m":  # one row per slice and slot: joined to the two rows of the step
-                k = next((o for o in out if key(o)[:4] == key(r)[:4]), None)
-                if k is not None:
-                    k["parts"].append(r["slice"])
-                    continue
-                r["parts"] = [r["slice"]]
-        elif r["step"] == "-" and r["slot"] == "walker_sync" and route == "resident":
-            continue
-        out.append(r)
-    for r in out:
-        if "parts" in r:
-            r["slice"] = runs([int(s) for s in r.pop("parts") if s != "-"])
-    return out
-
-
 def check(text, par, walkers, width, route, gpu, untraced=frozenset(), sequential=True):
     """(problems, notes, digest) of one trace."""
     rows, counts, ran, bad = read(text)
     notes = set()
     sweeps = par.get("Sequential", True)
-    rows = inside(rows, route, notes)
     for r in rows:
         if r["check"] != "ok":
             line = "%s: %s" % (r["step"], r["check"])
             if line not in bad:
                 bad.append(line)
-    # walker_sync copies data between host and device; only the step sync is a step of the shell, elsewhere it is an aid
-    aids = {r["step"] for r in rows if r["slot"] == "walker_sync" and r["step"] != "sync"}
-    if aids:
-        notes.add("walker_sync also called in " + ", ".join(sorted(aids)))
-    rows = [r for r in rows if r["slot"] != "walker_sync" or r["step"] == "sync"]
-    want = expected(par, walkers // width, width, sequential) if sweeps else []
-    if route == "resident":  # its walk starts without a call of time_displaced: displacement 0 is measured first
-        for k in range(1, len(want)):
-            if want[k][2:4] == ("tau_m", "measure"):
-                want[k - 1], want[k] = want[k], want[k - 1]
+    want = expected(par, walkers // width, width, sequential, gpu) if sweeps else []
     got = [key(r) for r in rows]
-    if "sync" not in {r["step"] for r in rows} and all(r["nw"] in (str(width), "0") for r in rows if r["step"] == "measure"):
-        if any(w[2] == "sync" for w in want):
-            notes.add("no row for sync (%s)" % GAPS.get((route, "sync"), "no issue"))
-        if (route, "sync") in GAPS:
-            want = [w for w in want if w[2] != "sync"]
-    if ("tau_p", "time_displaced") not in {(r["step"], r["slot"]) for r in rows} and any(w[2] == "tau_p" for w in want):
-        notes.add("no time_displaced in tau_p (%s)" % GAPS["all", "tau_p"])
-        want = [w for w in want if w[2:4] != ("tau_p", "time_displaced")]
     if got != want:
         i = next((k for k, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
         bad.append("row %d is %s, expected %s" % (i + 1, got[i] if i < len(got) else None, want[i] if i < len(want) else None))
@@ -260,9 +202,8 @@ def trace(a, name, walkers, width, route, fault=None):
     if missing:
         raise SystemExit("unknown parameters %s" % missing)
     scheme = "submatrix" if "submatrix" in name else "standard"
-    text = with_group(with_scheme(with_walkers(text, walkers), scheme, 3), width, a.gpu_build and route == "host")
+    text = with_group(with_scheme(with_walkers(text, walkers), scheme, 3), width, False)
     label = "%s_%s_%dx%d%s" % (name, route, walkers // width, width, "_" + fault if fault else "")
-    extra = {"resident": "gpu_resident = .true.\nallow_experimental = .true.\n"}.get(route, "")
 
     def run(program, d, words):
         prepare(d, [text] * (2 if a.tempering else 1), os.path.join(start, "seeds"), 1, "tempering" if a.tempering else "serial")
@@ -272,10 +213,10 @@ def trace(a, name, walkers, width, route, fault=None):
                 continue
             with open(accel) as f:
                 settings = f.read()
-            more = extra
+            more = ""
             if fault:
                 settings = re.sub(r"(?m)^measure = .*\n", "", settings)
-                more += 'measure = "%s"\n' % ("planted" if fault == "planted-kind" else "host")
+                more += 'measure = "%s"\n' % ("planted" if fault == "planted-kind" else "openmp_offload" if a.gpu_build else "host")
             with open(accel, "w") as f:
                 f.write(settings[:settings.rindex("/")] + more + "/\n")
         cmd = (a.launcher.split() if a.launcher else []) + [os.path.abspath(program)] + words
@@ -316,10 +257,10 @@ def selftest():
         return "\n".join(HEADER + body + ["# counts pass %d launches 0 bytes 0 waits 0" % (i + 1) for i in range(rows[-1][0])]) + "\n"
     good = expected(par, 1, 1)
     # the first pass by hand: beta 1, dtau 0.1, Nwrap 4, measurements on slices 2 to 8; p propagate, v vertices
-    hand = "b pv pvsm pvsm pvSsm pvsm pvsm pvsm pvSsm pv pvS".split()
-    letters = dict(b=("stab_begin", "stab_scheme"), p=("wrap", "propagate_slice"), v=("wrap", "Sequential_scheme"), s=("sync", "walker_sync"),
+    hand = "b pv pvm pvm pvSm pvm pvm pvm pvSm pv pvS".split()
+    letters = dict(b=("stab_begin", "stab_scheme"), p=("wrap", "propagate_slice"), v=("wrap", "Sequential_scheme"),
                    m=("measure", "measure"), S=("stabilise", "stab_scheme"))
-    first = [(1, v) + letters[c] + ("-" if c in "bs" else str(v), "-" if c == "p" else "0") for v, word in enumerate(hand) for c in word]
+    first = [(1, v) + letters[c] + ("-" if c == "b" else str(v), "0") for v, word in enumerate(hand) for c in word]
     assert good[:len(first)] == first and good[len(first)][0] == 2, "the expected rows differ from the ones written by hand"
 
     def problems(text, groups=1, width=1, untraced=()):
@@ -340,12 +281,12 @@ def selftest():
     faults = dict(order=write(swap(i, i + 1)), hop_after_vertices=write(swap(w, w + 1)), no_stab_once=write(good[:i] + good[i + 1:]),
                   twice=write(good[:i] + good[i:i + 1] + good[i:]), no_update=write(good[:w] + good[w + 2:]),
                   no_vertices=write(good[:w + 1] + good[w + 2:]), no_measure=write(good[:m] + good[m + 1:]),
-                  no_sync_once=write([g for g in good if g[:3] != (1, 3, "sync")]), no_stab=write([g for g in good if g[2] != "stabilise"]),
+                  no_stab=write([g for g in good if g[2] != "stabilise"]),
                   short=write(good[:-1]), slices_swapped=write(slices(good, {"4": "5", "5": "4"})),
-                  wrong=write(good).replace(" ok\n", " WRONG: planted\n", 1), slot=write(good).replace(" measure measure ", " measure walker_sync ", 1),
+                  wrong=write(good).replace(" ok\n", " WRONG: planted\n", 1), slot=write(good).replace(" measure measure ", " measure stab_scheme ", 1),
                   outside=write(good).replace(" measure measure ", " - measure ", 1),
                   counts=write(good).replace("bytes 0", "bytes 8", 1), device=write(good).replace(" cpu ok", " offload ok", 1),
-                  hop_twice=write(good).replace("propagate_slice 1 - 1 1", "propagate_slice 1 - 1 2", 1),
+                  hop_twice=write(good).replace("propagate_slice 1 0 1 1", "propagate_slice 1 0 1 2", 1),
                   untraced=write(good) + "untraced global_moves issue 465\n")
     for name, text in faults.items():
         assert problems(text), "the defect %s is not reported" % name
@@ -366,7 +307,6 @@ def main():
     ap.add_argument("--case", choices=sorted(CASES))
     ap.add_argument("--plain", help="the program without the trace: its output must be the same")
     ap.add_argument("--gpu-build", action="store_true")
-    ap.add_argument("--resident", action="store_true", help="also the groups kept on the device")
     ap.add_argument("--tempering", action="store_true", help="two replicas on two processes")
     ap.add_argument("--fault", choices=("planted-kind", "planted-picked", "planted-stab"))
     ap.add_argument("--launcher")
@@ -375,8 +315,9 @@ def main():
         slot, name = ("stab_scheme", "householder_qr/planted") if a.fault == "planted-stab" else ("measure", "planted")
         for case in ("Hubbard", "Kondo"):
             for walkers, width in ((1, 1), (4, 4)):
-                par, texts = trace(a, case, walkers, width, "host", a.fault)
-                bad = check(texts[0], par, walkers, width, "host", a.gpu_build)[0]
+                route = "device" if a.gpu_build else "host"
+                par, texts = trace(a, case, walkers, width, route, a.fault)
+                bad = check(texts[0], par, walkers, width, route, a.gpu_build)[0]
                 named = [b for b in bad if "WRONG" in b and "variant %s of slot %s" % (name, slot) in b]
                 if not named or any(r["variant"] != name for r in read(texts[0])[0] if r["slot"] == slot):
                     raise SystemExit("FAIL: the planted variant is not reported: %s" % bad)
@@ -384,18 +325,14 @@ def main():
         return
     failed = False
     for name in [a.case] if a.case else [c for c in CASES if (c == "Hubbard_tempering") == a.tempering]:
-        runs_ = [("host",) + x for x in LAYOUTS]
-        if a.gpu_build:
-            runs_.append(("device", 1, 1))
-        if a.resident and name == "Hubbard":
-            runs_ += [("resident",) + x for x in LAYOUTS if x[1] > 1]
+        runs_ = [("device" if a.gpu_build else "host",) + x for x in LAYOUTS]
         if name in SINGLE or a.tempering:
             runs_ = [r for r in runs_ if r[1:] == (1, 1)]
         for route, walkers, width in runs_:
             par, texts = trace(a, name, walkers, width, route)
             for text in texts:
                 bad, notes, digest = check(text, par, walkers, width, route, a.gpu_build, UNTRACED.get(name, frozenset()), name not in NO_SEQUENTIAL)
-                loops = sorted({r["step"] + ":" + r["slot"] for r in read(text)[0] if r["nw"] != str(width) and r["slot"] != "walker_sync"})
+                loops = sorted({r["step"] + ":" + r["slot"] for r in read(text)[0] if r["nw"] != str(width)})
                 print("%s %-23s %-8s groups %d width %d steps %s%s" % ("FAIL" if bad else "PASS", name, route, walkers // width, width,
                       digest, " loop over the walkers: " + " ".join(loops) if loops else ""))
                 if name in UNTRACED:

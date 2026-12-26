@@ -183,11 +183,6 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   if("${FLAG_LIST}" MATCHES "-DALF_GPU")
     set(ACCEL_GPU_ARG --gpu-build)
   endif()
-  if("${FLAG_LIST}" MATCHES "-DALF_LA_HIP" OR
-     ("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL" AND "${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB)"))
-    # limit walkers of the backend (ticket #30), or walkers_builds in this build (#402), also with the device path off
-    list(APPEND ACCEL_GPU_ARG --walkers-refused)
-  endif()
   set(ACCEL_STAB_ARG "")
   if("${FLAG_LIST}" MATCHES "-DSTAB(LOG|3)")
     set(ACCEL_STAB_ARG --stab-host-qr)
@@ -199,35 +194,24 @@ if(Python3_FOUND AND NOT "${FLAG_LIST}" MATCHES "-DTEMPERING")
   set_tests_properties(accel-startup PROPERTIES PASS_REGULAR_EXPRESSION "FAILED: 0" ENVIRONMENT "OMP_NUM_THREADS=1"
     TIMEOUT 900)
   # Backend limits that hold for some builds or updates only (#421, #402). GPU=host: a second ALF executable with a
-  # test-only backend, linked ahead of the archive, that declares the limits a case names. A backend that declares such
-  # limits itself (GPU=intel) runs the cases of its own limits with ALF.out, on its device.
+  # test-only backend, linked ahead of the archive, that declares the limits a case names.
   if(NOT "${FLAG_LIST}" MATCHES "-D(TEMPERING|PARALLEL_PARAMS)" AND
-     ("${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET" OR "${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL"))
+     "${FLAG_LIST}" MATCHES "-DALF_OMP_SERIAL_TARGET")
     set(LIMIT_SCOPE_ARGS --philox-build open)
     if("${FLAG_LIST}" MATCHES "-D(HDF5|STAB)")
       set(LIMIT_SCOPE_ARGS --philox-build refused)
-    endif()
-    if("${FLAG_LIST}" MATCHES "-D(MPI|HDF5|STAB)")
-      list(APPEND LIMIT_SCOPE_ARGS --walkers-build refused)
-    else()
-      list(APPEND LIMIT_SCOPE_ARGS --walkers-build open)
     endif()
     if("${FLAG_LIST}" MATCHES "-DMPI")
       string(JOIN " " LIMIT_SCOPE_RANKS ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS})
       list(APPEND LIMIT_SCOPE_ARGS --mpiexec2 "${LIMIT_SCOPE_RANKS}")
     endif()
-    if("${FLAG_LIST}" MATCHES "-DALF_LA_ONEMKL")
-      set(LIMIT_SCOPE_EXE ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/ALF.out)
-      list(APPEND LIMIT_SCOPE_ARGS --backend)
-    else()
-      add_executable(limits-backend limits_backend.F90)
-      set_target_properties(limits-backend PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/limits_mod")
-      target_compile_options(limits-backend PRIVATE ${FLAG_LIST})
-      target_include_directories(limits-backend PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
-      target_link_libraries(limits-backend ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.o
-        ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
-      set(LIMIT_SCOPE_EXE $<TARGET_FILE:limits-backend>)
-    endif()
+    add_executable(limits-backend limits_backend.F90)
+    set_target_properties(limits-backend PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/limits_mod")
+    target_compile_options(limits-backend PRIVATE ${FLAG_LIST})
+    target_include_directories(limits-backend PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules)
+    target_link_libraries(limits-backend ${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/main.o
+      ${LOWRANK_UNIT_PROG_OBJS} ${LOWRANK_UNIT_HAM_OBJS} ${LIB_LIST})
+    set(LIMIT_SCOPE_EXE $<TARGET_FILE:limits-backend>)
     add_test(NAME backend-limits
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/limit_scope.py ${CMAKE_CURRENT_SOURCE_DIR}/../..
         ${LIMIT_SCOPE_EXE} ${CMAKE_CURRENT_BINARY_DIR}/backend-limits --mpiexec "${ACCEL_MPIEXEC}" ${LIMIT_SCOPE_ARGS})

@@ -391,10 +391,6 @@ def main():
     ap.add_argument("--test-models", action="store_true",
                     help="the executable contains the test models of testsuite/Lowrank.tests/models "
                          "(see add_test_models.sh); enables the scenarios that use them")
-    ap.add_argument("--gpu-build", action="store_true",
-                    help="the executable is a GPU build: every run with gpu_disable = .true., so that the low-rank schemes of "
-                         "lowrank_update_mod are compared (the device path takes the standard update for some scheme settings, "
-                         "KNOWN_ISSUES TA3; its low-rank update is compared with the host by gpu_e2e.py)")
     ap.add_argument("--quick", action="store_true",
                     help="only a representative subset: scenarios flagged quick and those needing MPI ranks")
     ap.add_argument("--report", default=None, help="write a markdown table of the results")
@@ -450,8 +446,6 @@ def main():
                 if missing:
                     bad = "keys not in the parameter template: %s" % ", ".join(missing)
                 text = with_scheme(text, scheme, nd)
-                if args.gpu_build:
-                    text = ACCEL_MARK.sub(lambda m: "! accel: %s; gpu_disable = .true." % m.group(1), text, count=1)
                 texts[label].append(text)
             if bad:
                 break

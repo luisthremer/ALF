@@ -138,11 +138,6 @@ class WalkerControls(unittest.TestCase):
         def check(text, rc=0):
             return ref.check_info(text, rc, ref.CASES["mz1"], 4, 2, 2, False)
         self.assertEqual(check(info), [0.5, 0.5])
-        # The trace driver uses host variants directly, without Device_setup.
-        gpu = info.replace("= standard ", "= standard_host ") + "gpu_disable = .true. (file)\n"
-        self.assertEqual(ref.check_info(gpu, 0, ref.CASES["mz1"], 4, 2, 2, True), [0.5, 0.5])
-        with self.assertRaisesRegex(ValueError, "gpu_disable"):
-            ref.check_info(gpu.replace(".true.", ".false."), 0, ref.CASES["mz1"], 4, 2, 2, True)
         with self.assertRaisesRegex(ValueError, "rc=134"):
             check(info, 134)
         for old, new, error in [

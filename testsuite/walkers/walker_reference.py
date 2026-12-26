@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 BASE = "9d6dcf8396c1609da1446e80f58bfeb6bc7c4739"
-TEMPLATE_SHA256 = "490098717934277043cd12358b27dfb0dabdf25477051c760ccc727b64d2293d"
+# Start/parameters at BASE plus the line Pin_slice = 0 (default: the pinning field on every slice).
+TEMPLATE_SHA256 = "63649aaf0eed952fae289617e0a2498d061c51053b235483c268ccb0fe5f2c6e"
 # In this parameter group stable ID c reads line 4-c of Start/seeds, writes
 # confout_c and resumes from confin_c. A separate process uses line 1 and file 0.
 SEEDS_BY_ID = (814342, 1048, 452938, 790789)
@@ -118,11 +119,8 @@ def check_info(text, rc, case, n, width, bins, gpu):
         actual = value(key)
         require(actual == str(wanted), f"{key}: expected {wanted}, got {actual}")
 
-    scheme = case.scheme + ("_host" if gpu else "")
-    for key, wanted in (("walker_group_size", width), ("Sequential_scheme", scheme)):
+    for key, wanted in (("walker_group_size", width), ("Sequential_scheme", case.scheme)):
         require(value(key, "=").split()[0] == str(wanted), f"wrong {key}, expected {wanted}")
-    if gpu:
-        require(value("gpu_disable", "=").split()[0] == ".true.", "expected gpu_disable")
     expect("N_FL", case.flavours)
     if not case.spin:
         require(float(value("Flux_1")) == COMMON["Phi_X"], "wrong twist Flux_1")
@@ -152,6 +150,7 @@ def check_info(text, rc, case, n, width, bins, gpu):
                groups * (40 if case.edits.get("Projector") else 39))
     if case.scheme != "standard":
         require(value("N_delay", "=").split()[0] == "3", "wrong N_delay")
+    if case.scheme != "standard" and not gpu:   # only the host path of the low-rank update reports its counts
         counts = value("Low-rank update counts (host path)")
         counts = re.fullmatch(r"proposals (\d+), accepted (\d+), flushes (\d+)", counts)
         require(counts and int(counts[1]) == n * bins * 2 * case.slices * case.vertices

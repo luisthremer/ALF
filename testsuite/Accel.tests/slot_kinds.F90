@@ -49,13 +49,12 @@ Program slot_kinds
   ! more than eight variants of one slot, each found again under its index
   Do i = 1, 20
      Write(name,'(A,I0)') 'v', i
-     k = many%add('many_slot', trim(name), ACCEL_STABLE, i == 20, takes_group = i == 19, grows = .true.)
+     k = many%add('many_slot', trim(name), ACCEL_STABLE, i == 20, grows = .true.)
      Call check(k == i, 'index of '//trim(name))
   Enddo
   Do i = 1, 20
      Write(name,'(A,I0)') 'v', i
      Call check(many%find('many_slot', trim(name)) == i, 'find '//trim(name))
-     Call check(many%takes_group_chosen() .eqv. i == 19, 'takes_group of '//trim(name))
   Enddo
   Call check(trim(many%default_name('many_slot')) == 'v20', 'default is the device variant')
   Call Accel_declare_slot('many_slot', 'v20')
@@ -102,7 +101,9 @@ Program slot_kinds
   Call Coverage_write(6, .true.)                            ! host backend: the SLOT KINDS box, read by ctest
   If (n_bad == 0) Write(*,'(A)') 'slot-kinds: OK'
 contains
-  Subroutine no_propagation(G, n, nfl, nw, t, dir)        ! offered only, never called
+  Subroutine no_propagation(lanes, G, n, nfl, nw, t, dir)        ! offered only, never called
+    Use field_state_mod, only: field_view_t
+    Type (field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, t, dir
     Complex (Kind=Kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
   End Subroutine no_propagation

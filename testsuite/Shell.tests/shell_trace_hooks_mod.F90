@@ -45,8 +45,8 @@ module shell_trace_hooks_mod
   Use shell_trace_mod, only: Shell_trace_open
   Use slot_measure_mod, only: Measure_add, Measure_pick, Measure_workspace
   Use measure_mod, only: Measure_eq_host, Measure_tau_host
-  Use stabilisation_mod, only: g_check_t, stab_begin_if, stab_step_if, Stab_variant_add, Stab_pick, Stab_begin, Stab_step
-  Use qmc_walker_mod, only: qmc_walker_t
+  Use stabilisation_mod, only: g_check_t, stab_op_t, stab_apply_if, Stab_variant_add, Stab_pick, Stab_apply
+  Use qmc_group_mod, only: walker_group_t
   Use field_state_mod, only: field_view_t
   Use comm_mod, only: comm_world_rank
   Use accel_config_mod, only: ACCEL_STABLE, VK_VENDOR
@@ -54,8 +54,7 @@ module shell_trace_hooks_mod
   private
   public :: Hook_before_init, Hook_after_init
 
-  procedure(stab_begin_if), pointer :: real_begin => null()
-  procedure(stab_step_if), pointer :: real_step => null()
+  procedure(stab_apply_if), pointer :: real_apply => null()
 
 contains
 
@@ -68,9 +67,9 @@ contains
   Subroutine Hook_before_init()
     Select case (fault())
     Case ('planted-kind')
-       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false., takes_group=.true., kind=VK_VENDOR)
+       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false., kind=VK_VENDOR)
     Case ('planted-picked')
-       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false., takes_group=.true.)
+       Call Measure_add('planted', planted_eq, planted_tau, ACCEL_STABLE, .false.)
     End select
   end Subroutine Hook_before_init
 
@@ -80,9 +79,8 @@ contains
     Case ('planted-picked')
        Call Measure_pick('planted')
     Case ('planted-stab')
-       real_begin => Stab_begin
-       real_step => Stab_step
-       Call Stab_variant_add('householder_qr', 'planted', planted_begin, planted_step, .false., kind=VK_VENDOR)
+       real_apply => Stab_apply
+       Call Stab_variant_add('householder_qr', 'planted', planted_apply, .false., kind=VK_VENDOR)
        Call Stab_pick('householder_qr', 'planted')
     End select
     ! one file per process
@@ -91,18 +89,12 @@ contains
     Call Shell_trace_open(trim(file))
   end Subroutine Hook_after_init
 
-  Subroutine planted_begin(walker, dir)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: dir
-    Call real_begin(walker, dir)
-  end Subroutine planted_begin
-
-  Subroutine planted_step(walker, nst, dir, chk)
-    Type (qmc_walker_t), intent(inout) :: walker
-    Integer, intent(in) :: nst, dir
-    Type (g_check_t), intent(inout) :: chk(:)
-    Call real_step(walker, nst, dir, chk)
-  end Subroutine planted_step
+  Subroutine planted_apply(group, ops, chk)
+    Type (walker_group_t), intent(inout) :: group
+    Type (stab_op_t), intent(in) :: ops(:)
+    Type (g_check_t), intent(inout) :: chk(:,:)
+    Call real_apply(group, ops, chk)
+  end Subroutine planted_apply
 
   Subroutine planted_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
     Type(Measure_workspace), intent(inout) :: measure

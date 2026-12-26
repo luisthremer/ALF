@@ -14,8 +14,8 @@ Module measure_shell_faults
   Complex (dp) :: wrong_phase                !< the phase of walker 2
 Contains
   Subroutine Faults_offer()
-    Call Measure_add('fault-weight', weight_eq, Measure_tau_host, ACCEL_STABLE, .false., takes_group=.true.)
-    Call Measure_add('fault-half-step', half_step_eq, Measure_tau_host, ACCEL_STABLE, .false., takes_group=.true.)
+    Call Measure_add('fault-weight', weight_eq, Measure_tau_host, ACCEL_STABLE, .false.)
+    Call Measure_add('fault-half-step', half_step_eq, Measure_tau_host, ACCEL_STABLE, .false.)
   End Subroutine Faults_offer
 
   Subroutine weight_eq(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
@@ -84,7 +84,6 @@ Program measure_shell
   Use measure_mod, only: Measure_declare_settings
   Use program_variant_mod, only: Tempering_folder
   Use accelerate_mod, only: Measure_pick
-  Use slot_walker_sync_mod, only: Walker_sync_declare_settings, Walker_sync_pick
   Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc
   Use qmc_group_mod, only: walker_group_t, Group_make, Group_free
   Use slice_measure_mod, only: Measure_slice
@@ -105,30 +104,27 @@ Program measure_shell
   Select Case (trim(mode))
   Case ('compare')
      route = 'one walker alone'
-     Call run(1, 1, .true., bad(1:1))
+     Call run(1, 1, bad(1:1))
      Call verdict(bad(1:1))
      route = 'groups of one walker'
-     Call run(4, 1, .true., bad)
-     Call verdict(bad)
-     route = 'groups of one walker, loop'
-     Call run(4, 1, .false., bad)
+     Call run(4, 1, bad)
      Call verdict(bad)
      route = 'groups of two walkers'
-     Call run(4, 2, .true., bad)
+     Call run(4, 2, bad)
      Call verdict(bad)
      route = 'one group of four walkers'
-     Call run(4, 4, .true., bad)
+     Call run(4, 4, bad)
      Call verdict(bad)
      If (failed) Call fail('the shell and the older route differ')
   Case ('fault-weight', 'fault-half-step')
      Call Measure_pick(trim(mode))
      route = 'one group of four walkers'
-     Call run(4, 4, .true., bad)
+     Call run(4, 4, bad)
      If (bad(VICTIM+1) == 0) Call fail('the planted fault was not seen')
      bad(VICTIM+1) = 0
      If (maxval(bad) > 0) Call fail('the planted fault reached another walker')
   Case ('no-owner')
-     Call run(1, 1, .true., bad(1:1))
+     Call run(1, 1, bad(1:1))
      Call fail('NOT STOPPED')
   Case default
      Call fail('usage: measure_shell <model> symm|plain compare|fault-weight|fault-half-step|no-owner')
@@ -189,8 +185,6 @@ Contains
     Call Fields_init(1.d0)
     Call Fields_define_layout(Op_V(:,1)%type, Op_V(:,1)%flip_protocol)
     Call Hop_mod_init()
-    Call Walker_sync_declare_settings()
-    Call Walker_sync_pick('host')
     Call Measure_declare_settings()
     Call Faults_offer()
     Call Measure_pick('host')
@@ -238,9 +232,8 @@ Contains
   End Subroutine Measure_as_before
 
   !> Three measurements of nw walkers in groups of the given width. bad(w): numbers of walker w that differ.
-  Subroutine run(nw, width, one_call, bad)
+  Subroutine run(nw, width, bad)
     Integer, intent(in) :: nw, width
-    Logical, intent(in) :: one_call
     Integer, intent(out) :: bad(nw)
     Type (qmc_walker_t), allocatable, target :: walkers(:)
     Type (walker_group_t), allocatable :: groups(:)
@@ -285,7 +278,7 @@ Contains
           Call Measure_as_before(walkers(w), ref(w), G(:,:,:,w), slices(step))
        Enddo
        Do ig = 1, size(groups)
-          Call Measure_slice(groups(ig), slices(step), one_call)
+          Call Measure_slice(groups(ig), slices(step))
        Enddo
        Do w = 1, nw
           ig = (w-1)/width+1

@@ -41,6 +41,11 @@ import check_vertex_rules as chk  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 CALLER = "Prog/montecarlo/update/local/upgrade_mod.F90"
+# Final_decide takes the decision from move_decision_mod and the phase from these routines of weight_phase_mod
+DECISION = "Prog/montecarlo/update/move_decision_mod.F90"
+PHASE = "Prog/montecarlo/sweep/weight_phase_mod.F90"
+PHASE_ROUTINES = ("Advance_phase", "Check_phase")
+ASSEMBLY = "Ratio_assemble"  # the part of Std_ratio that upgrade_mod shares with the device variant
 OLD_COMMIT = "f23e023e12c2752fca25d89c66aa920fd10c42fc"
 ROUTINES = ("Final_decide", "Std_ratio")
 
@@ -197,6 +202,14 @@ module walker_report_mod
      integer :: unused = 0
   end type walker_report_t
 end module walker_report_mod
+
+module model_turn_mod
+contains
+  subroutine Model_enter()
+  end subroutine Model_enter
+  subroutine Model_leave()
+  end subroutine Model_leave
+end module model_turn_mod
 
 module replay_mod
   use iso_fortran_env, only: int64
@@ -823,7 +836,7 @@ PRODUCTION = ["-O3", "-ffast-math", "-ffree-line-length-none", "-fopenmp"]
 
 # a caller of the phase rule on its own writes the sequence of the decision (RULE_VISIT) a second time
 OWN_SEQUENCE = re.compile(r"\bcall\s+Rule_phase\b|\balfrules::phase\s*\(", re.I)
-OWN_SEQUENCE_UNTIL = {CALLER: "step S5, #502; DecisionCode compares it with Rule_visit until then"}
+OWN_SEQUENCE_UNTIL = {PHASE: "the one place that advances a phase; DecisionCode compares Final_decide with Rule_visit"}
 
 
 def own_sequences(root):
@@ -933,20 +946,30 @@ class DecisionCode(unittest.TestCase):
             cls.head = f.read()
         with open(os.path.join(ROOT, chk.RULE_FILE)) as f:
             cls.rule_file = f.read()
+        with open(os.path.join(ROOT, PHASE)) as f:
+            text = f.read()
+        cls.phase = "\n".join(routine(text, r) for r in PHASE_ROUTINES)
 
-    def build(self, d, code_flags, control, *drivers, head=None, rule_file=None, old=OLD_CODE):
+    def build(self, d, code_flags, control, *drivers, head=None, rule_file=None, old=OLD_CODE, phase=None):
         """head, rule_file, old: a changed text of upgrade_mod.F90, of the rule file or of the old routines. In folder d: the stand-ins, `control`, the rule module, the old and the present routines, and the driver programs;
         the code under test with code_flags, the rest with strict flags; linked with code_flags, as ALF is"""
-        def wrap(name, body):
-            return "module %s\n  implicit none\ncontains\n%s\nend module %s\n" % (name, body, name)
+        def wrap(name, body, uses=""):
+            return "module %s\n%s  implicit none\ncontains\n%s\nend module %s\n" % (name, uses, body, name)
         with open(os.path.join(ROOT, "Libraries/common/vertex_rules_mod.F90")) as f:
             rules = f.read()
+        with open(os.path.join(ROOT, DECISION)) as f:
+            decision = f.read()
+        phase = ("module weight_phase_mod\n  use vertex_rules_mod, only: Rule_phase\n"
+                 "  use Control, only: Control_Is_Finite, Control_Fail_Phase\n  implicit none\ncontains\n%s\n"
+                 "end module weight_phase_mod\n" % (phase or self.phase))
         with open(os.path.join(d, os.path.basename(chk.RULE_FILE)), "w") as f:
             f.write(rule_file or self.rule_file)
         common = [("stand_ins", STAND_INS, self.strict),
                   ("control", control, self.strict if control is CONTROL_COUNT else code_flags),
-                  ("vertex_rules_mod", rules, code_flags), ("old_code", wrap("old_code", old), code_flags),
-                  ("head_code", wrap("head_code", "\n".join(routine(head or self.head, r) for r in ROUTINES)), code_flags)]
+                  ("vertex_rules_mod", rules, code_flags), ("move_decision_mod", decision, code_flags),
+                  ("weight_phase_mod", phase, code_flags), ("old_code", wrap("old_code", old), code_flags),
+                  ("head_code", wrap("head_code", "\n".join(routine(head or self.head, r) for r in ROUTINES + (ASSEMBLY,)),
+                                    "  use model_turn_mod, only: Model_enter, Model_leave\n"), code_flags)]
         for name, text, opt in common + [(n, t, self.strict) for n, t in drivers]:
             with open(os.path.join(d, name + ".F90"), "w") as f:
                 f.write(text)
@@ -997,14 +1020,14 @@ class DecisionCode(unittest.TestCase):
             found = re.search(r"head against visit: ratio 0 weight (\d+) decision (\d+) phase (\d+) guard (\d+)", out)
             self.assertTrue(rc == 1 and found, out)
             self.assertGreater(int(found.group(("weight", "decision", "phase", "guard").index(kind) + 1)), 0, out)
-        for kind, old, new in (
-                ("weight", r"(call Rule_\w+\()S0_ratio", r"\g<1>1.25d0*S0_ratio"),
-                ("decision", r"comparison = ranf_val", "comparison = 0.5d0*ranf_val"),
-                ("phase", r"Phase = cmplx\(ph_re, ph_im,", "Phase = cmplx(ph_re, -ph_im,"),
-                ("guard", r"call Control_Fail_Phase", "if (.false.) call Control_Fail_Phase")):
-            changed, n = re.subn(old, new, text)
+        for kind, part, old, new in (
+                ("weight", "head", r"(call Decide_move\([^\n]*?)S0_ratio", r"\g<1>1.25d0*S0_ratio"),
+                ("decision", "head", r"comparison = ranf_val", "comparison = 0.5d0*ranf_val"),
+                ("phase", "phase", r"Phase = cmplx\(ph_re, ph_im,", "Phase = cmplx(ph_re, -ph_im,"),
+                ("guard", "phase", r"call Control_Fail_Phase", "if (.false.) call Control_Fail_Phase")):
+            changed, n = re.subn(old, new, text if part == "head" else self.phase)
             self.assertGreater(n, 0, "nothing to plant for %s" % kind)
-            seen(kind, head=self.head[:start] + changed + self.head[start + end:])
+            seen(kind, **{part: self.head[:start] + changed + self.head[start + end:] if part == "head" else changed})
         # the other way round, in the shared sequence. Once Final_decide calls it, both change and only `old` sees it
         line = "  RULE_LET(phase_ok, RULE_TRUE)\n"
         self.assertEqual(self.rule_file.count(line), 1)

@@ -1,8 +1,8 @@
-! 74-tau-dense (ticket #100, spec #82): the time-displaced pass TAU_M (host variant of the slot time_displaced, PROPR / PROPRM1,
+! 74-tau-dense (ticket #100, spec #82): the time-displaced walk Tau_run (host variant of the slot time_displaced, PROPR / PROPRM1,
 ! WRAPUR + CGR2_2 at the stabilisation points, the slot measure) against independent references.
 !
 ! The model's ObserT is replaced by a fixture that records GT0, G0T, G00, GTT of every displacement nt = 0..Ltrot. The initial
-! state is the code's own (Walker_init_stack, Walker_init_GR), as in a run; G00 is checked too, so a wrong start is seen.
+! state is the code's own (Walker_init_GR), as in a run; G00 is checked too, so a wrong start is seen.
 ! Conventions (tau = nt dtau, beta = Ltrot dtau, B(t2, t1) = B(t2) ... B(t1 + 1), G = G(0)):
 !   GT0(tau) = <c(tau) c^+(0)>  = B(tau, 0) G
 !   G0T(tau) = -<c^+(tau) c(0)> = -(1 - G) B(tau, 0)^-1
@@ -60,9 +60,11 @@ Program Tau_dense
   Use accelerate_mod, only: Propagate_slice_pick, Measure_pick
   Use measure_mod, only: Measure_declare_settings
   Use time_displaced_mod, only: Tau_step_pick
-  Use Tau_m_mod, only: TAU_M, Tau_m_declare_settings
+  Use Tau_m_mod, only: tau_pass_t, Tau_bind, Tau_run, Tau_m_declare_settings
+  Use Langevin_HMC_mod, only: Langevin_declare_settings
+  Use slot_forces_mod, only: Forces_pick
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_Ltau
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_GR
   Use iso_fortran_env, only: error_unit
   Implicit none
 
@@ -79,6 +81,7 @@ Program Tau_dense
 
   Type (Operator), dimension(:,:), allocatable :: Op_T, Op_Vin
   Type (qmc_walker_t), target :: walker
+  Type (tau_pass_t) :: pass(1)
   Complex (dp), allocatable :: ref(:, :, :, :, :), Tb(:, :, :, :), Ov(:, :, :), BT(:, :, :)
   Real (dp) :: gv(NOP, 2), thop(NB)
   Integer :: f(NOP, LV), i, j, k, n, nf, t, nfl, ns_, nchecks, nfail, nwrap
@@ -110,6 +113,8 @@ Program Tau_dense
   Call Measure_pick('host')
   Call Tau_m_declare_settings()
   Call Tau_step_pick('host')
+  Call Langevin_declare_settings()    ! the host variant that builds the stack (Walker_init_GR)
+  Call Forces_pick('host')
 
   If (free) then
      ns_ = NSF; nwrap = NWF
@@ -126,9 +131,11 @@ Program Tau_dense
 
   Call Walker_layout(walker, Ltrot, nwrap)
   Call Walker_alloc(walker)
-  Call Walker_init_stack(walker)
+  Call walker%rng%fresh(1, 0, 0)      ! the view of Tau_bind wants a stream and report owner; the walk draws nothing
+  walker%report%parameter_group = 0; walker%report%logical_id = 0
   Call Walker_init_GR(walker)
-  Call TAU_M(walker%tau, walker%Langevin_HMC, walker%device, walker%measure, [field_view_t(walker%sigma,report=walker%report)], walker%udvst, walker%GR, walker%Phase, walker%NSTM, nwrap, walker%Stab_nt, 1, Ltrot)
+  Call Tau_bind(pass(1), walker)
+  Call Tau_run(pass, walker%Stab_nt, 0, 1, Ltrot)
   If (.not. all(seen)) then
      Write(error_unit, *) 'ObserT not called for every nt = 0..Ltrot'
      error stop 1

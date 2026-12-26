@@ -43,8 +43,10 @@ Program a1_probe
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
   Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_assert_ready, &
-       & Walker_init_stack, Walker_init_GR, Walker_group_size
+       & Walker_init_GR, Walker_group_size
   Use qmc_group_mod, only: walker_group_t, Group_make
+  Use qmc_hooks_mod, only: Engine_begin, Engine_end
+  Use device_path_mod, only: Device_bin
   Implicit none
   Type(qmc_walker_t), allocatable, target :: walkers(:)
   Type(walker_group_t), allocatable :: groups(:)
@@ -67,7 +69,9 @@ Program a1_probe
   Enddo
   Do iw = 1, size(walkers)
      Call Walker_alloc(walkers(iw))
-     Call Walker_init_stack(walkers(iw))
+  Enddo
+  Call Engine_begin(groups)          ! as Prog/main.F90: a GPU build needs its engine before the first stack
+  Do iw = 1, size(walkers)
      Call Walker_init_GR(walkers(iw))
      Call Walker_assert_ready(walkers(iw))
   Enddo
@@ -94,6 +98,7 @@ Program a1_probe
      Call Walker_assert_ready(walkers(iw))
      Call Fields_out(walkers(iw)%sigma, Group_Comm, walkers(iw)%rng, walkers(iw)%logical_id, walkers(iw)%parameter_group)
   Enddo
+  Call Engine_end(groups)
   Call QMC_finalize(walkers, nbins)
 
 Contains
@@ -136,6 +141,7 @@ Contains
     Write(out,'(2(ES26.17E3,1X))') group%Phase
     Call Sweep_down(lanes)
     Write(out,'(2(ES26.17E3,1X))') group%Phase
+    Call Device_bin()                 ! a GPU build sums on the device until the end of a bin
     Do i = 1, size(group)
        Call Observe_bin(group(i))
     Enddo

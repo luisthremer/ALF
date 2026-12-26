@@ -101,10 +101,11 @@ def check_case(start, exe, driver, folder, options, ltau, reference_exe):
             if options.get(flag):
                 assert marker in info, (folder, marker)
         if stage == "fresh":
-            refused = base / "refused"
-            prepare(refused, [with_walkers(text, C)], seed, 1, "serial")
-            assert execute(exe, refused, None, 1) != 0
-            assert "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA" in (refused / "stdout").read_text()
+            grouped = base / "grouped"       # ALF.out with all walkers in one process: the chains of the single runs
+            prepare(grouped, [with_walkers(text, C)], seed, 1, "serial")
+            assert execute(exe, grouped, None, 1) == 0, grouped
+            for c, data in enumerate(reference):
+                assert data == (grouped / f"confout_{c}").read_bytes(), (grouped, c)
         d = run(driver, base / "split", text, seed, prev.get("split"), record="held")
         prev["split"] = d
         if options.get("HMC") and options.get("Global_MALA_moves") and not options.get("Sequential"):

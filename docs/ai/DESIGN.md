@@ -80,10 +80,11 @@ Dependency direction: `common <- linalg <- accelerate <- Prog`, and `Analysis <-
   $\overline{PG}$ the mean "Precision Green" of the host run and null the largest difference between two host runs of the
   same case with `Nwrap` halved (the case's own round-off floor). `confout` must be byte-identical. Implemented in
   `testsuite/GPU.tests/gpu_e2e.py` (`tolerance_rule`).
-- **Three levels of device checks:** each variant against the host variant on the same data (unit tests, CI on
-  `GPU=host`); the **replay test** (`testsuite/GPU.tests/gpu_replay.py`): a host run records its accept/reject decisions,
-  the device run replays them from the same configuration, compared sweep by sweep under the tolerance rule; and a
-  statistical comparison of device and host runs (means within errors, never bin by bin).
+- **Device checks:** the decisions of a whole run against the stored record of the CPU code
+  (`testsuite/walkers/decision_records.py`, ctest `decision-records`, CI on `GPU=host`; numbers within 1e-10); the replay
+  contract (`testsuite/walkers/replay_contract.py`: records, forced decisions, files); and a statistical comparison of
+  device and CPU runs in the machine gate (means within errors, never bin by bin). No unit test compares a device variant
+  with its host variant at present.
 - Every check is shown to fail on a planted defect (a negative control).
 - **Mutation tests** (target of ADR 0018; state in #407): test builds break the acceptance rule, the visit order and the
   visibility of a pending update, one at a time. Each must fail on CPU and GPU, at widths 1 and 4. The runs are not

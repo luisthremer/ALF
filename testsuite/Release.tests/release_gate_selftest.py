@@ -488,7 +488,7 @@ exact_dirs = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", x, 
 registered = [n for f in exact_dirs for n in re.findall(r"add_test\(NAME\s+(exact-\S+)", open(f).read())]
 patterns = [re.sub(r"\$\{\w+\}", "[a-z0-9-]+", n) for n in registered]
 check("exact tests: every registered name is required", len(registered) > 15 and
-      not [p for p in patterns if not any(re.fullmatch(p, n) for n in g.EXACT_TESTS)], str(registered))
+      not [p for p in patterns if not any(re.fullmatch(p, n) for n in g.EXACT_TESTS + g.TEMPERING_EXACT)], str(registered))
 check("exact tests: every required name is registered", not [
     n for n in g.EXACT_TESTS if not n.startswith("exact-bond-phonon-config") and not any(re.fullmatch(p, n) for p in patterns)])
 check("plant nompi-binary is a stats plant", g.PLANTS.get("nompi-binary", ("",))[0] == "stats")
@@ -506,7 +506,7 @@ for kind, label, change, what in (
          "stats of a planted build"),
         ("stats", "a30/Hubbard", {"gpu_run": dict(launched("a30"), build=built("max1550"))},
          "stats of the binary of another label"),
-        ("stats", "a30/Hubbard", {"cpu_run": dict(launched("a30"), label="a30-hostpath")},
+        ("stats", "a30/Hubbard", {"cpu_run": dict(launched("a30"), label="a30")},
          "stats with a GPU binary as CPU side"),
         ("ed", "max1550", {"ranks": 8, "info_ranks": 1}, "ed with 8 launched, 1 in info"),
         ("ed", "a30", {"build": built("a30-mpi"), "ranks": 1}, "ed with the mpi build on one process"),
@@ -700,7 +700,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # a device build (ticket #90): configure.sh gets REPLAY (production build that reads the replay switch, so the ctest
 # gpu-replay runs instead of printing "skipped"), and after the ctest the device checks run on the built ALF.out: coverage
-# of the 7 models and GPU against CPU statistics (device path against the host path of the same binary). The stand-in
+# of the 7 models and GPU against CPU statistics (device build against a CPU build). The stand-in
 # ALF.out writes nothing, so both device checks must fail and take the verdict with them.
 with tempfile.TemporaryDirectory() as d:
     p, tests, v = machine(d, fake_tree(d), "--compiler", "PGI", "--mode", "noMPI", "--gpu", "nvidia", "--gpu-lock",
@@ -737,8 +737,7 @@ with tempfile.TemporaryDirectory() as d:
                                                                     for f in ("gate_build.log", "gate_ctest.log")))
 
 # ticket #96: the CPU side of device-stats is a separate CPU build of the same source (configure.sh without GPU= and
-# without REPLAY, no device code), not the host path of the device binary; the host path is a check of its own
-# (device-hostpath-<model>). The stand-in ALF.out writes the path it was started from and stops (rc 1).
+# without REPLAY, no device code). The stand-in ALF.out writes the path it was started from and stops (rc 1).
 with tempfile.TemporaryDirectory() as d:
     src = fake_tree(d)
     open(os.path.join(src, "Makefile"), "w").write(
@@ -756,16 +755,10 @@ with tempfile.TemporaryDirectory() as d:
     check("machine: CPU side of device-stats runs the CPU reference binary", os.path.exists(rb) and
           open(rb).read().strip() == os.path.join(d, "work", "build-dev-cpuref", "Prog", "ALF.out"),
           open(rb).read() if os.path.exists(rb) else "no CPU reference run")
-    check("machine: the host path is a device check of its own", tests.get("device-hostpath-Hubbard", {}).get("status")
-          == "failed" and tests.get("device-stats-Hubbard", {}).get("status") == "failed", str(sorted(tests))[-300:])
 
-# the host path of a GPU build (measure --host-path, gpu_disable) keeps "Backend CUDA" in the DEVICE COVERAGE box; the
-# info line of gpu_state_mod "GPU path (gpu_state): INACTIVE" says the run did not use the device (first RTX 4060 run
-# of #90: the host side was taken for a device run and the stats check failed with "the CPU run is not a CPU build run")
+# a device run: the DEVICE COVERAGE box names a device backend
 BOX = " ----- DEVICE COVERAGE -----\n Backend CUDA (cuBLAS/cuSOLVER)\n -------------------------------\n"
-check("device run: backend CUDA, GPU path active -> device", g.device_run(BOX + " GPU path (gpu_state): ACTIVE (mirror)\n"))
-check("device run: backend CUDA, GPU path INACTIVE -> not a device run", not g.device_run(
-    BOX + " GPU path (gpu_state): INACTIVE, reason: disabled by gpu_disable = .true.\n"))
+check("device run: backend CUDA -> device", g.device_run(BOX))
 check("device run: Backend HOST -> not a device run", not g.device_run(BOX.replace("CUDA (cuBLAS/cuSOLVER)", "HOST")))
 
 # remote (ticket #90): ship a packed tree to GPU machines over ssh, run the machine gate there under the machine's GPU
@@ -948,13 +941,9 @@ with tempfile.TemporaryDirectory() as d:
 
 
 # orphaned tests in the machine gate (ticket #97): stand-ins of the scripts in the fake tree record how they were called
-def gate_tree(root, planted44_rc=0, stab_rc=0):
+def gate_tree(root, stab_rc=0):
     src = fake_tree(root)
-    # planted_44.py runs make: it needs the environment of configure.sh (ALF_FC; first Mac run of #97 stopped without it)
-    open(os.path.join(src, "configure.sh"), "a").write("export ALF_FC=fakefc\n")
-    for f, body in (("testsuite/GPU.tests/planted_44.py", "import os, sys\nopen('planted44_ran', 'w').write(' '.join(sys.argv[1:]))\n"
-                     "sys.exit(%d if os.environ.get('ALF_FC') == 'fakefc' else 5)\n" % planted44_rc),
-                    ("testsuite/Lowrank.tests/compare_stab.py", "import sys\nopen('stab_args', 'w').write(' '.join(sys.argv[1:]))\n"
+    for f, body in (("testsuite/Lowrank.tests/compare_stab.py", "import sys\nopen('stab_args', 'w').write(' '.join(sys.argv[1:]))\n"
                      "sys.exit(%d)\n" % stab_rc),
                     ("testsuite/Lowrank.tests/add_test_models.sh", "touch \"$1/test_models_added\"\n")):
         os.makedirs(os.path.dirname(os.path.join(src, f)), exist_ok=True)
@@ -973,19 +962,7 @@ with tempfile.TemporaryDirectory() as d:
         os.path.join(b, "configured_with")) else []
     check("machine --debug: configure.sh gets DEBUG, label says debug", "DEBUG" in configured and "debug" in lab,
           "%s %s" % (lab, configured))
-    check("machine --debug GPU=host: planted_44.py runs in the build tree", os.path.exists(os.path.join(b, "planted44_ran")),
-          str(sorted(os.listdir(b)) if os.path.isdir(b) else "")[:300])
-    check("machine --debug GPU=host: gate-planted-44 passed, verdict pass", tests.get("gate-planted-44", {}).get("status") ==
-          "passed" and bool(v) and v["passed"] and p.returncode == 0, (str(tests.get("gate-planted-44")) + p.stdout[-300:]))
-with tempfile.TemporaryDirectory() as d:
-    p, tests, v = machine(d, gate_tree(d, planted44_rc=1), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--debug")
-    check("machine --debug: a planted defect not caught fails gate-planted-44 and the verdict",
-          tests.get("gate-planted-44", {}).get("status") == "failed" and bool(v) and not v["passed"] and p.returncode == 1,
-          str(tests.get("gate-planted-44"))[:300])
-with tempfile.TemporaryDirectory() as d:
-    p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host")
-    check("machine without --debug: no planted_44 run", "gate-planted-44" not in tests, str(sorted(tests))[:300])
-
+    check("machine --debug GPU=host: verdict pass", bool(v) and v["passed"] and p.returncode == 0, p.stdout[-300:])
 with tempfile.TemporaryDirectory() as d:
     p, tests, v = machine(d, gate_tree(d), "--compiler", "GNU", "--mode", "noMPI", "--gpu", "host", "--stab", "STAB3")
     lab = v["label"] if v else "x"

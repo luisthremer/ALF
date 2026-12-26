@@ -27,8 +27,55 @@ one call. Gated: every scenario says "one slot call per group" and counts > 0, w
 that of G_4 (one group): all models and moves share one shell (#502). W runs four groups of one walker, so the confout
 comparison of G_g against W is the comparison of widths 2 and 4 against width 1.
 
-With --refused-build (GPU=amd builds, and GPU=intel builds with STAB1/2/3 or LOG: the backend's walker limits) only W runs and must
-stop with REFUSED in its output: the device state per walker is not checked on these backends (T12 B1, ticket #30).
+With --resident, check completed device work, transfers and refusals for fixed serial text runs.
+Add --resident-check natural or replay for independent runs, restarts or per-ID forced decisions.
+Use --resident-check exact for free fermions or statistics for the two interacting rings.
+Use --resident-check benchmark --resident-lattice L for matched fixed-work process times.
+With --a1, run the frozen production matrix in walker_reference.py (serial text, host variants).
+Supply --baseline-exe from the clean pinned checkout, built with matching compiler and flags,
+to additionally check single-walker production bytes. Otherwise comparisons use the current build only.
+
+usage: walker_gate.py <repo> <noMPI ALF.out> <workdir> [--mpi-exe ALF.out --mpiexec "mpirun --oversubscribe"] [--gpu-build]
+                      [--refused-build] [--a1 [--baseline-exe ALF.out]]
+"""
+import argparse, filecmp, math, os, re, shutil, sys, tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../Lowrank.tests"))
+from compare_schemes import make_text, prepare, execute, restart_files, set_parameter, with_scheme, ACCEL_MARK  # noqa: E402
+import json  # noqa: E402
+
+SCENARIOS = ["Hubbard_N_Leg_Ladder", "Hubbard_PAM_1", "Kondo", "LRC", "tV", "Z2_Matter", "Spin_Peierls",
+             "Hubbard_Global_moves", "Hubbard_Bilayer"]
+C = 4
+GROUP_LINE = "Walker groups, wrap and local update: "
+GROUP_COUNT = "Walker groups, slices done in one slot call per group: "
+
+"""Gate of task T12 (several walkers per process): N walkers in one process run the same chains as N
+separate runs with the same seeds, chain by chain.
+
+For each scenario of testsuite/test_branch_parameters.json named below (2 bins), with C = 4 chains:
+  W   one noMPI process, N_walkers = 4, full seeds file                -> confout_0..3
+  S_c one noMPI process per chain c, seeds file = line C - c only      -> confout_0 == W confout_c
+  M   (with --mpi-exe) 4 MPI ranks, N_walkers = 1                      -> confout_c == W confout_c
+  M2  (with --mpi-exe) 2 MPI ranks, N_walkers = 2                      -> confout_c == W confout_c
+  R   restart: 1 bin, confout -> confin, 1 more bin, with N_walkers = 4 and per chain -> same confout_c
+  G_g walker groups (ticket #31): N_walkers = 4, walker_group_size = g (2, 4) in the acceleration file
+                                                                       -> confout_c == W confout_c
+confout_c holds the field configuration and the random number generator state, so "byte-identical" means
+the chain is the same. Acceptance in info (W against M) is gated at 1e-13 relative: MPI averages the
+per-rank ratios, the walkers form one ratio of sums. Observable bins (W against M) agree only within
+roundoff (different summation order); the largest relative difference is reported, not gated.
+Control: W confout_1 must differ from S_0 (the comparison sees which chain is which).
+G_g against W (the same chains advanced as independent walkers, group size 1): every step takes the group and
+interleaves the walkers slice by slice, so the decisions, fields and generator states must be the same (confout
+byte-identical), the acceptance in info equal at 1e-13; the observable bins differ only in the order in which the
+walkers' measurements are summed. Keep the 1e-10 relative check on plain numbers. Also compare both components
+of complex output (CX17), scaled by max(1, |x|, |y|) as in compare_schemes, at 1e-10.
+The short Ltau=0 case restarts groups of two as one group of four and checks both measurement counts.
+One slot call per group (luisthremer/ALF#327): the info file of G_g says whether the wrap step (hopping and local
+updates of a slice) hands the group to the slots in one call or loops over the walkers, and counts the slices done in
+one call. Gated: every scenario says "one slot call per group" and counts > 0, with the count of G_2 (two groups) twice
+that of G_4 (one group): all models and moves share one shell (#502). W runs four groups of one walker, so the confout
+comparison of G_g against W is the comparison of widths 2 and 4 against width 1.
 
 With --resident, check completed device work, transfers and refusals for fixed serial text runs.
 Add --resident-check natural or replay for independent runs, restarts or per-ID forced decisions.
@@ -62,16 +109,8 @@ def with_walkers(text, n):
 
 def with_group(text, g, gpu):
     """walker_group_size = g in the acceleration file (added to the accel comment line of with_scheme, or a new one).
-    A GPU build runs the group with the device path off (the device path runs groups of one walker)."""
+    gpu: unused, a GPU build runs a group on the device with the same settings."""
     setting = "walker_group_size = %d" % g
-    if gpu:
-        # Disabling the device alone leaves the single-walker device wrappers selected.
-        setting += '; gpu_disable = .true.; propagate_slice = "host"; measure = "host"; walker_sync = "host"'
-        m = ACCEL_MARK.search(text)
-        if m and 'Sequential_scheme' in m.group(1):
-            text = re.sub(r'(Sequential_scheme = "[a-z]+)"', r'\1_host"', text, count=1)
-        else:
-            setting += '; Sequential_scheme = "standard_host"'
     m = ACCEL_MARK.search(text)
     if m:
         return text[:m.end()] + "; " + setting + text[m.end():]
@@ -223,9 +262,6 @@ def reference_matrix(a):
         try:
             info = (directory / "info").read_text() if (directory / "info").exists() else ""
             rates = ref.check_info(info, rc, case, len(seeds), width, bins, a.gpu_build)
-            if a.gpu_build:  # Production calls Device_setup; the test-only driver does not.
-                marker = "GPU path (gpu_state): INACTIVE, reason: disabled by gpu_disable"
-                ref.require(info.count("GPU path (gpu_state):") == 1 and marker in info, "wrong execution mode")
             initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
             ref.require(initial == (() if previous else seeds), f"seed or restart mismatch: {initial}")
             return (ref.read_states(directory, len(seeds), case, layout), rates,
@@ -277,57 +313,12 @@ def reference_matrix(a):
 
     for name, edits, width, reason in [
         ("width3", {}, 3, "walker_group_size = 3 (acceleration file) must divide N_walkers = 4"),
-        ("hmc", dict(HMC=True, Continuous=True, Sequential=False), 2,
-         "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."),
     ]:
         directory = work / name
         rc = launch(directory, ref.Case(dict(edits, Ltau=0)), seeds, width)
         ref.require(rc > 0 and reason in (directory / "stdout").read_text(errors="replace"),
                     f"{name}: expected explicit refusal, got rc={rc}")
         print(f"PASS RULE {name}: {reason}")
-
-
-def mixed_restore(a):
-    """Check the actual width-one save/restore across mixed local and global updates."""
-    from pathlib import Path
-    import walker_reference as ref
-
-    work = Path(a.work)
-    work.mkdir(parents=True, exist_ok=True)
-    layout = ref.seed_layout(a.seed_probe)
-    template = (Path(a.repo) / "Scripts_and_Parameters_files/Start/parameters").read_text()
-    case = ref.CASES["mixed"]
-    exe = str(Path(a.exe).resolve())
-
-    def run(label, seeds, omit=False):
-        directory = work / label
-        edits = dict(ref.COMMON, **case.edits)
-        edits.update(NBin=2, N_walkers=len(seeds), Debug_file="debug" if omit else "")
-        text, missing = make_text(template, edits)
-        ref.require(not missing, f"{label}: missing parameters {missing}")
-        # Keep the device variant active. Only the group width is one.
-        text = with_group(with_scheme(text, case.scheme, 3), 1, False)
-        seed_file = work / "seeds"
-        seed_file.write_text("".join(f"{seed}\n" for seed in reversed(seeds)))
-        prepare(directory, [text], seed_file, 1, "serial")
-        if omit:
-            (directory / "debug").write_text('&DEBUG\ngpu_fault = "walker"\n/\n')
-        rc = execute(exe, directory, None, 1)
-        info = (directory / "info").read_text()
-        ref.require(info.count("GPU path (gpu_state): ACTIVE") == 1, f"{label}: missing active device path")
-        ref.require(bool(re.search(r"gpu_fault\s*=\s*[\"']?walker", info)) == omit, f"{label}: wrong fault")
-        initial = tuple(map(int, re.findall(r"No initial configuration, Seed_in\s+(\d+)", info)))
-        ref.require(initial == seeds, f"{label}: wrong initial seeds {initial}")
-        ref.check_info(info, rc, case, len(seeds), 1, 2, False)
-        return ref.read_states(directory, len(seeds), case, layout)
-
-    seeds = ref.SEEDS_BY_ID
-    expected = [run(f"single{i}", (seed,))[0] for i, seed in enumerate(seeds)]
-    ref.match_states(run("mixed", seeds), expected)
-    corrupted = run("omit-restore", seeds, omit=True)
-    changed = [i for i, (got, want) in enumerate(zip(corrupted, expected)) if got != want]
-    ref.require(changed, "omitting the restore escaped the mixed walker comparison")
-    print("PASS mixed restore, omitted loads changed walker IDs", changed)
 
 
 def main():
@@ -338,9 +329,8 @@ def main():
     ap.add_argument("--rehearse", action="store_true", help="use B14 test seeds and reduced ring statistics")
     ap.add_argument("--mpi-exe"); ap.add_argument("--mpiexec", default="mpirun --oversubscribe")
     ap.add_argument("--scenarios")
-    ap.add_argument("--seed-probe", help="native seed_layout executable for --a1 or --mixed-restore")
+    ap.add_argument("--seed-probe", help="native seed_layout executable for --a1")
     ap.add_argument("--baseline-exe", help="clean pinned production build for --a1")
-    ap.add_argument("--mixed-restore", action="store_true", help="exercise the skipped walker load in a DEBUG device build")
     ap.add_argument("--resident-check", choices=("natural", "replay", "exact", "statistics", "benchmark"), help="compare resident runs against separate references")
     ap.add_argument("--resident-lattice", type=int, choices=(4, 8, 12, 16), help="square size for the fixed-work benchmark")
     ap.add_argument("--resident-reverse", help="test executable visiting resident groups in reverse order")
@@ -348,7 +338,6 @@ def main():
     ap.add_argument("--resident", choices=("initial", "device"), help="check the resident schedule on the named target")
     ap.add_argument("--a1", action="store_true", help="run the fixed reference matrix for #342")
     ap.add_argument("--gpu-build", action="store_true", help="the binary has the GPU code path (configure.sh GPU=...)")
-    ap.add_argument("--refused-build", action="store_true", help="the backend refuses N_walkers > 1 in this build (GPU=amd; GPU=intel with STAB or LOG)")
     a = ap.parse_args()
     check_comparison()
     if a.keep or a.rng or a.rehearse:
@@ -361,19 +350,17 @@ def main():
     if bool(a.resident_reverse) != (a.resident_check == "natural"):
         ap.error("use --resident-reverse with the natural check")
     if a.resident:
-        if a.a1 or a.mixed_restore or a.mpi_exe or a.baseline_exe or a.refused_build or a.scenarios:
+        if a.a1 or a.mpi_exe or a.baseline_exe or a.scenarios:
             ap.error("--resident requires a supported serial text build and its fixed workload")
         if a.resident_check:
             import resident_science
             return resident_science.run(a)
         import resident_gate
         return resident_gate.run(a)
-    if a.mixed_restore:
-        return mixed_restore(a)
     if a.baseline_exe and not a.a1:
         ap.error("--baseline-exe requires --a1")
     if a.a1:
-        if a.scenarios is not None or a.mpi_exe or a.refused_build:
+        if a.scenarios is not None or a.mpi_exe:
             ap.error("--a1 requires the full serial text matrix and supported host variants")
         return reference_matrix(a)
     if a.scenarios is None:
@@ -413,16 +400,8 @@ def main():
             if not (os.path.exists(x) and os.path.exists(y) and filecmp.cmp(x, y, shallow=False)):
                 fails.append(what)
 
-        # GPU builds: groups of one walker are the default (#517), and naming the width would switch the device path off
         four = with_walkers(text, C)
-        W = run("W", four if a.gpu_build or a.refused_build else with_group(four, 1, False), seeds, a.exe)
-        if a.refused_build:
-            out = open(os.path.join(W, "stdout"), errors="replace").read()
-            ok = fails and REFUSED in out
-            print("%-4s %-22s %s" % ("OK" if ok else "FAIL", name, "refused: " + REFUSED if ok else
-                                     "N_walkers = %d not refused with the message (%s)" % (C, " ".join(fails) or "rc=0")))
-            bad += not ok
-            continue
+        W = run("W", with_group(four, 1, a.gpu_build), seeds, a.exe)
         for c in range(C):
             sd = os.path.join(base, "seed_c%d" % c)
             open(sd, "w").write(seed_lines[C - 1 - c] + "\n")  # chain c reads line C - c

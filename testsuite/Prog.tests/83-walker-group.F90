@@ -16,9 +16,9 @@
 !           reference of walker 2 (the comparison sees which walker is which).
 !   masks   the same with proposals according to S0 (three vertices of type 1), so that some walkers of a visit make
 !           no proposal, and with the sequential range 2..5 of 6 vertices.
-!   guard1, guard4  the last of four walkers has a Green function of size 1e45, so an accepted move has a ratio of about
-!           1e180 and its phase is lost (#526): Update_slice must stop, at width 1 and in a group of four whose other
-!           walkers are sound (ctest: PASS_REGULAR_EXPRESSION).
+!   guard1, guard4  the last of four walkers has a Green function of size 1e45, so its move is accepted, and comes with a
+!           phase of modulus 2, which the move keeps (#526): Update_slice must stop, at width 1 and in a group of four
+!           whose other walkers are sound (ctest: PASS_REGULAR_EXPRESSION). A large ratio alone keeps a good phase.
 !   stop    a slot call with nw = 2 and a single view must stop in upgrade_mod (ctest: PASS_REGULAR_EXPRESSION).
 ! Model as 71-wrap-dense (4-site ring, N_FL = 2, complex hopping, four bond vertices and two on-site vertices, fields
 ! of type 2); the Green functions are well-conditioned test matrices, not Green functions of the fields: the test
@@ -60,8 +60,7 @@ Program Test_walker_group
   Use visit_mod, only: update_plan_t, Plan_make
   Use slice_update_mod, only: Update_slice
   Use Lowrank_update_mod, only: Lowrank_declare_settings, Lowrank_init, Lowrank_finalize, Lowrank_current_G, Lowrank_assert_flushed
-  Use accelerate_mod, only: Local_flush, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, LOCAL_FLUSH_NOW, Local_update_pick, Propagate_slice, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept, &
-       &                    Local_update_takes_group, Propagate_slice_takes_group
+  Use accelerate_mod, only: Local_flush, LOCAL_SLICE_END, LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_G_COMMIT, LOCAL_FLUSH_NOW, Local_update_pick, Propagate_slice, Propagate_slice_pick, Local_wrap, Local_ratio, Local_accept
   Use Random_Wrap, only: Ranset, legacy_rng_t
   Use walker_report_mod, only: walker_report_t
   Use iso_fortran_env, only: error_unit
@@ -125,8 +124,6 @@ Program Test_walker_group
   Call Local_update_pick('standard')
   Call Hop_declare_settings()
   Call Propagate_slice_pick('host')
-  If (.not. Local_update_takes_group() .or. .not. Propagate_slice_takes_group()) &
-       & Call fail('the variants standard and host are not declared as taking a walker group')
   Allocate(Op_T(1, NFL))
   Do nf = 1, NFL
      Call Op_make(Op_T(1, nf), NS)
@@ -467,7 +464,7 @@ contains
     Integer :: i, n
     Logical :: take(1)
 
-    If (dir == 1) Call Propagate_slice(G, NS, NFL, 1, t, +1)
+    If (dir == 1) Call Propagate_slice(lane, G, NS, NFL, 1, t, +1)
     Do i = 1, NOP
        n = i
        If (dir == -1) n = NOP + 1 - i
@@ -497,7 +494,7 @@ contains
        If (dir == 1) Call Local_wrap(lane, G, NS, NFL, 1, n, t, old, 2, +1, .false.)
        If (dir == -1) Call Local_wrap(lane, G, NS, NFL, 1, n, t, after, 1, -1, .false.)
     Enddo
-    If (dir == -1) Call Propagate_slice(G, NS, NFL, 1, t, -1)
+    If (dir == -1) Call Propagate_slice(lane, G, NS, NFL, 1, t, -1)
   End Subroutine reference_slice
 
   Subroutine case_slice(lo, hi, with_s0)
@@ -572,6 +569,7 @@ contains
     Gg = G0
     phg = ph0
     Gg(:, :, :, NW) = 1.d45 * Gg(:, :, :, NW)
+    phg(NW) = 2.d0 * phg(NW)
     Do first = 1, NW, width
        Call Update_slice(view(first:first+width-1), Gg(1, 1, 1, first), width, 1, -1, phg(first:first+width-1), plan)
        If (first < NW .and. width == 1) Write(*,'(A,I0)') 'sound walker passed: ', first

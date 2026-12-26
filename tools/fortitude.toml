@@ -22,4 +22,8 @@ exclude = [
 # C interfaces to GPU kernels: intent deliberately omitted
 "Libraries/accelerate/backends/**" = ["C061"]
 "Libraries/accelerate/accel_kernels_mod.F90" = ["C061"]
-"Prog/montecarlo/update/local/gpu_vxblock_mod.F90" = ["C061"]
+# false positives of Fortitude 0.10.1: a type named Operator in an ONLY list, an open in each branch of an #if, a macro as a line of
+# its own (OMP_FLUSH)
+"Prog/model/flavour_symmetry_mod.F90" = ["E001"]
+"Libraries/io/restart_text_mod.F90" = ["C181"]
+"Libraries/accelerate/backends/openmp_offload/linalg_offload_mod.F90" = ["E001"]

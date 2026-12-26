@@ -162,17 +162,6 @@ def cache_identity(binary, root):
             reference = run(binary, folder / (kind+"-bare"), previous=source, edited=True, coupling=coupling, **options)
             path.write_text(data+"#restart_cache"+"".join(block))
             candidate = run(binary, folder / kind, previous=source, edited=True, coupling=coupling, **options)
-            # The HMC Ltau=0 validation pass already computes the first force from the
-            # loaded fields. A corrupt block must cost no extra device pass or transfer.
-            if hmc and not ltau:
-                pattern = r"device force passes\s+(\d+)"
-                expected = re.findall(pattern, (reference / "info").read_text())
-                actual = re.findall(pattern, (candidate / "info").read_text())
-                info = (reference / "info").read_text()
-                if re.search(r"langevin_forces +\S+ +device", info) and expected != ["9"]:
-                    failures.append(f"{folder.name}/{kind}/expected nine device passes, got {expected}")
-                if actual != expected:
-                    failures.append(f"{folder.name}/{kind}/force passes {actual} vs {expected}")
             names = ["confout_0", "Ener_scal", "Green_eq"]
             if ltau:
                 names.append("Green_tau")

@@ -42,15 +42,15 @@ the kernel.
 
 ## 2. Test against the host variant (seam S3)
 
-- Copy the test of the slot: `testsuite/GPU.tests/58-slot-propagate.F90` (ctest `slot-propagate`, `-dense`, `-refuse`; GPU
-  builds only). Per slot, one such file. Pick the variants by name with `<Step>_pick('host')` and `<Step>_pick('<name>')`.
+- Copy a test of the slot (`testsuite/Prog.tests/`, `testsuite/Shell.tests/`), one file per slot. Pick the variants by name
+  with `<Step>_pick('host')` and `<Step>_pick('<name>')`. A GPU build offers no host variant, so no unit test of a device
+  variant against a host variant is registered at present (step 4 compares whole runs).
 - Required: the variant equals the host variant within 1e-12 relative Frobenius (a host variant: bit for bit); the
-  test must be able to fail (the existing control: the opposite direction is detected; "another slice" is not a valid
+  test must be able to fail (a planted control, e.g. the opposite direction is detected; "another slice" is not a valid
   control for a hopping that does not depend on the slice).
 - Do not weaken the tolerance. If the variant needs a looser one, that is a finding for the owner
   (`docs/gpu-tolerance-rule.md`), not a test edit.
-- Run: `ctest -R slot-propagate --output-on-failure` in a GPU build (`GPU=host` is enough for host-side code; a real device
-  for device kernels, see "Devices").
+- Run the new test with `ctest -R <name> --output-on-failure`; for device kernels on a real device (see "Devices").
 
 ## 3. Start-up behaviour (seam S4)
 
@@ -61,19 +61,17 @@ the kernel.
 - Run: `ctest -R accel-startup --output-on-failure`; also `ctest -R accel-settings-read` (a declared setting that nothing reads
   fails it; same as `python3 testsuite/Build.tests/check_accel_settings.py .`).
 
-## 4. Test against the host in the whole run (seam S2, replay)
+## 4. Test against the CPU code in the whole run (seam S2)
 
-Only for variants that touch device data or decisions; a host-only variant like `noop` is not a replay case.
-- Build with `DEBUG` or `REPLAY` (the replay switch is in the debug namelist; other builds do not register the cases):
-  `source configure.sh GNU noMPI GPU=host DEBUG NO-INTERACTIVE` (or the real device), then `ctest -R gpu-replay`.
-- The harness is `testsuite/GPU.tests/gpu_replay.py`: warm host run, record (host), replay (GPU path), null. Add a case to
-  `CASES` and to `ACCEL_ENV` in `gpu_e2e.py` a key for the variant (old-style environment name -> acceleration-file key;
-  the cases still use those names, the program reads none of them). The case's `env` goes only into the replay run's
-  acceleration file, so the record run stays on the host variant. Experimental entries get `allow_experimental`
-  automatically (third field `True`).
-- Add a negative control that must fail (see the `fault-*` cases), or the case proves nothing.
-- Device jobs: `testsuite/GPU.tests/replay_helma.sbatch` (H100), `replay_smuc2.sbatch` (Max 1550). Rules, budget and ledger:
-  `docs/ai/readability/GPU_LEDGER.md`.
+Only for variants that touch device data or decisions; a host-only variant like `noop` needs none.
+- `ctest -R decision-records` in a GPU build (`configure.sh GNU noMPI GPU=host`, or the real device): every decision of
+  the run is compared with the stored record of the CPU code (`testsuite/walkers/decision_records.py`). It judges the
+  default variants of the build; to judge another one, the run has to select it in its acceleration file.
+- Negative control: `decision-records-mutants` (`testsuite/walkers/mutants.py`) plants a wrong acceptance rule and a wrong
+  order of the visits. A variant with its own decision code needs a plant of its own, or the case proves nothing.
+- Replay (`DEBUG` or `REPLAY` build): `ctest -R walker-replay` checks records, forcing and files
+  (`testsuite/walkers/replay_contract.py`). The device does not record its own block decisions.
+- Device jobs: rules, budget and ledger in `docs/ai/readability/GPU_LEDGER.md`.
 
 ## 5. Measure
 

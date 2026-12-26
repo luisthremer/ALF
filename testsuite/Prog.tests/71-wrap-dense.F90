@@ -186,11 +186,12 @@ Program Wrap_dense
   t = 3
   ! (a) the hopping through the slot
   Call dense_G(t - 1, NOP, G)
-  Call Propagate_slice(G, NS, NFL, 1, t, +1)
+  lane(1) = field_view_t(trial,test_rng,0,updates=work_local,report=test_report)
+  Call Propagate_slice(lane, G, NS, NFL, 1, t, +1)
   Call dense_G(t, 0, Gd)
   Call report('(a) Propagate_slice up   G(t-1) -> G(t,0)', G, Gd, TOL, 'T')
   Call dense_G(t, 0, G)
-  Call Propagate_slice(G, NS, NFL, 1, t, -1)
+  Call Propagate_slice(lane, G, NS, NFL, 1, t, -1)
   Call dense_G(t - 1, NOP, Gd)
   Call report('(a) Propagate_slice down G(t,0) -> G(t-1)', G, Gd, TOL, 'T')
 
@@ -202,7 +203,6 @@ Program Wrap_dense
 
   ! (c) one slice without updates (empty sequential range, no global tau moves)
   Phase = (1.d0, 0.d0)
-  lane(1) = field_view_t(trial,test_rng,0,updates=work_local,report=test_report)
   Call Plan_make(plan, 1, 1, 0, .false., .false.)
   Call dense_G(t - 1, NOP, G)
   Call Update_slice(lane, G, 1, t - 1, +1, Phase, plan)

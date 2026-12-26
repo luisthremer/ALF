@@ -40,7 +40,7 @@ What the report refuses even when a result says passed (review of PR 78, items 4
 - `coverage` and `stats` that are not device runs (`ed`: `FAIL (no device backend, --allow-host)` as before).
 
 Only the labels the report requires are checked against a label. The machine gate's own labels
-(`gnu-mpi-stab3-gpunvidia`, `-cpuref`, `-hostpath`, `-stabref`) are not, and its verdict is decided as before.
+(`gnu-mpi-stab3-gpunvidia`, `-cpuref`, `-stabref`) are not, and its verdict is decided as before.
 
 ## After a red
 
@@ -141,21 +141,20 @@ python3 testsuite/Release.tests/release_gate.py machine --src . --work W --resul
   without root are only this user's), the run stops before the build with exit status 3 and a line
   `REFUSED <label> (<host>): <cause>; nothing was built or run`.
 - A device build (`--gpu nvidia`, `intel`, `amd`) is configured with `REPLAY` (production build that reads the replay
-  switch), so the ctest `gpu-replay` runs instead of printing "skipped"; `gpu-state-e2e` (end-to-end) and
-  `coverage-matrix` are in the ctest of a GPU build.
+  switch), so the ctest `walker-replay-contract` runs its replay cases; `decision-records` and `coverage-matrix` are in
+  the ctest of a GPU build.
 - A device build also gets a CPU reference build (ticket #96): the same source, compiler, mode and STAB, configured
   without `GPU=` and without `REPLAY` (no device code), in `W/build-<label>-cpuref`, result `build-<label>-cpuref.json`.
   A planted source patch goes into both builds (the same source).
 - After the ctest the device checks run on the built ALF.out and get their own test files: `device-coverage` (the
   `coverage` part: 7 models, Ltau 1 and 0, coverage_strict) and, for each model of `--stats-models` (default `Hubbard`;
-  `none` for none), one device measurement with fresh seeds compared (`compare`) twice: `device-stats-<model>` against
-  the CPU reference build (`measure --cpu`, label `<label>-cpuref`; result `stats <label>/<model>`) and
-  `device-hostpath-<model>` against the host path of the same binary (`gpu_disable = .true.`, `measure --host-path`;
-  result `stats-hostpath`). The independent reference sees what both paths of the device build share: the planted
-  `gpu-build` (Hubbard U x 1.1 only under `-DALF_GPU`) fails `device-stats-Hubbard` and passes `device-hostpath-Hubbard`.
+  `none` for none), one device measurement with fresh seeds compared (`compare`) with the CPU reference build
+  (`measure --cpu`, label `<label>-cpuref`): `device-stats-<model>` (result `stats <label>/<model>`). The independent
+  reference also sees what a device build gets wrong in its host procedures: the planted `gpu-build` (Hubbard U x 1.1
+  only under `-DALF_GPU`) fails `device-stats-Hubbard`.
   The 7 models of the release gate take hours on the A30 (Z2_Matter alone 2.6 h, KNOWN_ISSUES RG9).
 - Planted source patches of the check `stats` (`device-update`, `gpu-build`) are accepted by `machine --plant`; the
-  `device-stats` result is then marked planted (evidence for the report), the `device-hostpath` result is not.
+  `device-stats` result is then marked planted (evidence for the report).
 
 ```
 python3 testsuite/Release.tests/release_gate.py pack --out alf.tar.gz
@@ -181,7 +180,6 @@ gets its own test file and counts in the verdict like a ctest test.
 | option | test file | what runs | where it fits |
 |---|---|---|---|
 | `--debug` | (the ctest) | DEBUG build (`configure.sh ... DEBUG`, label `...-debug-...`): the debug-only tests (fault injection, self-tests, `ALF_GPU_*` switches) are registered and run, on a device build on the device | every machine; on `nividia`, `maksim`, `intel` the debug-only GPU tests run on the GPU |
-| `--debug --gpu host` | `gate-planted-44` | `GPU.tests/planted_44.py` in the build tree: each planted edit of `gpu_measure_mod.F90` must fail its `53-gpu-obs` case, the clean file must pass them all | GPU=host (the script needs the host build of the device measurement) |
 | `--stab S` (noMPI) | `gate-compare-stab` | a second build of the same tree with the default stabilisation (`make lib program`, folder `build-<label>-stabref`), then `Lowrank.tests/compare_stab.py`: every serial scenario of `test_branch_parameters.json`, same seeds, observables within 1e-8 relative. `HMC_1` is left out (`STAB_CHAOTIC`: an HMC trajectory amplifies round-off, one accept flips the chain; KNOWN_ISSUES T97-1) | serial builds; S = STAB1, STAB2, STAB3, LOG |
 | `--ed` | `gate-ed` | `test_vs_ed` (`ed` part): on a CPU build (`--gpu none` or `host`) every test of `test_specs.yaml` (finite T, projector, the three MALA tests) with `--scope cpu`, the 25 runs `--jobs` at a time; on a device build the device scope, one run at a time | CPU: about 1 h of one core per test, so a machine with cores (`melmac --jobs 24`); devices: does not fit (20 h of one GPU, KNOWN_ISSUES RG3) |
 | `--lowrank-full` | (the ctest) | `Lowrank.tests/add_test_models.sh` on the build tree (test-only Hamiltonians `Hubbard_Mixed`, `LR_Jz_Test`, `LR_Wide_Test`) and `-DALF_LOWRANK_FULL_TESTS=ON`: the ctest `lowrank-compare-schemes-full` (every scenario, also those of the test models; about 30 min) | any machine |
@@ -193,7 +191,7 @@ for GPU=amd: AMD is out of scope, they run nowhere.
 Gate runs that cover them (one per line; `remote` with `docs/ai/readability/gate_hosts.json`):
 
 ```
-machine --compiler GNU --mode noMPI --gpu host --debug --jobs 4                 # MacBook: debug-only tests, planted_44
+machine --compiler GNU --mode noMPI --gpu host --debug --jobs 4                 # MacBook: debug-only tests
 machine --compiler GNU --mode noMPI --gpu host --stab STAB3 --jobs 4            # and STAB1, STAB2, LOG: compare_stab
 remote --try melmac --results R -- --mode noMPI --ed --lowrank-full --jobs 24  # ED (CPU scope), full scheme comparison
 remote --try maksim,nividia --results R -- --debug --stats-models none        # debug-only GPU tests on a CUDA device

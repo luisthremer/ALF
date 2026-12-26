@@ -24,7 +24,6 @@ Program batched_linalg
   Use linalg_mod, only: la_device_t, la_set_device, la_batch_available, LA_BATCH_UNAVAILABLE
   Use iso_fortran_env, only: int64, error_unit
   Use omp_lib, only: omp_is_initial_device
-  Use device_memory_mod, only: Sync_bytes, SYNC_SETUP
   Use comm_mod, only: comm_init, comm_finalize
   Use accelerate_mod, only: Accel_init, Accel_backend
   Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
@@ -131,14 +130,6 @@ Program batched_linalg
   !$omp end target data
   Call require(method==grouped .and. all(info==[0,0,2,0]),'isolated singular member')
   Write(*,'(a,4i3)') 'LU INFO=',info
-  If (.not.initial) Then
-#ifdef ALF_LA_ONEMKL
-     Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==0,'strided calls must not copy pointer lists')
-#else
-     Call require(Sync_bytes(SYNC_SETUP,'batch address lists')==merge(0,384,vendor_free),'address list bytes')
-#endif
-     Call require(Sync_bytes(SYNC_SETUP,'batch factor status')==48,'factor status bytes')
-  Endif
   Call la_device_finalize()
   incomplete%batch_getrf=>lost_status
   Call la_set_device(incomplete)

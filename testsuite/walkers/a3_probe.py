@@ -417,6 +417,10 @@ def run(args, spin, only=-1, reverse=False, perturb=False):
     edits = dict(L1=4, L2=4, Beta=.2, Dtau=.1, Nwrap=1, NSweep=1, NBin=2,
                  N_walkers=NW, Symm=spin, **options)
     empty = args.check in ("empty-rank", "global-only", "no-updates")
+    # A GPU build computes only the independent flavours and rebuilds the other one where particle-hole symmetry holds. The
+    # probe hands both Green functions to the slot, so break the symmetry (ham_chem enters no observable of the probe).
+    if args.gpu_build and not spin:
+        edits.update(ham_chem=0.1)
     if empty:
         edits.update(NBin=1)
     if args.check in ("global-only", "no-updates"):

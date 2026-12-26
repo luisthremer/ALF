@@ -3,8 +3,9 @@
 Device results cannot be bit for bit equal to the host variant: vendor BLAS block their sums differently, device
 reductions add in a tree and the device QR is pre-pivoted (ADR 0009). Every comparison of a device run (or a `GPU=host`
 run of the device path) with the host variant therefore uses one rule, implemented once in
-`testsuite/GPU.tests/gpu_e2e.py` (`tolerance_rule()`) and used by `gpu_e2e.py` and the replay test `gpu_replay.py`; the
-case runner `gpu_cases.py` applies the same rule.
+`testsuite/GPU.tests/gpu_e2e.py` (`tolerance_rule()`). The harnesses that ran it in the test suite (the case runners and
+the whole-run replay of the separate GPU route) were removed with that route; the campaign measurements below were made
+with them.
 
 ## The rule
 
@@ -12,11 +13,11 @@ Per number of every output file except `confout`, the compared quantity is $|x-y
 
 $$\mathrm{tol} = \max\bigl(10^{-11},\; 100\,\overline{\mathrm{PG}},\; 30\,\mathrm{null}\bigr).$$
 
-- $\overline{\mathrm{PG}}$: the mean "Precision Green" of the host run (device path disabled, `gpu_disable = .true.`).
+- $\overline{\mathrm{PG}}$: the mean "Precision Green" of the host run (the CPU code).
 - null: the largest scaled difference between two host runs of the same case, same binary and seeds, with `Nwrap`
   halved. It is the round-off floor of the case itself, so no per-case table is needed. With a projector and
   `Nwrap > Thtrot + 1` the null keeps `Nwrap >= Thtrot + 2`, because the other side of `Thtrot + 1` moves the host
-  `Tau_p` (a different measurement, not round-off). The harness runs this extra pair itself.
+  `Tau_p` (a different measurement, not round-off). A harness that uses the rule runs this extra pair itself.
 - `confout` (the field configuration) must be byte-identical, since both runs take the same accept/reject decisions.
   HDF5 files are compared with `h5diff -d tol`, never byte by byte (they carry creation times).
 - Cases without a numeric comparison (device path inactive, run stops) run no null pair. The maximum of Precision Green
@@ -72,10 +73,8 @@ sets). Condition 2 is there for that reason: the bulk is stable, so a general lo
 stays visible. The constants 30 and 10 were chosen after the data of job 580697 had been seen; they are the owner's.
 
 Where it is applied. To the kept weight records of the device comparisons of walker groups (issue #402), with a
-scorer of that job package. In the test suite `gpu_replay.py` prints the largest weight difference only, and one test,
-`gpu-resident-replay` (`testsuite/walkers/resident_science.py`, `check_forcing`), still judges the largest raw weight
-error of its own small fixed-seed cases (4x4, Mz and SU(2)) with the limit of the output files. That is the former limit,
-for the Mz cases the stricter one; the test passed on the Max 1550 (job 580697). It is kept as it is until it is moved to the rule of this section.
+scorer of that job package. In the test suite no test judges the weights with this rule. The decision records
+(`decision-records`) compare each weight with the CPU record within 1e-10, on small cases.
 
 Open:
 
@@ -89,10 +88,12 @@ Open:
 
 ## Negative controls
 
-Every check is shown to reject a wrong device path: the fault injections of the debug namelist (`gpu_fault = "upd"`,
-`"obs"`, and `gpu_fault_tau = "prop"` or `"blocks"`) must give some file beyond the case's tolerance. Measured on `GPU=host`: scalar faults
-$10^{-3}$ to $6\cdot10^{-2}$ against a tolerance of $1.6\cdot10^{-8}$; the tau faults are beyond it too; the faults that
-must stop a run (`gpu_fault_stab = "perm"` or `"det"`) stop it.
+Every check must be shown to reject a wrong device path. In the test suite this is `decision-records-mutants`
+(`testsuite/walkers/mutants.py`): a build with a wrong acceptance rule and, in GPU builds, one with a wrong order of the
+visits must be rejected by the decision records. The fault injections of the debug namelist (`gpu_fault`, `gpu_fault_tau`,
+`gpu_fault_stab`) belonged to the removed GPU route: the device engine does not act on them. Measured with that route on
+`GPU=host`: scalar faults $10^{-3}$ to $6\cdot10^{-2}$ against a tolerance of $1.6\cdot10^{-8}$; the tau faults were
+beyond it too.
 
 ## Why this form
 

@@ -134,13 +134,16 @@ contains
     Use field_state_mod, only: field_view_t
     Use accelerate_mod, only: Measure_tau
     Use Control, only: Control_Precision_tau_vals
-    Use time_displaced_mod, only: tau_check_t, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
+    Use time_displaced_mod, only: tau_check_t, tau_spec_t, TAU_SOLVE, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end
+    Use Tau_m_mod, only: tau_pass_t, Tau_bind
     Type (qmc_walker_t), pointer, intent(in) :: w
     Integer, intent(in) :: lo, hi
     Complex (dp), pointer, contiguous :: GT0(:,:,:), G0T(:,:,:), G00(:,:,:), GTT(:,:,:)
+    Type (tau_pass_t) :: pass
+    Type (tau_spec_t) :: spec
     Complex (dp) :: old(NS,NS,NFL,4), new(NS,NS,NFL,4)
     Type (field_view_t) :: lanes(1)
-    Type (tau_check_t) :: chk(4,NFL)
+    Type (tau_check_t) :: chk(4,NFL,1)
     Real (dp) :: weight
     Logical :: forces, pending
     Integer :: t, nst, nf, k
@@ -150,12 +153,15 @@ contains
     If (trim(w%Langevin_HMC%get_Update_scheme()) == 'Langevin') weight = w%Langevin_HMC%get_Delta_t_running()
     forces = trim(w%Langevin_HMC%get_Update_scheme()) == 'Langevin' .or. trim(w%Langevin_HMC%get_Update_scheme()) == 'HMC'
     pending = .false.
-    Call Tau_step_begin(w%tau, w%device, w%GR, GT0, G0T, G00, GTT)
+    spec%refresh = TAU_SOLVE
+    Call Tau_bind(pass, w)
+    Call Tau_step_begin(pass, spec)
+    GT0 => pass%GT0(:,:,:,1); G0T => pass%G0T(:,:,:,1); G00 => pass%G00(:,:,:,1); GTT => pass%GTT(:,:,:,1)
     nst = 1
     Do t = 0, Ltrot
        If (t > 0) then
-          Call Tau_step_slice(w%tau, w%device, w%sigma, t, .not. forces)
-          If (forces) Call w%Langevin_HMC%Wrap_Forces(w%sigma, GTT, t)
+          Call Tau_step_slice(pass, t, .true., .not. forces)
+          If (forces) Call w%Langevin_HMC%Wrap_Forces(lanes(1), GTT, t)
        Endif
        If (pending) then
           Call advance_all(w%sigma, old, t)
@@ -172,15 +178,15 @@ contains
        If (w%Stab_nt(nst) /= t) Cycle
        old(:,:,:,1) = GT0; old(:,:,:,2) = G0T; old(:,:,:,3) = G00; old(:,:,:,4) = GTT
        pending = late
-       Call Tau_step_stab(w%tau, w%device, w%sigma, w%GR, w%udvst, nst, w%Stab_nt(nst-1), t, chk)
+       Call Tau_step_stab(pass, spec, w%Stab_nt, nst, chk)
        Do nf = 1, NFL
           Do k = 1, 4
-             Call Control_Precision_tau_vals(w%report%stats, chk(k,nf)%xmax, chk(k,nf)%xmean)
+             Call Control_Precision_tau_vals(w%report%stats, chk(k,nf,1)%xmax, chk(k,nf,1)%xmean)
           Enddo
        Enddo
        nst = nst+1
     Enddo
-    Call Tau_step_end(w%tau, w%device)
+    Call Tau_step_end(pass, spec)
   End Subroutine old_tau_m
 
   ! ---- projector before the one walk (Tau_p), with its four copies of the recomputation
@@ -216,7 +222,7 @@ contains
            & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], Thtrot+1, weight)
       Do nt = Stab_nt(nt_st)+1, Thtrot+1
          If (forces) then
-            Call w%Langevin_HMC%Wrap_Forces(sigma, work%GTT, nt)
+            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt)
          Else
             Call proprm1(sigma, work%GTT, nt)
             Call propr  (sigma, work%GTT, nt)
@@ -281,7 +287,7 @@ contains
          Call propr  (sigma, work%GT0, nt1)
          Call proprm1(sigma, work%G0T, nt1)
          If (forces) then
-            Call w%Langevin_HMC%Wrap_Forces(sigma, work%GTT, nt1)
+            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt1)
          Else
             Call proprm1(sigma, work%GTT, nt1)
             Call propr  (sigma, work%GTT, nt1)
@@ -329,7 +335,7 @@ contains
                work%GTT = work%GRUP
             Endif
             nt1 = nt+1
-            Call w%Langevin_HMC%Wrap_Forces(sigma, work%GTT, nt1)
+            Call w%Langevin_HMC%Wrap_Forces(lanes(1), work%GTT, nt1)
             If (nt1 >= lo .and. nt1 <= hi) &
                  & Call Measure_eq(w%measure, lanes, work%GTT, Ndim, N_FL, 1, [w%Phase], nt1, weight)
          Enddo
@@ -353,10 +359,12 @@ Program tau_walk
   Use measure_mod, only: Measure_declare_settings
   Use time_displaced_mod, only: Tau_step_pick
   Use Tau_m_mod, only: Tau_m_declare_settings, tau_pass_t, Tau_bind, Tau_run
-  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack, Langevin_history_select
+  Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack, Langevin_history_select, Langevin_declare_settings
+  Use slot_forces_mod, only: Forces_pick
   Use wrapur_mod, only: WRAPUR
   Use cgr1_mod, only: cgrp
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc, Walker_init_stack
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_dealloc
+  Use wrapul_mod, only: WRAPUL
   Implicit none
 
   Integer, parameter :: NOP = 6, NB = 4, L = 8, THT = 2, NPART = 2
@@ -449,6 +457,8 @@ Contains
     Call Measure_pick('host')
     Call Tau_m_declare_settings()
     Call Tau_step_pick('host')
+    Call Langevin_declare_settings()      ! Wrap_Forces goes through slot langevin_forces
+    Call Forces_pick('host')
     ! No file Langevin_time_steps: a step read from it would replace the different steps of the walkers.
     Call Langevin_history_select(.false., write_history=.false.)
     Allocate (Op_T(1,NFL), Op_Vin(NOP,NFL))
@@ -549,7 +559,13 @@ Contains
     Else
        Call walker%tau%alloc(NS, NFL, NFL)
     Endif
-    Call Walker_init_stack(walker)
+    Do n = walker%NSTM-1, 1, -1          ! the storage above the start, from the trial states (no reset: not in ham)
+       Call WRAPUL(walker%sigma, walker%Stab_nt(n+1), walker%Stab_nt(n), walker%udvl)
+       Do nf = 1, NFL
+          Call walker%udvst(n,nf)%assign(walker%udvl(nf))
+       Enddo
+    Enddo
+    Call WRAPUL(walker%sigma, walker%Stab_nt(1), 0, walker%udvl)
     Call initial_green(walker, start_)
     z = exp(cmplx(0.d0, 0.3d0*w, dp))
     walker%Phase = z

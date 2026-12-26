@@ -267,10 +267,12 @@ Contains
   Subroutine reject(reason)
     Character(*), intent(in) :: reason
     If (damaged%valid(group,id)) Call fail('validated '//reason)
+    ! An ambient state that no stream operation leaves behind (a stream draws ahead in batches).
+    Call random_seed(put=reference(:,0))
     Call rng%install(damaged,group,id,ok)
     If (ok) Call fail('installed '//reason)
     Call random_seed(get=actual)
-    If (any(actual/=reference(:,3))) Call fail('ambient state changed after '//reason)
+    If (any(actual/=reference(:,0))) Call fail('ambient state changed after '//reason)
     Call check_live(3)
     refused = refused+1
   End Subroutine reject

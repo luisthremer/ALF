@@ -41,8 +41,10 @@ Program continuous_bins
   Use Langevin_HMC_mod, only: Langevin_HMC_cache_pack
   Use qmc_driver_mod, only: Restore_continuous_cache, Global_step, Langevin_update, HMC_update, MALA_update
   Use qmc_sweep_mod, only: Sweep_up, Sweep_down
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_GR
   Use qmc_group_mod, only: walker_group_t, Group_make
+  Use qmc_hooks_mod, only: Engine_begin, Engine_end
+  Use device_path_mod, only: Device_bin
   Use qmc_setup_mod, only: Setup_fields, Setup_continuous
   Use qmc_init_mod, only: QMC_init, QMC_finalize
   Use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
@@ -88,7 +90,7 @@ Program continuous_bins
        w%report%logical_id = iw-1
        w%report%parameter_group = 0
        w%parameter_group = 0
-       Call Setup_fields(w%sigma, size(OP_V,1), w%rng, w%logical_id, nw)
+       Call Setup_fields(w%sigma, size(OP_V,1), w%rng, w%logical_id, nw, logical_id=w%logical_id)
        Call Walker_layout(w, Ltrot, get_Nwrap())
        ! Feed each sampler its own original single-rank step record.
        If (resumed) then
@@ -99,10 +101,12 @@ Program continuous_bins
        Call Setup_continuous(w)
        Call Group_make(groups(iw), iw, walkers(iw:iw))
        Call Walker_alloc(w)
-       Call Walker_init_stack(w)
-       Call Walker_init_GR(w)
-       Call Restore_continuous_cache(w)
      End associate
+  Enddo
+  Call Engine_begin(groups)          ! as Prog/main.F90: a GPU build needs its engine before the first stack
+  Do iw = 1, nw
+     Call Walker_init_GR(walkers(iw))
+     Call Restore_continuous_cache(walkers(iw))
   Enddo
   Call ham%Alloc_obs(get_Ltau())
   Call Setup_observable_owners(walkers%obs, walkers%logical_id)
@@ -123,6 +127,7 @@ Program continuous_bins
              Call Sweep_down(groups(iw))
           Endif
         End associate
+        Call Device_bin()           ! a GPU build sums on the device until the end of a bin
         ! Observe counts before pooling and normalisation. A doubled
         ! measurement can leave all normalised averages unchanged.
         Associate (obs => walkers(iw)%obs%data)
@@ -137,6 +142,7 @@ Program continuous_bins
      Enddo
   Enddo
   Close(unit)
+  Call Engine_end(groups)
   If (get_Langevin()) then
      Open(newunit=unit, file='steps.out', status='replace')
      Do iw = 1, nw

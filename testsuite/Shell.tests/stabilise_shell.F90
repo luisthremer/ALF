@@ -35,13 +35,10 @@
 !> the sweep down resets). The reference stabilises them one at a time with the code of commit
 !> d0b5d9f5 (old_* below: per-walker loops with the order, the CGR variant and the phase rule written out).
 !>   compare  Groups of 1, 2 and 4 walkers through Stab_begin_group and Stabilise_group, and the stack built by
-!>            Walker_init_stack and Walker_init_GR. After every step the Green functions and the G deviations must be
+!>            Walker_init_GR. After every step the Green functions and the G deviations must be
 !>            identical, the phases and their deviations within 1e-14 (this program compiles the old phase product itself;
 !>            the output says whether they are identical, which they are with strict flags).
 !>   threads  The same with 2 and 4 threads (walker_parallel).
-!>   rebuild  Rebuild_stack starts from the states it is given and resets nothing: with other start states than Reset_udv
-!>            gives (as in a projector run whose trial states are not in Hamiltonian_main), the stored top stays bit for bit
-!>            and the stack is that of the old loop from the same start. Control: the start states matter.
 !>   order, half, swap  The comparison must see a fault: "store" before "advance"; the CGR variant of the other half;
 !>            the phase of walker 3 written to walker 2 (only this phase may then differ).
 !> Model: 4-site ring, two flavours, complex hopping, six vertices with type-2 fields, Ltrot = 10, Nwrap = 3 (the last
@@ -106,12 +103,13 @@ Program stabilise_shell
   Use wrapur_mod, only: WRAPUR
   Use cgr1_mod, only: CGR
   Use weight_phase_mod, only: g_check_t
-  Use householder_qr_mod, only: Householder_qr_declare_settings, Householder_qr_begin_host, Householder_qr_step_host
-  Use stabilisation_mod, only: Stab_pick, Stab_variant_add, Stab_apply_add, host_workers
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_stack, Walker_init_GR
+  Use householder_qr_mod, only: Householder_qr_declare_settings
+  Use stabilisation_mod, only: Stab_pick, Stab_variant_add, host_workers
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_layout, Walker_alloc, Walker_dealloc, Walker_init_GR
   Use qmc_group_mod, only: walker_group_t, Group_make, Group_free
   Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group
-  Use stack_rebuild_mod, only: Rebuild_stack
+  Use Langevin_HMC_mod, only: Langevin_declare_settings
+  Use slot_forces_mod, only: Forces_pick
   Use stabilise_shell_faults, only: Order_apply, Half_apply, Swap_apply
   Implicit none
 
@@ -147,17 +145,14 @@ Program stabilise_shell
         Call run(4, res)
         Call must_agree()
      Enddo
-  Case ('rebuild')
-     Call check_rebuild()
   Case ('order', 'half', 'swap')
-     Call Stab_variant_add('householder_qr', arg, Householder_qr_begin_host, Householder_qr_step_host, .false.)
      Select Case (trim(arg))
      Case ('order')
-        Call Stab_apply_add('householder_qr', arg, Order_apply)
+        Call Stab_variant_add('householder_qr', arg, Order_apply, .false.)
      Case ('half')
-        Call Stab_apply_add('householder_qr', arg, Half_apply)
+        Call Stab_variant_add('householder_qr', arg, Half_apply, .false.)
      Case default
-        Call Stab_apply_add('householder_qr', arg, Swap_apply)
+        Call Stab_variant_add('householder_qr', arg, Swap_apply, .false.)
      End Select
      Call Stab_pick('householder_qr', arg)
      Call run(4, res)
@@ -169,7 +164,7 @@ Program stabilise_shell
         If (n_g == 0) Call fail('NOT CAUGHT: '//trim(arg))
      Endif
   Case default
-     Call fail('usage: stabilise_shell compare|threads|rebuild|order|half|swap')
+     Call fail('usage: stabilise_shell compare|threads|order|half|swap')
   End Select
   Write (*,'(3A)') 'stabilise_shell ', trim(arg), ': OK'
   Call comm_finalize()
@@ -194,6 +189,8 @@ Contains
     Call Fields_init(1.d0)
     Call Householder_qr_declare_settings()
     Call Stab_pick('householder_qr','host')
+    Call Langevin_declare_settings()      ! Walker_init_GR builds the stack through slot langevin_forces
+    Call Forces_pick('host')
     Allocate (Op_T(1,NFL), Op_Vin(NOP,NFL))
     Do nf = 1, NFL
        Call Op_make(Op_T(1,nf), NS)
@@ -273,7 +270,6 @@ Contains
     Do w = 1, NW
        Call Walker_alloc(walkers(w))
        If (width > 0) then
-          Call Walker_init_stack(walkers(w))
           Call Walker_init_GR(walkers(w))
        Else
           Call old_init(walkers(w))
@@ -352,51 +348,6 @@ Contains
     Enddo
     If (any(ref%dev(1,:,1:) < 1.d-6)) Call fail('control: G does not change between slices')
   End Subroutine controls
-
-  !> Walker 1: Rebuild_stack from marked start states; walker 2, the same fields: the old loop from the same states;
-  !> walker 3, the same fields: the old loop from the usual start.
-  Subroutine check_rebuild()
-    Type (qmc_walker_t), allocatable, target :: walkers(:)
-    Complex (dp) :: start(NS,NS,NFL)
-    Integer :: w, n, i, nf
-    Logical :: usual
-
-    Allocate (walkers(3))
-    start = (0.d0,0.d0)
-    Do nf = 1, NFL
-       Do i = 1, NS
-          start(i,mod(i,NS)+1,nf) = exp(cmplx(0.d0, 0.4d0*i+nf, dp))       ! unitary, neither diagonal nor real
-       Enddo
-    Enddo
-    Do w = 1, 3
-       Call prepare(walkers(w), 1)
-       Call Walker_alloc(walkers(w))
-       If (w == 3) cycle
-       Do nf = 1, NFL
-          walkers(w)%udvl(nf)%U = start(:,:,nf)
-          walkers(w)%udvst(walkers(w)%NSTM,nf)%U = start(:,:,nf)
-       Enddo
-    Enddo
-    Call Rebuild_stack(walkers(1)%sigma, walkers(1)%Stab_nt, walkers(1)%udvl, walkers(1)%udvst)
-    Call old_stack(walkers(2))
-    Call old_stack(walkers(3))
-    usual = .true.
-    Do nf = 1, NFL
-       If (any(walkers(1)%udvst(walkers(1)%NSTM,nf)%U /= start(:,:,nf))) Call fail('Rebuild_stack changed the stored top')
-       Do n = 1, walkers(1)%NSTM
-          If (any(walkers(1)%udvst(n,nf)%U /= walkers(2)%udvst(n,nf)%U) .or. &
-               & any(walkers(1)%udvst(n,nf)%V /= walkers(2)%udvst(n,nf)%V)) Call fail('Rebuild_stack: stored state')
-       Enddo
-       If (any(walkers(1)%udvl(nf)%U /= walkers(2)%udvl(nf)%U) .or. &
-            & any(walkers(1)%udvl(nf)%V /= walkers(2)%udvl(nf)%V)) Call fail('Rebuild_stack: left propagation')
-       usual = usual .and. all(abs(walkers(1)%udvst(1,nf)%V - walkers(3)%udvst(1,nf)%V) < 1.d-6) &
-            &  .and. all(abs(walkers(1)%udvst(1,nf)%U - walkers(3)%udvst(1,nf)%U) < 1.d-6)
-    Enddo
-    If (usual) Call fail('control: the start states make no difference')
-    Do w = 1, 3
-       Call Walker_dealloc(walkers(w))
-    Enddo
-  End Subroutine check_rebuild
 
   Subroutine old_begin(walker, dir)
     Type (qmc_walker_t), intent(inout) :: walker

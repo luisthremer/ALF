@@ -8,10 +8,11 @@ therefore the record of the unbroken CPU code in decision_records/<case>.<genera
 
 A record holds four walkers with walker_group_size = 4. The same record judges four groups of one walker, and walker 0 alone
 (N_walkers = 1). At width 4 the info file must say that the group was updated in one slot call per slice, in every case.
+The records of HMC and MALA hold one walker (recorded when ALF refused four): walker 0 is judged alone and as walker 0 of a
+group of four; walkers 1 to 3 have no record.
 
 Every kind of move in a record has accepted and rejected proposals, and at least one decision that a 25 % larger weight would
-turn, so that a wrong acceptance cannot pass because the record is too short. Where ALF refuses four walkers the record holds
-one walker and the text of the refusal: lifting the refusal fails this test until the case is recorded for four walkers.
+turn, so that a wrong acceptance cannot pass because the record is too short.
 
 For each case and generator: the trace has every kind of move the case names and agrees with the record
 (decision_trace.first_difference: visits, draws and decisions exactly, numbers within 1e-10); the checkpoints equal those
@@ -45,11 +46,12 @@ RECORDS = HERE / "decision_records"
 PROVENANCE = RECORDS / "PROVENANCE.json"
 SEEDS = (814342, 7253, 919131, 55511)      # one line per walker
 COMMON = dict(NSweep=1, NBin=1, Ltau=0, Nwrap=2, Dtau=0.1, Beta=0.4, L1=2, L2=2)
-REFUSED_CONTINUOUS = "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
+# the header text of the records with one walker (the refusal of that time)
+ONE_WALKER = "N_walkers > 1 is not supported (yet) with Langevin, HMC or MALA updates."
 
 CHAIN = dict(Model="Hubbard", Lattice_type="N_leg_ladder", L1=4, L2=1)
 CONTINUOUS = dict(CHAIN, Continuous=True, Mz=False, Amplitude=4.0)
-# name: (parameters, kinds of move that must appear, refusal of four walkers)
+# name: (parameters, kinds of move that must appear, ONE_WALKER or None)
 CASES = {
     "hubbard_mz": (dict(CHAIN, Mz=True), ["local"], None),
     "hubbard_su2": (dict(CHAIN, Mz=False), ["local"], None),
@@ -57,14 +59,14 @@ CASES = {
     "hubbard_global": (dict(CONTINUOUS, Global_moves=True, N_Global=8, ham_U=8.0), ["local", "global"], None),
     "hubbard_global_tau": (dict(CONTINUOUS, Global_tau_moves=True, N_Global_tau=2, Nt_sequential_start=1,
                                 Nt_sequential_end=4), ["local", "global_tau"], None),
-    "hubbard_hmc": (dict(CONTINUOUS, HMC=True, Leapfrog_steps=3, N_HMC_sweeps=30, Delta_t_Langevin_HMC=0.9), ["local", "hmc"], REFUSED_CONTINUOUS),
+    "hubbard_hmc": (dict(CONTINUOUS, HMC=True, Leapfrog_steps=3, N_HMC_sweeps=30, Delta_t_Langevin_HMC=0.9), ["local", "hmc"], ONE_WALKER),
     "hubbard_mala_seq": (dict(CONTINUOUS, Sequential_MALA=True, Delta_t_MALA_sequential=1.0,
-                              Max_Force_MALA_sequential=10.0), ["mala_seq"], REFUSED_CONTINUOUS),
+                              Max_Force_MALA_sequential=10.0), ["mala_seq"], ONE_WALKER),
     "hubbard_mala_gtau": (dict(CONTINUOUS, Global_tau_MALA_moves=True, N_Global_tau_MALA=3, Nt_sequential_start=1,
-                               Nt_sequential_end=4, Delta_t_MALA_global_tau=1.0, Max_Force_MALA_global_tau=10.0), ["local", "mala_gtau"], REFUSED_CONTINUOUS),
+                               Nt_sequential_end=4, Delta_t_MALA_global_tau=1.0, Max_Force_MALA_global_tau=10.0), ["local", "mala_gtau"], ONE_WALKER),
     "hubbard_mala_global": (dict(CONTINUOUS, Global_MALA_moves=True, N_Global_MALA_sweeps=30, Delta_t_MALA_global=0.4,
                                  Max_Force_MALA_global=10.0), ["local", "mala_global"],
-                            REFUSED_CONTINUOUS),
+                            ONE_WALKER),
     "plain_vanilla": (dict(Model="Hubbard_Plain_Vanilla", Lattice_type="Square"), ["local"], None),
     "kondo": (dict(Model="Kondo", Lattice_type="Bilayer_square", Ham_Uf=1.0, Beta=0.2), ["local"], None),
     "tv": (dict(Model="tV", Lattice_type="Square", N_SUN=1, Ham_V=-1.0, Beta=0.2), ["local"], None),
@@ -88,10 +90,6 @@ TEMPERING = {
     "tempering": ([dict(CHAIN, Mz=True, ham_U=8.0, Beta=0.8), dict(CHAIN, Mz=True, ham_U=1.0, Beta=0.8)],
                   dict(Tempering_calc_det=True), ["local", "tempering"]),
 }
-# Models whose vertices a device block decides (one flavour, vertices that are not diagonal): checked with the CPU record
-VERTEX_BLOCKS = ("kondo", "tv", "spin_peierls")
-
-
 def accel(text, settings):
     """Add settings to the acceleration file (the comment line of with_group)."""
     return re.sub(r"(?m)^(! accel: .*)$", lambda m: m.group(1) + "; " + settings, text, count=1)
@@ -101,7 +99,7 @@ class Runner:
     def __init__(self, args, work):
         self.args, self.work, self.count = args, work, 0
 
-    def run(self, exe, rng, sets, walkers, width, common=None, block=False):
+    def run(self, exe, rng, sets, walkers, width, common=None):
         """One run of `walkers` walkers in groups of `width`; (directory, exit code)."""
         template = (START / "parameters").read_text()
         texts = []
@@ -110,11 +108,8 @@ class Runner:
             edits.update(pars, N_walkers=walkers)
             text, missing = make_text(template, edits)
             require(not missing, f"unknown parameters {missing}")
-            text = with_group(text, width, self.args.gpu_build and not block)
+            text = with_group(text, width, self.args.gpu_build)
             settings = f'rng = "{rng}"'
-            if block:
-                settings += "; allow_experimental = .true.; gpu_vxb_nat = 1; gpu_vxb_m = 8"
-                settings += '; Sequential_scheme = "auto"'      # the blocks belong to the automatic choice
             texts.append(accel(text, settings))
         self.count += 1
         directory = self.work / f"run{self.count}"
@@ -138,9 +133,6 @@ class Runner:
             rows += decision_trace.read(name)
         decision_trace.parse([" ".join(map(str, row)) for row in rows], moves)
         require(len({(row.group, row.walker) for row in rows}) == walkers * len(sets), "wrong number of walkers")
-        if options.get("block"):
-            info = (directory / "info").read_text()
-            require("GPU vertex blocks (P2.11): ACTIVE" in info, "vertex blocks not active")
         if self.args.production:
             other, rc = self.run(self.args.production, rng, sets, walkers, width, **options)
             require(rc == 0, f"production exit {rc}")
@@ -150,13 +142,6 @@ class Runner:
             require(mine == theirs, "tracing changed a checkpoint")
             require(not list(other.glob("**/trace_updates*")), "the production program wrote a trace")
         return rows, files
-
-    def refusal(self, rng, sets, text):
-        directory, rc = self.run(self.args.exe, rng, sets, 4, 1)
-        require(rc != 0, "four walkers run now: record this case for four walkers")
-        log = (directory / "stdout").read_text(errors="replace")
-        require(text in log, f"another refusal than recorded: {log[-800:]}")
-
 
 def check_route(info):
     """The info file says whether the group was updated in one slot call, and counts these slices."""
@@ -250,17 +235,12 @@ def check(runner, name, rng, record_mode):
         if found:
             problems.append(f"{walkers} walkers, width {width}: {found[1]}")
     require(not problems, "\n".join(problems))
-    if refused:
-        runner.refusal(rng, sets, refused)
-    blocks = ""
-    if runner.args.gpu_build and name in VERTEX_BLOCKS:
-        rows, _ = runner.trace(rng, sets, 4, 1, ["vertex_block"], block=True)
-        require({row.move for row in rows} == {"vertex_block"}, "a vertex left the block")
-        agree(record, rows, "vertex blocks, 4 walkers, width 1")
-        blocks = ", vertex blocks"
+    if refused:       # four walkers run now: walker 0 of the group against the same record
+        rows, _ = runner.trace(rng, sets, 4, 4, moves)
+        agree(record, [row for row in rows if row.walker == 0], "walker 0 of 4 walkers, width 4")
     route = "" if refused or name in TEMPERING else ", width 4 as a group"
     print(f"PASS {name} {rng}: {len(record)} decisions, {sum(row.decision for row in record)} accepted, walkers and widths "
-          f"{layouts}{route}{blocks}" + (", four walkers refused" if refused else ""), flush=True)
+          f"{layouts}{route}" + (", walker 0 also in a group of 4" if refused else ""), flush=True)
 
 
 def main():

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The tools that compare runs must reject what is missing, not finite or not what was asked for: gpu_e2e.compare and
-gpu_cases.compare (KNOWN_ISSUES CX16), exact_lib.bins (CX18), rank_r_precision.wrong_scheme (CX24)."""
+"""The tools that compare runs must reject what is missing, not finite or not what was asked for: gpu_e2e.compare
+(KNOWN_ISSUES CX16), exact_lib.bins (CX18), rank_r_precision.wrong_scheme (CX24)."""
 import os
 import subprocess
 import sys
@@ -12,7 +12,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 for folder in ("GPU.tests", "Exact.tests", "Lowrank.tests"):
     sys.path.insert(0, os.path.join(HERE, "..", folder))
 import exact_lib  # noqa: E402
-import gpu_cases  # noqa: E402
 import gpu_e2e  # noqa: E402
 import rank_r_precision  # noqa: E402
 
@@ -38,9 +37,7 @@ class Folder(unittest.TestCase):
 class Compare(Folder):
     def bad(self, active, reference, strict=False):
         a, b = self.folder("a", active), self.folder("b", reference)
-        first = gpu_e2e.compare(a, b, strict)[0]
-        self.assertEqual(bool(first), bool(gpu_cases.compare(a, b, strict, 1e-11)[0]))
-        return first
+        return gpu_e2e.compare(a, b, strict)[0]
 
     def test_equal(self):
         self.assertEqual(self.bad(GOOD, GOOD), [])

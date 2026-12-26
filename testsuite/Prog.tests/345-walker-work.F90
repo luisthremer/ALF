@@ -13,7 +13,7 @@ Program check_345
   Use random_wrap, only: legacy_draw_t
   Use Operator_mod, only: Operator, Op_make, Op_set
   Use QMC_runtime_var, only: set_QMC_runtime_default_var, set_Ltau
-  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_stack, Walker_init_GR, &
+  Use qmc_walker_mod, only: qmc_walker_t, Walker_alloc, Walker_layout, Walker_init_GR, &
        & Walker_dealloc, Walker_view
   Use qmc_group_mod, only: walker_group_t, Group_make, Group_free, Group_begin, Group_end
   Use Control, only: Control_init, Control_Is_Finite
@@ -23,22 +23,24 @@ Program check_345
   Use visit_mod, only: update_plan_t, Plan_make
   Use slice_update_mod, only: Update_slice
   Use householder_qr_mod, only: Householder_qr_declare_settings
-  Use stabilisation_mod, only: Stab_pick, Stab_begin, Stabilise
+  Use stabilisation_mod, only: Stab_pick
+  Use slice_stabilise_mod, only: Stab_begin_group, Stabilise_group
+  Use Langevin_HMC_mod, only: Langevin_declare_settings
+  Use slot_forces_mod, only: Forces_pick
   Use UDV_State_mod, only: UDV_State, UDV_LAYOUT
-  Use Tau_m_mod, only: Tau_m_declare_settings
-  Use time_displaced_mod, only: Tau_step_pick, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end, tau_check_t
+  Use Tau_m_mod, only: Tau_m_declare_settings, Tau_bind
+  Use time_displaced_mod, only: Tau_step_pick, Tau_step_begin, Tau_step_slice, Tau_step_stab, Tau_step_end, tau_check_t, &
+       & tau_pass_t, tau_spec_t, Tau_spec
   Implicit none
   Integer, parameter :: dp = kind(0.d0), L = 7, nf = 2, interval = 3, cuts(0:3) = [0,3,6,7]
   Integer, parameter :: field(L,2) = reshape([1,-1,1,1,-1,1,1, -1,1,-1,-1,1,1,-1], [L,2])
   Complex(dp), parameter :: g(nf) = [(0.23d0,0.17d0), (-0.09d0,0.11d0)]
   Complex(dp), parameter :: unit(2,2) = reshape([1.d0, 0.d0, 0.d0, 1.d0], [2,2])
   Real(dp), parameter :: hop = 0.13d0, theta(nf) = [0.27d0,-0.41d0], alpha = -0.25d0, tol=1.d-11
-  Type tau_pointers
-     Complex(dp), pointer, contiguous :: t0(:,:,:) => null(), zt(:,:,:) => null(), zz(:,:,:) => null(), tt(:,:,:) => null()
-  End type
-  Type(tau_pointers) :: view(2)
+  Type(tau_pass_t) :: view(2)
+  Type(tau_spec_t) :: spec
   Type(qmc_walker_t), allocatable, target :: w(:)
-  Type(walker_group_t) :: pair   ! w(1:2) in the two-walker runs; a single walker owns its G
+  Type(walker_group_t) :: pair   ! the walkers of the run: w(1:2), or one walker alone
   Character(32) :: mode
   Integer :: stream(2), solo(2), counts(4)
   Real(dp) :: worst(4), nan
@@ -71,14 +73,14 @@ Contains
   Subroutine run_case(ids,overlap)
     Integer, intent(in) :: ids(:)
     Logical, intent(in) :: overlap
-    Integer :: nwalk, order(size(ids)), id, j, t, s, dir, pass
+    Integer :: nwalk, order(size(ids)), id, j, t, s, b, dir, pass
     nwalk = size(ids)
     order = ids
     Do j=1,nwalk
        w(ids(j))%logical_id=ids(j)-1
        w(ids(j))%parameter_group=0
     Enddo
-    If (nwalk==2) Call Group_make(pair,1,w)
+    Call Group_make(pair,1,w(ids(1):ids(nwalk)))
     Do j=1,nwalk
        id=order(j)
        Open(newunit=stream(id), status='scratch', access='stream', form='unformatted')
@@ -88,14 +90,18 @@ Contains
      If (pass==2) order=ids(nwalk:1:-1)
      If (nwalk==2) Call check_group(pass)
      Do dir=1,-1,-2
-        Do j=1,nwalk
-           id = order(j)
-           Call Stab_begin(w(id), dir)
-        Enddo
+        Call Stab_begin_group(pair, dir)
         Do s=1,L
            t = merge(s,L-s,dir==1)
            Do j=1,nwalk
               Call wrap_and_check(order(j),dir,t)
+           Enddo
+           Do b=0,3
+              If (t/=cuts(b)) Cycle
+              Call Stabilise_group(pair,b,dir)
+              Do j=1,nwalk
+                 Call check_stab(order(j),dir,t,b)
+              Enddo
            Enddo
         Enddo
      Enddo
@@ -124,7 +130,7 @@ Contains
           Close(stream(id))
        Endif
     Enddo
-    If (nwalk==2) Call Group_free(pair)
+    Call Group_free(pair)
   End subroutine
 
   ! Odd and even strided groups may run together. An overlapping group
@@ -264,6 +270,8 @@ Contains
     Call Fields_init(1.d0)
     Call Hop_declare_settings()
     Call Propagate_slice_pick('host')
+    Call Langevin_declare_settings()
+    Call Forces_pick('host')
     Call Lowrank_declare_settings()
     Call Local_update_pick('standard')
     Call Householder_qr_declare_settings()
@@ -311,7 +319,6 @@ Contains
     If (w(i)%NSTM /= 3 .or. lbound(w(i)%Stab_nt,1) /= 0) Call fail('layout size')
     If (any(w(i)%Stab_nt /= cuts)) Call fail('short interval missing')
     Call Walker_alloc(w(i))
-    Call Walker_init_stack(w(i))
     Call Walker_init_GR(w(i))
     Call check_green(i,0)
     Call check_boundary(i,0,0)
@@ -320,7 +327,6 @@ Contains
 
   Subroutine wrap_and_check(i,d,k)
     Integer, intent(in) :: i,d,k
-    Integer :: b
     Type(field_view_t) :: lane(1)
     Type(update_plan_t) :: plan
     Complex(dp) :: phase(1)
@@ -333,16 +339,17 @@ Contains
     If (any(w(i)%sigma%f(1,:)/=field(:,i))) Call fail('unexpected field change')
     If (both_live() .and. mode=='bad-G' .and. i==2 .and. k==2) w(i)%GR=w(1)%GR
     Call check_green(i,k)
-    Do b=0,3
-       If (k/=cuts(b)) Cycle
-       Call Stabilise(w(i),b,d)
-       If (both_live() .and. mode=='bad-stack' .and. d<0 .and. b==2) w(i)%udvst(3,1)%side='l'
-       If (mode=='nan-phase' .and. i==2 .and. k==6) w(i)%Phase_array(1)=cmplx(0.d0,nan,dp)
-       If (both_live() .and. mode=='bad-phase' .and. d>0 .and. b==3) w(i)%Phase=conjg(w(i)%Phase)
-       Call check_green(i,k)
-       Call check_boundary(i,d,b)
-    Enddo
 
+  End subroutine
+
+  ! After the stabilisation step of the group at cuts(b).
+  Subroutine check_stab(i,d,k,b)
+    Integer, intent(in) :: i,d,k,b
+    If (both_live() .and. mode=='bad-stack' .and. d<0 .and. b==2) w(i)%udvst(3,1)%side='l'
+    If (mode=='nan-phase' .and. i==2 .and. k==6) w(i)%Phase_array(1)=cmplx(0.d0,nan,dp)
+    If (both_live() .and. mode=='bad-phase' .and. d>0 .and. b==3) w(i)%Phase=conjg(w(i)%Phase)
+    Call check_green(i,k)
+    Call check_boundary(i,d,b)
   End subroutine
 
   ! Integer exponent checks remain reliable under fast-math. Check each
@@ -426,42 +433,39 @@ Contains
     Logical, intent(in) :: check_alias
     Integer, intent(in) :: i,k
     Integer :: b,f,q
-    Type(tau_check_t) :: chk(4,nf)
-    Complex(dp), pointer, contiguous :: t0(:,:,:), zt(:,:,:), zz(:,:,:), tt(:,:,:)
+    Type(tau_check_t) :: chk(4,nf,1)
 
     Associate(v=>view(i))
        If (k==0) then
-          Call Tau_step_begin(w(i)%tau, w(i)%device, w(i)%GR,t0,zt,zz,tt)
+          Call Tau_bind(v, w(i))
+          spec = Tau_spec(.false., 0, w(i)%Stab_nt, L, 0, .false.)
+          Call Tau_step_begin(v, spec)
           If (mode=='early-reuse') then
-             Call Tau_step_begin(w(i)%tau, w(i)%device, w(i)%GR,t0,zt,zz,tt)
+             Call Tau_step_begin(v, spec)
              Call fail('NOT STOPPED')
           Else if (mode=='teardown') then
              Call Walker_dealloc(w(i))
              Call fail('NOT STOPPED')
           Endif
-          v%t0 => t0
-          v%zt => zt
-          v%zz => zz
-          v%tt => tt
           If (check_alias) then
-             If (associated(v%t0,view(1)%t0)) Call fail('aliased live tau buffers')
-             If (associated(v%zt,view(1)%zt) .or. associated(v%zz,view(1)%zz) .or. associated(v%tt,view(1)%tt)) &
+             If (associated(v%GT0,view(1)%GT0)) Call fail('aliased live tau buffers')
+             If (associated(v%G0T,view(1)%G0T) .or. associated(v%G00,view(1)%G00) .or. associated(v%GTT,view(1)%GTT)) &
                 & Call fail('aliased live tau buffers')
           Endif
        Else
-          Call Tau_step_slice(w(i)%tau, w(i)%device, w(i)%sigma,k,.true.)
+          Call Tau_step_slice(v,k,.true.,.true.)
        Endif
-       If (both_live() .and. mode=='bad-tau' .and. k==6) v%zt=-v%zt
+       If (both_live() .and. mode=='bad-tau' .and. k==6) v%G0T=-v%G0T
        ! A common error in both schedules defeats the byte comparison.
-       If (mode=='nan-tau' .and. i==2 .and. k==6) v%zt(1,1,1)=cmplx(nan,0.d0,dp)
+       If (mode=='nan-tau' .and. i==2 .and. k==6) v%G0T(1,1,1,1)=cmplx(nan,0.d0,dp)
        Call check_tau(i,k)
        Do b=1,3
           If (cuts(b)/=k) Cycle
-          Call Tau_step_stab(w(i)%tau, w(i)%device, w(i)%sigma,w(i)%GR,w(i)%udvst,b,cuts(b-1),k,chk)
-          If (mode=='nan-residual' .and. i==2 .and. k==6) chk(1,1)%xmean=nan
+          Call Tau_step_stab(v, spec, w(i)%Stab_nt, b, chk)
+          If (mode=='nan-residual' .and. i==2 .and. k==6) chk(1,1,1)%xmean=nan
           Do f=1,nf
              Do q=1,4
-                If (.not.Control_Is_Finite(chk(q,f)%xmax) .or. .not.Control_Is_Finite(chk(q,f)%xmean)) &
+                If (.not.Control_Is_Finite(chk(q,f,1)%xmax) .or. .not.Control_Is_Finite(chk(q,f,1)%xmean)) &
                      & Call fail('nonfinite tau residual')
              Enddo
           Enddo
@@ -469,10 +473,10 @@ Contains
           Call check_tau(i,k)
        Enddo
        If (k==L) then
-          Call Tau_step_end(w(i)%tau, w(i)%device)
-          Nullify(v%t0,v%zt,v%zz,v%tt)
+          Call Tau_step_end(v, spec)
+          Nullify(v%GT0,v%G0T,v%G00,v%GTT)
           If (mode=='stale') then
-             Call Tau_step_slice(w(i)%tau, w(i)%device, w(i)%sigma,1,.true.)
+             Call Tau_step_slice(v,1,.true.,.true.)
              Call fail('NOT STOPPED')
           Endif
        Endif
@@ -489,13 +493,13 @@ Contains
        p=product_B(i,f,0,k)
        Associate(v=>view(i))
           expected=matmul(p,g0)
-          Call score(4,'GT0',i,k,difference('GT0',v%t0(:,:,f),expected))
+          Call score(4,'GT0',i,k,difference('GT0',v%GT0(:,:,f,1),expected))
           expected=matmul(g0-unit,inverse(p))
-          Call score(4,'G0T',i,k,difference('G0T',v%zt(:,:,f),expected))
-          Call score(4,'G00',i,k,difference('G00',v%zz(:,:,f),g0))
+          Call score(4,'G0T',i,k,difference('G0T',v%G0T(:,:,f,1),expected))
+          Call score(4,'G00',i,k,difference('G00',v%G00(:,:,f,1),g0))
           expected=green(i,f,k)
-          Call score(4,'GTT',i,k,difference('GTT',v%tt(:,:,f),expected))
-          Write(stream(i)) k, v%t0(:,:,f), v%zt(:,:,f), v%zz(:,:,f), v%tt(:,:,f)
+          Call score(4,'GTT',i,k,difference('GTT',v%GTT(:,:,f,1),expected))
+          Write(stream(i)) k, v%GT0(:,:,f,1), v%G0T(:,:,f,1), v%G00(:,:,f,1), v%GTT(:,:,f,1)
        End associate
     Enddo
   End subroutine

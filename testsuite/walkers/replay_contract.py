@@ -65,7 +65,24 @@ def check_harness(root):
 REFUSAL = "N_walkers > 1 is not supported"   # the backend's limit on several walkers (argument walkers-refused)
 
 
-def check_ranks(root, exe, start, device, launcher, refused):
+# A GPU build takes the decisions of a slice on the device and refuses to record them for a replay (the host has no weight
+# when it asks). There the record of the unforced run is written from the decision trace of the same run (--recorder).
+REFUSED_RECORD = "record on the host"
+
+
+def records_from_trace(path, walkers, ranks=0):
+    """replay_decisions files (site, decision, weight) from the trace of a run of `walkers` walkers, `ranks` MPI ranks."""
+    rows = [row for f in sorted(path.glob("trace_updates*.txt")) for row in decision_trace.read(f)]
+    require(rows and {row.walker for row in rows} == set(range(walkers)), "trace without every walker")
+    for wid in range(walkers):
+        rank = f"_{wid // (walkers // ranks)}" if ranks else ""
+        many = walkers > max(ranks, 1)
+        name = "replay_decisions" + rank + (f"_walker_{wid}" if many else "") + ".txt"
+        (path / name).write_text("".join(
+            f"{ {'local': 1, 'global': 5}[row.move]} {row.decision} {row.weight:.16E}\n" for row in rows if row.walker == wid))
+
+
+def check_ranks(root, exe, start, launcher, refused, recorder=None):
     """Match rank suffixes to local logical IDs, including the legacy one-walker suffix."""
     e2e.DEBUG_BUILD = True
     options = dict(NSweep="1", NBin="2", Ltau="0", Beta="2.d0", Sequential_scheme='"standard"')
@@ -81,9 +98,9 @@ def check_ranks(root, exe, start, device, launcher, refused):
             if paths:
                 for name in expected:
                     (path / name).write_bytes((paths[0] / name).read_bytes())
-            switches = {"ALF_GPU_DISABLE": "1"} if device else {}
-            switches["ALF_REPLAY"] = mode
-            rc = e2e.run(exe, str(path), switches, launcher)
+            traced = mode == "record" and recorder
+            switches = {} if traced else {"ALF_REPLAY": mode}
+            rc = e2e.run(recorder if traced else exe, str(path), switches, launcher)
             log = (path / "stdout").read_text(errors="replace")
             if refused and count > 1:
                 require(rc != 0 and not gate.completed(rc, path, 0) and REFUSAL in log,
@@ -91,12 +108,15 @@ def check_ranks(root, exe, start, device, launcher, refused):
                 print("PASS two ranks, several walkers refused")
                 return
             require(gate.completed(rc, path, 0), f"{path.name} returned {rc}: {log[-750:]}")
+            if traced:
+                records_from_trace(path, 2 * count, 2)
             require({f.name for f in path.glob("replay_decisions*.txt")} == expected, "rank suffixes")
             paths.append(path)
         a, b = paths
-        _, checks = gate.check_events(a, b)
+        _, checks = gate.check_events(a, b, device_local=bool(recorder))
         require(len(checks) == 2 * count * 2 * 2 * 20 * 16, "rank events")
-        require(all(forced == natural for _, forced, natural, _ in checks), "rank natural decisions")
+        require(all(natural == "-1" if recorder and site == "1" else forced == natural
+                    for site, forced, natural, _ in checks), "rank natural decisions")
         for wid in range(2 * count):
             name = f"confout_{wid}"
             require((a / name).read_bytes() == (b / name).read_bytes(), "rank checkpoint")
@@ -105,11 +125,12 @@ def check_ranks(root, exe, start, device, launcher, refused):
 
 def main():
     exe, start = (str(Path(x).resolve()) for x in sys.argv[1:3])
-    enabled, device, refused = ("enabled" in sys.argv, "device" in sys.argv, "walkers-refused" in sys.argv)
+    enabled, refused = "enabled" in sys.argv, "walkers-refused" in sys.argv
     e2e.DEBUG_BUILD = True  # write the debug file even when it must be refused
+    recorder = str(Path(sys.argv[sys.argv.index("--recorder") + 1]).resolve()) if "--recorder" in sys.argv else None
     with tempfile.TemporaryDirectory(prefix="decisions-") as root:
         if "--mpi" in sys.argv:
-            return check_ranks(root, exe, start, device, " ".join(sys.argv[sys.argv.index("--mpi") + 1:]), refused)
+            return check_ranks(root, exe, start, " ".join(sys.argv[sys.argv.index("--mpi") + 1:]), refused, recorder)
 
         def run(name, mode, files=None, nw=1, seed_index=None, refuse=False, grouped=False):
             path = Path(root) / name
@@ -117,20 +138,19 @@ def main():
                         N_walkers=str(nw), Global_moves=".T.", N_Global="1", Sequential_scheme='"standard"'))
             if grouped:
                 cfg = path / "accel_base"
-                keys = cfg.read_text() + "\nwalker_group_size = 2\n"
-                if device:
-                    keys = keys.replace('"standard"', '"standard_host"')
-                    keys += 'propagate_slice = "host"\nmeasure = "host"\nwalker_sync = "host"\n'
-                cfg.write_text(keys)
+                cfg.write_text(cfg.read_text() + "\nwalker_group_size = 2\n")
             if seed_index is not None:
                 lines = (path / "seeds").read_text().splitlines()
                 (path / "seeds").write_text(lines[seed_index] + "\n")
             for filename, rows in (files or {}).items():
                 (path / filename).write_text("".join(row + "\n" for row in rows))
-            switches = {"ALF_GPU_DISABLE": "1"} if device else {}
+            switches = {}
             if mode:
                 switches["ALF_REPLAY"] = mode
-            rc = e2e.run(exe, str(path), switches, "")
+            traced = mode == "record" and recorder and not refuse and enabled
+            if traced:
+                switches = {}
+            rc = e2e.run(recorder if traced else exe, str(path), switches, "")
             log = (path / "stdout").read_text(errors="replace")
             if refuse:
                 require(rc != 0 and not gate.completed(rc, path, 0), f"{name} returned {rc}, accepted invalid input")
@@ -138,6 +158,8 @@ def main():
                 require(expected.lower() in log.lower(), f"{name} {log[-750:]}")
             else:
                 require(gate.completed(rc, path, 0), f"{name} returned {rc}: {log[-750:]}")
+                if traced:
+                    records_from_trace(path, nw)
             return path
 
         if "--trace" in sys.argv:
@@ -168,6 +190,8 @@ def main():
             print("PASS replay disabled")
             return
 
+        if recorder:
+            run("record-on-device", "record", refuse=REFUSED_RECORD)
         records = "replay_decisions.txt"
         checks = "replay_check.txt"
         run0 = run("record", "record")
@@ -183,21 +207,28 @@ def main():
             for raw, observed in zip(record, check):
                 site, take, weight = raw.split()
                 which, forced, natural, unforced = observed.split()
+                if recorder and site == "1":
+                    # the device takes the decision: the check holds no weight (walker-replay-trace compares them)
+                    require((which, forced, natural, unforced) == (site, take, "-1", "-1"), "device event mismatch")
+                    require(math.isfinite(gate.decision_weight(weight)), "recorded weight")
+                    continue
                 require((which, forced, natural) == (site, take, take), "event mismatch")
                 require(math.isfinite(gate.decision_weight(weight)) and weight == unforced, "unforced weight changed")
 
         compare(rows, (replay / checks).read_text().splitlines())
         # ES24.16 also represents a three-digit exponent without a marker.
         extreme = rows.copy()
-        extreme[-1] = " ".join(rows[-1].split()[:2]) + " 1.2500000000000000+100"
+        # a row whose check holds a weight: any on the host, a global move when the device decides the local ones
+        k = max(i for i, row in enumerate(rows) if not recorder or row.startswith("5 "))
+        extreme[k] = " ".join(rows[k].split()[:2]) + " 1.2500000000000000+100"
         wide = run("wide-exponent", "replay", {records: extreme})
-        observed, _ = gate.check_events(wide, wide)
-        require(observed[-1] == 1.25e100, "markerless exponent in the input")
+        observed, _ = gate.check_events(wide, wide, device_local=bool(recorder))
+        require(observed[k] == 1.25e100, "markerless exponent in the input")
         lines = (wide / checks).read_text().splitlines()
-        lines[-1] = " ".join(lines[-1].split()[:3]) + " 1.2500000000000000-100"
+        lines[k] = " ".join(lines[k].split()[:3]) + " 1.2500000000000000-100"
         (wide / checks).write_text("\n".join(lines) + "\n")
-        _, events = gate.check_events(wide, wide)
-        require(events[-1][3] == 1.25e-100, "markerless exponent in a replay check")
+        _, events = gate.check_events(wide, wide, device_local=bool(recorder))
+        require(events[k][3] == 1.25e-100, "markerless exponent in a replay check")
         swapped = rows.copy()
         swapped[0], swapped[1] = swapped[1], swapped[0]
         require(swapped[0].split()[0] != rows[0].split()[0], "ineffective swap")
@@ -223,7 +254,14 @@ def main():
         for wid in range(2):
             single = run(f"single-{wid}", "record", seed_index=1-wid)
             name = f"replay_decisions_walker_{wid}.txt"
-            require((single / records).read_bytes() == (multi / name).read_bytes(), "wrong event owner or order")
+            if recorder:
+                # on the device a group of two rounds its weights differently from a single walker (1e-11): same decisions,
+                # weights within the tolerance of decision-records
+                a, b = [[row.split() for row in (d / f).read_text().splitlines()] for d, f in ((single, records), (multi, name))]
+                require(len(a) == len(b) and all(x[:2] == y[:2] and math.isclose(float(x[2]), float(y[2]), rel_tol=1e-10)
+                                                 for x, y in zip(a, b)), "wrong event owner or order")
+            else:
+                require((single / records).read_bytes() == (multi / name).read_bytes(), "wrong event owner or order")
             require((single / "confout_0").read_bytes() == (multi / f"confout_{wid}").read_bytes(), "wrong field or stream")
             inputs[name] = (single / records).read_text().splitlines()
         require(len(set(tuple(v) for v in inputs.values())) == 2, "indistinguishable streams")
