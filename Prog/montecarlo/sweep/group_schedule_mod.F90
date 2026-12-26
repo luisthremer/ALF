@@ -89,7 +89,11 @@ Contains
     reason = refusal()
     If (len_trim(reason) == 0) then
        !$ threads = min(n_groups, omp_get_max_threads(), LAUNCHERS)
-       If (threads < 2) reason = 'OMP_NUM_THREADS allows one thread'
+       If (LAUNCHERS < 2) then
+          reason = 'the offload runtime of this build gives safe results with one launching thread only'
+       elseif (threads < 2) then
+          reason = 'OMP_NUM_THREADS allows one thread'
+       Endif
     Endif
     Call Model_turns(threads > 1 .and. .not. host_parallel_safe)
     If (.not. writes) Return
