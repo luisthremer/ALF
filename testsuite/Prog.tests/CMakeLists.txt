@@ -939,7 +939,7 @@ target_compile_options(37-QMC-runtime-var PRIVATE ${FLAG_LIST})
 target_include_directories(37-QMC-runtime-var PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(37-QMC-runtime-var
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/auto_tune_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 37-QMC-runtime-var
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -954,7 +954,7 @@ target_compile_options(38-QMC-runtime-lock-fail PRIVATE ${FLAG_LIST})
 target_include_directories(38-QMC-runtime-lock-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(38-QMC-runtime-lock-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/auto_tune_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 if("${FLAG_LIST}" MATCHES "-DMPI")
   add_test(NAME 38-QMC-runtime-lock-fail
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
@@ -970,7 +970,7 @@ target_compile_options(42-QMC-runtime-checks-fail PRIVATE ${FLAG_LIST})
 target_include_directories(42-QMC-runtime-checks-fail PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../Libraries/Modules")
 target_link_libraries(42-QMC-runtime-checks-fail
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/QMC_runtime_var_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/auto_tune_mod.o" "${CMAKE_CURRENT_SOURCE_DIR}/../../Prog/program_variant_mod.o" ${LIB_LIST})
 set(qmc_check_cases "nsweep|NSweep must be >= 1" "lobs|LOBS_ST > LOBS_EN" "projector|does not support Ltau = 1"
     "lobs_window|has no time slice in 1..10" "nbin|NBin = 0 \\(must be >= 1"
     "ntseq_start|Nt_sequential_start" "ntseq_end|Nt_sequential_end" "ltau|Ltau = 2 \\(must be 0 or 1\\)"

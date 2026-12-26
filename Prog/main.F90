@@ -254,7 +254,7 @@ contains
     t0 = Tune_clock()
     Call Schedule_groups(groups, 1, 1, .true., Advance_group)
     Call Flush_diagnostics(walkers)                ! waits for the device
-    If (Tune_clock()-t0 > Tune_long_sweep) Call Tune_trial_done(Tune_clock()-t0, get_ham_name(), Ndim, N_FL, Ltrot)
+    If (Tune_clock()-t0 > Tune_long_sweep()) Call Tune_trial_done(Tune_clock()-t0, get_ham_name(), Ndim, N_FL, Ltrot)
     t0 = Tune_clock()
     n = 0
     Do

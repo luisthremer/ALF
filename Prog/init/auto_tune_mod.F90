@@ -28,29 +28,33 @@
 module auto_tune_mod
 
   Use iso_fortran_env, only: error_unit, output_unit, int64
-  Use runtime_error_mod, only: Terminate_on_error, ERROR_GENERIC
+  Use runtime_error_mod, only: Terminate_on_error, alf_exit, ERROR_GENERIC
+  Use accel_config_mod, only: Accel_gpu_build
 
   Implicit none
   private
-  public :: Tune_apply, Tune_trial_done, Tune_check, Tune_clock
+  public :: Tune_apply, Tune_trial_done, Tune_check, Tune_clock, Tune_long_sweep
 
   Character (len=*), parameter :: TUNED = 'alf_tuned', DIR = 'alf_tune_trials', RESULT_FILE = 'tune_result'
   Integer, parameter :: MAX_WALKERS = 1024, MAX_TRIALS = 16
   Real (Kind=Kind(0.d0)), parameter :: GAIN = 1.10d0       ! four times the walkers must give this much more throughput
   Real (Kind=Kind(0.d0)), parameter :: LONGEST = 200.d0    ! no trial that is expected to take more seconds
-#ifdef ALF_GPU
-  Character (len=*), parameter :: BUILD = 'gpu'
-  Real (Kind=Kind(0.d0)), parameter, public :: Tune_long_sweep = 10.d0
-#else
-  Character (len=*), parameter :: BUILD = 'cpu'
-  Real (Kind=Kind(0.d0)), parameter, public :: Tune_long_sweep = 3.d0
-#endif
   Character (len=256) :: tuned_for = ''   ! model line of the file in use ('' = no tuning)
   Character (len=256) :: trial_for = ''
   Character (len=100) :: table(MAX_TRIALS)
   Integer :: n_trials = 0
 
 contains
+
+  !> @brief The build a file alf_tuned belongs to.
+  Pure Character (len=3) Function this_build()
+    this_build = merge('gpu', 'cpu', Accel_gpu_build())
+  End Function this_build
+
+  !> @brief A first sweep of a trial that takes more seconds than this is the only one.
+  Pure Real (Kind=Kind(0.d0)) Function Tune_long_sweep()
+    Tune_long_sweep = merge(10.d0, 3.d0, Accel_gpu_build())
+  End Function Tune_long_sweep
 
   !> @brief Seconds since an arbitrary start.
   Real (Kind=Kind(0.d0)) Function Tune_clock()
@@ -106,7 +110,7 @@ contains
        Call Terminate_on_error(ERROR_GENERIC, __FILE__, __LINE__)
     Endif
     N_walkers = nw
-    If (scheme /= '-' .and. made_by == BUILD .and. len_trim(accel_name) == 0) then
+    If (scheme /= '-' .and. made_by == this_build() .and. len_trim(accel_name) == 0) then
        accel_text = '&ACCEL'//new_line('a')//'Sequential_scheme = "'//trim(scheme)//'"'//new_line('a')//'/'//new_line('a')
        accel_name = TUNED
     Endif
@@ -123,7 +127,7 @@ contains
 
     t0 = Tune_clock()
     best = N_walkers; best_rate = 0.d0; scheme = '-'
-    If (BUILD == 'gpu') then
+    If (Accel_gpu_build()) then
        nw = 4
        Do
           Call trial(nw, '-', rate, wall)
@@ -161,7 +165,7 @@ contains
     Open (newunit=unit, file=TUNED, status='new', action='write')
     Write(unit,'(A)') 'ALF auto-tuning. Delete this file to tune again, only in a folder without configurations.'
     Write(unit,'(A)') 'for '//trim(trial_for)
-    Write(unit,'(A)') 'build '//BUILD
+    Write(unit,'(A)') 'build '//this_build()
     Write(unit,'(A,I0)') 'N_walkers ', best
     Write(unit,'(A)') 'Sequential_scheme '//trim(scheme)
     Write(unit,'(A,F0.1,A)') 'tuning took ', Tune_clock()-t0, ' s'
@@ -216,6 +220,7 @@ contains
     Call get_command_argument(0, me)
     go = 'me=$(command -v "'//trim(me)//'"); case $me in /*) ;; *) me=$PWD/$me;; esac; cd '//trim(folder)//' && "$me" > out 2>&1'
     Call execute_command_line(go, exitstat=stat, cmdstat=ios)
+    If (ios /= 0) Write(output_unit,'(A,I0)') ' Auto_tune: the shell did not start, status ', ios
     Open (newunit=iunit, file=trim(folder)//'/'//RESULT_FILE, status='old', action='read', iostat=ios)
     If (ios == 0) Read (iunit, *, iostat=ios) seconds
     If (ios == 0) Read (iunit, '(A)', iostat=ios) trial_for
@@ -255,7 +260,7 @@ contains
     Write(unit,'(ES16.8)') seconds
     Write(unit,'(A)') trim(size_line(ham_name, Ndim, N_FL, Ltrot))
     Close (unit)
-    Stop
+    Call alf_exit(0)
   End Subroutine Tune_trial_done
 
   !> @brief Stops a run whose alf_tuned was measured for another model or size (reading rank, after the model is set up).

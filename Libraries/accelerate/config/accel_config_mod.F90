@@ -57,7 +57,7 @@ module accel_config_mod
   public :: Accel_read_file, Accel_load, Accel_check
   public :: Accel_get_str, Accel_get_int, Accel_get_log, Accel_get_real, Accel_get_text
   public :: Accel_write_info, Accel_slot_rows, Accel_slot_kinds, Accel_variant_kind
-  public :: Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
+  public :: Accel_gpu_build, Accel_set_backend_label, Accel_backend_tag, Accel_declare_limit, Accel_limit
 
   Integer, parameter, public :: ACCEL_STABLE = 0, ACCEL_EXPERIMENTAL = 1
   !> Kinds of a variant: host code; generic OpenMP offload without a vendor library; needs a vendor library (ADR 0018).
@@ -428,6 +428,15 @@ contains
        val = set_default(i)
     Endif
   end Function Accel_get_text
+
+  !> @brief Was this program built with the device path (also GPU=host)?
+  Pure Logical Function Accel_gpu_build()
+#ifdef ALF_GPU
+    Accel_gpu_build = .true.
+#else
+    Accel_gpu_build = .false.
+#endif
+  End Function Accel_gpu_build
 
   !> @brief Writes the GPU INFO box (backend, devices, every acceleration setting with its source) to the open \p unit.
   Subroutine Accel_write_info(unit)
