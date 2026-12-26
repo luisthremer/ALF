@@ -49,7 +49,7 @@ Module dev_update_mod
   Use upgrade_mod, only: Ratio_assemble
   Use vertex_rules_mod, only: Rule_flavour_factor
   Use accelerate_mod, only: LOCAL_G_SAVE, LOCAL_G_RESTORE, LOCAL_SLICE_BEGIN
-  Use dev_kernels_mod, only: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy, Ker_copy_some
+  Use dev_kernels_mod, only: Ker_visit_scale, Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_copy, Ker_copy_some
   Use dev_group_mod, only: dev_group_t, model, Dev_find, Dev_begin, Dev_end, Dev_error, Dev_one_vertex, Dev_need, Dev_get_z, Dev_slice_fields, &
        &                   Dev_hop, SL, SR, HOP, HOP_INV, Dev_stage, AT_HOP, AT_WRAP, AT_NONE
   Use dev_stack_mod, only: Dev_reset, Dev_advance, Dev_rebuild_left, Dev_green
@@ -84,6 +84,13 @@ Contains
     Do w = 1, nw
        phi(w) = Field_Phi(Op_V(n_op,1)%type, field(w))
     Enddo
+    If (all(model%vdiag(n_op,:))) then
+       If (wkind == 2) Return
+       Call Ker_visit_scale(n, nfl, model%nfe, nw, G, model%qmax, model%fl, model%nop, n_op, model%vnp, model%vps, model%ves, &
+            & model%vg(1,1,nt), real(dir,dp), phi, size(model%sites), model%sites, size(model%eval), model%eval)
+       d%launches = d%launches+1
+       Return
+    Endif
     Do fe = 1, model%nfe
        If (wkind == 2 .and. model%vdiag(n_op,fe)) cycle
        Call Dev_one_vertex(d, .true., nw, fe, n_op, nt, left(wkind,k), phi, nfl, G(1,1,model%fl(fe),1))
@@ -101,15 +108,6 @@ Contains
     Call Dev_tile_close(d, G)
   End Subroutine pending
 
-  !> @brief N_non_zero of the vertex for every computed flavour.
-  Function orders(n_op) result(np)
-    Integer, intent(in) :: n_op
-    Integer :: np(model%nfe), fe
-    Do fe = 1, model%nfe
-       np(fe) = Op_V(n_op,model%fl(fe))%N_non_zero
-    Enddo
-  End Function orders
-
   Subroutine Dev_ratio(lanes, G, n, nfl, nw, n_op, nt, hs_new, prev, ratio, explicit_g)
     Type (field_view_t), intent(in) :: lanes(:)
     Integer, intent(in) :: n, nfl, nw, n_op, nt
@@ -120,7 +118,7 @@ Contains
     Type (dev_group_t), pointer :: d
     Complex (dp) :: dphi(nw), fl(nfl), z
     Real (dp) :: fl_re, fl_im
-    Integer :: w0, w, fe, np(model%nfe), nfe, q
+    Integer :: w0, w, fe, nfe, q
     Call Dev_find(lanes, d, w0)
     If (.not. explicit_g) then
        Do w = 1, nw
@@ -136,13 +134,12 @@ Contains
     Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
-    np = orders(n_op)
     Do w = 1, nw
        dphi(w) = Field_Phi(Op_V(n_op,1)%type, hs_new(w)) - lanes(w)%sigma%Phi(n_op,nt)
     Enddo
-    Call Ker_visit_gather(n, nfl, nfe, nw, G, q, model%fl, np, model%vps(n_op,:), model%ves(n_op,:), model%vg(n_op,:,nt), dphi, &
-         & size(model%sites), model%sites, size(model%eval), model%eval, d%K, d%D2)
-    Call Ker_visit_det(nfe, nw, q, np, d%K, d%W, d%vdet)
+    Call Ker_visit_gather(n, nfl, nfe, nw, G, q, model%fl, model%nop, n_op, model%vnz, model%vps, model%ves, &
+         & model%vg(1,1,nt), dphi, size(model%sites), model%sites, size(model%eval), model%eval, d%K, d%D2)
+    Call Ker_visit_det(nfe, nw, q, model%nop, n_op, model%vnz, d%K, d%W, d%vdet)
     Call Dev_get_z(nfe*nw, d%vdet)
     d%launches = d%launches+2
     d%visits = d%visits+1
@@ -177,7 +174,7 @@ Contains
     Complex (dp), intent(in) :: hs_new(nw)
     Logical, intent(in) :: acc(nw), explicit_g
     Type (dev_group_t), pointer :: d
-    Integer :: w0, w, np(model%nfe), nfe, q, yes(nw)
+    Integer :: w0, w, nfe, q, yes(nw)
     Do w = 1, nw
        Associate (work => lanes(w)%updates)
          If (.not. work%valid .or. work%vertex /= n_op .or. work%slice /= nt .or. work%proposed /= hs_new(w)) &
@@ -198,10 +195,10 @@ Contains
     Call Dev_begin(d)
     nfe = model%nfe
     q = model%qmax
-    np = orders(n_op)
-    Call Ker_visit_solve(nfe, nw, q, np, d%D2, d%K, d%W, d%C2)
-    Call Ker_visit_columns(n, nfl, nfe, nw, G, q, model%fl, np, model%vps(n_op,:), size(model%sites), model%sites, d%C2, d%X, d%Y)
-    Call Ker_visit_update(n, nfl, nfe, nw, yes, G, q, model%fl, np, d%X, d%Y)
+    Call Ker_visit_solve(nfe, nw, q, model%nop, n_op, model%vnz, d%D2, d%K, d%W, d%C2)
+    Call Ker_visit_columns(n, nfl, nfe, nw, G, q, model%fl, model%nop, n_op, model%vnz, model%vps, size(model%sites), &
+         & model%sites, d%C2, d%X, d%Y)
+    Call Ker_visit_update(n, nfl, nfe, nw, yes, G, q, model%fl, model%nop, n_op, model%vnz, d%X, d%Y)
     d%launches = d%launches+3
     Call Dev_end()
   End Subroutine Dev_accept

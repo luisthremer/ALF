@@ -46,7 +46,7 @@ Module dev_kernels_mod
   Public :: Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, Ker_copy, Ker_copy_some, Ker_unit, Ker_trial
   Public :: Ker_pivot, Ker_permute, Ker_scales, Ker_new_v, Ker_det_u
   Public :: Ker_core, Ker_lu_det, Ker_core_rhs, Ker_scale_rows, Ker_compare, Ker_store_green, Ker_add_green, Ker_one_minus
-  Public :: Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
+  Public :: Ker_visit_scale, Ker_visit_gather, Ker_visit_det, Ker_visit_solve, Ker_visit_columns, Ker_visit_update, Ker_force, Ker_det_v
   Public :: Ker_copy_flavours, Ker_shift_diagonal, Ker_site_factors, Ker_copy_out, Ker_copy_real
   Integer, parameter :: dp = kind(0.d0)
   Integer, parameter, public :: NP_SMALL = 8      !< largest factor that a private array holds; larger ones use a scratch matrix
@@ -684,24 +684,59 @@ Contains
     Enddo
   End Subroutine Ker_add_green
 
+  !> G <- D G D^-1 for vertex v with diagonal matrices, D = exp(sg phi g E) on its sites: rows and columns in one kernel.
+  Subroutine Ker_visit_scale(n, nfl, nfe, nw, G, q, fl, nop, v, np, ps, es, g_, sg, phi, ns, sites, ne, eval)
+    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), nop, v, np(nop,nfe), ps(nop,nfe), es(nop,nfe), ns, sites(ns), ne
+    Complex (dp), intent(inout) :: G(n,n,nfl,nw)
+    Complex (dp), intent(in) :: g_(nop,nfe), phi(nw)
+    Real (dp), intent(in) :: sg, eval(ne)
+    Integer :: w, f, a, i, l, k, s
+    Complex (dp) :: x, z
+    !$omp target teams distribute parallel do collapse(4) private(l,k,s,x,z) map(OMP_DEV_ALLOC: G,sites,eval,fl,np,ps,es,g_) &
+    !$omp& map(to: phi) OMP_TARGET_TL
+    Do w = 1, nw
+       Do f = 1, nfe
+          Do a = 1, q
+             Do i = 1, n
+                If (a <= np(v,f)) then
+                   s = sites(ps(v,f)+a)
+                   x = sg*phi(w)*g_(v,f)
+                   k = 0                                    ! site i is site k of the vertex
+                   Do l = 1, np(v,f)
+                      If (sites(ps(v,f)+l) == i) k = l
+                   Enddo
+                   z = x*eval(es(v,f)+a)
+                   If (k > 0) then
+                      G(s,i,fl(f),w) = G(s,i,fl(f),w)*exp(z-x*eval(es(v,f)+k))
+                   else
+                      G(s,i,fl(f),w) = G(s,i,fl(f),w)*exp(z)
+                      G(i,s,fl(f),w) = G(i,s,fl(f),w)*exp(-z)
+                   Endif
+                Endif
+             Enddo
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_visit_scale
+
   !> One vertex, all computed flavours: K = 1 + (1-G_PP) D, D = diag(e^x - 1), x = dphi g E.
-  Subroutine Ker_visit_gather(n, nfl, nfe, nw, G, q, fl, np, ps, es, g_, dphi, ns, sites, ne, eval, K, D)
-    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), np(nfe), ps(nfe), es(nfe), ns, sites(ns), ne
-    Complex (dp), intent(in) :: G(n,n,nfl,nw), g_(nfe), dphi(nw)
+  Subroutine Ker_visit_gather(n, nfl, nfe, nw, G, q, fl, nop, v, np, ps, es, g_, dphi, ns, sites, ne, eval, K, D)
+    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), nop, v, np(nop,nfe), ps(nop,nfe), es(nop,nfe), ns, sites(ns), ne
+    Complex (dp), intent(in) :: G(n,n,nfl,nw), g_(nop,nfe), dphi(nw)
     Real (dp), intent(in) :: eval(ne)
     Complex (dp), intent(inout) :: K(q,q,nfe,nw), D(q,nfe,nw)
     Integer :: w, f, a, b
     Complex (dp) :: z
-    !$omp target teams distribute parallel do collapse(3) private(a,z) map(OMP_DEV_ALLOC: G,sites,eval,K,D) &
-    !$omp& map(to: fl,np,ps,es,g_,dphi) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(3) private(a,z) map(OMP_DEV_ALLOC: G,sites,eval,K,D,fl,np,ps,es,g_) &
+    !$omp& map(to: dphi) OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
           Do b = 1, q
-             If (b <= np(f)) then
-                z = exp(dphi(w)*g_(f)*eval(es(f)+b))-one
+             If (b <= np(v,f)) then
+                z = exp(dphi(w)*g_(v,f)*eval(es(v,f)+b))-one
                 D(b,f,w) = z
-                Do a = 1, np(f)
-                   K(a,b,f,w) = -G(sites(ps(f)+a),sites(ps(f)+b),fl(f),w)*z
+                Do a = 1, np(v,f)
+                   K(a,b,f,w) = -G(sites(ps(v,f)+a),sites(ps(v,f)+b),fl(f),w)*z
                 Enddo
                 K(b,b,f,w) = K(b,b,f,w)+one+z
              Endif
@@ -711,18 +746,18 @@ Contains
   End Subroutine Ker_visit_gather
 
   !> det K of every flavour and walker by elimination with row exchange; W is overwritten with a copy of K.
-  Subroutine Ker_visit_det(nfe, nw, q, np, K, W_, det)
-    Integer, intent(in) :: nfe, nw, q, np(nfe)
+  Subroutine Ker_visit_det(nfe, nw, q, nop, v, np, K, W_, det)
+    Integer, intent(in) :: nfe, nw, q, nop, v, np(nop,nfe)
     Complex (dp), intent(in) :: K(q,q,nfe,nw)
     Complex (dp), intent(inout) :: W_(q,q,nfe,nw), det(nfe,nw)
     Integer :: w, f, i, j, l, p, m
     Complex (dp) :: z, t
     Real (dp) :: x, y
-    !$omp target teams distribute parallel do collapse(2) private(i,j,l,p,m,z,t,x,y) map(OMP_DEV_ALLOC: K,W_,det) map(to: np) &
+    !$omp target teams distribute parallel do collapse(2) private(i,j,l,p,m,z,t,x,y) map(OMP_DEV_ALLOC: K,W_,det,np) &
     !$omp& OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
-          m = np(f)
+          m = np(v,f)
           z = one
           Do j = 1, m
              Do i = 1, m
@@ -763,18 +798,18 @@ Contains
   End Subroutine Ker_visit_det
 
   !> C = D K^-1 by Gauss-Jordan elimination (W: copy of K).
-  Subroutine Ker_visit_solve(nfe, nw, q, np, D, K, W_, C)
-    Integer, intent(in) :: nfe, nw, q, np(nfe)
+  Subroutine Ker_visit_solve(nfe, nw, q, nop, v, np, D, K, W_, C)
+    Integer, intent(in) :: nfe, nw, q, nop, v, np(nop,nfe)
     Complex (dp), intent(in) :: D(q,nfe,nw), K(q,q,nfe,nw)
     Complex (dp), intent(inout) :: W_(q,q,nfe,nw), C(q,q,nfe,nw)
     Integer :: w, f, i, j, l, p, m
     Complex (dp) :: t
     Real (dp) :: x, y
-    !$omp target teams distribute parallel do collapse(2) private(i,j,l,p,m,t,x,y) map(OMP_DEV_ALLOC: D,K,W_,C) map(to: np) &
+    !$omp target teams distribute parallel do collapse(2) private(i,j,l,p,m,t,x,y) map(OMP_DEV_ALLOC: D,K,W_,C,np) &
     !$omp& OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
-          m = np(f)
+          m = np(v,f)
           Do j = 1, m
              Do i = 1, m
                 W_(i,j,f,w) = K(i,j,f,w)
@@ -827,26 +862,26 @@ Contains
   End Subroutine Ker_visit_solve
 
   !> X = G(:,P) C, Y = (1-G)(P,:).
-  Subroutine Ker_visit_columns(n, nfl, nfe, nw, G, q, fl, np, ps, ns, sites, C, X, Y)
-    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), np(nfe), ps(nfe), ns, sites(ns)
+  Subroutine Ker_visit_columns(n, nfl, nfe, nw, G, q, fl, nop, v, np, ps, ns, sites, C, X, Y)
+    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), nop, v, np(nop,nfe), ps(nop,nfe), ns, sites(ns)
     Complex (dp), intent(in) :: G(n,n,nfl,nw), C(q,q,nfe,nw)
     Complex (dp), intent(inout) :: X(n,q,nfe,nw), Y(q,n,nfe,nw)
     Integer :: w, f, a, i, l
     Complex (dp) :: s
-    !$omp target teams distribute parallel do collapse(4) private(l,s) map(OMP_DEV_ALLOC: G,sites,C,X,Y) map(to: fl,np,ps) &
+    !$omp target teams distribute parallel do collapse(4) private(l,s) map(OMP_DEV_ALLOC: G,sites,C,X,Y,fl,np,ps) &
     !$omp& OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
           Do a = 1, q
              Do i = 1, n
-                If (a <= np(f)) then
+                If (a <= np(v,f)) then
                    s = zero
-                   Do l = 1, np(f)
-                      s = s+G(i,sites(ps(f)+l),fl(f),w)*C(l,a,f,w)
+                   Do l = 1, np(v,f)
+                      s = s+G(i,sites(ps(v,f)+l),fl(f),w)*C(l,a,f,w)
                    Enddo
                    X(i,a,f,w) = s
-                   s = -G(sites(ps(f)+a),i,fl(f),w)
-                   If (i == sites(ps(f)+a)) s = s+one
+                   s = -G(sites(ps(v,f)+a),i,fl(f),w)
+                   If (i == sites(ps(v,f)+a)) s = s+one
                    Y(a,i,f,w) = s
                 Endif
              Enddo
@@ -856,20 +891,20 @@ Contains
   End Subroutine Ker_visit_columns
 
   !> G <- G - X Y for the walkers with acc(w) /= 0.
-  Subroutine Ker_visit_update(n, nfl, nfe, nw, acc, G, q, fl, np, X, Y)
-    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), np(nfe), acc(nw)
+  Subroutine Ker_visit_update(n, nfl, nfe, nw, acc, G, q, fl, nop, v, np, X, Y)
+    Integer, intent(in) :: n, nfl, nfe, nw, q, fl(nfe), nop, v, np(nop,nfe), acc(nw)
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(in) :: X(n,q,nfe,nw), Y(q,n,nfe,nw)
     Integer :: w, f, a, i, j
     Complex (dp) :: s
-    !$omp target teams distribute parallel do collapse(4) private(a,s) map(OMP_DEV_ALLOC: G,X,Y) map(to: fl,np,acc) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(4) private(a,s) map(OMP_DEV_ALLOC: G,X,Y,fl,np) map(to: acc) OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfe
           Do j = 1, n
              Do i = 1, n
                 If (acc(w) /= 0) then
                    s = zero
-                   Do a = 1, np(f)
+                   Do a = 1, np(v,f)
                       s = s+X(i,a,f,w)*Y(a,j,f,w)
                    Enddo
                    G(i,j,fl(f),w) = G(i,j,fl(f),w)-s

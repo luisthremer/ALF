@@ -71,6 +71,7 @@ Module dev_group_mod
      Logical :: ready = .false., projector = .false., symm = .false.
      Integer :: n = 0, nfl = 0, nfe = 0, lt = 0, nop = 0, nhop = 0, qmax = 1, vsize = 0
      Integer, allocatable :: fl(:), npart(:)                       !< flavour of the computed flavour fe; particles (n at finite T)
+     Integer, allocatable :: vnz(:,:)                !< (n,fe): eigenvalues that are not zero, the first ones
      Integer, allocatable :: vnp(:,:), vps(:,:), vus(:,:), ves(:,:), vms(:,:)   !< (n,fe): order, sites, U and O, E, matrix of walker 1
      Integer, allocatable :: apart(:)                              !< (n) first vertex of the longest row up to n in which no site occurs twice
      Logical, allocatable :: vdiag(:,:), onsite(:)                 !< diagonal; (fe) all diagonal and no site twice
@@ -212,7 +213,7 @@ Contains
     Enddo
     Associate (k => model)
     Allocate (hnp(k%nhop), hps(k%nhop), hms(k%nhop), hstep(k%nhop), k%onsite(k%nfe))
-    Allocate (k%vnp(k%nop,k%nfe), k%vps(k%nop,k%nfe), k%vus(k%nop,k%nfe), k%ves(k%nop,k%nfe), k%vms(k%nop,k%nfe), &
+    Allocate (k%vnz(k%nop,k%nfe), k%vnp(k%nop,k%nfe), k%vps(k%nop,k%nfe), k%vus(k%nop,k%nfe), k%ves(k%nop,k%nfe), k%vms(k%nop,k%nfe), &
          & k%vdiag(k%nop,k%nfe), k%vg(k%nop,k%nfe,k%lt), k%val(k%nop,k%nfe))
     Do pass = 1, 2                                         ! 1: count, 2: fill
        ns = 0
@@ -255,6 +256,7 @@ Contains
           Do i = 1, k%nop
              np = Op_V(i,nf)%N
              k%vnp(i,fe) = np
+             k%vnz(i,fe) = Op_V(i,nf)%N_non_zero
              k%vps(i,fe) = ns
              k%vus(i,fe) = nu
              k%ves(i,fe) = ne
@@ -365,6 +367,7 @@ Contains
     Endif
     If (model%nop > 0) then
        Call Dev_map_i(enter, size(model%vnp,kind=int64), model%vnp)
+       Call Dev_map_i(enter, size(model%vnz,kind=int64), model%vnz)
        Call Dev_map_i(enter, size(model%vps,kind=int64), model%vps)
        Call Dev_map_i(enter, size(model%vus,kind=int64), model%vus)
        Call Dev_map_i(enter, size(model%ves,kind=int64), model%ves)
