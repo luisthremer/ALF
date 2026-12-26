@@ -42,7 +42,7 @@
 Module dev_engine_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Use Hamiltonian_main, only: Group_Comm, N_FL
-  Use QMC_runtime_var, only: get_Ltau
+  Use QMC_runtime_var, only: get_Ltau, get_Sequential_MALA
   Use comm_mod, only: is_root
   Use accel_config_mod, only: ACCEL_STABLE, Accel_declare_int, Accel_declare_flag, Accel_get_log
   Use accel_coverage_mod, only: Coverage_set_path, Coverage_enforce, Coverage_report, Coverage_add, COV_ASSISTED, COV_DEVICE
@@ -57,7 +57,7 @@ Module dev_engine_mod
   Use dev_stack_mod, only: Dev_reset, Dev_reset_stored, Dev_advance, Dev_exchange, Dev_green
   Use dev_update_mod, only: Dev_wrap, Dev_ratio, Dev_accept, Dev_flush, Dev_force, Dev_store, Dev_recall, Dev_propagate, &
        &                    Dev_stack_fill, Dev_stack_rebuild, Dev_stack_start, Dev_stack_refresh, Dev_stack_det, Dev_force_slice
-  Use dev_tile_mod, only: Dev_block, Dev_block_ready, Dev_tile_setup, Dev_tile_free, Dev_tile_group_free
+  Use dev_tile_mod, only: Dev_block, Dev_block_ready, Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_tile_host_why
   Use dev_hop_mod, only: Hop_plan_text
   Use dev_tau_mod, only: Dev_tau_begin, Dev_tau_open, Dev_tau_slice, Dev_tau_stab, Dev_tau_end
   Use dev_measure_mod, only: Dev_measure_eq, Dev_measure_tau, Dev_measure_setup, Dev_measure_flush, Dev_measure_free
@@ -107,6 +107,11 @@ Contains
     Do ig = 1, size(host_groups)
        Call Dev_stack_fill(host_groups(ig)%ctx%lanes)
     Enddo
+    If (get_Sequential_MALA()) then
+       Call Coverage_add('Sequential_scheme', 'accept decision, per vertex', COV_ASSISTED, 'sequential MALA: proposal and decision on the host')
+    elseif (len_trim(Dev_tile_host_why()) > 0) then
+       Call Coverage_add('Sequential_scheme', 'accept decision, per vertex', COV_ASSISTED, trim(Dev_tile_host_why()))
+    Endif
     Call observables_where(1, 'equal-time observables of the model')
     If (get_Ltau() == 1) Call observables_where(2, 'time-displaced observables of the model')
     Call Coverage_set_path(.true.)

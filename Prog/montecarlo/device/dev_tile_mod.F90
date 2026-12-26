@@ -46,6 +46,14 @@
 !> (equal or conjugate, found by a test at the start). Otherwise the tile comes to the host once per panel and the shell runs its
 !> usual visits on it, with any procedure of the model (Dev_tile_visit, _ratio, _accept).
 #ifdef ALF_GPU
+#if defined(ALF_MUTATE_ORDER) && !defined(ALF_RULE_TEST_BUILD)
+#error "ALF_MUTATE_ORDER breaks the order of the visits: test builds only"
+#endif
+#ifdef ALF_MUTATE_ORDER
+#define FROM_TO c%last(ip), c%first(ip), -dir
+#else
+#define FROM_TO c%first(ip), c%last(ip), dir
+#endif
 Module dev_tile_mod
   Use, intrinsic :: iso_fortran_env, only: int64
   Use Hamiltonian_main, only: Op_V, S0_slice_local, N_SUN, ham
@@ -64,7 +72,7 @@ Module dev_tile_mod
        &                   Tile_accept_host, Tile_begin_host, Tile_pivot_host, Tile_ratio_host
   Implicit none
   Private
-  Public :: Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_block, Dev_block_ready
+  Public :: Dev_tile_setup, Dev_tile_free, Dev_tile_group_free, Dev_block, Dev_block_ready, Dev_tile_host_why
   Public :: Dev_tile_visit, Dev_tile_ratio, Dev_tile_accept, Dev_tile_close
 
   Integer, parameter :: dp = kind(0.d0)
@@ -108,6 +116,17 @@ Contains
     Call Dev_map_i(.true., size(src,kind=int64), src)
     ready = .true.
   End Subroutine Dev_tile_setup
+
+  !> @brief Why the host takes the decisions of the sequential updates, vertex by vertex with the tile there; empty if the device does.
+  Function Dev_tile_host_why() result(why)
+    Character (len=80) :: why
+    why = ''
+    If (chain_ok .or. model%nop == 0) Return
+    why = 'weight ratios of the flavours not known to the device'
+    If (model%nfe > 8) why = 'more than 8 computed flavours'
+    If (model%qmax > Q_SMALL) why = 'a vertex on too many sites'
+    If (.not. S0_slice_local) why = 'bare action of the model not local to a slice'
+  End Function Dev_tile_host_why
 
   Subroutine Dev_tile_free()
     Integer :: k
@@ -499,12 +518,12 @@ Contains
           If (c%run(ip) /= ir) exit
           Call load(d, G, c, ip)
           Call Dev_stage(d, AT_CHAIN)
-          Call Ker_tile_chain(model%qmax, smax, d%nfe, d%nfl, nw, model%nop, c%first(ip), c%last(ip), dir, N_SUN, src, c%ns(1,ip), &
+          Call Ker_tile_chain(model%qmax, smax, d%nfe, d%nfl, nw, model%nop, FROM_TO, N_SUN, src, c%ns(1,ip), &
                & model%vnp, model%vps, model%vms, size(c%tp), c%tp, t%inp, max(model%vsize,1)*nw, t%dm, t%ex, t%ph, t%T, t%DG, t%X, t%Y, &
                & t%RX, t%RY, t%px, t%r, t%out, t%mv, t%first)
           Call Dev_get_i(size(t%r), t%r)
           If (any(t%r < 0)) then
-             Call Ker_tile_pivot(smax, d%nfe, nw, model%nop, c%first(ip), c%last(ip), dir, model%vnp, model%vps, model%vms, size(c%tp), c%tp, &
+             Call Ker_tile_pivot(smax, d%nfe, nw, model%nop, FROM_TO, model%vnp, model%vps, model%vms, size(c%tp), c%tp, &
                   & max(model%vsize,1)*nw, t%dm, t%out, t%T, t%DT, t%kb, t%km, t%px, t%r, t%TA, t%TB, t%M, t%X, t%Y)
              Call Dev_get_i(size(t%r), t%r)
              d%launches = d%launches+2
