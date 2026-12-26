@@ -15,6 +15,8 @@
 #undef TILE_SITE
 #if CHAIN_Q == 1
 #define TILE_SITE(j) e
+#undef TILE_DM
+#define TILE_DM(x) d0
 #else
 #define TILE_SITE(j) tp(o+(j))
 #endif
@@ -63,6 +65,10 @@
     Integer, intent(inout) :: px(smax,nfe,nw), r(nfe,nw), first(nop+1,nw)
     Complex (dp) :: z, c0, c1, C(CHAIN_Q,CHAIN_Q), K(CHAIN_Q,CHAIN_Q), V(CHAIN_Q)
     Real (dp) :: x0, x1, fr(CHAIN_NF), fi(CHAIN_NF), rt_re, rt_im, weight, p1, p2, q1, q2, xm(CHAIN_NF)
+    Real (dp) :: er(CHAIN_NF), ei(CHAIN_NF), g_new, g_old, s0, t0, u
+    Complex (dp) :: d0, dv(CHAIN_NF)
+    Integer :: mo(CHAIN_NF), ov(CHAIN_NF), odv(CHAIN_NF), ev(CHAIN_NF), have
+    Logical :: active
     Integer :: vi, nv, vis, lo, turn, f, nf, m, s, o, od, i, i2, j, l, e, nr, nc, nrf(CHAIN_NF), ncf(CHAIN_NF), me, team
     Logical :: accept, ok
     me = omp_get_thread_num()
@@ -82,24 +88,48 @@
     Enddo
     lo = 1
     turn = 1
+    have = 0
     Do while (lo <= nv)
        ! ---- the open visits: ratio and decision
        Do vis = TILE_FROM(1), nv, TILE_STEP
           If (vis < lo) cycle
           vi = n1+(vis-1)*step
-          If (inp(IN_ACTIVE,w,vi) > 0.d0) then
+          If (vis /= have) then                            ! usually once: a thread for every visit
+             have = vis
+             active = inp(IN_ACTIVE,w,vi) > 0.d0
+             g_new = inp(IN_GAMA,w,vi)
+             g_old = inp(IN_GAMA+1,w,vi)
+             s0 = inp(IN_S0,w,vi)
+             t0 = inp(IN_T0,w,vi)
+             u = inp(IN_DRAW,w,vi)
              Do f = 1, CHAIN_LAST
-                m = np(vi,f)
+                er(f) = real(ex(f,w,vi),dp)
+                ei(f) = aimag(ex(f,w,vi))
+                mo(f) = np(vi,f)
+                ov(f) = ps(vi,f)
+                odv(f) = ms(vi,f)*nw+(w-1)*mo(f)*mo(f)
+#if CHAIN_Q == 1
+                If (mo(f) > 0) then
+                   ev(f) = tp(ov(f)+1)
+                   dv(f) = dm(odv(f)+1,f)
+                Endif
+#endif
+             Enddo
+          Endif
+          If (active) then
+             Do f = 1, CHAIN_LAST
+                m = mo(f)
                 z = one
                 If (m > 0) then
-#if CHAIN_Q == 1
-                   m = 1                                   ! known to the compiler
-                   e = tp(ps(vi,f)+1)
-#endif
-                   o = ps(vi,f)
-                   od = ms(vi,f)*nw+(w-1)*m*m
+                   o = ov(f)
+                   od = odv(f)
                    nr = nrf(f)
                    nc = ncf(f)
+#if CHAIN_Q == 1
+                   m = 1                                   ! known to the compiler
+                   e = ev(f)
+                   d0 = dv(f)
+#endif
 #define TILE_SOLVE
 #include "dev_tile.inc"
 #if CHAIN_Q == 1
@@ -111,7 +141,7 @@
                    mv(MV_SITE,f,w,vi) = 0.d0
 #endif
                 Endif
-                Call Rule_flavour_factor(real(z,dp), aimag(z), real(ex(f,w,vi),dp), aimag(ex(f,w,vi)), fr(f), fi(f))
+                Call Rule_flavour_factor(real(z,dp), aimag(z), er(f), ei(f), fr(f), fi(f))
              Enddo
              rt_re = 1.d0
              rt_im = 0.d0
@@ -122,10 +152,10 @@
                    Call Rule_ratio_product(fr(CHAIN_AT(-src(nf))), -fi(CHAIN_AT(-src(nf))), rt_re, rt_im)
                 Endif
              Enddo
-             Call Rule_ratio_total(n_sun, inp(IN_GAMA,w,vi), inp(IN_GAMA+1,w,vi), 1.d0, 0.d0, rt_re, rt_im)
+             Call Rule_ratio_total(n_sun, g_new, g_old, 1.d0, 0.d0, rt_re, rt_im)
              q1 = p1
              q2 = p2
-             Call Rule_visit(inp(IN_S0,w,vi), inp(IN_T0,w,vi), inp(IN_DRAW,w,vi), rt_re, rt_im, q1, q2, weight, accept, ok)
+             Call Rule_visit(s0, t0, u, rt_re, rt_im, q1, q2, weight, accept, ok)
              out(OUT_RATIO,w,vi) = rt_re
              out(OUT_RATIO+1,w,vi) = rt_im
              out(OUT_WEIGHT,w,vi) = weight
@@ -190,6 +220,8 @@
     ph(2,w) = p2
     !$omp end master
   End Subroutine CHAIN_NAME
+#undef TILE_DM
+#define TILE_DM(x) dm(x,f)
 #undef CHAIN_NAME
 #undef CHAIN_KERNEL
 #undef CHAIN_Q

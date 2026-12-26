@@ -46,9 +46,16 @@
 #elif defined(TILE_SOLVE)
           If (m == 1) then
              z = one+(one-DG(TILE_SITE(1),nc,f,w))*TILE_DM(od+1)
-             x1 = abs(z)
+             x0 = max(abs(real(z,dp)), abs(aimag(z)))      ! abs(z) and D/z with one division each, for every size of z
+             x1 = 0.d0
              C(1,1) = zero
-             If (abs(z) > 0.d0) C(1,1) = TILE_DM(od+1)/z
+             If (x0 > 0.d0) then
+                x1 = 1.d0/x0
+                c0 = x1*z
+                x1 = x1/(real(c0,dp)**2+aimag(c0)**2)
+                C(1,1) = TILE_DM(od+1)*(x1*conjg(c0))
+                x1 = x0*sqrt(real(c0,dp)**2+aimag(c0)**2)
+             Endif
           else
              Do j = 1, m                                   ! T_pp
                 Do i = 1, m
