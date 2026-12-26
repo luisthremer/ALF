@@ -80,7 +80,7 @@ Module qmc_driver_mod
       Type(field_view_t) :: lane(1)
       Type(stack_t) :: stack(1)
       Type(tau_pass_t) :: pass(1)
-
+      Type(qmc_walker_t), pointer :: bound             ! nvfortran resolves the generic Tau_bind only with a pointer
       Logical :: candidate
       Complex(Kind=Kind(0.d0)) :: phase_at_zero, phase_after_force, phase(1)
 
@@ -104,7 +104,8 @@ Module qmc_driver_mod
            Call Langevin_HMC_Reset_storage(lane, stack, phase, w%GR)
            w%Phase = phase(1)
         Else
-           Call Tau_bind(pass(1), walker)
+           bound => walker
+           Call Tau_bind(pass(1), bound)
            Call Tau_run(pass, w%Stab_nt, 0, get_LOBS_ST(), get_LOBS_EN(), cache_only=.true.)
         Endif
         Call w%Langevin_HMC%remember(w%sigma%f, w%Phase)

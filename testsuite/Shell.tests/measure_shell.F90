@@ -24,7 +24,7 @@ Contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Complex (dp), allocatable :: planted(:)     ! a named copy, see "Named copies" at the program
     Integer :: w
     Allocate (planted(nw))
@@ -41,19 +41,19 @@ Contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex (dp), intent(inout) :: G(n,n,nfl,nw)
     Complex (dp), intent(in) :: phase(nw)
-    Real (dp), intent(in) :: weight
+    Real (dp), intent(in) :: weight(nw)
     Type (observable_set), pointer :: dest
     Complex (dp), allocatable :: raw(:,:,:)
     Integer :: w
     Do w = 1, nw
        If (lanes(w)%logical_id /= VICTIM) then
-          Call Measure_eq_host(measure, lanes(w:w), G(:,:,:,w:w), n, nfl, 1, phase(w:w), ntau, weight)
+          Call Measure_eq_host(measure, lanes(w:w), G(:,:,:,w:w), n, nfl, 1, phase(w:w), ntau, weight(w:w))
           Cycle
        Endif
        raw = G(:,:,:,w)
        If (reconstruction_needed) Call ham%GR_reconstruction(lanes(w)%sigma, raw)
        dest => Observable_destination(lanes(w)%logical_id)
-       Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, raw, phase(w), ntau, weight)
+       Call ham%Obser(lanes(w)%sigma, dest%scal, dest%local, dest%eq, raw, phase(w), ntau, weight(w))
     Enddo
   End Subroutine half_step_eq
 End Module measure_shell_faults

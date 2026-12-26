@@ -102,7 +102,7 @@ contains
     Integer, intent(in) :: n, nfl, nw, ntau
     Complex(kind=kind(0.d0)), intent(inout) :: G(n, n, nfl, nw)
     Complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-    Real(kind=kind(0.d0)), intent(in) :: weight
+    Real(kind=kind(0.d0)), intent(in) :: weight(nw)
     Call Measure_eq_host(measure, lanes, G, n, nfl, nw, phase, ntau, weight)
   end Subroutine planted_eq
 
@@ -114,7 +114,7 @@ contains
     Complex(kind=kind(0.d0)), intent(inout) :: GT0(n, n, nfl, nw), G0T(n, n, nfl, nw), G00(n, n, nfl, nw), &
          &                                     GTT(n, n, nfl, nw)
     Complex(kind=kind(0.d0)), intent(in) :: phase(nw)
-    Real(kind=kind(0.d0)), intent(in) :: weight
+    Real(kind=kind(0.d0)), intent(in) :: weight(nw)
     Call Measure_tau_host(measure, lanes, GT0, G0T, G00, GTT, n, nfl, nw, phase, nt, t, t0, weight, with_eq)
   end Subroutine planted_tau
 

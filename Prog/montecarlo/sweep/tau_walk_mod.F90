@@ -36,7 +36,6 @@ Module tau_walk_mod
   !> @details Called by Sweep_down of qmc_sweep_mod. The walk itself, for both algorithms, is Tau_walk of tau_m_mod.
   !--------------------------------------------------------------------
 
-  Use Hamiltonian_main, only: Projector
   Use qmc_group_mod, only: walker_group_t
   Use qmc_walker_mod, only: qmc_walker_t, Walker_assert_ready
   Use measure_schedule_mod, only: measure_walk_t, Measure_walk, LOCAL_TAU
@@ -70,7 +69,7 @@ Module tau_walk_mod
     Subroutine Tau_forces_group(group, first, last)
       Type (walker_group_t), intent(inout) :: group
       Integer, intent(in) :: first, last
-      Call Walk(group, 0, merge(ST_TAUP, ST_TAUM, Projector), first, last)
+      Call Walk(group, 0, first=first, last=last)
     end Subroutine Tau_forces_group
 
     !> @brief The walk of all walkers of a group, step by step.
@@ -78,7 +77,8 @@ Module tau_walk_mod
     !> them in the group and serves all lanes in one pass. The order of the steps is that of Tau_run in both cases.
     Subroutine Walk(group, start, timer, first, last)
       Type (walker_group_t), intent(inout) :: group
-      Integer, intent(in) :: start, timer
+      Integer, intent(in) :: start
+      Integer, optional, intent(in) :: timer            ! the step of a sweep that this walk is; the walk with forces is none
       Integer, optional, intent(in) :: first, last      ! slices of the equal-time measurements with forces
       Type (tau_pass_t), allocatable :: passes(:)
       Type (qmc_walker_t), pointer :: walkers(:), walker
@@ -89,7 +89,7 @@ Module tau_walk_mod
       range = Measure_walk(LOCAL_TAU)
       If (present(first)) range%first = first
       If (present(last)) range%last = last
-      Call Slot_timer_start(timer)
+      If (present(timer)) Call Slot_timer_start(timer)
       Do iw = 1, size(walkers)
          If (walkers(iw)%NSTM /= walkers(1)%NSTM) Call Group_error("Walkers of a group with different stabilisation slices")
          If (any(walkers(iw)%Stab_nt /= walkers(1)%Stab_nt)) &
@@ -106,7 +106,7 @@ Module tau_walk_mod
          Enddo
       Endif
       Call Tau_run(passes, walkers(1)%Stab_nt, start, range%first, range%last)
-      Call Slot_timer_stop(timer)
+      If (present(timer)) Call Slot_timer_stop(timer)
       Do iw = 1, size(walkers)
          Call Walker_assert_ready(walkers(iw))
       Enddo

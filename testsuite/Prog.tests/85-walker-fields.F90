@@ -80,7 +80,7 @@ Program Test_walker_fields
      If (mode == 'crossed' .and. k == 3) j = 3-i
      G = (0.d0,0.d0)
      Call ham%Init_obs(0)
-     Call Measure_eq(pair(j)%measure, [field_view_t(pair(j)%sigma)], G, Ndim, N_FL, 1, [(1.d0,0.d0)], 1, 1.d0)
+     Call Measure_eq(pair(j)%measure, [field_view_t(pair(j)%sigma)], G, Ndim, N_FL, 1, [(1.d0,0.d0)], 1, [1.d0])
      If (Obs_scal(3)%N /= 1) then
         Write(error_unit,*) 'wrong count'
         Call Terminate_on_error(ERROR_GENERIC,__FILE__,__LINE__)
