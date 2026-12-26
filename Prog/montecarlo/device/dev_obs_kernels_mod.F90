@@ -50,6 +50,7 @@ Module dev_obs_kernels_mod
   Implicit none
   Private
   Public :: Ker_obs_scalars, Ker_obs_targets, Ker_obs_eq, Ker_obs_tau, Ker_obs_field_sum, Ker_obs_field_corr
+  Integer, parameter, public :: OBS_PARTS = 64         !< partial sums of a sum over terms or cells
   Public :: Ker_obs_recon, Ker_obs_recon_tau, Ker_obs_diagonal, Ker_obs_pairs, Ker_obs_collect
 
   Integer, parameter :: dp = kind(0.d0)
@@ -95,24 +96,35 @@ Contains
     Endif
   End Function value
 
-  !> S(list(l),w) = sum of the terms t0(l)..t1(l) on G of walker w.
-  Subroutine Ker_obs_scalars(nl, list, t0, t1, nt, te, tc, nd, nfl, nw, G, rf, rm, sg, ls, S)
-    Integer, intent(in) :: nl, list(nl), t0(nl), t1(nl), nt, te(8,nt), nd, nfl, nw, rf(nfl), rm(nfl), ls
+  !> S(list(l),w) = sum of the terms t0(l)..t1(l) on G of walker w. R: the partial sums. Two loops without a parallel region inside
+  !> a team: one kernel of that form makes amdflang (23.0) keep slow paths in all the others.
+  Subroutine Ker_obs_scalars(nl, list, t0, t1, nt, te, tc, nd, nfl, nw, G, rf, rm, sg, ls, S, nr, R)
+    Integer, intent(in) :: nl, list(nl), t0(nl), t1(nl), nt, te(8,nt), nd, nfl, nw, rf(nfl), rm(nfl), ls, nr
     Complex (dp), intent(in) :: tc(nt), G(nd,nd,nfl,nw)
     Real (dp), intent(in) :: sg(nd)
-    Complex (dp), intent(inout) :: S(ls,nw)
-    Integer :: l, w, t
+    Complex (dp), intent(inout) :: S(ls,nw), R(OBS_PARTS,nr,nw)
+    Integer :: l, w, t, c
     Complex (dp) :: z
-    !$omp target teams distribute collapse(2) private(z) map(to: list,t0,t1) map(OMP_DEV_ALLOC: te,tc,G,rf,rm,sg,S) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(3) private(t,z) map(to: t0,t1) map(OMP_DEV_ALLOC: te,tc,G,rf,rm,sg,R) OMP_TARGET_TL
+    Do w = 1, nw
+       Do l = 1, nl
+          Do c = 1, OBS_PARTS
+             z = (0.d0,0.d0)
+             Do t = t0(l)+c-1, t1(l), OBS_PARTS
+                z = z+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w), rf, rm, sg) &
+                     &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w), rf, rm, sg)
+             Enddo
+             R(c,l,w) = z
+          Enddo
+       Enddo
+    Enddo
+    !$omp target teams distribute parallel do collapse(2) private(c,z) map(to: list) map(OMP_DEV_ALLOC: S,R) OMP_TARGET_TL
     Do w = 1, nw
        Do l = 1, nl
           z = (0.d0,0.d0)
-          !$omp parallel do reduction(+:z)
-          Do t = t0(l), t1(l)
-             z = z+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w), rf, rm, sg) &
-                  &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w), rf, rm, sg)
+          Do c = 1, OBS_PARTS
+             z = z+R(c,l,w)
           Enddo
-          !$omp end parallel do
           S(list(l),w) = z
        Enddo
     Enddo
@@ -406,13 +418,13 @@ Contains
 
   !> Diagonals D(i,f,w) = G(i,i,f) of every flavour, and with them the backgrounds of density and spin:
   !> B(p,o,w) += Z(k,w) times the sum over the cells, (ko, oo) = step and accumulator of the density, of the spin, of the total spin.
-  Subroutine Ker_obs_diagonal(nc, no, tab, nsun, spin, nd, nfl, nw, G, rf, rm, sg, D, ko, oo, ls, Z, nb, na, B)
-    Integer, intent(in) :: nc, no, tab(nc,no), nsun, nd, nfl, nw, rf(nfl), rm(nfl), ko(3), oo(3), ls, nb, na
+  Subroutine Ker_obs_diagonal(nc, no, tab, nsun, spin, nd, nfl, nw, G, rf, rm, sg, D, ko, oo, ls, Z, nb, na, B, nr, R)
+    Integer, intent(in) :: nc, no, tab(nc,no), nsun, nd, nfl, nw, rf(nfl), rm(nfl), ko(3), oo(3), ls, nb, na, nr
     Real (dp), intent(in) :: spin, sg(nd)
     Complex (dp), intent(in) :: G(nd,nd,nfl,nw), Z(ls,nw)
-    Complex (dp), intent(inout) :: D(nd,nfl,nw), B(nb,na,nw)
-    Integer :: w, p, i, f
-    Complex (dp) :: s1, s2, x
+    Complex (dp), intent(inout) :: D(nd,nfl,nw), B(nb,na,nw), R(OBS_PARTS,nr,nw)       !< R: partial sums, nr >= 2 no
+    Integer :: w, p, i, f, c
+    Complex (dp) :: s1, s2
     !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: G,rf,rm,sg,D) OMP_TARGET_TL
     Do w = 1, nw
        Do f = 1, nfl
@@ -422,21 +434,32 @@ Contains
        Enddo
     Enddo
     If (all(oo == 0)) Return
-    !$omp target teams distribute collapse(2) private(s1,s2) map(to: ko,oo) map(OMP_DEV_ALLOC: tab,D,Z,B) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(3) private(i,f,s1,s2) map(OMP_DEV_ALLOC: tab,D,R) OMP_TARGET_TL
+    Do w = 1, nw
+       Do p = 1, no
+          Do c = 1, OBS_PARTS
+             s1 = (0.d0,0.d0)
+             s2 = (0.d0,0.d0)
+             Do i = c, nc, OBS_PARTS
+                Do f = 1, nfl
+                   s1 = s1+((1.d0,0.d0)-D(tab(i,p),f,w))
+                Enddo
+                If (nfl == 2) s2 = s2+(D(tab(i,p),1,w)-D(tab(i,p),nfl,w))
+             Enddo
+             R(c,p,w) = s1
+             R(c,no+p,w) = s2
+          Enddo
+       Enddo
+    Enddo
+    !$omp target teams distribute parallel do collapse(2) private(c,s1,s2) map(to: ko,oo) map(OMP_DEV_ALLOC: Z,B,R) OMP_TARGET_TL
     Do w = 1, nw
        Do p = 1, no
           s1 = (0.d0,0.d0)
           s2 = (0.d0,0.d0)
-          !$omp parallel do private(f,x) reduction(+:s1,s2)
-          Do i = 1, nc
-             x = (0.d0,0.d0)
-             Do f = 1, nfl
-                x = x+((1.d0,0.d0)-D(tab(i,p),f,w))
-             Enddo
-             s1 = s1+x
-             If (nfl == 2) s2 = s2+(D(tab(i,p),1,w)-D(tab(i,p),nfl,w))
+          Do c = 1, OBS_PARTS
+             s1 = s1+R(c,p,w)
+             s2 = s2+R(c,no+p,w)
           Enddo
-          !$omp end parallel do
           If (oo(1) > 0) B(p,oo(1),w) = B(p,oo(1),w)+dble(nsun)*s1*Z(ko(1),w)
           If (oo(2) > 0) B(p,oo(2),w) = B(p,oo(2),w)+spin*s2*Z(ko(2),w)
           If (oo(3) > 0) B(p,oo(3),w) = B(p,oo(3),w)+spin*s2*Z(ko(3),w)/sqrt(3.d0)

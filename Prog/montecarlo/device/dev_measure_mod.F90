@@ -52,7 +52,7 @@ Module dev_measure_mod
   Use Predefined_Obs_device
   Use dev_kernels_mod, only: Ker_copy_flavours
   Use dev_obs_kernels_mod, only: Ker_obs_scalars, Ker_obs_targets, Ker_obs_eq, Ker_obs_tau, Ker_obs_field_sum, Ker_obs_field_corr, &
-       &                         Ker_obs_recon, Ker_obs_recon_tau, Ker_obs_diagonal, Ker_obs_pairs, Ker_obs_collect
+       &                         Ker_obs_recon, Ker_obs_recon_tau, Ker_obs_diagonal, Ker_obs_pairs, Ker_obs_collect, OBS_PARTS
   Use dev_obs_plan_mod, only: plan, Plan_make, Plan_free
   Use dev_group_mod, only: dev_group_t, model, groups, n_groups, Dev_find, Dev_need, Dev_get_z, Dev_put_z, Dev_put_d, Dev_map_z, &
        &                   Dev_map_d, Dev_error, Dev_hop, HOP_HALF, HOP_HALF_INV, Dev_stage, AT_MEASURE
@@ -85,7 +85,8 @@ Contains
          else
             Allocate (o%P(1,1,1,1,1,1), o%D(1,1,1,1))
          Endif
-         o%P = 0.d0; o%D = 0.d0
+         Allocate (o%R(OBS_PARTS,max(size(plan%scal),2*maxval(plan%no),1),nw))
+         o%P = 0.d0; o%D = 0.d0; o%R = 0.d0
          o%S = 0.d0; o%Z = 0.d0; o%x = 0.d0; o%V = 0.d0; o%A = 0.d0; o%B = 0.d0; o%TA = 0.d0; o%TB = 0.d0
        End associate
        Call map_obs(groups(ig), .true.)
@@ -106,6 +107,7 @@ Contains
       Call Dev_map_z(enter, size(o%TB), o%TB)
       Call Dev_map_z(enter, size(o%P), o%P)
       Call Dev_map_z(enter, size(o%D), o%D)
+      Call Dev_map_z(enter, size(o%R), o%R)
     End associate
   End Subroutine map_obs
 
@@ -115,7 +117,7 @@ Contains
        If (.not. allocated(groups(ig)%obs%S)) cycle
        Call map_obs(groups(ig), .false.)
        Associate (o => groups(ig)%obs)
-         Deallocate (o%S, o%Z, o%x, o%V, o%A, o%B, o%TA, o%TB, o%P, o%D)
+         Deallocate (o%S, o%Z, o%x, o%V, o%A, o%B, o%TA, o%TB, o%P, o%D, o%R)
        End associate
     Enddo
     Call Plan_free()
@@ -252,9 +254,10 @@ Contains
     Associate (o => d%obs, ls => obs_nstep)
       o%filled = .true.
       If (size(plan%scal) > 0) then
-         Call Ker_obs_scalars(size(plan%scal), plan%scal, plan%t0, plan%t1, size(plan%tc), plan%te, plan%tc, n, nfl, nw, G, plan%rf, plan%rm(1,r), plan%sg, ls, o%S(1,w0))
+         Call Ker_obs_scalars(size(plan%scal), plan%scal, plan%t0, plan%t1, size(plan%tc), plan%te, plan%tc, n, nfl, nw, G, plan%rf, plan%rm(1,r), plan%sg, ls, &
+              & o%S(1,w0), size(o%R,2), o%R(1,1,w0))
          Call Dev_get_z(ls*nw, o%S(1,w0))
-         d%launches = d%launches+1
+         d%launches = d%launches+2
       Endif
       Do w = 1, nw
          dest => Observable_destination(lanes(w)%logical_id)
@@ -305,14 +308,15 @@ Contains
     j = merge(1, 2, p == OBS_PLAN_EQ)
     Associate (o => d%obs, ls => obs_nstep, no => plan%no(p))
       Call Ker_obs_diagonal(plan%cells, no, plan%ti(plan%i0(p)+1), plan%nsun(p), merge(1.d0, -1.d0, p == OBS_PLAN_EQ), n, nfl, nw, GI, &
-           & plan%rf, plan%rm(1,r), plan%sg, o%D(1,1,w0,1), plan%ko([3,4,6],p), plan%oo([3,4,6],p), ls, o%Z(1,w0), plan%nb, max(plan%na(p),1), B)
+           & plan%rf, plan%rm(1,r), plan%sg, o%D(1,1,w0,1), plan%ko([3,4,6],p), plan%oo([3,4,6],p), ls, o%Z(1,w0), plan%nb, max(plan%na(p),1), B, &
+           & size(o%R,2), o%R(1,1,w0))
       If (j == 2) Call Ker_obs_diagonal(plan%cells, no, plan%ti(plan%i0(p)+1), 1, 1.d0, n, nfl, nw, GJ, plan%rf, plan%rm(1,r), plan%sg, &
-           & o%D(1,1,w0,2), none, none, ls, o%Z(1,w0), plan%nb, max(plan%na(p),1), B)
+           & o%D(1,1,w0,2), none, none, ls, o%Z(1,w0), plan%nb, max(plan%na(p),1), B, size(o%R,2), o%R(1,1,w0))
       Call Ker_obs_pairs(p == OBS_PLAN_EQ, plan%cells, no, plan%ti(plan%i0(p)+1), plan%ic, plan%nsun(p), n, nfl, nw, GA, GB, &
            & o%D(1,1,w0,1), o%D(1,1,w0,j), plan%fc, plan%fr, plan%rm(plan%fr,r), plan%sg, plan%nblk, o%P(1,1,1,1,1,w0))
       Call Ker_obs_collect(plan%cells, no, nw, plan%nblk, o%P(1,1,1,1,1,w0), plan%ko(:,p), plan%oo(:,p), ls, o%Z(1,w0), it, nt, plan%nb, &
            & max(plan%na(p),1), A)
-      d%launches = d%launches+3+j
+      d%launches = d%launches+5+j
     End associate
   End Subroutine pairs
 
