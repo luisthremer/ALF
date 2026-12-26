@@ -69,6 +69,7 @@ module linalg_mod
        &    la_dev_zunmqr_if, la_dev_zqrpp_if, la_dev_call_if
 
   public :: la_zgemm_batch, la_ztrsm_batch, la_zgeqrf_batch, la_zungqr_batch, la_zgetrf_batch, la_zgetri_batch, la_zgetrs_batch
+  public :: la_zgemm_grid, la_grid_min
   public :: la_batch_workspace, la_batch_reserve, la_batch_available, la_decompose_q_members
   integer, parameter, public :: LA_BATCH_INVALID=-2, LA_BATCH_UNAVAILABLE=-1, LA_BATCH_EMPTY=0
   integer, parameter, public :: LA_BATCH_SINGLE=1, LA_BATCH_HOST=2, LA_BATCH_GROUP=3
@@ -204,6 +205,15 @@ module linalg_mod
     end function la_dev_zqrpp_if
     subroutine la_dev_call_if()
     end subroutine la_dev_call_if
+    !> Products of la_zgemm_grid on the device
+    subroutine la_dev_grid_if(ta, tb, m, n, k, a, lda, sa, sa2, b, ldb, sb, sb2, c, ldc, sc, sc2, count, count2)
+      import :: int64
+      character, intent(in) :: ta, tb
+      integer, intent(in) :: m, n, k, lda, ldb, ldc, count, count2
+      integer(int64), intent(in) :: sa, sa2, sb, sb2, sc, sc2
+      complex(kind=kind(0.d0)), intent(in), target :: a(*), b(*)
+      complex(kind=kind(0.d0)), intent(inout), target :: c(*)
+    end subroutine la_dev_grid_if
     !> .true. if the address belongs to data mapped on an offload device (never for the host as default device)
     logical function la_mapped_if(p)
       import :: c_ptr
@@ -237,6 +247,8 @@ module linalg_mod
     procedure(batch_getrs_if), pointer, nopass :: batch_getrs => null()     ! optional
     procedure(batch_workspace_if), pointer, nopass :: batch_workspace => null()
     procedure(batch_reserve_if), pointer, nopass :: batch_reserve => null()
+    procedure(la_dev_grid_if), pointer, nopass :: gemm_grid => null()        ! optional, with grid_min
+    real(kind=kind(0.d0)) :: grid_min = huge(1.d0)        !< products m n k of one member from which gemm_grid beats a loop nest
   end type la_device_t
 
   ! the installed table, as plain procedure pointers (gfortran 16 rejects a function reference through a pointer
@@ -248,6 +260,8 @@ module linalg_mod
   procedure(batch_getrf_if), pointer :: dev_batch_getrf => null()
   procedure(batch_getri_if), pointer :: dev_batch_getri => null()
   procedure(batch_getrs_if), pointer :: dev_batch_getrs => null()
+  procedure(la_dev_grid_if), pointer :: dev_gemm_grid => null()
+  real(kind=kind(0.d0)), save :: dev_grid_min = huge(1.d0)
   procedure(batch_workspace_if), pointer :: dev_batch_workspace => null()
   procedure(batch_reserve_if), pointer :: dev_batch_reserve => null()
   procedure(la_dev_zgemm_if), pointer :: dev_zgemm => null()
@@ -312,6 +326,9 @@ contains
     dev_batch_getrs => table%batch_getrs
     dev_batch_workspace => table%batch_workspace
     dev_batch_reserve => table%batch_reserve
+    dev_gemm_grid => table%gemm_grid
+    dev_grid_min = huge(1.d0)
+    if (associated(dev_gemm_grid)) dev_grid_min = table%grid_min
     dev_zgemm => table%gemm
     dev_zgemm_cr => table%gemm_cr
     dev_ztrsm => table%trsm
@@ -626,6 +643,32 @@ contains
        method=LA_BATCH_HOST
     endif
   end subroutine
+
+  !> @brief The smallest m n k of a member for which the backend wants la_zgemm_grid instead of a loop nest; huge: never.
+  real(kind=kind(0.d0)) function la_grid_min()
+    la_grid_min=dev_grid_min
+  end function la_grid_min
+
+  !> @brief C = op(A) op(B) for many small members whose operands may lie interleaved, as the lines of a lattice do.
+  !> @details Member (i,j), i < count, j < count2, begins at i*sa+j*sa2 (sb, sc alike). No two members write the same element.
+  !> Meant for m n k >= la_grid_min(); without a variant of the backend a loop over la_zgemm.
+  subroutine la_zgemm_grid(ta,tb,m,n,k,a,lda,sa,sa2,b,ldb,sb,sb2,c,ldc,sc,sc2,count,count2)
+    character, intent(in) :: ta,tb
+    integer, intent(in) :: m,n,k,lda,ldb,ldc,count,count2
+    integer(int64), intent(in) :: sa,sa2,sb,sb2,sc,sc2
+    complex(kind=kind(0.d0)), intent(in) :: a(*),b(*)
+    complex(kind=kind(0.d0)), intent(inout) :: c(*)
+    integer(int64) :: i,j
+    if (associated(dev_gemm_grid)) then
+       call dev_gemm_grid(ta,tb,m,n,k,a,lda,sa,sa2,b,ldb,sb,sb2,c,ldc,sc,sc2,count,count2)
+       return
+    endif
+    do j=0,count2-1
+       do i=0,count-1
+          call la_zgemm(ta,tb,m,n,k,(1.d0,0.d0),a(1+i*sa+j*sa2),lda,b(1+i*sb+j*sb2),ldb,(0.d0,0.d0),c(1+i*sc+j*sc2),ldc)
+       enddo
+    enddo
+  end subroutine la_zgemm_grid
 
   !> @brief Solve against independent square, upper, non-unit triangles.
   !> @details The right hand sides are square. The multiplier is one.

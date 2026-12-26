@@ -87,6 +87,8 @@ contains
     t = Offload_table()
     t%concurrent = .true.
     call Offload_use_product(product)
+    t%gemm_grid => grid
+    t%grid_min = 32.d0**3                  ! MI210: lines of 32 and 44 sites 2 to 4 times as fast as the loop nest
     call la_set_device(t)
     call Accel_set_backend_label('OpenMP offload, matrix product of rocBLAS', 'ROCBLAS')
   end subroutine Backend_install
@@ -99,11 +101,7 @@ contains
     complex(dp), intent(in), target :: a(*), b(*)
     complex(dp), intent(inout), target :: c(*)
     real(dp), target :: al(2), be(2)
-    if (.not. c_associated(handle)) then
-      call check(rocblas_create_handle(handle), 'rocblas_create_handle')
-      call check(hipStreamCreate(stream), 'hipStreamCreate')
-      call check(rocblas_set_stream(handle, stream), 'rocblas_set_stream')
-    endif
+    call open_queue()
     al = [real(alpha,dp), aimag(alpha)]
     be = [real(beta,dp), aimag(beta)]
     !$omp target data use_device_addr(a, b, c)
@@ -112,6 +110,34 @@ contains
     !$omp end target data
     call check(hipStreamSynchronize(stream), 'hipStreamSynchronize')
   end subroutine product
+
+  !> la_zgemm_grid: count members a call; one wait for all.
+  subroutine grid(ta, tb, m, n, k, a, lda, sa, sa2, b, ldb, sb, sb2, c, ldc, sc, sc2, count, count2)
+    character, intent(in) :: ta, tb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc, count, count2
+    integer(int64), intent(in) :: sa, sa2, sb, sb2, sc, sc2
+    complex(dp), intent(in), target :: a(*), b(*)
+    complex(dp), intent(inout), target :: c(*)
+    real(dp), target :: al(2), be(2)
+    integer :: j
+    call open_queue()
+    al = [1.d0, 0.d0]
+    be = 0.d0
+    !$omp target data use_device_addr(a, b, c)
+    do j = 0, count2-1
+      call check(rocblas_zgemm_strided_batched(handle, op(ta), op(tb), m, n, k, c_loc(al), c_loc(a(1+j*sa2)), lda, sa, &
+           & c_loc(b(1+j*sb2)), ldb, sb, c_loc(be), c_loc(c(1+j*sc2)), ldc, sc, count), 'rocblas_zgemm_strided_batched')
+    enddo
+    !$omp end target data
+    call check(hipStreamSynchronize(stream), 'hipStreamSynchronize')
+  end subroutine grid
+
+  subroutine open_queue()
+    if (c_associated(handle)) return
+    call check(rocblas_create_handle(handle), 'rocblas_create_handle')
+    call check(hipStreamCreate(stream), 'hipStreamCreate')
+    call check(rocblas_set_stream(handle, stream), 'rocblas_set_stream')
+  end subroutine open_queue
 
   integer(c_int) function op(t)
     character(len=1), intent(in) :: t

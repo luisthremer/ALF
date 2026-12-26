@@ -46,9 +46,11 @@
 !> multiplied as real ones.
 #ifdef ALF_GPU
 Module dev_hop_mod
+  Use iso_fortran_env, only: int64
+  Use linalg_mod, only: la_zgemm_grid, la_grid_min
   Implicit none
   Private
-  Public :: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Hop_plan_text, Ker_lines, Ker_blocks, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
+  Public :: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Hop_plan_text, Ker_lines, Ker_blocks, Hop_by_products, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
 
   Integer, parameter :: dp = kind(0.d0)
   Complex (dp), parameter :: one = (1.d0,0.d0), zero = (0.d0,0.d0)
@@ -63,6 +65,7 @@ Module dev_hop_mod
      Integer :: t1 = 0, nt = 0, sk = 0, st = 0, q = 0
      Integer :: b1 = 0, nb = 0, line = 0             !< blocks b1+1 ... b1+nb; line: their common length for Ker_blocks, 0: none
      Logical :: one = .false.                        !< with line > 0: all blocks share one matrix
+     Integer :: sites = 0, vz = 0                     !< with line > 0: AS_RUNS, AS_STEPS or 0; offset of a complex copy of the matrices (AS_*)
      Integer :: tr = 0                               !< with line > 0: offset of the transposed matrices, for the products from the right
      Logical :: is_real = .false.
      Logical, allocatable :: idle(:,:)               !< (kind,slice), one element if all are the same: the matrices are 1, nothing to do
@@ -81,6 +84,7 @@ Module dev_hop_mod
   End Type hop_plan_t
 
   Integer, parameter :: B = 4                          !< lines and rows of a tile of Ker_lines
+  Integer, parameter :: AS_RUNS = 1, AS_STEPS = 2       !< block c has the sites (c-1)q+1 ... cq, or c, c+nb, c+2nb, ...
   Integer, parameter :: LONGEST = 48                   !< longest line of Ker_blocks
 Contains
 
@@ -187,7 +191,7 @@ Contains
     Call move_alloc(c1, p%cm)
   End Subroutine Hop_plan_end
 
-  !> Passes of flavour 1 for the info file: largest block of every pass, r = real.
+  !> Passes of flavour 1 for the info file: largest block of every pass, r = real, * = by the batched product of the backend.
   Function Hop_plan_text(p) result(s)
     Type (hop_plan_t), intent(in) :: p
     Character (len=:), allocatable :: s
@@ -196,7 +200,7 @@ Contains
     s = ''
     Do i = 1, min(p%npass(2), 12)
        Write (x,'(I0)') p%pass(i)%q
-       s = s//' '//trim(x)//merge('r', 'c', p%pass(i)%is_real)
+       s = s//' '//trim(x)//merge('r', 'c', p%pass(i)%is_real)//trim(merge('*', ' ', p%pass(i)%sites > 0))
     Enddo
     If (p%npass(2) > 12) s = s//' ...'
   End Function Hop_plan_text
@@ -451,15 +455,20 @@ Contains
   End Subroutine to_modes
 
   !> One more pass: blocks c with the sites s(c1(c)+1:c1(c+1)) and matrices E(:,kind,slice) one behind the other.
-  Subroutine add_pass(p, nc, c1, s, sz, nk, nt, E)
+  Subroutine add_pass(p, nc, c1, s_, sz, nk, nt, E_)
     Type (hop_plan_t), intent(inout) :: p
-    Integer, intent(in) :: nc, c1(nc+1), s(p%n), sz, nk, nt
-    Complex (dp), intent(in) :: E(sz,nk,nt)
+    Integer, intent(in) :: nc, c1(nc+1), s_(p%n), sz, nk, nt
+    Complex (dp), intent(in) :: E_(sz,nk,nt)
+    Complex (dp), allocatable :: E(:,:,:)
+    Integer :: s(p%n)
     Type (pass_t) :: x
     Complex (dp), allocatable :: ET(:,:,:)
     Integer :: c, r, q, z, ne, k, t, st, n1, lm
     q = c1(2)-c1(1)
     If (all(c1(2:nc+1)-c1(1:nc) == q) .and. mod(q,4) == 0 .and. q <= LONGEST) x%line = q
+    s = s_
+    E = E_
+    If (x%line > 0) Call order_sites(p%n, q, nc, s, sz, nk*nt, E, x%sites)
     ! blocks with the same matrix share it: st = distance of the matrices of two blocks, n1 = how many are stored
     st = q*q
     n1 = nc
@@ -470,6 +479,7 @@ Contains
        Enddo
        If (x%one) st = 0
        If (x%one) n1 = 1
+       If (.not. x%one .and. x%sites == AS_STEPS) x%sites = 0
     Endif
     lm = merge(n1*q*q, sz, x%line > 0)
     ne = lm*nk*nt
@@ -531,9 +541,66 @@ Contains
        p%cm = [p%cm(:p%ncm), reshape(E(:lm,:,:), [lm*nk*nt]), reshape(ET, [x%tr])]
        p%ncm = p%ncm+ne
     Endif
+    ! the vendor product takes the matrices as complex ones
+    If (real(x%line,dp)*p%n < la_grid_min()) x%sites = 0
+    If (x%sites > 0) then
+       x%vz = p%ncm
+       p%cm = [p%cm(:p%ncm), reshape(E(:lm,:,:), [lm*nk*nt])]
+       p%ncm = p%ncm+lm*nk*nt
+    Endif
     p%nps = p%nps+1
     p%pass(p%nps) = x
   End Subroutine add_pass
+
+  !> The sites of every block in ascending order and the blocks in the order of their first site, if they then lie as lines of a lattice
+  !> do (form > 0); else nothing changes. E: the matrices, one block behind the other.
+  Subroutine order_sites(n, q, nc, s, sz, m, E, form)
+    Integer, intent(in) :: n, q, nc, sz, m
+    Integer, intent(inout) :: s(q,nc)
+    Complex (dp), intent(inout) :: E(q,q,nc,m)
+    Integer, intent(out) :: form
+    Integer :: t(q,nc), at(q,nc), from(nc), c, b, i, l
+    Complex (dp), allocatable :: F(:,:,:,:)
+    form = 0
+    Do c = 1, nc
+       Do i = 1, q
+          l = count(s(:,c) <= s(i,c))
+          t(l,c) = s(i,c)
+          at(l,c) = i
+       Enddo
+    Enddo
+    Do c = 1, nc
+       from(count(t(1,:) <= t(1,c))) = c
+    Enddo
+    t = t(:,from)
+    If (all(t == reshape([(i, i = 1, n)], [q,nc]))) then
+       form = AS_RUNS
+    elseif (all(t == transpose(reshape([(i, i = 1, n)], [nc,q])))) then
+       form = AS_STEPS
+    else
+       Return
+    Endif
+    Allocate (F(q,q,nc,m))
+    Do c = 1, nc
+       b = from(c)
+       F(:,:,c,:) = E(at(:,b),at(:,b),b,:)
+    Enddo
+    If (alike(E) .and. .not. alike(F)) then            ! one matrix for all blocks is worth more
+       form = 0
+       Return
+    Endif
+    E = F
+    s = t
+  Contains
+    Logical Function alike(D)
+      Complex (dp), intent(in) :: D(q,q,nc,m)
+      Integer :: a
+      alike = .true.
+      Do a = 2, nc
+         If (any(D(:,:,a,:) /= D(:,:,1,:))) alike = .false.
+      Enddo
+    End Function alike
+  End Subroutine order_sites
 
   Subroutine grow_i2(a, n)
     Integer, allocatable, intent(inout) :: a(:,:)
@@ -765,6 +832,54 @@ Contains
       Enddo
     End Subroutine list_cycles
   End Subroutine find_cycles
+
+  !> The pass x with the batched product of the backend: Y = M X or Y = X M, matrices from cm(x%vz+m0+1) on. scaled: the rows of Y times dv.
+  Subroutine Hop_by_products(x, left, scaled, n, nc, nw, sx, sy, m0, cm, dv, A, Y)
+    Type (pass_t), intent(in) :: x
+    Logical, intent(in) :: left, scaled
+    Integer, intent(in) :: n, nc, nw, sx, sy, m0
+    Complex (dp), intent(in) :: cm(*), dv(n,nw), A(*)
+    Complex (dp), intent(inout) :: Y(*)
+    Integer :: q, nb, o
+    Integer (int64) :: ma, my, st, i8
+    i8 = 1
+    q = x%line
+    nb = x%nb
+    o = x%vz+m0+1
+    st = merge(0, q*q, x%one)
+    ma = i8*n*nc*sx                                    ! from walker to walker
+    my = i8*n*nc*sy
+    If (left .and. x%sites == AS_RUNS .and. x%one) then
+       Call la_zgemm_grid('N', 'N', q, nc*nb, q, cm(o), q, 0*i8, 0*i8, A, q, ma, 0*i8, Y, q, my, 0*i8, nw, 1)
+    elseif (left .and. x%sites == AS_RUNS) then
+       Call la_zgemm_grid('N', 'N', q, nc, q, cm(o), q, st, 0*i8, A, n, q*i8, ma, Y, n, q*i8, my, nb, nw)
+    elseif (left .and. sx == 1 .and. sy == 1) then     ! a column is a matrix (nb,q)
+       Call la_zgemm_grid('N', 'T', nb, q, q, A, nb, n*i8, 0*i8, cm(o), q, 0*i8, 0*i8, Y, nb, n*i8, 0*i8, nc*nw, 1)
+    elseif (left) then
+       Call la_zgemm_grid('N', 'T', nb, q, q, A, nb, n*i8, ma, cm(o), q, 0*i8, 0*i8, Y, nb, n*i8, my, nc, nw)
+    elseif (x%sites == AS_RUNS) then
+       Call la_zgemm_grid('N', 'N', nc, q, q, A, nc, i8*nc*q, ma, cm(o), q, st, 0*i8, Y, nc, i8*nc*q, my, nb, nw)
+    else
+       Call la_zgemm_grid('N', 'N', nc*nb, q, q, A, nc*nb, ma, 0*i8, cm(o), q, 0*i8, 0*i8, Y, nc*nb, my, 0*i8, nw, 1)
+    Endif
+    If (scaled) Call Ker_scale_lines(n, nc, nw, sy, dv, Y)
+  End Subroutine Hop_by_products
+
+  !> Y <- diag(dv) Y
+  Subroutine Ker_scale_lines(n, nc, nw, sy, dv, Y)
+    Integer, intent(in) :: n, nc, nw, sy
+    Complex (dp), intent(in) :: dv(n,nw)
+    Complex (dp), intent(inout) :: Y(n,nc,1+(nw-1)*sy)
+    Integer :: w, i, j
+    !$omp target teams distribute parallel do simd collapse(3) map(OMP_DEV_ALLOC: dv,Y) OMP_TARGET_TL
+    Do w = 1, nw
+       Do j = 1, nc
+          Do i = 1, n
+             Y(i,j,1+(w-1)*sy) = dv(i,w)*Y(i,j,1+(w-1)*sy)
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_scale_lines
 
   ! ---- the kernel -----------------------------------------------------------------------------------------------------------------
   !> left: Y(s,:) = M X(s,:), else Y(:,s) = X(:,s) M for every block s of the pass; nc = other dimension.

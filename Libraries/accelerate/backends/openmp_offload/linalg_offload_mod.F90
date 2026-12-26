@@ -120,6 +120,7 @@ contains
     t%unmqr => of_zunmqr
     t%qrpp => of_zqrpp
     t%batch_gemm => of_gemm_batch
+    t%gemm_grid => of_gemm_grid            ! grid_min stays huge: a loop nest over lines is faster than gemm_core
     t%batch_trsm => of_trsm_batch
     t%batch_geqrf => of_geqrf_batch
     t%batch_ungqr => of_ungqr_batch
@@ -512,6 +513,19 @@ contains
     call gemm_op(count, ta, tb, m, n, k, alpha, a, lda, sa, b, ldb, sb, beta, c, ldc, sc)
     method = merge(LA_BATCH_SINGLE, LA_BATCH_GROUP, count == 1)
   end subroutine of_gemm_batch
+
+  !> @brief la_zgemm_grid on the device.
+  subroutine of_gemm_grid(ta, tb, m, n, k, a, lda, sa, sa2, b, ldb, sb, sb2, c, ldc, sc, sc2, count, count2)
+    character, intent(in) :: ta, tb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc, count, count2
+    integer(i8), intent(in) :: sa, sa2, sb, sb2, sc, sc2
+    complex(dp), intent(in), target :: a(*), b(*)
+    complex(dp), intent(inout), target :: c(*)
+    integer :: j
+    do j = 0, count2-1
+      call gemm_op(count, ta, tb, m, n, k, (1.d0,0.d0), a(1+j*sa2), lda, sa, b(1+j*sb2), ldb, sb, (0.d0,0.d0), c(1+j*sc2), ldc, sc)
+    enddo
+  end subroutine of_gemm_grid
 
   !> The last used elements are mapped too. A single call with a short map stops, a group is reported as unavailable.
   logical function span(rname, count, p)

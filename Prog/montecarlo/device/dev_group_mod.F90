@@ -51,7 +51,7 @@ Module dev_group_mod
   Use device_memory_mod, only: Dev_map_z, Dev_map_d, Dev_map_i, Dev_put_z, Dev_get_z, Dev_put_d, Dev_get_d, Dev_put_i, Dev_get_i
   Use dev_kernels_mod, only: NP_SMALL, Ker_chain_left, Ker_chain_right, Ker_big_left, Ker_big_right, Ker_vertex_matrices, &
        &                     Ker_site_factors, Ker_copy_out     ! no kernel in this module: nvfortran loses the device symbols of a module with internal procedures
-  Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, Ker_blocks, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
+  Use dev_hop_mod, only: hop_plan_t, Hop_plan_begin, Hop_plan_flavour, Hop_plan_end, Ker_lines, Ker_blocks, Hop_by_products, HOP, HOP_INV, HOP_HALF, HOP_HALF_INV, HOP_ADJ
   Implicit none
   Private
   Public :: dev_group_t, dev_model_t, dev_obs_t, dev_tile_t, model, Dev_model_setup, Dev_model_free, Dev_group_setup, Dev_group_free, Dev_find, Dev_find_id
@@ -638,7 +638,15 @@ Contains
          m0 = 0
          If (h%pass(k)%sk > 0) m0 = (kind_-1)*h%pass(k)%sk
          If (h%pass(k)%st > 0) m0 = m0+(t-1)*h%pass(k)%st
-         If (h%pass(k)%line > 0 .and. in_y) then
+         If (h%pass(k)%sites > 0 .and. in_y) then
+            Call Hop_by_products(h%pass(k), left, final, model%n, nc, nw, 1, sa, m0, h%cm, d%dv, Y, A)
+            d%launches = d%launches+merge(2, 1, final)
+            in_y = .false.
+         elseif (h%pass(k)%sites > 0) then
+            Call Hop_by_products(h%pass(k), left, final, model%n, nc, nw, sa, 1, m0, h%cm, d%dv, A, Y)
+            d%launches = d%launches+merge(2, 1, final)
+            in_y = .true.
+         elseif (h%pass(k)%line > 0 .and. in_y) then
             Call in_place(k, m0, left, final, 1, Y)
          elseif (h%pass(k)%line > 0) then
             Call in_place(k, m0, left, final, sa, A)

@@ -60,6 +60,8 @@ contains
     t = Offload_table()
     t%concurrent = .true.
     call Offload_use_product(product)
+    t%gemm_grid => grid
+    t%grid_min = 32.d0**3                  ! to be measured
     call la_set_device(t)
     call Accel_set_backend_label('OpenMP offload, matrix product of oneMKL', 'ONEMKL')
   end subroutine Backend_install
@@ -84,5 +86,18 @@ contains
     call zgemm_batch_strided(ta, tb, m, n, k, alpha, a, lda, la, b, ldb, lb, beta, c, ldc, lc, count)
     !$omp end target data
   end subroutine product
+
+  !> la_zgemm_grid: count members a call.
+  subroutine grid(ta, tb, m, n, k, a, lda, sa, sa2, b, ldb, sb, sb2, c, ldc, sc, sc2, count, count2)
+    character, intent(in) :: ta, tb
+    integer, intent(in) :: m, n, k, lda, ldb, ldc, count, count2
+    integer(int64), intent(in) :: sa, sa2, sb, sb2, sc, sc2
+    complex(dp), intent(in), target :: a(*), b(*)
+    complex(dp), intent(inout), target :: c(*)
+    integer :: j
+    do j = 0, count2-1
+      call product(ta, tb, m, n, k, (1.d0,0.d0), a(1+j*sa2), lda, sa, b(1+j*sb2), ldb, sb, (0.d0,0.d0), c(1+j*sc2), ldc, sc, count)
+    enddo
+  end subroutine grid
 
 end module accel_backend_mod
