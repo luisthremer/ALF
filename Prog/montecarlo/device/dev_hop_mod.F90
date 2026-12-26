@@ -62,6 +62,7 @@ Module dev_hop_mod
   Type :: pass_t
      Integer :: t1 = 0, nt = 0, sk = 0, st = 0, q = 0
      Integer :: b1 = 0, nb = 0, line = 0             !< blocks b1+1 ... b1+nb; line: their common length for Ker_blocks, 0: none
+     Logical :: one = .false.                        !< with line > 0: all blocks share one matrix
      Integer :: tr = 0                               !< with line > 0: offset of the transposed matrices, for the products from the right
      Logical :: is_real = .false.
      Logical, allocatable :: idle(:,:)               !< (kind,slice), one element if all are the same: the matrices are 1, nothing to do
@@ -456,16 +457,28 @@ Contains
     Complex (dp), intent(in) :: E(sz,nk,nt)
     Type (pass_t) :: x
     Complex (dp), allocatable :: ET(:,:,:)
-    Integer :: c, r, q, z, ne, k, t
-    ne = sz*nk*nt
+    Integer :: c, r, q, z, ne, k, t, st, n1, lm
+    q = c1(2)-c1(1)
+    If (all(c1(2:nc+1)-c1(1:nc) == q) .and. mod(q,4) == 0 .and. q <= LONGEST) x%line = q
+    ! blocks with the same matrix share it: st = distance of the matrices of two blocks, n1 = how many are stored
+    st = q*q
+    n1 = nc
+    If (x%line > 0) then
+       x%one = .true.
+       Do c = 1, nc-1
+          If (any(E(c*q*q+1:(c+1)*q*q,:,:) /= E(:q*q,:,:))) x%one = .false.
+       Enddo
+       If (x%one) st = 0
+       If (x%one) n1 = 1
+    Endif
+    lm = merge(n1*q*q, sz, x%line > 0)
+    ne = lm*nk*nt
     x%is_real = maxval(abs(aimag(E))) <= TOL*maxval(abs(E))
-    x%sk = merge(sz, 0, nk > 1)
-    x%st = merge(sz*nk, 0, nt > 1)
+    x%sk = merge(lm, 0, nk > 1)
+    x%st = merge(lm*nk, 0, nt > 1)
     x%t1 = p%ntile
     x%b1 = p%nblk
     x%nb = nc
-    q = c1(2)-c1(1)
-    If (all(c1(2:nc+1)-c1(1:nc) == q) .and. mod(q,4) == 0 .and. q <= LONGEST) x%line = q
     z = merge(p%nrm, p%ncm, x%is_real)
     Do c = 1, nc
        q = c1(c+1)-c1(c)
@@ -473,7 +486,7 @@ Contains
        Call grow_i2(p%blk, p%nblk+1)
        p%nblk = p%nblk+1
        p%blk(:,p%nblk) = [q, p%nsite+c1(c), z]
-       z = z+q*q
+       z = z+merge(st, q*q, x%line > 0)
        Do r = 0, q-1, 4
           Call grow_i2(p%tile, p%ntile+1)
           p%ntile = p%ntile+1
@@ -498,11 +511,11 @@ Contains
     p%site = [p%site(:p%nsite), s]
     p%nsite = p%nsite+p%n
     ! a product from the right takes one row of the matrix after the other: with the transposed matrix it lies in one piece
-    Allocate (ET(sz,nk,nt))
+    Allocate (ET(lm,nk,nt))
     q = x%line
     If (q > 0) then
        x%tr = ne
-       Do c = 0, nc-1
+       Do c = 0, n1-1
           Do r = 1, q
              Do z = 1, q
                 ET(c*q*q+(r-1)*q+z,:,:) = E(c*q*q+(z-1)*q+r,:,:)
@@ -512,10 +525,10 @@ Contains
        ne = 2*ne
     Endif
     If (x%is_real) then
-       p%rm = [p%rm(:p%nrm), reshape(real(E,dp), [size(E)]), reshape(real(ET,dp), [x%tr])]
+       p%rm = [p%rm(:p%nrm), reshape(real(E(:lm,:,:),dp), [lm*nk*nt]), reshape(real(ET,dp), [x%tr])]
        p%nrm = p%nrm+ne
     else
-       p%cm = [p%cm(:p%ncm), reshape(E, [size(E)]), reshape(ET, [x%tr])]
+       p%cm = [p%cm(:p%ncm), reshape(E(:lm,:,:), [lm*nk*nt]), reshape(ET, [x%tr])]
        p%ncm = p%ncm+ne
     Endif
     p%nps = p%nps+1
@@ -818,9 +831,9 @@ Contains
 #include "dev_hop.inc"
 
   !> The same in place, for a pass whose blocks b1+1 ... b1+nb have q sites, q = 4, 8, ..., LONGEST.
-#define HOP_ARGS left, is_real, scaled, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X
-  Subroutine Ker_blocks(left, is_real, scaled, q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X)
-    Logical, intent(in) :: left, is_real, scaled
+#define HOP_ARGS left, is_real, one, scaled, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X
+  Subroutine Ker_blocks(left, is_real, one, scaled, q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk, nsite, site, m0, nrm, rm, ncm, cm, dv, X)
+    Logical, intent(in) :: left, is_real, one, scaled
     Integer, intent(in) :: q, d1, d2, n, nc, nw, sx, b1, nb, nblk, blk(3,nblk), nsite, site(nsite), m0, nrm, ncm
     Real (dp), intent(in) :: rm(nrm)
     Complex (dp), intent(in) :: cm(ncm), dv(n,nw)

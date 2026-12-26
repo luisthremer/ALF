@@ -55,3 +55,10 @@
 #ifdef __NVCOMPILER
 #define OMP_LINE_PARTS
 #endif
+! OMP_TEAM_LINES: with ifx a team that has one small matrix for this many neighbouring lines is 1.1 to 2.6 times faster than the loops
+!   collapsed into one (Max 1550, 2026-12-26). The other compilers are faster with the collapsed loops.
+#ifdef __INTEL_LLVM_COMPILER
+#ifndef ALF_OMP_SERIAL_TARGET
+#define OMP_TEAM_LINES 256
+#endif
+#endif
