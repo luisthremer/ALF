@@ -1048,6 +1048,7 @@ foreach(bad abc -1 0)
       -DENVVAR=ALF_TEST_THRESHOLD=${bad} "-DTEXT=not a positive number" -P ${EXPECT_EXIT})
   set_tests_properties(45-unstable-threshold-bad-${bad} PROPERTIES TIMEOUT 60)
 endforeach()
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Temp_0")   # the info file of a tempering build
 add_test(45-unstable-threshold-nan-tau 45-unstable-threshold)
 set_tests_properties(45-unstable-threshold-nan-tau PROPERTIES ENVIRONMENT "ALF_TEST_THRESHOLD=nan-tau" TIMEOUT 60
   PASS_REGULAR_EXPRESSION "Time-displaced Green function contains NaN or Inf" FAIL_REGULAR_EXPRESSION "NOT STOPPED")

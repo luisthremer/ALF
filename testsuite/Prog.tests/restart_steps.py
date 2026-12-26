@@ -472,12 +472,16 @@ def sets_change(np):
     return []
 
 def sets_walkers(np):
-    """Parameter sets still refuse multiple walkers per rank before the seed or step exchanges."""
+    """One parameter set with two walkers per rank: stops without a seed for every walker, runs with them."""
     d = sets(f'walkers-{np}', (1,), np)
     f = d / 'Temp_1/parameters'
     f.write_text(f.read_text().replace('&VAR_QMC', '&VAR_QMC\nN_walkers = 2,'))
+    seeds = (d / 'seeds').read_text().split()
     rc, out = run(d, np)
-    return [] if rc not in (0, None) and 'N_walkers > 1' in out else [f'rc={rc}: ' + excerpt(out)]
+    if rc in (0, None) or 'one per chain' not in out: return [f'too few seeds: rc={rc}: ' + excerpt(out)]
+    clean(d, True)
+    (d / 'seeds').write_text(''.join(f'{int(x)+1000*k}\n' for k in (0, 1) for x in seeds))
+    return ok(d, np)
 
 def sets_early():
     """Set zero can write its summary while set one still owns the run directory."""

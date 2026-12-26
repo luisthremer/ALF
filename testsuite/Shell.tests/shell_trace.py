@@ -22,9 +22,11 @@ usage: shell_trace.py <repo> <program> <workdir> [--case NAME] [--plain ALF.out]
 """
 import argparse
 import filecmp
+import glob
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -73,6 +75,20 @@ NO_SEQUENTIAL = ("Hubbard_sequential_MALA", "LRC")
 LAYOUTS = ((1, 1), (2, 2), (4, 4), (4, 2))  # walkers, group width
 COLUMNS = ("pass", "visit", "step", "slot", "slice", "walkers", "nw", "calls", "variant", "kind", "check")
 HEADER = ["# ALF shell trace 2", "# " + " ".join(COLUMNS)]
+def equal(a, b):
+    """The same content. HDF5 files carry the time of their objects: h5diff compares the data (of the PATH or of the HDF5 of configure.sh)."""
+    if filecmp.cmp(a, b, shallow=False):
+        return True
+    if not a.endswith(".h5"):
+        return False
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Libraries", "HDF5")
+    tools = [shutil.which("h5diff")] + glob.glob(os.path.join(os.environ.get("ALF_HDF5_DIR", root), "*", "bin", "h5diff"))
+    tool = next((x for x in tools if x), None)
+    if tool is None:
+        raise SystemExit("FAIL: no h5diff to compare %s" % a)
+    return subprocess.run([tool, "-q", a, b]).returncode == 0
+
+
 def runs(numbers):
     """1..4,9 for 1 2 3 4 9, as the trace writes them."""
     out, i = [], 0
@@ -233,11 +249,11 @@ def trace(a, name, walkers, width, route, fault=None):
         n = 0
         for root, _, files in os.walk(d + "_plain"):
             for name in files:
-                if re.fullmatch(r".*(info|stdout|accel|parameters|seeds|RUNNING|info_git)|.*\.h5", name):
+                if re.fullmatch(r".*(info|stdout|accel|parameters|seeds|RUNNING|info_git)", name):
                     continue
                 n += 1
                 same = os.path.join(d, os.path.relpath(os.path.join(root, name), d + "_plain"))
-                if not os.path.exists(same) or not filecmp.cmp(os.path.join(root, name), same, shallow=False):
+                if not os.path.exists(same) or not equal(os.path.join(root, name), same):
                     raise SystemExit("FAIL %s: %s differs from the run without the trace" % (d, name))
         if n == 0:
             raise SystemExit("FAIL %s: no output file compared" % d)
