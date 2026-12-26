@@ -846,6 +846,9 @@ case "$GPU_TARGET" in
         _alf_omp="--offload-arch=${ALF_AMD_ARCH:-gfx90a}"
         # the device linker of amdflang needs more than 20 minutes for one analysis of the panel kernels without this limit
         ALF_LIB="${ALF_LIB} -Xoffload-linker -mllvm=-openmp-opt-max-iterations=32"
+        # A thread whose stack the linker cannot bound gets too little of it by default (memory faults in kernels with local arrays,
+        # 2026-12-26, flang 23.0): 16 KB. The environment variable LIBOMPTARGET_STACK_SIZE of the run still replaces it.
+        ALF_LIB="${ALF_LIB} -Xoffload-linker -mllvm=-amdgpu-assume-external-call-stack-size=16384"
       ;;
       *)
         _alf_drop='s/ -static / /g; s/ -ffast-math / /g'
