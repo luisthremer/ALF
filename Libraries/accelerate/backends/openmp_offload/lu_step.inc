@@ -44,10 +44,11 @@
         !$omp end master
         OMP_FLUSH
         !$omp barrier
-        s = max(abs(ur(J_)), abs(ui(J_)))
+        den = max(abs(ur(J_)), abs(ui(J_)))
         yr = 1.d0
         yi = 0.d0
-        if (s > 0.d0) then                     ! 1/pivot = (yr, yi)/s
+        if (big > 0.d0) then                   ! 1/pivot = (yr, yi)/s; big is known to every thread
+          s = den
           yr = ur(J_)/s
           yi = -ui(J_)/s
           den = yr*yr + yi*yi
@@ -74,6 +75,7 @@
             a(o + i + J_*lda) = cmplx(tr, ti, dp)
 #if J_ < 7
             tr = abs(xr(J_+1)) + abs(xi(J_+1))
+            if (transfer(tr, 0_i8) >= INFBITS) tr = huge(tr)
             more = tr > big
             big = merge(tr, big, more)
             at = merge(i, at, more)

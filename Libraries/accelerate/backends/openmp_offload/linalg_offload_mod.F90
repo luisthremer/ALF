@@ -1519,6 +1519,7 @@ contains
     if (id < nt) then
       do i = i0+id, m-1, nt
         s = abs(dble(a(o + i))) + abs(aimag(a(o + i)))
+        if (transfer(s, 0_i8) >= INFBITS) s = huge(s)      ! NaN and Inf are pivots before every number
         if (s > big) then
           big = s
           at = i
