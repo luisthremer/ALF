@@ -175,7 +175,11 @@ Contains
           g_loc = Op_V(n,nf)%g
           if (op_v(n,nf)%g_t_alloc) g_loc = Op_V(n,nf)%g_t(nt)
           angle = Aimag( g_loc * Op_V(n,nf)%alpha * nsigma%Phi(n,nt) )
-          Phase = Phase*CMPLX(cos(angle),sin(angle), Kind(0.D0))
+          if (angle == 0.d0) then      ! real couplings: the same factor without cos and sin
+             Phase = Phase*CMPLX(1.d0, angle, Kind(0.D0))
+          else
+             Phase = Phase*CMPLX(cos(angle),sin(angle), Kind(0.D0))
+          endif
        enddo
     enddo
     
