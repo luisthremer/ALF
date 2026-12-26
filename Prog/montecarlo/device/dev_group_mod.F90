@@ -85,6 +85,7 @@ Module dev_group_mod
   !> (step, walker), scalars, weights ZP ZS, weights of the bosonic fields
   Type :: dev_obs_t
      Complex (dp), allocatable :: A(:,:,:,:,:), B(:,:,:), TA(:,:,:,:,:,:), TB(:,:,:), V(:,:), S(:,:), Z(:,:)
+     Complex (dp), allocatable :: P(:,:,:,:,:,:), D(:,:,:,:)          !< partial sums and diagonals of the fused correlations
      Real (dp), allocatable :: x(:,:)
      Logical :: filled = .false.
   End Type dev_obs_t

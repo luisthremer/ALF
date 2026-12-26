@@ -844,7 +844,7 @@ case "$GPU_TARGET" in
       AMDFLANG)
         _alf_drop='s/ -static / /g'
         _alf_omp="--offload-arch=${ALF_AMD_ARCH:-gfx90a}"
-        # the device linker of amdflang spends hours in one analysis of the panel kernels without a limit on its iterations
+        # the device linker of amdflang needs more than 20 minutes for one analysis of the panel kernels without this limit
         ALF_LIB="${ALF_LIB} -Xoffload-linker -mllvm=-openmp-opt-max-iterations=32"
       ;;
       *)

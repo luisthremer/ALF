@@ -51,7 +51,7 @@ Module dev_obs_plan_mod
   Use Observables, only: observable_set
   Use Predefined_Obs_device
   Use dev_group_mod, only: Dev_map_i, Dev_map_z, Dev_map_d
-  Use dev_obs_kernels_mod, only: KO_DIMER, KO_COTUN
+  Use dev_obs_kernels_mod, only: KO_DIMER, KO_COTUN, KO_CELLS, KR_NONE, KR_COPY, KR_PH
   Implicit none
   Private
   Public :: dev_plan_t, plan, Plan_make, Plan_free
@@ -69,6 +69,12 @@ Module dev_obs_plan_mod
      Integer, allocatable :: jc(:,:), ti(:), te(:,:), tg(:,:)
      Complex (dp), allocatable :: tc(:)
      Real (dp), allocatable :: tx(:)
+     ! the correlations of site pairs in one kernel (Ker_obs_pairs), a flavour that is not computed derived in the kernels
+     Logical :: fused(2) = .false., derive(2) = .false.
+     Integer :: nblk = 1, no(2) = 1, i0(2) = 0, nsun(2) = 1, fc = 1, fr = 1, rule = KR_NONE
+     Integer :: ko(6,2) = 0, oo(6,2) = 0                !< step and accumulator of the sums, see Ker_obs_collect
+     Integer, allocatable :: ic(:,:), rf(:), rm(:,:)    !< cell I with imj(I,J) = d; source and rule of a flavour, (:,1) none, (:,2) derived
+     Real (dp), allocatable :: sg(:)                    !< signs s_i of the rule KR_PH
   End Type dev_plan_t
   Type (dev_plan_t), target :: plan
 
@@ -344,6 +350,14 @@ Contains
        Enddo
     Enddo
     partners = all(plan%jc > 0)
+    If (.not. partners) Return
+    If (allocated(plan%ic)) Deallocate (plan%ic)
+    Allocate (plan%ic(n,n), source=0)
+    Do J = 1, n
+       Do I = 1, n
+          plan%ic(J,obs_imj(I,J)) = I
+       Enddo
+    Enddo
   End Function partners
 
   !> The accumulators of the observables and the tables on the device.
@@ -405,9 +419,118 @@ Contains
          d%te = obs_te(:,1:obs_nterm)
          d%tc = obs_tc(1:obs_nterm)
       Endif
+      Call derived_flavours()
+      Do p = OBS_PLAN_EQ, OBS_PLAN_TAU
+         If (d%ok(p)) Call fuse(p)
+      Enddo
+      If (.not. allocated(d%ic)) Allocate (d%ic(1,1), source=1)
+      d%nblk = (d%cells+KO_CELLS-1)/KO_CELLS
       Call map_tables(.true.)
     End associate
   End Subroutine tables
+
+  !> The rule by which a flavour follows from another one, from the recorded reconstruction steps: two flavours, the same rule
+  !> in all steps, signs X(i,j) = s_i s_j on all sites. plan%rule stays KR_NONE if this is not so.
+  Subroutine derived_flavours()
+    Integer :: k, first, rule, n
+    Allocate (plan%rf(N_FL), plan%rm(N_FL,2), plan%sg(Ndim))
+    plan%rf = 1
+    plan%rm = KR_NONE
+    plan%sg = 1.d0
+    If (N_FL /= 2 .or. .not. reconstruction_needed) Return
+    first = 0
+    Do k = 1, obs_nstep
+       Associate (s => obs_steps(k))
+         If (s%knd /= OBS_STEP_RECON .and. s%knd /= OBS_STEP_TRECON) cycle
+         If (first == 0) first = k
+         Associate (r => obs_steps(first))
+           If (s%nfr /= r%nfr .or. s%nfc /= r%nfc .or. (s%conj .neqv. r%conj) .or. s%sub /= r%sub) Return
+           If (s%sub == OBS_RC_PH) then
+              n = s%n
+              If (n /= Ndim) Return
+              If (any(obs_tx(s%x0+1:s%x0+n*n) /= obs_tx(r%x0+1:r%x0+n*n))) Return
+           Endif
+         End associate
+       End associate
+    Enddo
+    If (first == 0) Return
+    Associate (r => obs_steps(first))
+      rule = merge(KR_PH, KR_COPY, r%sub == OBS_RC_PH)
+      If (r%conj) rule = rule+1
+      If (r%sub == OBS_RC_PH) then
+         Associate (X => reshape(obs_tx(r%x0+1:r%x0+Ndim*Ndim), [Ndim,Ndim]))
+           If (any(abs(X(:,1)) /= 1.d0) .or. X(1,1) /= 1.d0) Return
+           If (any(X /= spread(X(:,1),2,Ndim)*spread(X(:,1),1,Ndim))) Return
+           plan%sg = X(:,1)
+         End associate
+      Endif
+      plan%rf(r%nfr) = r%nfc
+      plan%rm(r%nfr,2) = rule
+      plan%fc = r%nfc
+      plan%fr = r%nfr
+      plan%rule = rule
+    End associate
+  End Subroutine derived_flavours
+
+  !> Plan p: the correlations of site pairs become one kernel if every kind occurs once and all have the same sites and colours.
+  !> If all other steps can derive the flavour that is not computed, no kernel has to write it.
+  Subroutine fuse(p)
+    Integer, intent(in) :: p
+    Integer :: k, first, i, j
+    Logical :: all_derive
+    Associate (d => plan)
+      If (N_FL > 2) Return
+      If (N_FL == 2 .and. d%fc == d%fr) then
+         d%fc = 1
+         d%fr = 2
+      Endif
+      first = 0
+      all_derive = d%rule /= KR_NONE
+      Do k = obs_plan_lo(p), obs_plan_hi(p)
+         Associate (s => obs_steps(k))
+           Select case (s%knd)
+           case (OBS_STEP_CORR, OBS_STEP_TCORR)
+              If (d%kind_(k) == 0) cycle
+              If (first == 0) first = k
+              Associate (r => obs_steps(first))
+                If (s%norb /= r%norb .or. s%nsun /= r%nsun .or. s%nfl /= N_FL) Return
+                If (any(obs_ti(s%i0+1:s%i0+s%n*s%norb) /= obs_ti(r%i0+1:r%i0+s%n*s%norb))) Return
+              End associate
+              i = s%sub
+              If (d%oo(i,p) /= 0) Return
+              If (i == OBS_SPINMZ .and. s%nref /= 3) Return
+              d%ko(i,p) = k
+              d%oo(i,p) = d%slot(1,k)
+              If (i == OBS_SPINMZ) then
+                 d%ko(5:6,p) = k
+                 d%oo(5:6,p) = d%slot(2:3,k)
+              Endif
+           case (OBS_STEP_SCAL, OBS_STEP_VEC, OBS_STEP_RECON, OBS_STEP_TRECON)
+              Cycle
+           case default
+              all_derive = .false.
+           End select
+         End associate
+      Enddo
+      d%derive(p) = all_derive
+      If (first == 0) Return
+      Do i = 1, 5
+         Do j = i+1, 6
+            If (d%oo(i,p) /= 0 .and. d%oo(i,p) == d%oo(j,p)) then
+               d%derive(p) = .false.
+               Return
+            Endif
+         Enddo
+      Enddo
+      d%fused(p) = .true.
+      d%no(p) = obs_steps(first)%norb
+      d%i0(p) = obs_steps(first)%i0
+      d%nsun(p) = obs_steps(first)%nsun
+      Do k = obs_plan_lo(p), obs_plan_hi(p)
+         If (obs_steps(k)%knd == OBS_STEP_CORR .or. obs_steps(k)%knd == OBS_STEP_TCORR) d%kind_(k) = 0
+      Enddo
+    End associate
+  End Subroutine fuse
 
   Subroutine map_tables(enter)
     Logical, intent(in) :: enter
@@ -417,6 +540,10 @@ Contains
     Call Dev_map_i(enter, size(plan%tg), plan%tg)
     Call Dev_map_z(enter, size(plan%tc), plan%tc)
     Call Dev_map_d(enter, size(plan%tx), plan%tx)
+    Call Dev_map_i(enter, size(plan%ic), plan%ic)
+    Call Dev_map_i(enter, size(plan%rf), plan%rf)
+    Call Dev_map_i(enter, size(plan%rm), plan%rm)
+    Call Dev_map_d(enter, size(plan%sg), plan%sg)
   End Subroutine map_tables
 
   Subroutine Plan_free()

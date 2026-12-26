@@ -42,50 +42,75 @@
 !> kernel is an OpenMP target region on explicit-shape arguments that the caller has mapped; the module has no state.
 !> Z(k,w) is the weight ZP ZS of step k for walker w. With one row of the index table per (unit cell, orbital) and jc(I,d) the
 !> cell J with imj(I,J) = d, one team sums over I for one element (d, no, no2) of the correlation.
+!> The four correlations of site pairs (Green, spin SU(N), density, spin of two flavours) are formed together: Ker_obs_pairs reads
+!> every G(i,j), G(j,i) once, in the order of the memory, and derives a flavour that is not computed on the way.
 #ifdef ALF_GPU
 #include "omp_capabilities.inc"
 Module dev_obs_kernels_mod
   Implicit none
   Private
   Public :: Ker_obs_scalars, Ker_obs_targets, Ker_obs_eq, Ker_obs_tau, Ker_obs_field_sum, Ker_obs_field_corr
-  Public :: Ker_obs_recon, Ker_obs_recon_tau
+  Public :: Ker_obs_recon, Ker_obs_recon_tau, Ker_obs_diagonal, Ker_obs_pairs, Ker_obs_collect
 
   Integer, parameter :: dp = kind(0.d0)
   !> correlation kinds (the first four as in Predefined_Obs_device)
   Integer, parameter, public :: KO_GREEN = 1, KO_SPINSUN = 2, KO_DEN = 3, KO_SPINMZ = 4, KO_DIMER = 5, KO_COTUN = 6
+  !> a flavour that is not computed: how it follows from the computed one (rm of the kernels); + 1: with the complex conjugate
+  Integer, parameter, public :: KR_NONE = 0, KR_COPY = 1, KR_PH = 3
+  Integer, parameter, public :: KO_CELLS = 32      !< cells of the earlier site that one thread of Ker_obs_pairs takes
 
 Contains
 
   !> The matrix element y of a term: 1 - G(j,i) (0), G(i,j) (1), 1 (-1).
-  Complex (dp) Function elem(i, j, f, y, nd, nfl, G)
+  Complex (dp) Function elem(i, j, f, y, nd, nfl, G, rf, rm, sg)
     !$omp declare target
-    Integer, intent(in) :: i, j, f, y, nd, nfl
+    Integer, intent(in) :: i, j, f, y, nd, nfl, rf(nfl), rm(nfl)
     Complex (dp), intent(in) :: G(nd,nd,nfl)
+    Real (dp), intent(in) :: sg(nd)
     If (y == 0) then
-       elem = -G(j,i,f)
+       elem = -value(j, i, f, nd, nfl, G, rf, rm, sg)
        If (i == j) elem = elem+(1.d0,0.d0)
     elseif (y == 1) then
-       elem = G(i,j,f)
+       elem = value(i, j, f, nd, nfl, G, rf, rm, sg)
     else
        elem = (1.d0,0.d0)
     Endif
   End Function elem
 
+  !> G(i,j,f), for a flavour that is not computed from flavour rf(f): copy: op(G(i,j)), ph: delta_ij - sg_i sg_j op(G(j,i))
+  Complex (dp) Function value(i, j, f, nd, nfl, G, rf, rm, sg)
+    !$omp declare target
+    Integer, intent(in) :: i, j, f, nd, nfl, rf(nfl), rm(nfl)
+    Complex (dp), intent(in) :: G(nd,nd,nfl)
+    Real (dp), intent(in) :: sg(nd)
+    If (rm(f) == KR_NONE) then
+       value = G(i,j,f)
+    elseif (rm(f) < KR_PH) then
+       value = G(i,j,rf(f))
+       If (rm(f) > KR_COPY) value = conjg(value)
+    else
+       value = -sg(i)*sg(j)*G(j,i,rf(f))
+       If (rm(f) > KR_PH) value = conjg(value)
+       If (i == j) value = value+(1.d0,0.d0)
+    Endif
+  End Function value
+
   !> S(list(l),w) = sum of the terms t0(l)..t1(l) on G of walker w.
-  Subroutine Ker_obs_scalars(nl, list, t0, t1, nt, te, tc, nd, nfl, nw, G, ls, S)
-    Integer, intent(in) :: nl, list(nl), t0(nl), t1(nl), nt, te(8,nt), nd, nfl, nw, ls
+  Subroutine Ker_obs_scalars(nl, list, t0, t1, nt, te, tc, nd, nfl, nw, G, rf, rm, sg, ls, S)
+    Integer, intent(in) :: nl, list(nl), t0(nl), t1(nl), nt, te(8,nt), nd, nfl, nw, rf(nfl), rm(nfl), ls
     Complex (dp), intent(in) :: tc(nt), G(nd,nd,nfl,nw)
+    Real (dp), intent(in) :: sg(nd)
     Complex (dp), intent(inout) :: S(ls,nw)
     Integer :: l, w, t
     Complex (dp) :: z
-    !$omp target teams distribute collapse(2) private(z) map(to: list,t0,t1) map(OMP_DEV_ALLOC: te,tc,G,S) OMP_TARGET_TL
+    !$omp target teams distribute collapse(2) private(z) map(to: list,t0,t1) map(OMP_DEV_ALLOC: te,tc,G,rf,rm,sg,S) OMP_TARGET_TL
     Do w = 1, nw
        Do l = 1, nl
           z = (0.d0,0.d0)
           !$omp parallel do reduction(+:z)
           Do t = t0(l), t1(l)
-             z = z+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w)) &
-                  &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w))
+             z = z+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w), rf, rm, sg) &
+                  &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w), rf, rm, sg)
           Enddo
           !$omp end parallel do
           S(list(l),w) = z
@@ -94,21 +119,22 @@ Contains
   End Subroutine Ker_obs_scalars
 
   !> V(g,w) += weight times the terms of target g; they start at tg(3,g) and end before the next target's, the last at t1.
-  Subroutine Ker_obs_targets(g0, g1, t1, ng, tg, nt, te, tc, nd, nfl, nw, G, k, ls, Z, V)
-    Integer, intent(in) :: g0, g1, t1, ng, tg(3,ng), nt, te(8,nt), nd, nfl, nw, k, ls
+  Subroutine Ker_obs_targets(g0, g1, t1, ng, tg, nt, te, tc, nd, nfl, nw, G, rf, rm, sg, k, ls, Z, V)
+    Integer, intent(in) :: g0, g1, t1, ng, tg(3,ng), nt, te(8,nt), nd, nfl, nw, rf(nfl), rm(nfl), k, ls
     Complex (dp), intent(in) :: tc(nt), G(nd,nd,nfl,nw), Z(ls,nw)
+    Real (dp), intent(in) :: sg(nd)
     Complex (dp), intent(inout) :: V(ng,nw)
     Integer :: e, w, t, last
     Complex (dp) :: s
-    !$omp target teams distribute parallel do collapse(2) private(t,last,s) map(OMP_DEV_ALLOC: tg,te,tc,G,Z,V) OMP_TARGET_TL
+    !$omp target teams distribute parallel do collapse(2) private(t,last,s) map(OMP_DEV_ALLOC: tg,te,tc,G,rf,rm,sg,Z,V) OMP_TARGET_TL
     Do w = 1, nw
        Do e = g0, g1
           last = t1
           If (e < g1) last = tg(3,e+1)-1
           s = (0.d0,0.d0)
           Do t = tg(3,e), last
-             s = s+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w)) &
-                  &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w))
+             s = s+tc(t)*elem(te(1,t), te(2,t), te(3,t), te(4,t), nd, nfl, G(1,1,1,w), rf, rm, sg) &
+                  &     *elem(te(5,t), te(6,t), te(7,t), te(8,t), nd, nfl, G(1,1,1,w), rf, rm, sg)
           Enddo
           V(e,w) = V(e,w)+s*Z(k,w)
        Enddo
@@ -381,6 +407,166 @@ Contains
        B(1,o,w) = B(1,o,w)+s*Z(k,w)
     Enddo
   End Subroutine Ker_obs_field_corr
+
+  !> Diagonals D(i,f,w) = G(i,i,f) of every flavour, and with them the backgrounds of density and spin:
+  !> B(p,o,w) += Z(k,w) times the sum over the cells, (ko, oo) = step and accumulator of the density, of the spin, of the total spin.
+  Subroutine Ker_obs_diagonal(nc, no, tab, nsun, spin, nd, nfl, nw, G, rf, rm, sg, D, ko, oo, ls, Z, nb, na, B)
+    Integer, intent(in) :: nc, no, tab(nc,no), nsun, nd, nfl, nw, rf(nfl), rm(nfl), ko(3), oo(3), ls, nb, na
+    Real (dp), intent(in) :: spin, sg(nd)
+    Complex (dp), intent(in) :: G(nd,nd,nfl,nw), Z(ls,nw)
+    Complex (dp), intent(inout) :: D(nd,nfl,nw), B(nb,na,nw)
+    Integer :: w, p, i, f
+    Complex (dp) :: s1, s2, x
+    !$omp target teams distribute parallel do collapse(3) map(OMP_DEV_ALLOC: G,rf,rm,sg,D) OMP_TARGET_TL
+    Do w = 1, nw
+       Do f = 1, nfl
+          Do i = 1, nd
+             D(i,f,w) = value(i, i, f, nd, nfl, G(1,1,1,w), rf, rm, sg)
+          Enddo
+       Enddo
+    Enddo
+    If (all(oo == 0)) Return
+    !$omp target teams distribute collapse(2) private(s1,s2) map(to: ko,oo) map(OMP_DEV_ALLOC: tab,D,Z,B) OMP_TARGET_TL
+    Do w = 1, nw
+       Do p = 1, no
+          s1 = (0.d0,0.d0)
+          s2 = (0.d0,0.d0)
+          !$omp parallel do private(f,x) reduction(+:s1,s2)
+          Do i = 1, nc
+             x = (0.d0,0.d0)
+             Do f = 1, nfl
+                x = x+((1.d0,0.d0)-D(tab(i,p),f,w))
+             Enddo
+             s1 = s1+x
+             If (nfl == 2) s2 = s2+(D(tab(i,p),1,w)-D(tab(i,p),nfl,w))
+          Enddo
+          !$omp end parallel do
+          If (oo(1) > 0) B(p,oo(1),w) = B(p,oo(1),w)+dble(nsun)*s1*Z(ko(1),w)
+          If (oo(2) > 0) B(p,oo(2),w) = B(p,oo(2),w)+spin*s2*Z(ko(2),w)
+          If (oo(3) > 0) B(p,oo(3),w) = B(p,oo(3),w)+spin*s2*Z(ko(3),w)/sqrt(3.d0)
+       Enddo
+    Enddo
+  End Subroutine Ker_obs_diagonal
+
+  !> Partial sums P(d,b,s,p,q,w) over the cells J of block b, I = ic(J,d) the cell with imj(I,J) = d, of
+  !> s = 1 Green, 2 spin SU(N), 3 density, 4 spin of two flavours z, 5 the same xy, for at most two flavours.
+  !> Flavour fr follows from fc by the rule m (KR_*; KR_NONE: it is in the memory).
+  !> Displaced times: GA = G0T, GB = GT0, DI, DJ = diagonals at the later and the earlier time. Equal times: GA = GB = G.
+  Subroutine Ker_obs_pairs(equal, nc, no, tab, ic, nsun, nd, nfl, nw, GA, GB, DI, DJ, fc, fr, m, sg, nblk, P)
+    Logical, intent(in) :: equal
+    Integer, intent(in) :: nc, no, tab(nc,no), ic(nc,nc), nsun, nd, nfl, nw, fc, fr, m, nblk
+    Complex (dp), intent(in) :: GA(nd,nd,nfl,nw), GB(nd,nd,nfl,nw), DI(nd,nfl,nw), DJ(nd,nfl,nw)
+    Real (dp), intent(in) :: sg(nd)
+    Complex (dp), intent(inout) :: P(nc,nblk,5,no,no,nw)
+    Integer :: w, p1, q1, b, d, c, i, j
+    Real (dp) :: ns, e, ar, ai, br, bi, cr, ci, er, ei, t, x, y, gr(5), gi(5)
+    Complex (dp) :: zi, zj
+    ns = dble(nsun)
+    !$omp target teams distribute parallel do collapse(5) map(OMP_DEV_ALLOC: tab,ic,GA,GB,DI,DJ,sg,P) OMP_TARGET_TL &
+    !$omp& private(c,i,j,e,ar,ai,br,bi,cr,ci,er,ei,t,x,y,gr,gi,zi,zj)
+    Do w = 1, nw
+       Do q1 = 1, no
+          Do p1 = 1, no
+             Do b = 1, nblk
+                Do d = 1, nc
+                   Do c = 1, 5
+                      gr(c) = 0.d0
+                      gi(c) = 0.d0
+                   Enddo
+                   Do c = (b-1)*KO_CELLS+1, min(b*KO_CELLS, nc)
+                      i = tab(ic(c,d),p1)
+                      j = tab(c,q1)
+                      e = 0.d0
+                      If (equal .and. i == j) e = 1.d0
+                      ar = dble(GA(j,i,fc,w))-e          ! a = GA(j,i) - delta, b = GB(i,j) of flavour fc
+                      ai = aimag(GA(j,i,fc,w))
+                      br = dble(GB(i,j,fc,w))
+                      bi = aimag(GB(i,j,fc,w))
+                      x = ar*br-ai*bi
+                      y = ar*bi+ai*br
+                      zi = (1.d0,0.d0)-DI(i,1,w)
+                      zj = (1.d0,0.d0)-DJ(j,1,w)
+                      If (nfl == 1) then
+                         gr(1) = gr(1)+merge(ar, br, equal)
+                         gi(1) = gi(1)+merge(ai, bi, equal)
+                         gr(2) = gr(2)-x
+                         gi(2) = gi(2)-y
+                      else
+                         If (m == KR_NONE) then
+                            cr = dble(GA(j,i,fr,w))-e  ! c, e the same of flavour fr
+                            ci = aimag(GA(j,i,fr,w))
+                            er = dble(GB(i,j,fr,w))
+                            ei = aimag(GB(i,j,fr,w))
+                         elseif (m < KR_PH) then
+                            cr = ar
+                            ci = merge(-ai, ai, m > KR_COPY)
+                            er = br
+                            ei = merge(-bi, bi, m > KR_COPY)
+                         else                           ! G_2(j,i) - delta = -s_i s_j op(G_1(i,j)), G_2(i,j) = -s_i s_j op(G_1(j,i) - delta)
+                            t = -sg(i)*sg(j)
+                            cr = t*br
+                            ci = merge(-t, t, m > KR_PH)*bi
+                            er = t*ar
+                            ei = merge(-t, t, m > KR_PH)*ai
+                         Endif
+                         gr(1) = gr(1)+merge(ar+cr, br+er, equal)
+                         gi(1) = gi(1)+merge(ai+ci, bi+ei, equal)
+                         gr(4) = gr(4)-x-(cr*er-ci*ei)+dble((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
+                         gi(4) = gi(4)-y-(cr*ei+ci*er)+aimag((DI(i,1,w)-DI(i,nfl,w))*(DJ(j,1,w)-DJ(j,nfl,w)))
+                         gr(5) = gr(5)-(ar*er-ai*ei)-(cr*br-ci*bi)
+                         gi(5) = gi(5)-(ar*ei+ai*er)-(cr*bi+ci*br)
+                         x = x+cr*er-ci*ei
+                         y = y+cr*ei+ci*er
+                         zi = zi+(1.d0,0.d0)-DI(i,nfl,w)
+                         zj = zj+(1.d0,0.d0)-DJ(j,nfl,w)
+                      Endif
+                      gr(3) = gr(3)-x+ns*dble(zi*zj)
+                      gi(3) = gi(3)-y+ns*aimag(zi*zj)
+                   Enddo
+                   e = 1.d0/dble(nfl)
+                   If (equal) e = -ns
+                   P(d,b,1,p1,q1,w) = cmplx(e*gr(1), e*gi(1), dp)
+                   P(d,b,2,p1,q1,w) = cmplx(ns*gr(2), ns*gi(2), dp)
+                   P(d,b,3,p1,q1,w) = cmplx(ns*gr(3), ns*gi(3), dp)
+                   P(d,b,4,p1,q1,w) = cmplx(gr(4), gi(4), dp)
+                   P(d,b,5,p1,q1,w) = cmplx(gr(5), gi(5), dp)
+                Enddo
+             Enddo
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_obs_pairs
+
+  !> A(d,it,p,q,o,w) += Z(k,w) times the partial sums; k = ko(s), o = oo(s) for s = 1..5 and 6 = total spin (z + 2 xy)/3.
+  Subroutine Ker_obs_collect(nc, no, nw, nblk, P, ko, oo, ls, Z, it, nt, nb, na, A)
+    Integer, intent(in) :: nc, no, nw, nblk, ko(6), oo(6), ls, it, nt, nb, na
+    Complex (dp), intent(in) :: P(nc,nblk,5,no,no,nw), Z(ls,nw)
+    Complex (dp), intent(inout) :: A(nc,nt,nb,nb,na,nw)
+    Integer :: w, p1, q1, s, d, b
+    Complex (dp) :: x
+    !$omp target teams distribute parallel do collapse(5) private(b,x) map(to: ko,oo) map(OMP_DEV_ALLOC: P,Z,A) OMP_TARGET_TL
+    Do w = 1, nw
+       Do s = 1, 6
+          Do q1 = 1, no
+             Do p1 = 1, no
+                Do d = 1, nc
+                   If (oo(s) > 0) then
+                      x = (0.d0,0.d0)
+                      Do b = 1, nblk
+                         If (s < 6) then
+                            x = x+P(d,b,s,p1,q1,w)
+                         else
+                            x = x+(2.d0*P(d,b,5,p1,q1,w)+P(d,b,4,p1,q1,w))/3.d0
+                         Endif
+                      Enddo
+                      A(d,it,p1,q1,oo(s),w) = A(d,it,p1,q1,oo(s),w)+x*Z(ko(s),w)
+                   Endif
+                Enddo
+             Enddo
+          Enddo
+       Enddo
+    Enddo
+  End Subroutine Ker_obs_collect
 
   !> flavour nfr of G from nfc on i, j = 1..n: ph: delta_ij - X(i,j) op(G(j,i,nfc,w)), else op(G(i,j,nfc,w)); op = conjg if cj
   Subroutine Ker_obs_recon(ph, cj, nfr, nfc, n, nd, nfl, nw, Gm, nx, X)
